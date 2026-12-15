@@ -1,4 +1,4 @@
-const NAME = 'deepdb-2.3.2-v2';
+const NAME = 'deepdb-2.3.3-v3';
 const shell = [
   './',
   './index.html',

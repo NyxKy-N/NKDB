@@ -264,32 +264,86 @@ window.boardTools = function ({
   }
   function panel(search = false) {
     const d = document.createElement('dialog');
-    d.className = 'ws-dialog';
+    d.className = 'ws-dialog board-toolbox';
     d.dataset.i18nSkip = '';
-    const q = document.createElement('input');
+    d.setAttribute('aria-labelledby', 'board-toolbox-title');
+    function make(tag, parent, text, cls) {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      if (cls) el.className = cls;
+      parent.append(el);
+      return el;
+    }
+    const top = make('div', d, null, 'ct-top');
+    make('h2', top, t('Canvas tools', 'Strumenti della tela', '画布工具')).id = 'board-toolbox-title';
+    make('button', top, t('Close', 'Chiudi', '关闭')).onclick = () => d.close();
+    const q = make('input', d);
+    q.type = 'search';
     q.placeholder = t(
-      'Find entity, relationship or attribute',
+      'Find an entity, relationship or attribute',
       'Cerca entità, associazione o attributo',
       '查找实体、联系或属性',
     );
-    const results = document.createElement('div'),
-      actions = document.createElement('div');
-    actions.className = 'ws-row';
-    function btn(label, fn, where = actions) {
-      const el = document.createElement('button');
-      el.textContent = label;
+    q.setAttribute('aria-label', q.placeholder);
+    const results = make('div', d, null, 'ct-results');
+    const tabs = make('div', d, null, 'ct-tabs');
+    const sections = [];
+    let actions;
+    function group(name) {
+      const tab = make('button', tabs, name);
+      const section = make('div', d, null, 'ct-section');
+      sections.push({ tab, section });
+      tab.onclick = () =>
+        sections.forEach((item) => {
+          item.section.hidden = item.tab !== tab;
+          item.tab.setAttribute('aria-pressed', String(item.tab === tab));
+        });
+      if (sections.length === 1) tab.click();
+      else {
+        section.hidden = true;
+        tab.setAttribute('aria-pressed', 'false');
+      }
+      actions = section;
+    }
+    function btn(label, fn, where = actions, enabled = true) {
+      const el = make('button', where, label);
+      el.disabled = !enabled;
       el.onclick = () => {
         d.close();
         fn();
       };
-      where.append(el);
+      return el;
+    }
+    function field(name, control) {
+      const label = make('label', actions, null, 'ct-field');
+      make('span', label, name);
+      label.append(control);
+    }
+    function toggle(key, name, refresh) {
+      const control = document.createElement('input');
+      control.type = 'checkbox';
+      control.checked = !!config[key];
+      control.onchange = () => {
+        config[key] = control.checked;
+        saveConfig();
+        refresh?.();
+      };
+      field(name, control);
+    }
+    function hint(text) {
+      make('p', actions, text, 'ct-hint');
+    }
+    function row() {
+      return make('div', actions, null, 'ct-grid');
     }
     q.oninput = () => {
       results.replaceChildren();
+      results.hidden = !q.value;
+      if (!q.value) return;
       for (const n of list()) {
         const attrs = n.attributes.flatMap((a) => [a, ...(a.children || [])]);
         const attr = q.value && attrs.find((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
-        if (!q.value && !search) break;
+
         if (!attr && !n.name.toLowerCase().includes(q.value.toLowerCase())) continue;
         btn(
           n.name + (attr ? ' / ' + attr.name : ''),
@@ -301,59 +355,125 @@ window.boardTools = function ({
           results,
         );
       }
+      if (!results.childElementCount)
+        make('p', results, t('No matches', 'Nessun risultato', '没有找到匹配项'));
     };
     q.oninput();
-    btn(t('Copy', 'Copia', '复制'), copy);
-    btn(t('Paste', 'Incolla', '粘贴'), paste);
-    btn(t('Lock / unlock', 'Blocca / sblocca', '锁定 / 解锁'), lock);
-    btn('↔', () => align('y'));
-    btn('↕', () => align('x'));
-    btn('⇤ X ⇥', () => align('x', true));
-    btn('⇤ Y ⇥', () => align('y', true));
-    btn(t('Transparent PNG', 'PNG trasparente', '透明 PNG') + (config.transparent ? ' ✓' : ''), () => {
-      config.transparent = !config.transparent;
+    q.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) results.querySelector('button')?.click();
+    };
+    const nodes = selected(),
+      count = nodes.length,
+      movable = nodes.filter((n) => !locked(n.id)).length;
+    group(t('Edit', 'Modifica', '编辑'));
+    hint(
+      count
+        ? t('Selected objects', 'Oggetti selezionati', '已选对象') + ' · ' + count
+        : t(
+            'Select an object on the canvas to copy or lock it.',
+            'Seleziona un oggetto sulla tela per copiarlo o bloccarlo.',
+            '先在画布上选择对象，再复制或锁定。',
+          ),
+    );
+    const edit = row();
+    btn(t('Copy', 'Copia', '复制'), copy, edit, count > 0);
+    btn(t('Paste', 'Incolla', '粘贴'), paste, edit, clip.length > 0);
+    btn(
+      nodes.some((n) => locked(n.id))
+        ? t('Unlock', 'Sblocca', '解锁')
+        : t('Lock position', 'Blocca posizione', '锁定位置'),
+      lock,
+      edit,
+      count > 0,
+    );
+    make('h3', actions, t('Annotations', 'Annotazioni', '标注'));
+    const notes = row();
+    btn(t('Add note', 'Aggiungi nota', '添加便签'), () => note(), notes);
+    btn(t('Mark an area', 'Delimita area', '标记区域'), () => note(true), notes);
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = config.color || '#fff0ae';
+    color.oninput = () => {
+      config.color = color.value;
       saveConfig();
-    });
-    btn('4× PNG ' + (config.hd ? '✓' : ''), () => {
-      config.hd = !config.hd;
-      saveConfig();
-    });
-    btn(t('Crossing bridges', 'Ponti', '跨线桥') + (config.bridges ? ' ✓' : ''), () => {
-      config.bridges = !config.bridges;
-      saveConfig();
-      edges();
-    });
-    btn(t('Fan layout', 'Ventaglio', '扇形排列') + (config.fan ? ' ✓' : ''), () => {
-      config.fan = !config.fan;
-      saveConfig();
-      resetCache();
-      edges();
-    });
-    btn('MiniMap ' + (config.map ? '✓' : ''), () => {
-      config.map = !config.map;
-      saveConfig();
-      paint();
-    });
-    btn(t('Note', 'Nota', '便签'), () => note());
-    btn(t('Region', 'Area', '区域'), () => note(true));
-    btn(t('Tidy attributes', 'Riordina attributi', '整理选中属性'), () => {
-      resetCache();
-      for (const n of selected())
-        for (const attr of n.attributes.flatMap((a) => [a, ...(a.children || [])]))
-          attr.x = attr.y = attr.ox = attr.oy = null;
-      changed();
-    });
-    btn(t('Label direction', 'Direzione nome', '名称方向'), () => {
-      const a = findAttr(state.selectedAttr);
-      if (a) {
-        const dirs = ['up', 'right', 'down', 'left', ''];
-        a.labelDir = dirs[(dirs.indexOf(a.labelDir) + 1) % 5];
+    };
+    field(t('New annotation color', 'Colore delle nuove annotazioni', '新标注颜色'), color);
+    group(t('Layout', 'Disposizione', '布局'));
+    hint(
+      t(
+        'Shift-drag to select. Align 2 or more unlocked objects, or distribute 3 or more.',
+        'Trascina con Maiusc per selezionare. Servono 2 oggetti non bloccati per allineare, 3 per distribuire.',
+        '按住 Shift 拖动框选。对齐需至少 2 个未锁定对象，等距分布需 3 个。',
+      ),
+    );
+    const layout = row();
+    btn(t('Align tops', 'Allinea in alto', '顶端对齐'), () => align('y'), layout, movable >= 2);
+    btn(t('Align left', 'Allinea a sinistra', '左侧对齐'), () => align('x'), layout, movable >= 2);
+    btn(
+      t('Space horizontally', 'Distribuisci in orizzontale', '水平等距分布'),
+      () => align('x', true),
+      layout,
+      movable >= 3,
+    );
+    btn(
+      t('Space vertically', 'Distribuisci in verticale', '垂直等距分布'),
+      () => align('y', true),
+      layout,
+      movable >= 3,
+    );
+    make('h3', actions, t('Attributes', 'Attributi', '属性'));
+    const attrs = row();
+    btn(
+      t('Reset positions', 'Ripristina posizioni', '重置属性位置'),
+      () => {
+        resetCache();
+        for (const n of selected())
+          for (const attr of n.attributes.flatMap((a) => [a, ...(a.children || [])]))
+            attr.x = attr.y = attr.ox = attr.oy = null;
         changed();
-      }
-    });
-    btn(t('Fit', 'Adatta', '适应全部'), () => fitView());
-    btn(t('Report', 'Relazione', '作业报告'), () => (location.hash = '#/tools/report'));
-    btn(t('Presentation', 'Presentazione', '演示'), () => document.documentElement.classList.add('ws-focus'));
+      },
+      attrs,
+      nodes.some((n) => n.attributes.length),
+    );
+    btn(
+      t('Rotate label', 'Ruota etichetta', '切换名称方向'),
+      () => {
+        const a = findAttr(state.selectedAttr);
+        if (a) {
+          const dirs = ['up', 'right', 'down', 'left', ''];
+          a.labelDir = dirs[(dirs.indexOf(a.labelDir) + 1) % 5];
+          changed();
+        }
+      },
+      attrs,
+      !!state.selectedAttr,
+    );
+    hint(
+      t(
+        'Select an attribute to rotate its label.',
+        'Seleziona un attributo per ruotarne l’etichetta.',
+        '选中属性后可切换名称方向。',
+      ),
+    );
+    toggle(
+      'fan',
+      t('Spread attributes in a fan', 'Disponi gli attributi a ventaglio', '扇形排列属性'),
+      () => {
+        resetCache();
+        edges();
+      },
+    );
+    group(t('View', 'Vista', '显示'));
+    const view = row();
+    btn(t('Fit diagram', 'Mostra tutto', '适应整张图'), () => fitView(), view);
+    btn(
+      t('Present', 'Presentazione', '演示模式'),
+      () => document.documentElement.classList.add('ws-focus'),
+      view,
+    );
+    toggle('map', t('Show minimap', 'Mostra minimappa', '显示小地图'), paint);
+    make('h3', actions, t('Connections', 'Collegamenti', '连线'));
+    toggle('bridges', t('Draw bridges at crossings', 'Mostra ponti agli incroci', '交叉处显示跨线桥'), edges);
     const opts = document.createElement('select');
     ['straight', 'curve', 'elbow', 'avoid'].forEach((value, i) =>
       opts.add(
@@ -374,30 +494,49 @@ window.boardTools = function ({
       saveConfig();
       edges();
     };
-    const color = document.createElement('input');
-    color.type = 'color';
-    color.value = config.color || '#fff0ae';
-    color.oninput = () => {
-      config.color = color.value;
-      saveConfig();
-    };
-    const help = document.createElement('p');
-    help.textContent = t(
-      'Shift + drag to select · Alt + drag labels or cardinalities · Space to pan',
-      'Maiusc + trascina per selezionare · Alt + trascina etichette o cardinalità · Spazio per spostare',
-      'Shift 拖动框选 · Alt 拖动名称或基数 · 空格平移',
+    field(t('Line style', 'Stile delle linee', '线条样式'), opts);
+    hint(
+      t(
+        'Hold Space and drag to pan. Press Esc to exit presentation.',
+        'Trascina con Spazio per spostare la vista. Esc per uscire dalla presentazione.',
+        '按住空格拖动画布，按 Esc 退出演示。',
+      ),
     );
-    help.textContent += t(
-      ' · Shift+Alt drag cardinality to bend',
-      ' · Maiusc+Alt trascina cardinalità per piegare',
-      ' · Shift+Alt 拖动基数设置转折点',
-    );
-    btn('×', () => {});
-    d.append(q, results, help, actions, opts, color);
+    group(t('Export', 'Esporta', '导出'));
+    make('h3', actions, t('PNG image', 'Immagine PNG', 'PNG 图片'));
+    toggle('transparent', t('Transparent background', 'Sfondo trasparente', '透明背景'));
+    toggle('hd', t('High resolution (4×)', 'Alta risoluzione (4×)', '高清分辨率（4 倍）'));
+    const output = row();
+    btn(
+      t('Export PNG', 'Esporta PNG', '导出 PNG'),
+      () => root.querySelector('[data-act="export-png"]').click(),
+      output,
+    ).className = 'ct-primary';
+    btn(t('Open report', 'Apri relazione', '打开报告'), () => (location.hash = '#/tools/report'), output);
+    const help = make('details', d);
+    make('summary', help, t('Keyboard and mouse', 'Tastiera e mouse', '键盘与鼠标操作'));
+    for (const [keys, desc] of [
+      ['Shift', t('Drag to select', 'Trascina per selezionare', '拖动框选')],
+      ['Alt', t('Drag labels or cardinalities', 'Trascina etichette o cardinalità', '拖动名称或基数')],
+      [
+        'Shift + Alt',
+        t(
+          'Drag a cardinality to bend the line',
+          'Trascina la cardinalità per piegare la linea',
+          '拖动基数设置连线转折点',
+        ),
+      ],
+      ['Space', t('Drag to pan', 'Trascina per spostare la vista', '拖动画布')],
+    ]) {
+      const line = make('div', help, null, 'ct-key');
+      make('kbd', line, keys);
+      make('span', line, desc);
+    }
     d.onclose = () => d.remove();
     document.body.append(d);
     d.showModal();
-    q.focus();
+    if (search) q.focus();
+    else sections[0].tab.focus();
   }
   tool.onclick = () => panel();
   function stop(e) {

@@ -163,12 +163,18 @@
   };
   const fold = (title, body) =>
     '<details class="ws-fold"><summary>' + esc(title) + '</summary>' + body + '</details>';
+  const appHeader = document.querySelector('.app-header');
+  if (appHeader && window.ResizeObserver) {
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--ws-header-height', appHeader.offsetHeight + 'px');
+    }).observe(appHeader);
+  }
   function mount(root, k) {
     let page;
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.2</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.3</small></a>' +
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(
@@ -211,6 +217,17 @@
       const main = root.querySelector('main'),
         $ = (q) => main.querySelector(q),
         v = (name) => $('#' + name).value;
+      const activeLink = root.querySelector('aside a.current');
+      if (activeLink) {
+        activeLink.setAttribute('aria-current', 'page');
+        const sidebar = activeLink.parentElement;
+        if (sidebar.scrollWidth > sidebar.clientWidth)
+          sidebar.scrollLeft =
+            activeLink.offsetLeft - sidebar.offsetLeft - (sidebar.clientWidth - activeLink.offsetWidth) / 2;
+        if (activeLink.getBoundingClientRect().bottom > sidebar.getBoundingClientRect().bottom)
+          sidebar.scrollTop =
+            activeLink.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().bottom + 10;
+      }
       const actions = {};
       page = { main, $, v, actions, draw };
       main.onclick = async (e) => {
