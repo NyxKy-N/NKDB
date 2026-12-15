@@ -1,6 +1,7 @@
 window.DDB.liveShare = function (button, editor) {
-  const invite = location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
-  const suffix = guestId();
+  const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
+  let invite = invitation();
+  let suffix = guestId();
   function guestId() {
     return invite ? '_' + crypto.getRandomValues(new Uint16Array(1))[0].toString(36) : '';
   }
@@ -118,7 +119,13 @@ window.DDB.liveShare = function (button, editor) {
     if (confirm(t('允许持链接者编辑当前 ER 图？使用 WebRTC 和加密公共中继。','Allow anyone with the link to edit this ER diagram via WebRTC and an encrypted public relay?', 'Consentire a chi ha il link di modificare il diagramma tramite WebRTC e relay pubblico cifrato?'))) start();
   }
   function join() {
-    if (!guest) return;
+    const next = invitation();
+    if (!next || ((active || joining) && next === invite)) return;
+    if (active || joining) stop();
+    invite = next;
+    guest = true;
+    suffix = guestId();
+    editor.lock();
     if (confirm(t('加入多人编辑？仅打开可信链接。你的个人草稿会保留。','Join this shared editor? Only open trusted links. Your local draft is preserved.', 'Partecipare alla modifica? Apri solo link fidati. La tua bozza sarà conservata.'))) start(invite);
     else stop();
   }

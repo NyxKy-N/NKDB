@@ -428,6 +428,7 @@
       get: () => util.clone(state.model),
       busy: () => drag || attrDrag || root.querySelector('[contenteditable=true]'),
       toolbar: updateToolbar,
+      lock() { root.inert = true; },
       set(model, first) {
         const next = normalize(model);
         if (first) {
@@ -4032,6 +4033,7 @@
     updateToolbar();
     if (allNodes().length) setTimeout(function () { if (!state.view.s || state.view.s === 1) fitView(); }, 60);
 
+    root.addEventListener("ddb:invite", live.join);
     live.join();
 
     /* 触屏双指缩放（手机 / 平板） */
@@ -4096,6 +4098,7 @@
       };
     })();
     return function unmount() {
+      root.removeEventListener("ddb:invite", live.join);
       live.stop();
       if (removePinch) removePinch();
       hideCpkPop(false);

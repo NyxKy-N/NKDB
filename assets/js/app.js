@@ -828,6 +828,7 @@ const ROUTES = {
       }
     } else {
       view.appendChild(box);
+      if (route.key === 'er') box.dispatchEvent(new Event('ddb:invite'));
     }
     view.classList.add('view--tool');
     window.scrollTo(0, 0);
