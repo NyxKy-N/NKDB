@@ -1,0 +1,6 @@
+**
+!index.html
+!assets/
+!assets/**
+!docker/
+!docker/nginx.conf

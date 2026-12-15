@@ -1366,3 +1366,8 @@ body:has(.tool-body:not(.rb-collapsed)) #toastHost { right: calc(356px + 18px) !
 /* Keep the lower label clear of the cardinality. */
 .er-attr-node[data-dir="down"] .er-attr-card { bottom:auto; top:-14px; }
 .er-attr-node .er-attr-name[contenteditable] { z-index:5; user-select:text; cursor:text; }
+.collab-panel{width:min(440px,92vw);padding:24px;border:1px solid #dfe3ed;border-radius:16px;background:white;color:#1c253c;box-shadow:0 12px 64px #16234225}
+.collab-panel::backdrop{background:#1c253c55}
+.collab-panel p{line-height:1.55;margin:12px 0}
+.collab-panel input{width:100%;padding:10px;border:1px solid #dfe3ed;border-radius:6px}
+.collab-panel div{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}

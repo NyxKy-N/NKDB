@@ -179,8 +179,24 @@ another computer"* message, the file carries the "downloaded from the internet" 
 - No tracking, no network requests, no build step — everything (icons, illustrations and animations included) is plain HTML/CSS/JS.
 - Data lives only in your browser; use **Export / Download** to keep a copy.
 
-### Live ER sharing (v1.5.25)
 
-Click **P2P** in designER and confirm to start a read-only live diagram. Copy the link from the prompt. Anyone with the link can see the diagram and subsequent changes while the editor stays open. Click **P2P** again and enter **STOP** to disconnect viewers. Switching projects also stops the broadcast.
+### Multiplayer ER editing (v1.5.26)
 
-Sharing requires internet access. PeerJS Cloud handles signaling and WebRTC delivers SVG snapshots. Restrictive networks may prevent a connection. Local and desktop hosts use the public deepdbweb.vercel.app viewer. Ordinary editing remains offline.
+Click **P2P** in designER and copy the invitation. Anyone with the link can edit the model, so share it only with trusted people. Keep the host tab open. Click **P2P** again to stop sharing or leave as a guest. Guest drafts are kept separate. Save a copy before leaving if you need one.
+
+Yjs merges changes to individual fields and items. Simultaneous changes to a single field converge on one value. Undo during a session affects your own edits. After brief disconnections the editors exchange state vectors to catch up. Closing the host ends live synchronization. Offline guests can miss the end notification.
+
+The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a public WebSocket relay (HiveMQ, port 8884) start in parallel. Updates use AES-GCM on both paths. Services may observe connection metadata. Sharing requires at least one reachable path and a secure context. Public services have no availability guarantee. Local editing needs no network.
+
+### Docker (Linux amd64)
+
+Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v1.5.26/deepDB-1.5.26-docker-linux-amd64.tar.gz), then run
+
+```sh
+docker load -i deepDB-1.5.26-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 deepdb:1.5.26
+```
+
+Open http://localhost:8080/ or build from source with `docker build -t deepdb:1.5.26 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
+
+Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm run build`. With Python Playwright and Chromium installed, run `TEST_URL=http://localhost:8080/ python tools/collab/test_sync.py` from the repository root. This test uses the external signaling and relay services with temporary sample data.

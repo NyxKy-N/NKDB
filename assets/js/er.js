@@ -423,10 +423,43 @@
 
     /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
     let draftTimer = null;
-    const live = DDB.liveShare(root.querySelector('[data-act=live]'), () => buildStandaloneSvg().svg);
+    let personal = null;
+    const live = DDB.liveShare(root.querySelector('[data-act=live]'), {
+      get: () => util.clone(state.model),
+      busy: () => drag || attrDrag || root.querySelector('[contenteditable=true]'),
+      toolbar: updateToolbar,
+      set(model, first) {
+        const next = normalize(model);
+        if (first) {
+          personal = { model: state.model, view: { ...state.view } };
+          state.selected = state.selectedAttr = null;
+          root.inert = false;
+        }
+        const typing = document.activeElement?.matches('#erTabInsp input[type=text]');
+        clearTimeout(histTimer);
+        dirty = false;
+        state.model = next;
+        history.reset();
+        refresh({keepInspector: typing});
+        if (first) fitView();
+      },
+      restore() {
+        root.inert = false;
+        if (!personal) return;
+        Object.assign(state, personal);
+        personal = null;
+        state.selected = state.selectedAttr = null;
+        attrLayoutCache = {};
+        history.reset();
+        applyView();
+        refresh();
+      }
+    });
     function saveDraft() {
       live.update();
+      if (live.undo) updateToolbar();
       clearTimeout(draftTimer);
+      if (live.guest) return;
       draftTimer = setTimeout(function () {
         if (!DDB.draft) return;
         DDB.draft.save('er', { model: state.model, view: state.view });
@@ -454,9 +487,11 @@
     }
     function undo() {
       pushNow();
+      if (live.undo) { live.undo.undo(); return; }
       if (history.undo()) { normalizeSelection(); refresh(); }
     }
     function redo() {
+      if (live.undo) { live.undo.redo(); return; }
       if (history.redo()) { normalizeSelection(); refresh(); }
     }
 
@@ -2203,8 +2238,8 @@
     function updateToolbar() {
       const u = root.querySelector('[data-act="undo"]');
       const r = root.querySelector('[data-act="redo"]');
-      if (u) u.disabled = !history.canUndo();
-      if (r) r.disabled = !history.canRedo();
+      if (u) u.disabled = !(live.undo || history).canUndo();
+      if (r) r.disabled = !(live.undo || history).canRedo();
     }
     function updateLinkHint() {
       let el = root.querySelector('.er-link-toast');
@@ -2384,7 +2419,7 @@
 
     /* ---------- 新建元素 ---------- */
     function uniqueFrom(list, base) {
-      return util.uniqueName(base, list.map(function (x) { return x.name; }));
+      return util.uniqueName(base + live.suffix, list.map(function (x) { return x.name; }));
     }
     function addEntity(opts) {
       opts = opts || {};
@@ -2452,7 +2487,7 @@
       const owner = ownerKind === 'entity' ? getEntity(ownerId) : getRel(ownerId);
       if (!owner) return;
       const names = owner.attributes.map(function (a) { return a.name; });
-      const attr = newAttr(util.uniqueName('attr', names));
+      const attr = newAttr(util.uniqueName('attr' + live.suffix, names));
       preserveOffsets(ownerKind, ownerId, owner.attributes);
       owner.attributes.push(attr);
       state.selectedAttr = attr.id;
@@ -3055,7 +3090,7 @@
         ui.toast('先添加实体再转换', 'warn');
         return;
       }
-      if (DDB.draft) DDB.draft.save('er', { model: state.model, view: state.view });
+      if (!live.guest && DDB.draft) DDB.draft.save('er', { model: state.model, view: state.view });
       const copyModel = util.clone(state.model);
       window.DDB_TR_HANDOFF = copyModel;
       window.dispatchEvent(new CustomEvent('ddb:translater-load', { detail: { model: copyModel } }));
@@ -3603,6 +3638,7 @@
         else isa.parentId = value ? String(value) : null;
       }
       schedulePush();
+      live.update(isTextTyping);
       if (isTextTyping) {
         renderNodes();
         drawEdges();
@@ -3849,7 +3885,7 @@
       const a = owner.attributes.find(function (x) { return x.id === attrId; });
       if (!a) return;
       preserveOffsets('attr', a.id, a.children);
-      a.children.push({ id: uid('c'), nocard: true, min: 1, multi: false, name: util.uniqueName('child', a.children.map(function (c) { return c.name; })), type: 'AUTO' });
+      a.children.push({ id: uid('c'), nocard: true, min: 1, multi: false, name: util.uniqueName('child' + live.suffix, a.children.map(function (c) { return c.name; })), type: 'AUTO' });
       if (a.key) { a.key = false; ui.toast('属性有了子属性，已取消它的主键标记', 'warn'); }
       a.composite = true; // 属性上再加属性 → 自动复合
       state.selectedAttr = a.id;
@@ -3990,10 +4026,13 @@
 
     /* ---------- 启动 ---------- */
     if (loadDraft()) history.reset();
+    if (live.guest) root.inert = true;
     applyView();
     refresh();
     updateToolbar();
     if (allNodes().length) setTimeout(function () { if (!state.view.s || state.view.s === 1) fitView(); }, 60);
+
+    live.join();
 
     /* 触屏双指缩放（手机 / 平板） */
     const removePinch = (function () {

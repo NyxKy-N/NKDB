@@ -218,7 +218,7 @@ const ROUTES = {
   /* ---------------- 首页 ---------------- */
 
   function parseRoute() {
-    const raw = String(location.hash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+    const raw = String(location.hash || '').split('?join=')[0].replace(/^#\/?/, '').replace(/\/+$/, '');
     return ROUTES[raw] || ROUTES[''];
   }
 
@@ -258,9 +258,8 @@ const ROUTES = {
   }
   function ensureRoute(route) {
     const list = (route && route.scripts) || [];
-    return list.reduce(function (p, src) {
-      return p.then(function () { return loadScript(src); });
-    }, Promise.resolve());
+    // Dynamic classic scripts with async=false execute in insertion order.
+    return Promise.all(list.map(loadScript));
   }
   function routeReady(route) {
     if (route.key === 'home') return !!window.DDB_HOMEALT;

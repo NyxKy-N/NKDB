@@ -13,3 +13,4 @@ desktop-mac/_mac-build/
 # OS files
 .DS_Store
 Thumbs.db
+tools/collab/node_modules/

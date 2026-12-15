@@ -1,6 +1,6 @@
 # deepDB 交接文档（给下一个 AI / 开发者）
 
-> 最后更新：2026-10 ｜ 当前版本：**v1.5.25** ｜ 仓库：`C:\Users\kevin\Desktop\deepDB`
+> 最后更新：2026-10 ｜ 当前版本：**v1.5.26** ｜ 仓库：`C:\Users\kevin\Desktop\deepDB`
 >
 > 先读这一页再动代码。本项目没有构建步骤、没有测试框架、没有依赖管理；所有改动都应保持“纯静态、双击 `index.html` 就能用”。
 
@@ -8,7 +8,7 @@
 
 ## 1. 项目是什么
 
-deepDB 是一个**纯静态的数据库设计教学工具站**，灵感来自 <https://designerdb.io/#tools>。它把“画 ER 模型 → 检查 → 重构成关系模式”的流程全部放在浏览器里完成，默认离线，主动开启 P2P 后通过 PeerJS 信令与 WebRTC 分享 ER 图，模型保存在 `localStorage`。
+deepDB 是一个**纯静态的数据库设计教学工具站**，灵感来自 <https://designerdb.io/#tools>。它把“画 ER 模型 → 检查 → 重构成关系模式”的流程全部放在浏览器里完成，默认离线，主动开启 P2P 后通过 WebRTC 或加密中继实时协作编辑 ER 图，模型保存在 `localStorage`。
 
 包含 4 个工具 + 首页/About：
 

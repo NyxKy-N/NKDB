@@ -1,0 +1,17 @@
+{
+  "name": "collab",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "esbuild session.js --bundle --platform=browser --minify --legal-comments=linked --outfile=../../assets/js/sync.min.js"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "mqtt": "^5.18.0",
+    "yjs": "^13.6.33"
+  },
+  "private": true
+}
