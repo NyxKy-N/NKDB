@@ -303,6 +303,7 @@
           '    <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>',
       '      </div>',
       '    </details>',
+          '    <button class="btn btn--sm" data-act="live">P2P</button>',
       '    <span class="sep"></span>',
       '    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>',
       '    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>',
@@ -422,7 +423,9 @@
 
     /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
     let draftTimer = null;
+    const live = DDB.liveShare(root.querySelector('[data-act=live]'), () => buildStandaloneSvg().svg);
     function saveDraft() {
+      live.update();
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
         if (!DDB.draft) return;
@@ -479,7 +482,7 @@
         if (!n) { state.selected = null; state.selectedAttr = null; }
         else if (state.selectedAttr) {
           const list = state.selected.ntype === 'relationship' ? n.attributes : (state.selected.ntype === 'entity' ? n.attributes : []);
-          if (!list.some(function (a) { return a.id === state.selectedAttr; })) state.selectedAttr = null;
+          if (!list.some(function (a) { return a.id === state.selectedAttr || (a.children || []).some(c => c.id === state.selectedAttr); })) state.selectedAttr = null;
         }
       }
       if (state.linkFrom && !getNode(state.linkFrom.ntype, state.linkFrom.id)) state.linkFrom = null;
@@ -1102,35 +1105,24 @@
             cy = owner.y + Math.sin(ang) * baseRy * scale;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           }
+          // Place only the newcomer. Earlier siblings retain their offsets.
+          if (!manual) {
+            const startY = cy;
+            for (let step = 0; step < 2 * n; step++) {
+              const clash = autoRecs.some(function (prev) {
+                const gap = Math.max(70, (a.name.length + prev.model.name.length) * 4 + 38);
+                return Math.abs(prev.x - cx) < gap && Math.abs(prev.y - cy) < 38;
+              });
+              if (!clash) break;
+              cy = startY + (step % 2 ? -1 : 1) * (1 + Math.floor(step / 2)) * 40 * (startY < owner.y ? -1 : 1);
+            }
+            cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
+          }
           const rec = { ntype: 'attr', x: cx, y: cy, w: w, h: isAttrOwner ? 12 : 18, comp: comp, manual: manual, attrId: attrId, el: el, model: a };
           pos[attrId] = rec;
           placed[attrId] = rec;
-          if (!manual && !isAttrOwner) autoRecs.push(rec);
+          autoRecs.push(rec);
         });
-        /* Sibling repulsion for auto-placed attributes so text pills never collide */
-        if (autoRecs.length > 1) {
-          for (let pass = 0; pass < 4; pass += 1) {
-            for (let i = 0; i < autoRecs.length; i += 1) {
-              for (let j = i + 1; j < autoRecs.length; j += 1) {
-                const A = autoRecs[i], B = autoRecs[j];
-                const minDx = Math.max(54, ((A.model ? A.model.name.length : 5) + (B.model ? B.model.name.length : 5)) * 3.8 + 26);
-                const minDy = 30;
-                const dx = B.x - A.x, dy = B.y - A.y;
-                if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
-                  const pushY = (minDy - Math.abs(dy)) * 0.48 * (dy >= 0 ? 1 : -1 || 1);
-                  const pushX = (minDx - Math.abs(dx)) * 0.28 * (dx >= 0 ? 1 : -1 || 1);
-                  if (Math.abs(dy) / minDy >= Math.abs(dx) / minDx) {
-                    A.y -= pushY; B.y += pushY;
-                  } else {
-                    A.x -= pushX; B.x += pushX;
-                  }
-                  cache.map[A.attrId] = { dx: A.x - owner.x, dy: A.y - owner.y };
-                  cache.map[B.attrId] = { dx: B.x - owner.x, dy: B.y - owner.y };
-                }
-              }
-            }
-          }
-        }
       });
       Object.keys(placed).forEach(function (attrId) {
         const rec = placed[attrId];
@@ -1140,8 +1132,8 @@
         const o = ownerBox(owner, oid);
         const dx = rec.x - (o ? o.x : rec.x), dy = rec.y - (o ? o.y : rec.y);
         let dir = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 'down' : 'up') : (dx >= 0 ? 'right' : 'left');
-        /* 复合属性（药丸）名字放在上方，把左右两侧留给子属性 */
-        if (rec.comp) dir = 'up';
+        /* Keep composite names perpendicular to the child branch. */
+        if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
         el.setAttribute('data-dir', dir);
         el.style.transform = 'translate(' + Math.round(rec.x - rec.w / 2) + 'px,' + Math.round(rec.y - rec.h / 2) + 'px)';
       });
@@ -1788,6 +1780,15 @@
           return '<option value="' + esc(tp) + '"' + (tp === val ? ' selected' : '') + '>' + esc(lbl) + '</option>';
         }).join('');
       };
+      function cardinalityField(a) {
+        const cardVal = a.nocard ? 'none' : (a.multi ? (a.min === 1 ? 'multi1' : 'multi0') : 'opt');
+        return '<label class="field"><span>基数 Cardinality</span><select data-act="attr-card" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '">' +
+        '<option value="none"' + (cardVal === 'none' ? ' selected' : '') + '>普通必填 (1,1)</option>' +
+        '<option value="opt"' + (cardVal === 'opt' ? ' selected' : '') + '>可选单值 (0,1)</option>' +
+        '<option value="multi0"' + (cardVal === 'multi0' ? ' selected' : '') + '>多值可选 (0,N)</option>' +
+        '<option value="multi1"' + (cardVal === 'multi1' ? ' selected' : '') + '>多值必填 (1,N)</option>' +
+        '</select></label>';
+      }
       if (child) {
         const otherKey = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
         return '<div class="insp-section">' +
@@ -1795,6 +1796,7 @@
           back +
           '<label class="field"><span>名称</span><input type="text" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'name' }) + ' value="' + esc(child.name) + '"></label>' +
           '<label class="field"><span>类型</span><select ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'type' }) + '>' + typeOptions(child.type) + '</select></label>' +
+          cardinalityField(child) +
           '<div class="hint">属于属性「' + esc(a.name) + '」 · 实体 ' + esc(owner.name) + '</div>' +
           '<label class="check"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'key' }) + (child.key ? ' checked' : '') + (otherKey ? '' : ' disabled') + '> 作为复合主键的一部分</label>' +
           '<div class="hint">' + (otherKey ? '和其它主键属性一起组成复合键。' : '先在实体里设置一个主键属性，子属性才能加入复合键。') + '</div>' +
@@ -1803,7 +1805,6 @@
       }
       const comp = !!(a.children && a.children.length);
       const ownerLabel = ownerKind === 'entity' ? '实体 ' + owner.name : '关系 ' + owner.name;
-      const cardVal = a.nocard ? 'none' : (a.multi ? (a.min === 1 ? 'multi1' : 'multi0') : 'opt');
       let rows = '';
       if (comp) {
         const otherKey = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
@@ -1822,12 +1823,7 @@
         '<label class="field"><span>名称</span><input type="text" ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'name' }) + ' value="' + esc(a.name) + '"></label>' +
         (comp ? '' : '<label class="field"><span>类型</span><select ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'type' }) + '>' + typeOptions(a.type) + '</select></label>') +
         '<div class="hint" style="margin-bottom:8px">属于 ' + esc(ownerLabel) + '</div>' +
-        '<label class="field"><span>基数 Cardinality</span><select data-act="attr-card" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '">' +
-        '<option value="none"' + (cardVal === 'none' ? ' selected' : '') + '>普通必填 (1,1)</option>' +
-        '<option value="opt"' + (cardVal === 'opt' ? ' selected' : '') + '>可选单值 (0,1)</option>' +
-        '<option value="multi0"' + (cardVal === 'multi0' ? ' selected' : '') + '>多值可选 (0,N)</option>' +
-        '<option value="multi1"' + (cardVal === 'multi1' ? ' selected' : '') + '>多值必填 (1,N)</option>' +
-        '</select></label>' +
+        cardinalityField(a) +
         (comp
           ? '<div class="hint">有子属性的属性不能作主键；主键可由子属性组成。</div>'
           : '<label class="check"><input type="checkbox" ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'key' }) + (a.key ? ' checked' : '') + '> ' + (isWeakOwner ? '部分键（弱实体标识）' : '主键 / 标识属性') + '</label>') +
@@ -2438,11 +2434,26 @@
       }, 20);
     }
 
+    function preserveOffsets(kind, id, list) {
+      const cache = attrLayoutCache[kind + ':' + id];
+      if (!cache) return;
+      const origin = kind === 'attr' ? layoutAttrs()[id] : computeGeo()[id];
+      if (!origin) return;
+      list.forEach(a => {
+        const offset = cache.map[a.id];
+        if (!offset || a.x != null) return;
+        a.ox = origin.x;
+        a.oy = origin.y;
+        a.x = origin.x + offset.dx;
+        a.y = origin.y + offset.dy;
+      });
+    }
     function addAttribute(ownerKind, ownerId) {
       const owner = ownerKind === 'entity' ? getEntity(ownerId) : getRel(ownerId);
       if (!owner) return;
       const names = owner.attributes.map(function (a) { return a.name; });
       const attr = newAttr(util.uniqueName('attr', names));
+      preserveOffsets(ownerKind, ownerId, owner.attributes);
       owner.attributes.push(attr);
       state.selectedAttr = attr.id;
       dirty = true;
@@ -2918,6 +2929,7 @@
         btn.addEventListener('click', function () {
           const rec = store.load(STORE_KIND, btn.dataset.open);
           if (!rec) { ui.toast('读取失败', 'err'); return; }
+          live.stop(); attrLayoutCache = {};
           state.model = normalize(rec.model);
           history.reset();
           state.selected = null; state.selectedAttr = null;
@@ -3067,7 +3079,8 @@
       });
       Object.keys(pos).forEach(function (aid) {
         const p = pos[aid];
-        expand(p.x - 84, p.y - 38, p.x + 84, p.y + 38);
+        const pad = Math.max(84, p.el.querySelector('.er-attr-name').offsetWidth + 62);
+        expand(p.x - pad, p.y - 38, p.x + pad, p.y + 38);
       });
       Array.prototype.forEach.call(overlayEl.children, function (el) {
         const lx = parseFloat(el.style.left), ly = parseFloat(el.style.top);
@@ -3281,6 +3294,7 @@
           return;
         }
         const applyImport = function () {
+          live.stop(); attrLayoutCache = {};
           state.model = normalize(adapted);
           if (/^Imported/.test(String(state.model.name))) {
             state.model.name = f.name.replace(/\.(json|er)$/i, '');
@@ -3302,7 +3316,8 @@
     }
     function newModel() {
       const go = function () {
-        state.model = emptyModel();
+        live.stop(); attrLayoutCache = {};
+          state.model = emptyModel();
         history.reset();
         state.selected = null; state.selectedAttr = null;
         state.linkFrom = null; state.linking = null;
@@ -3329,6 +3344,7 @@
       if (keyChipEl && e.button === 0 && !state.linking) {
         return;
       }
+      if (e.target.closest('[contenteditable]')) return;
       const ctrlEl = e.target.closest('[data-act], button, a, input, select, textarea');
       if (ctrlEl) return; // 让按钮 / 输入控件自己拿到 click
       const attrEl = e.target.closest('[data-attr-node]');
@@ -3459,7 +3475,12 @@
       sel.removeAllRanges();
       sel.addRange(r);
       let finished = false;
+      const outside = function (ev) {
+        if (!span.contains(ev.target)) finish(true);
+      };
+      document.addEventListener('pointerdown', outside, true);
       const onRenameKey = function (ev) {
+        if (ev.isComposing) { ev.stopPropagation(); return; }
         if (ev.key === 'Enter') { ev.preventDefault(); span.blur(); }
         else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
         ev.stopPropagation();
@@ -3467,6 +3488,7 @@
       const finish = function (commit) {
         if (finished) return;
         finished = true;
+        document.removeEventListener('pointerdown', outside, true);
         span.removeEventListener('keydown', onRenameKey);
         span.removeAttribute('contenteditable');
         const v = span.textContent.trim();
@@ -3603,6 +3625,7 @@
       switch (act) {
         case 'new': newModel(); break;
         case 'sample':
+          live.stop(); attrLayoutCache = {};
           state.model = sampleModel();
           state.selected = null; state.selectedAttr = null;
           autoLayout();
@@ -3611,6 +3634,7 @@
           setTimeout(function () { fitView(0.42); }, 240);
           ui.toast('已载入示例：选课系统', 'ok');
           break;
+        case 'live': live.toggle(); break;
         case 'save': saveModel(); break;
         case 'open': openModal(); break;
         case 'export-json': exportJson(); break;
@@ -3705,8 +3729,7 @@
           break;
         }
         case 'attr-card': {
-          const owner = d.owner === 'entity' ? getEntity(d.ownerId) : getRel(d.ownerId);
-          const a = owner && owner.attributes.find(function (x) { return x.id === d.attrId; });
+          const a = findAttrModel(d.attrId);
           if (!a) break;
           const v = btn.value;
           if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
@@ -3825,7 +3848,8 @@
       if (!owner) return;
       const a = owner.attributes.find(function (x) { return x.id === attrId; });
       if (!a) return;
-      a.children.push({ id: uid('c'), name: util.uniqueName('child', a.children.map(function (c) { return c.name; })), type: 'AUTO' });
+      preserveOffsets('attr', a.id, a.children);
+      a.children.push({ id: uid('c'), nocard: true, min: 1, multi: false, name: util.uniqueName('child', a.children.map(function (c) { return c.name; })), type: 'AUTO' });
       if (a.key) { a.key = false; ui.toast('属性有了子属性，已取消它的主键标记', 'warn'); }
       a.composite = true; // 属性上再加属性 → 自动复合
       state.selectedAttr = a.id;
@@ -4033,6 +4057,7 @@
       };
     })();
     return function unmount() {
+      live.stop();
       if (removePinch) removePinch();
       hideCpkPop(false);
       document.removeEventListener('pointerdown', onCpkPointerDown, true);

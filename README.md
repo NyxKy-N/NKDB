@@ -178,3 +178,9 @@ another computer"* message, the file carries the "downloaded from the internet" 
 - The site is a teaching implementation inspired by [designerdb.io](https://designerdb.io/#tools); it is not affiliated with the official project.
 - No tracking, no network requests, no build step — everything (icons, illustrations and animations included) is plain HTML/CSS/JS.
 - Data lives only in your browser; use **Export / Download** to keep a copy.
+
+### Live ER sharing (v1.5.25)
+
+Click **P2P** in designER and confirm to start a read-only live diagram. Copy the link from the prompt. Anyone with the link can see the diagram and subsequent changes while the editor stays open. Click **P2P** again and enter **STOP** to disconnect viewers. Switching projects also stops the broadcast.
+
+Sharing requires internet access. PeerJS Cloud handles signaling and WebRTC delivers SVG snapshots. Restrictive networks may prevent a connection. Local and desktop hosts use the public deepdbweb.vercel.app viewer. Ordinary editing remains offline.

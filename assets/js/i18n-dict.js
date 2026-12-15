@@ -1513,7 +1513,7 @@ window.DDB_I18N_DICT = {
    "复合属性": "Attributo composto",
    "属于": "Appartiene a",
    "类型": "Tipo",
-   "基数 Cardinality": "Cardinalità Cardinality",
+   "基数 Cardinality": "Cardinalità",
    "1 — 单值属性": "1 — Attributo a valore singolo",
    "N — 多值属性 multi-valued": "N — Attributo multivalore multi-valued",
    "部分键（弱实体标识）": "Chiave parziale (identificatore dell'entità debole)",
@@ -2352,6 +2352,8 @@ window.DDB_I18N_DICT = {
   D.zh.texts['moved'] = '已移动';
   D.it.texts['moved'] = 'spostati';
   D.en.texts['moved'] = 'moved';
+  D.en.texts['界面预览 · Motion lab'] = 'Interface preview · Motion lab';
+  D.it.texts['界面预览 · Motion lab'] = 'Anteprima interfaccia · Laboratorio animazioni';
   D.zh.texts['界面预览 · Motion lab'] = '界面预览 · 动效实验室';
 })();
 
@@ -2634,6 +2636,7 @@ window.DDB_I18N_DICT = {
     "去 translatER 练习": ["Practice in translatER", "Esercitati in translatER"],
     "重构警告": ["Refactoring warnings", "Avvisi di ristrutturazione"],
     "AUTO（自动推断）": ["AUTO (inferred)", "AUTO (dedotto)"],
+    "普通": ["Regular", "Semplice"],
     "普通必填 (1,1)": ["Required single (1,1)", "Singolo obbligatorio (1,1)"],
     "可选单值 (0,1)": ["Optional single (0,1)", "Singolo opzionale (0,1)"],
     "多值可选 (0,N)": ["Multi-valued optional (0,N)", "Multivalore opzionale (0,N)"],

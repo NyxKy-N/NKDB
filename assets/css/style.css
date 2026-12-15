@@ -1363,3 +1363,6 @@ body:has(.tool-body:not(.rb-collapsed)) #toastHost { right: calc(356px + 18px) !
   .canvas-tools{ left: 10px !important; bottom: 80px !important; }
   .canvas-tools .zoom-chip{ transform: none !important; }
 }
+/* Keep the lower label clear of the cardinality. */
+.er-attr-node[data-dir="down"] .er-attr-card { bottom:auto; top:-14px; }
+.er-attr-node .er-attr-name[contenteditable] { z-index:5; user-select:text; cursor:text; }

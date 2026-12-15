@@ -61,10 +61,10 @@ npm run build:mac:universal  # one universal .app (built via @electron/universal
 Artifacts land in `dist/`:
 
 ```
-deepDB-1.5.24-macos-arm64.dmg
-deepDB-1.5.24-macos-x64.dmg
-deepDB-1.5.24-macos-arm64.zip
-deepDB-1.5.24-macos-x64.zip
+deepDB-1.5.25-macos-arm64.dmg
+deepDB-1.5.25-macos-x64.dmg
+deepDB-1.5.25-macos-arm64.zip
+deepDB-1.5.25-macos-x64.zip
 ```
 
 ### Signing
@@ -108,8 +108,8 @@ npm run icon:icns                 # build/icon.png -> build/icon.icns
 node build/make-mac-bundle.cjs \
   --electron path/to/electron-v45.1.0-darwin-arm64.zip \
   --payload . --icon build/icon.icns \
-  --out deepDB-1.5.24-macos-arm64.zip --arch arm64
-node build/make-mac-bundle.cjs --verify deepDB-1.5.24-macos-arm64.zip
+  --out deepDB-1.5.25-macos-arm64.zip --arch arm64
+node build/make-mac-bundle.cjs --verify deepDB-1.5.25-macos-arm64.zip
 ```
 
 The ZIP keeps unix permissions and writes real symlink entries, so macOS Archive Utility recreates

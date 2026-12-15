@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>deepDB · Live ER</title>
+<style>body{margin:0;background:#f6f7fb;color:#213150;font:16px system-ui}header{padding:16px}img{width:100%;height:calc(100vh - 60px);object-fit:contain}</style>
+<header><b>deepDB / ER</b> · <span></span></header>
+<img alt="">
+<script src="js/peerjs.min.js"></script>
+<script>
+const [id, lang] = location.hash.slice(1).split('/');
+const label = document.querySelector('span'), view = document.querySelector('img');
+const words = lang === 'it' ? ['Connessione…','In diretta · sola lettura','Disconnesso · ricarica per riprovare'] :
+  lang === 'zh-CN' ? ['连接中…','实时观看 · 只读','已断开 · 刷新重试'] :
+  ['Connecting…','Live · read only','Disconnected · reload to retry'];
+label.textContent = words[0];
+const peer = new Peer({secure:true});
+function end() {
+  label.textContent = words[2];
+  if (!peer.destroyed) peer.destroy();
+}
+const timeout = setTimeout(end, 30000);
+peer.on('error', end);
+peer.on('open', () => {
+  const conn = peer.connect(id, {reliable:true});
+  conn.on('close', end);
+  conn.on('error', end);
+  conn.on('data', svg => {
+    if (typeof svg !== 'string' || !svg.startsWith('<svg ')) return;
+    clearTimeout(timeout);
+    label.textContent = words[1];
+    URL.revokeObjectURL(view.src);
+    view.src = URL.createObjectURL(new Blob([svg], {type:'image/svg+xml'}));
+  });
+});
+</script>
