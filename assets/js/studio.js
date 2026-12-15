@@ -113,12 +113,56 @@
     );
   }
   const pages = {};
+  const tips = {
+    projects: [
+      'Choose a project to continue or restore an earlier version as a copy.',
+      'Apri un progetto o ripristina una versione precedente come copia.',
+      '打开项目继续编辑，或把历史版本恢复为副本。',
+    ],
+    sql: [
+      'Run the example to create a table, then edit the query and inspect the results.',
+      'Esegui l’esempio per creare una tabella, poi modifica la query e controlla i risultati.',
+      '运行示例创建数据表，再修改查询并查看结果。',
+    ],
+    normalize: [
+      'Enter attributes and dependencies to find keys and check normal forms.',
+      'Inserisci attributi e dipendenze per trovare le chiavi e verificare le forme normali.',
+      '填写属性和依赖关系，查找候选键并检查范式。',
+    ],
+    documents: [
+      'Paste JSON documents to inspect their structure or test a pipeline locally.',
+      'Incolla documenti JSON per esaminare la struttura o provare una pipeline in locale.',
+      '粘贴 JSON 文档，查看结构或在本地运行聚合查询。',
+    ],
+    bridge: [
+      'Review how your ER diagram becomes tables, keys and SQL.',
+      'Scopri come lo schema ER diventa tabelle, chiavi e codice SQL.',
+      '查看 ER 图中的实体和联系如何转换为表、键和 SQL。',
+    ],
+    learn: [
+      'Choose an exercise and build your solution in the editor before checking it.',
+      'Scegli un esercizio, crea la soluzione nell’editor e controllala.',
+      '选择练习，在编辑器里完成设计，再检查答案。',
+    ],
+    report: [
+      'Preview the project and use Print to save a PDF.',
+      'Controlla il progetto e usa Stampa per salvare un PDF.',
+      '预览项目报告，通过打印保存 PDF。',
+    ],
+    preferences: [
+      'Adjust the workspace appearance and keyboard shortcuts.',
+      'Personalizza l’aspetto dell’area di lavoro e le scorciatoie.',
+      '调整工作区外观和快捷键。',
+    ],
+  };
+  const fold = (title, body) =>
+    '<details class="ws-fold"><summary>' + esc(title) + '</summary>' + body + '</details>';
   function mount(root, k) {
     let page;
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.1</small></a>' +
         Object.entries(modules)
           .map(
             ([m, f], i) =>
@@ -137,7 +181,7 @@
         ['er', 'translater', 'noer', 'ra']
           .map(
             (m, i) =>
-              '<a href="#/tools/' + m + '">' + ['designER', 'translatER', 'noER', 'designQT'][i] + ' ↗</a>',
+              '<a href="#/tools/' + m + '">' + ['designER', 'translatER', 'noER', 'designQT'][i] + '</a>',
           )
           .join('') +
         '</aside><section><header><small>' +
@@ -146,7 +190,9 @@
         esc(t('Workspace', 'Spazio di lavoro', '工作区')) +
         '</small><h1>' +
         esc(modules[k]()) +
-        '</h1></header><main></main></section></div>';
+        '</h1><p class="ws-tip">' +
+        esc(t(...tips[k])) +
+        '</p></header><main></main></section></div>';
       const main = root.querySelector('main'),
         $ = (q) => main.querySelector(q),
         v = (name) => $('#' + name).value;
@@ -189,11 +235,11 @@
     };
     main.innerHTML =
       row(
-        button('resume', '▶ ' + t('Continue', 'Continua', '继续编辑'), 'primary'),
+        button('resume', t('Continue', 'Continua', '继续编辑'), 'primary'),
         button('new', '＋ ' + t('New project', 'Nuovo progetto', '新建项目')),
         button('import', t('Import', 'Importa', '导入')),
-        button('export', '↓ .deepdb'),
-        button('batch', '↓ ' + t('All projects', 'Tutti i progetti', '批量导出')),
+        button('export', t('Export project', 'Esporta progetto', '导出项目')),
+        button('batch', t('Export all', 'Esporta tutto', '全部导出')),
         button('snap', t('Save version', 'Salva versione', '保存版本')),
       ) +
       row(
@@ -224,14 +270,14 @@
                   ' · ' +
                   new Date(at).toLocaleString() +
                   '</small>',
-                button('diff:' + i, '±'),
+                button('diff:' + i, t('Compare', 'Confronta', '对比')),
                 button('restore:' + i, t('Restore copy', 'Ripristina copia', '恢复副本')),
               ),
             )
             .join('') +
           '<div id="diff"></div>',
       ) +
-      card(
+      fold(
         t('Private server', 'Server privato', '私人服务器'),
         '<p>' +
           t(
@@ -255,9 +301,9 @@
           t('Your first model', 'Il primo modello', '开始第一个项目'),
           row(
             button('guide', '1 · designER'),
-            button('bridge', '2 · ER → SQL'),
+            button('bridge', t('2 · Generate SQL', '2 · Genera SQL', '2 · 生成 SQL')),
             button('lab', '3 · SQL Lab'),
-            button('dismiss', '×'),
+            button('dismiss', t('Dismiss', 'Nascondi', '隐藏引导')),
           ) +
             '<p>' +
             t(
@@ -308,12 +354,19 @@
               esc(p.name) +
               '</h2>' +
               row(
-                p.deleted ? b('trash', '↶') : b('open', t('Open', 'Apri', '打开')),
-                b('tab', '↗'),
-                b('star', p.star ? '★' : '☆'),
-                b('rename', t('Edit', 'Modifica', '编辑')),
-                b('duplicate', t('Duplicate', 'Duplica', '复制')),
-                p.id !== id && !p.deleted ? b('trash', '×') : '',
+                p.deleted
+                  ? b('trash', t('Restore', 'Ripristina', '恢复'))
+                  : b('open', t('Open', 'Apri', '打开')),
+                fold(
+                  t('Manage', 'Gestisci', '管理'),
+                  row(
+                    b('tab', t('New tab', 'Nuova scheda', '新标签页')),
+                    b('star', p.star ? '★' : '☆'),
+                    b('rename', t('Edit', 'Modifica', '编辑')),
+                    b('duplicate', t('Duplicate', 'Duplica', '复制')),
+                    p.id !== id && !p.deleted ? b('trash', t('Trash', 'Cestino', '移入回收站')) : '',
+                  ),
+                ),
               ) +
               '</article>'
             );
@@ -561,21 +614,18 @@
     const d = get('sql') || { code: sampleSQL, history: [] };
     main.innerHTML =
       row(
-        button('run', '▶ ' + t('Run', 'Esegui', '运行') + '  Ctrl+↵', 'primary'),
+        button('run', t('Run', 'Esegui', '运行') + '  Ctrl+Enter', 'primary'),
         button('format', t('Format', 'Formatta', '格式化')),
-        button('plan', 'EXPLAIN'),
+        button('plan', t('Query plan', 'Piano di esecuzione', '执行计划')),
         button('sample', t('Example', 'Esempio', '示例')),
-        button('schema', 'ER → SQL'),
-        button('tr', 'translatER → SQL'),
-        button('reverse', 'SQLite → ER'),
       ) +
       '<div class="ws-split">' +
       card(
-        'SQLite · WASM',
+        t('Database tables', 'Tabelle del database', '数据库表'),
         '<div id="tables"></div>' +
           row(
-            button('csv', '↑ CSV'),
-            button('download', '↓ .sqlite'),
+            button('csv', t('Import CSV', 'Importa CSV', '导入 CSV')),
+            button('download', t('Download database', 'Scarica database', '下载数据库')),
             button('insert', '＋ ' + t('Row', 'Riga', '行')),
             button('generate', t('Generate rows', 'Genera dati', '生成数据')),
           ),
@@ -584,30 +634,53 @@
         'SQL',
         area('code', d.code, 10) +
           '<div class="ws-row"><select id="suggest"></select>' +
-          button('complete', '↵') +
-          button('save', '↓ SQL') +
-          button('load', '↑ SQL') +
+          button('complete', t('Insert', 'Inserisci', '插入')) +
+          button('save', t('Save SQL', 'Salva SQL', '保存 SQL')) +
+          button('load', t('Open SQL', 'Apri SQL', '打开 SQL')) +
           '</div><details><summary>' +
           t('Query history', 'Cronologia', '查询历史') +
           '</summary><div id="queries"></div></details>',
       ) +
       '</div>' +
       card(
-        'designQT',
+        t('Results', 'Risultati', '执行结果'),
         row(
-          button('ra', 'π → SQL'),
-          button('steps', t('Run tree', 'Esegui albero', '逐步运行')),
-          button('tree', 'SQL → π'),
-          button('catalog', 'SQLite → designQT'),
-          button('latex', '↓ LaTeX'),
-          button('compare', '≡ SQL'),
-          button('optimize', t('Optimize tree', 'Ottimizza albero', '优化查询树')),
+          button('out', t('Export CSV', 'Esporta CSV', '导出 CSV')),
+          button('edit', t('Edit cell', 'Modifica cella', '修改单元格')),
+        ) +
+          '<div id="results" role="status">' +
+          t(
+            'Run a query to see results here.',
+            'Esegui una query per vedere i risultati.',
+            '运行查询后在这里查看结果。',
+          ) +
+          '</div>',
+      ) +
+      fold(
+        t('Model conversion', 'Conversione dei modelli', '模型转换'),
+        row(
+          button('schema', t('Generate SQL from ER', 'Genera SQL dallo schema ER', '从 ER 图生成 SQL')),
+          button('tr', t('Use translatER tables', 'Usa tabelle di translatER', '使用 translatER 表')),
+          button(
+            'reverse',
+            t('Create ER project from tables', 'Crea progetto ER dalle tabelle', '从数据表新建 ER 项目'),
+          ),
         ),
       ) +
-      card(
-        t('Results', 'Risultati', '执行结果'),
-        row(button('out', '↓ CSV'), button('edit', t('Edit cell', 'Modifica cella', '修改单元格'))) +
-          '<div id="results"></div>',
+      fold(
+        t('Relational algebra · designQT', 'Algebra relazionale · designQT', '关系代数 · designQT'),
+        row(
+          button('ra', t('Generate SQL from tree', 'Genera SQL dall’albero', '从查询树生成 SQL')),
+          button('steps', t('Run tree', 'Esegui albero', '逐步运行')),
+          button('tree', t('Build tree from SQL', 'Crea albero da SQL', '从 SQL 生成查询树')),
+          button(
+            'catalog',
+            t('Send tables to designQT', 'Invia tabelle a designQT', '发送数据表到 designQT'),
+          ),
+          button('latex', t('Export LaTeX', 'Esporta LaTeX', '导出 LaTeX')),
+          button('compare', t('Compare results', 'Confronta risultati', '比较结果')),
+          button('optimize', t('Optimize tree', 'Ottimizza albero', '优化查询树')),
+        ),
       );
     let schema = [],
       last,
@@ -630,7 +703,11 @@
       syntax.scrollTop = code.scrollTop;
       syntax.scrollLeft = code.scrollLeft;
     };
-    code.onscroll = highlight;
+    code.setAttribute('aria-label', 'SQL');
+    code.onscroll = () => {
+      syntax.scrollTop = code.scrollTop;
+      syntax.scrollLeft = code.scrollLeft;
+    };
     highlight();
     const persist = () => {
       highlight();
@@ -664,7 +741,14 @@
                 .join('') +
               '</details>',
           )
-          .join('') || '—';
+          .join('') ||
+        '<p>' +
+          t(
+            'No tables yet. Run a query or import CSV.',
+            'Nessuna tabella. Esegui una query o importa un CSV.',
+            '暂无数据表。请运行建表语句或导入 CSV。',
+          ) +
+          '</p>';
       $('#suggest').innerHTML = [
         'SELECT',
         'FROM',
@@ -844,7 +928,9 @@
             ),
           )
         )
-          return create('SQLite → ER', { data: { er: { model: toER(schema) } } });
+          return create(t('Imported database', 'Database importato', '导入的数据库'), {
+            data: { er: { model: toER(schema) } },
+          });
       },
       ra: () => change(ra().sql),
       steps: async () => {
@@ -898,20 +984,18 @@
                 '}(' +
                 render(n.children[0]) +
                 ')'
-              : n.children
-                  .map(render)
-                  .join(
-                    ' \\' +
-                      {
-                        join: 'bowtie',
-                        product: 'times',
-                        union: 'cup',
-                        intersect: 'cap',
-                        diff: 'setminus',
-                        division: 'div',
-                      }[n.kind] +
-                      ' ',
-                  );
+              : n.children.map(render).join(
+                  ' \\' +
+                    {
+                      join: 'bowtie',
+                      product: 'times',
+                      union: 'cup',
+                      intersect: 'cap',
+                      diff: 'setminus',
+                      division: 'div',
+                    }[n.kind] +
+                    ' ',
+                );
         dl('tree.tex', '$' + render(get('ra').model.root) + '$');
       },
       compare: async () => {
@@ -1093,7 +1177,11 @@
       card(
         'R (A … Z)',
         input('attrs', d.attrs) +
-          '<p>FD →  /  MVD ↠</p>' +
+          '<p>' +
+          t('Functional dependency', 'Dipendenza funzionale', '函数依赖') +
+          ' A -> B · ' +
+          t('Multivalued dependency', 'Dipendenza multivalore', '多值依赖') +
+          ' A ->> C</p>' +
           area('rules', d.rules, 8) +
           row(input('x', d.x, 'X⁺'), button('calc', t('Solve', 'Risolvi', '计算'), 'primary')) +
           row(
@@ -1205,10 +1293,11 @@
         input('collection', d.name) +
           area('docs', d.docs, 11) +
           row(
-            button('load', '↑ JSON'),
-            button('infer', 'JSON → noER'),
+            button('load', t('Import JSON', 'Importa JSON', '导入 JSON')),
+            button('infer', t('Create noER model', 'Crea modello noER', '创建 noER 模型')),
             button('check', t('Validate', 'Valida', '验证')),
-            button('diff', 'Δ Schema'),
+            button('compareDesign', t('Compare storage options', 'Confronta strategie', '比较存储方式')),
+            button('diff', t('Compare schemas', 'Confronta schemi', '比较结构')),
           ),
       ) +
       card(
@@ -1216,7 +1305,7 @@
         area('pipe', d.pipe, 9) +
           row(
             ...['$match', '$project', '$group', '$sort', '$limit'].map((k, i) => button('stage:' + i, k)),
-            button('run', '▶', 'primary'),
+            button('run', t('Run pipeline', 'Esegui pipeline', '运行管道'), 'primary'),
           ) +
           '<p>' +
           t(
@@ -1237,6 +1326,37 @@
     };
     const store = () => save('documents', { docs: v('docs'), pipe: v('pipe'), name: v('collection') });
     main.oninput = store;
+    a.compareDesign = () => {
+      const doc = read()[0],
+        key = Object.keys(doc).find((k) => doc[k] && typeof doc[k] === 'object');
+      const nested = key ? doc[key] : doc,
+        name = key || v('collection') || 'item';
+      const rec = Array.isArray(nested) ? nested : [nested];
+      const refs = rec.map((o, i) => o?._id ?? 'id-' + (i + 1));
+      const parent = key ? { ...doc } : {};
+      $('#result').innerHTML =
+        '<div class="ws-split">' +
+        card(
+          t('Embed · one read', 'Incorporamento · una lettura', '嵌入 · 一次读取'),
+          pre(JSON.stringify({ ...parent, [name]: nested }, null, 2)),
+        ) +
+        card(
+          t(
+            'Reference · independent updates',
+            'Riferimento · aggiornamenti indipendenti',
+            '引用 · 可独立更新',
+          ),
+          pre(JSON.stringify({ ...parent, [name]: Array.isArray(nested) ? refs : refs[0] }, null, 2)) +
+            pre(
+              JSON.stringify(
+                rec.map((item, i) => ({ _id: refs[i], value: item })),
+                null,
+                2,
+              ),
+            ),
+        ) +
+        '</div>';
+    };
     const currentFields = () =>
       get('noer')?.model?.collections.find((x) => x.name === v('collection'))?.fields || [];
     const output = (x) => ($('#result').innerHTML = pre(JSON.stringify(x, null, 2)));
@@ -1430,7 +1550,7 @@
         'designER',
         '<a href="#/tools/er">' +
           t('Create or load an ER model first', 'Crea o carica un modello ER', '请先创建或打开一个 ER 模型') +
-          ' ↗</a>',
+          '</a>',
       );
       return;
     }
@@ -1453,9 +1573,9 @@
             ['child', t('Subtypes only', 'Solo figli', '仅子类')],
           ]) +
           '</select>',
-        button('sql', '→ SQL Lab', 'primary'),
-        button('noer', '→ noER'),
-        button('jump', '→ translatER'),
+        button('sql', t('Open', 'Apri', '打开') + ' SQL Lab', 'primary'),
+        button('noer', t('Open', 'Apri', '打开') + ' noER'),
+        button('jump', t('Open', 'Apri', '打开') + ' translatER'),
       ) + '<div id="preview"></div><div id="conversion"></div>';
     const render = () => {
       set('style', v('style'));
@@ -1514,19 +1634,46 @@
                 esc(s.name) +
                 '</summary>' +
                 table(
-                  ['Column', 'Type', 'PK', 'FK'],
+                  [
+                    t('Column', 'Colonna', '列'),
+                    t('Type', 'Tipo', '类型'),
+                    'PK',
+                    'FK',
+                    t('Source', 'Origine', '来源'),
+                  ],
                   s.columns.map((c) => [
                     c.name,
                     c.type,
                     c.pk ? '✓' : '',
                     c.fk ? c.fk.table + '.' + c.fk.column : '',
+                    m.relationships.find((r) => r.id === c.fk?.group?.split(':')[1])?.name ||
+                      translate(c.note || ''),
                   ]),
                 ) +
                 '</details>',
             )
             .join('') + pre(ddl(m)),
         ) +
-        card('Δ translatER', pre(diff((get('translater')?.sql || '').split('\n'), ddl(m).split('\n'))));
+        card(
+          t('Changes since translatER', 'Differenze da translatER', '与 translatER 的差异'),
+          pre(diff((get('translater')?.sql || '').split('\n'), ddl(m).split('\n'))),
+        );
+      main.querySelectorAll('#conversion details[data-source]').forEach((el, i) => {
+        el.querySelectorAll('tbody tr').forEach((tr, j) => {
+          const ref = schema.tables[i]?.columns[j]?.fk?.group?.split(':')[1];
+          if (!ref || !m.relationships.some((r) => r.id === ref)) return;
+          tr.dataset.source = ref;
+          tr.tabIndex = 0;
+          tr.onfocus = () => tr.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+          tr.onclick = () => {
+            tr.focus();
+            $('#preview').scrollIntoView({ block: 'center' });
+          };
+          tr.onkeydown = (e) => {
+            if (e.key === 'Enter') tr.click();
+          };
+        });
+      });
     };
     main.onmouseover = (e) => {
       const id = e.target.closest('[data-source]')?.dataset.source;
@@ -1703,10 +1850,20 @@
               }),
             ),
         (c === 'N:N' ? rels : [es[1]]).some((n) =>
-          n?.attributes.some((x) => x.name.toLowerCase() === field.toLowerCase()),
+          n?.attributes.some(
+            (x) =>
+              x.name.trim().toLowerCase() === field.toLowerCase() ||
+              x.children?.some((child) => child.name.trim().toLowerCase() === field.toLowerCase()),
+          ),
         ),
       ];
-      const labels = ['Entity', 'PK', isa ? 'ISA' : 'Relationship', isa ? 'Hierarchy' : 'Cardinality', field],
+      const labels = [
+          t('Entities', 'Entità', '实体') + ' · ' + [x, y].join(', '),
+          t('Primary key on each entity', 'Chiave primaria per ogni entità', '各实体的主键'),
+          isa ? 'ISA' : t('Relationship', 'Relazione', '联系'),
+          isa ? t('Hierarchy', 'Gerarchia', '继承层级') : t('Cardinality', 'Cardinalità', '基数') + ' ' + c,
+          t('Attribute', 'Attributo', '属性') + ' ' + field,
+        ],
         score = ok.filter(Boolean).length;
       o.index = +v('exercise');
       o.attempts.unshift({
@@ -1744,7 +1901,7 @@
         '<select id="outlang"><option value="0">EN</option><option value="1">IT</option><option value="2">中文</option></select>',
         '<select id="paper"><option>A4</option><option>A3</option></select><select id="orientation"><option>portrait</option><option>landscape</option></select>',
         button('print', 'PDF / ' + t('Print', 'Stampa', '打印'), 'primary'),
-        button('word', '↓ HTML'),
+        button('word', t('Save HTML', 'Salva HTML', '保存 HTML')),
       ) +
       area('requirements', d.requirements || '', 3) +
       '<article id="paperBody"></article>';

@@ -1,7 +1,7 @@
 {
   "name": "deepdb-desktop",
   "productName": "deepDB",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "deepDB — database design teaching tools, packaged as a standalone Windows app.",
   "main": "main.js",
   "author": "NyxKy",

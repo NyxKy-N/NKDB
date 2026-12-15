@@ -24,6 +24,9 @@ with sync_playwright() as pw:
             raise AssertionError(errors)
 
     def action(key):
+        target = page.locator('[data-do="' + key + '"]').first
+        if not target.is_visible():
+            target.locator('xpath=ancestor::details').locator('summary').first.click()
         page.locator('[data-do="' + key + '"]').first.click()
         page.wait_for_timeout(320)
 
@@ -56,6 +59,7 @@ with sync_playwright() as pw:
     route("bridge")
     assert "CREATE TABLE" in page.locator("#conversion").inner_text()
     route("sql")
+    assert page.locator("#code").evaluate("el=>getComputedStyle(el).backdropFilter==='none'")
     page.locator("#code").fill(
         "CREATE TABLE Team(id INTEGER PRIMARY KEY); CREATE TABLE Member(id INTEGER PRIMARY KEY,name TEXT,team INTEGER NOT NULL REFERENCES Team(id)); INSERT INTO Team VALUES(1); INSERT INTO Member VALUES(1,'Lara',1); SELECT name FROM Member;"
     )
@@ -75,6 +79,8 @@ with sync_playwright() as pw:
     assert page.evaluate("WS.normal('ABC','A -> B').lossless(['AB','AC'])")
     assert not page.evaluate("WS.normal('ABC','A -> B').lossless(['AB','BC'])")
     route("documents")
+    action("compareDesign")
+    assert "Embed" in page.locator("#result").inner_text()
     action("run")
     page.wait_for_function(
         "()=>document.querySelector('#result').textContent.includes('Ada')"

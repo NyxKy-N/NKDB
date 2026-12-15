@@ -289,6 +289,10 @@
     }
   }
   addEventListener('ddb:lang', header);
+  new MutationObserver(header).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['lang'],
+  });
   prefs();
   header();
   window.WS = {
