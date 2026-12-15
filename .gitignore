@@ -14,3 +14,4 @@ desktop-mac/_mac-build/
 .DS_Store
 Thumbs.db
 tools/collab/node_modules/
+tools/studio/node_modules/

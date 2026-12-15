@@ -22,6 +22,9 @@ const ROUTES = {
     'tools/translater': { key: 'translater', nav: 'translater', title: 'translatER · ER → relational schema', scripts: ['assets/js/er-schema.js', 'assets/js/er.js', 'assets/js/translater.js'] }
   };
 
+  Object.entries(WS.modules).forEach(([key,label]) => {
+    ROUTES['tools/'+key] = { key, nav:key, title:label()+' · deepDB', scripts:['assets/js/er-schema.js','assets/js/studio.js'] };
+  });
   ROUTES['about'] = { key: 'about', nav: '', title: 'About · deepDB' };
 
   /* ---------------- 界面（单一浅色主题） ---------------- */
@@ -821,6 +824,12 @@ const ROUTES = {
       }
       try {
         tool.mount(box, { mode: 'full' });
+        const next={er:'bridge',noer:'documents',translater:'sql',ra:'sql'}[route.key];
+        if(next&&box.querySelector('.tool-bar')){
+          const jump=document.createElement('a');jump.className='btn btn--sm';jump.dataset.i18nSkip='';
+          jump.href='#/tools/'+next;jump.textContent=WS.modules[next]()+' ↗';
+          box.querySelector('.tool-bar').append(jump);
+        }
         decorateTool(box);
       } catch (err) {
         console.error('[deepDB] mount ' + route.key + ' failed', err);
@@ -828,6 +837,7 @@ const ROUTES = {
       }
     } else {
       view.appendChild(box);
+      if (WS.modules[route.key]) box.dispatchEvent(new Event('ws:refresh'));
       if (route.key === 'er') box.dispatchEvent(new Event('ddb:invite'));
     }
     view.classList.add('view--tool');

@@ -1,8 +1,7 @@
 # deepDB 交接文档（给下一个 AI / 开发者）
 
-> 最后更新：2026-10 ｜ 当前版本：**v1.5.27** ｜ 仓库：`C:\Users\kevin\Desktop\deepDB`
->
-> 先读这一页再动代码。本项目没有构建步骤、没有测试框架、没有依赖管理；所有改动都应保持“纯静态、双击 `index.html` 就能用”。
+> 2026-12-15 · v2.3.0
+> 静态资源已打包。修改 tools/studio 或 tools/collab 后需分别执行 npm ci 和 npm run build。可选 Docker 存储与 Playwright 测试见 README。下文保留旧版开发记录。
 
 ---
 
@@ -233,7 +232,9 @@ state = {
 ## 7. 发布流程（当前仓库）
 
 - 远程：`https://github.com/NyxKy-N/deepDB.git`（`origin`）。
-- ；1.5.18 桌面打包/代码签名/自动更新；1.5.19 macOS 桌面版+双平台 Release
+- ；
+1.5.18 桌面打包/代码签名/自动更新；
+1.5.19 macOS 桌面版+双平台 Release
 - 发布步骤（用户明确要求时才做）：
   1. `node --check` 全部 JS；
   2. 手动验收桌面 + 390/900 宽度；

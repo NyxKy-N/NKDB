@@ -139,9 +139,13 @@
   }
   window.DDB_ER_ADAPT = adaptModel;
 
+  function labelStyle(a) {
+    return { labelX:numOrNull(a.labelX)||0,labelY:numOrNull(a.labelY)||0,
+      labelDir:['up','down','left','right'].includes(a.labelDir)?a.labelDir:'' };
+  }
   function normalizeAttr(a) {
     return {
-      id: a.id || uid('a'),
+      ...labelStyle(a), id: a.id || uid('a'),
       name: a.name || 'attr',
       type: a.type || 'AUTO',
       key: !!a.key,
@@ -155,7 +159,7 @@
       ox: numOrNull(a.ox),
       oy: numOrNull(a.oy),
       children: (a.children || []).map(function (c) {
-        return { id: c.id || uid('c'), name: c.name || 'child', type: c.type || 'AUTO', key: !!c.key, partial: !!c.partial, multi: !!c.multi, min: Number(c.min) === 1 ? 1 : 0, nocard: c.nocard !== false, x: numOrNull(c.x), y: numOrNull(c.y),
+        return { ...labelStyle(c), id: c.id || uid('c'), name: c.name || 'child', type: c.type || 'AUTO', key: !!c.key, partial: !!c.partial, multi: !!c.multi, min: Number(c.min) === 1 ? 1 : 0, nocard: c.nocard !== false, x: numOrNull(c.x), y: numOrNull(c.y),
           ox: numOrNull(c.ox), oy: numOrNull(c.oy) };
       })
     };
@@ -165,6 +169,8 @@
     const normalized = {
       version: 1,
       name: model.name || 'Untitled ER model',
+      locked:(model.locked||[]).map(l=>({id:l.id})),
+      annotations:(model.annotations||[]).map(a=>({id:a.id,name:String(a.name),target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
       entities: (model.entities || []).map(function (e) {
         return {
           id: e.id || uid('ent'), type: 'entity', name: e.name || 'Entity',
@@ -187,7 +193,7 @@
           x: Number(r.x) || 0, y: Number(r.y) || 0,
           participants: (r.participants || []).map(function (p) {
             return {
-              id: p.id || uid('p'), entityId: p.entityId || '',
+              ...labelStyle(p), bendX:numOrNull(p.bendX)||0, bendY:numOrNull(p.bendY)||0, id: p.id || uid('p'), entityId: p.entityId || '',
               min: String(p.min) === '1' ? 1 : 0,
               max: String(p.max) === 'N' ? 'N' : '1',
               role: p.role || ''
@@ -423,10 +429,13 @@
 
     /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
     let draftTimer = null;
-    let personal = null;
+    let personal = null, board;
     const live = DDB.liveShare(root.querySelector('[data-act=live]'), {
       get: () => util.clone(state.model),
-      busy: () => drag || attrDrag || root.querySelector('[contenteditable=true]'),
+      cursor:(id,p)=>board?.cursor(id,p),
+      follow:id=>board?.follow(id),
+      preview:()=>buildStandaloneSvg().svg,
+      busy: () => drag || attrDrag || board?.busy() || root.querySelector('[contenteditable=true]'),
       toolbar: updateToolbar,
       lock() { root.inert = true; },
       set(model, first) {
@@ -456,6 +465,7 @@
         refresh();
       }
     });
+    board=window.boardTools({resetCache:()=>{attrLayoutCache={}},root,canvas:canvasEl,world:worldEl,state,all:allNodes,select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft() {
       live.update();
       if (live.undo) updateToolbar();
@@ -527,6 +537,7 @@
     /* ---------- 视图 ---------- */
     function applyView() {
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
+      board?.paint();
       const z = $('#erZoom');
       if (z) z.textContent = Math.round(state.view.s * 100) + '%';
       saveDraft();
@@ -1078,6 +1089,13 @@
         (groups[k] = groups[k] || []).push(el);
       });
       const placed = {};
+      const index=new Map();
+      for(const owner of [...state.model.entities,...state.model.relationships]){
+        for(const a of owner.attributes){
+          index.set(a.id,a);
+          for(const c of a.children||[])index.set(c.id,c);
+        }
+      }
       function ownerBox(kind, id) {
         if (kind === 'attr' && placed[id]) return placed[id];
         return geo[id] || null;
@@ -1109,7 +1127,7 @@
         const autoRecs = [];
         list.forEach(function (el, i) {
           const attrId = el.getAttribute('data-attr-id');
-          const a = findAttrModel(attrId);
+          const a = index.get(attrId);
           const comp = !!(a && a.children && a.children.length);
           const w = comp ? 34 : (isAttrOwner ? 12 : 18);
           let cx, cy, manual = false;
@@ -1130,10 +1148,14 @@
             const ol = Math.hypot(ox, oy) || 1;
             ox /= ol; oy /= ol;
             const px = -oy, py = ox;
-            const dist = 34 + i * 20;
+            const dist = board.config.fan ? 65+12*Math.floor(i/6) : 34 + i * 20;
             const side = (i % 2 === 0 ? 1 : -1) * (15 + Math.floor(i / 2) * 16);
             cx = owner.x + ox * dist + px * side;
             cy = owner.y + oy * dist + py * side;
+            if(board.config.fan){
+              const theta=Math.atan2(oy,ox)+(i-(n-1)/2)*Math.min(.67,2.4/Math.max(1,n-1));
+              cx=owner.x+Math.cos(theta)*dist;cy=owner.y+Math.sin(theta)*dist;
+            }
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           } else {
             const ang = openAngles[i] != null ? openAngles[i] : (-Math.PI / 2 + (i * Math.PI * 2) / n);
@@ -1141,12 +1163,13 @@
             cy = owner.y + Math.sin(ang) * baseRy * scale;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           }
+          const labelWidth=el.querySelector('.er-attr-name').offsetWidth;
           // Place only the newcomer. Earlier siblings retain their offsets.
           if (!manual) {
             const startY = cy;
             for (let step = 0; step < 2 * n; step++) {
               const clash = autoRecs.some(function (prev) {
-                const gap = Math.max(70, (a.name.length + prev.model.name.length) * 4 + 38);
+                const gap = Math.max(70, (labelWidth + prev.labelWidth) / 2 + 38);
                 return Math.abs(prev.x - cx) < gap && Math.abs(prev.y - cy) < 38;
               });
               if (!clash) break;
@@ -1157,6 +1180,7 @@
           const rec = { ntype: 'attr', x: cx, y: cy, w: w, h: isAttrOwner ? 12 : 18, comp: comp, manual: manual, attrId: attrId, el: el, model: a };
           pos[attrId] = rec;
           placed[attrId] = rec;
+          rec.labelWidth=labelWidth;
           autoRecs.push(rec);
         });
       });
@@ -1170,7 +1194,8 @@
         let dir = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 'down' : 'up') : (dx >= 0 ? 'right' : 'left');
         /* Keep composite names perpendicular to the child branch. */
         if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
-        el.setAttribute('data-dir', dir);
+        el.setAttribute('data-dir', rec.model.labelDir||dir);
+        el.querySelector('.er-attr-name').style.translate=(rec.model.labelX||0)+'px '+(rec.model.labelY||0)+'px';
         el.style.transform = 'translate(' + Math.round(rec.x - rec.w / 2) + 'px,' + Math.round(rec.y - rec.h / 2) + 'px)';
       });
       return pos;
@@ -1247,6 +1272,7 @@
     function drawEdges(preGeo) {
       const geo = preGeo || computeGeo();
       const pos = layoutAttrs(geo);
+      board?.paint();
       edgesEl.innerHTML = '';
       overlayEl.innerHTML = '';
       const attrStems = {};
@@ -1285,12 +1311,61 @@
         p.setAttribute('fill', 'none');
         return p;
       }
-      function drawRelationLink(pa, pb, double, curveOffset) {
+      const drawnSegments=[];
+      function segment(start,end,total){
+        const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
+        if(len<0.1)return;
+        const hits=[];
+        if(board.config.bridges)for(const [a,b] of drawnSegments){
+          const ex=b.x-a.x,ey=b.y-a.y,det=dx*ey-dy*ex;
+          if(Math.abs(det)<.01)continue;
+          const x=a.x-start.x,y=a.y-start.y;
+          const s=(x*ey-y*ex)/det,u=(x*dy-y*dx)/det;
+          if(s*len>9&&(1-s)*len>9&&u>.05&&u<.95)hits.push(s*len);
+        }
+        drawnSegments.push([start,end]);
+        const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+        const pt=(s,o=0)=>(start.x+(dx*s-dy*o)/len)+','+(start.y+(dy*s+dx*o)/len);
+        let d='M'+pt(0),last=-16;
+        for(const h of hits.sort((a,b)=>a-b)){
+          if(h-last<15)continue;
+          d+=' L'+pt(h-6)+' Q'+pt(h,11)+' '+pt(h+6);last=h;
+        }
+        path.setAttribute('d',d+' L'+pt(len));path.setAttribute('fill','none');path.setAttribute('class','e-line '+(total?'total':''));
+        edgesEl.appendChild(path);
+      }
+      function drawRelationLink(pa, pb, double, curveOffset,participant,relId) {
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
         const len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len, ny = dx / len;
+        if(participant.bendX||participant.bendY){
+          const corner={x:(pa.x+pb.x)/2+(participant.bendX||0),y:(pa.y+pb.y)/2+(participant.bendY||0)};
+          segment(pa,corner,double);segment(corner,pb,double);
+          return {x:corner.x+12,y:corner.y-12,ctrl:null};
+        }
+        if(!curveOffset&&board.config.lines==='avoid'){
+          const obstacles=Object.entries(geo).filter(([id])=>id!==relId&&id!==participant.entityId).map(([,g])=>g);
+          const blocked=(s,e)=>obstacles.some(g=>{
+            const x=g.w/2+12,y=g.h/2+12;
+            const tx=(e.x-s.x)||1e-8,ty=(e.y-s.y)||1e-8;
+            const u=[(g.x-x-s.x)/tx,(g.x+x-s.x)/tx],v=[(g.y-y-s.y)/ty,(g.y+y-s.y)/ty];
+            return Math.max(0,Math.min(...u),Math.min(...v))<=Math.min(1,Math.max(...u),Math.max(...v));
+          });
+          if(blocked(pa,pb))for(let i=1;i<=16;i++){
+            const mid={x:(pa.x+pb.x)/2+nx*Math.ceil(i/2)*62*(i%2?1:-1),y:(pa.y+pb.y)/2+ny*Math.ceil(i/2)*62*(i%2?1:-1)};
+            if(blocked(pa,mid)||blocked(mid,pb))continue;
+            segment(pa,mid,double);segment(mid,pb,double);
+            return {x:mid.x+8,y:mid.y-12,ctrl:null};
+          }
+        }
+        if (!curveOffset && board.config.lines==='elbow') {
+          const mx=(pa.x+pb.x)/2;
+          for(const [x,y,u,v] of [[pa.x,pa.y,mx,pa.y],[mx,pa.y,mx,pb.y],[mx,pb.y,pb.x,pb.y]])segment({x,y},{x:u,y:v},double);
+          return {x:mx+16,y:(pa.y+pb.y)/2-12,ctrl:null};
+        }
+        if(!curveOffset && board.config.lines==='curve')curveOffset=54;
         if (!curveOffset) {
-          edgesEl.appendChild(svgLine(pa.x, pa.y, pb.x, pb.y, double ? 'total' : ''));
+          segment(pa,pb,double);
           const t = 0.58;
           const mx = pa.x + dx * t, my = pa.y + dy * t;
           return { x: mx + nx * 14, y: my + ny * 14, ctrl: null };
@@ -1319,8 +1394,12 @@
           const curveOffset = totalOcc > 1 ? (idxOcc - (totalOcc - 1) / 2) * 56 : 0;
           const pa = edgePoint(a, b, a);
           const pb = edgePoint(b, a, b);
-          const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset);
-          addCardLabel(lbl.x, lbl.y, '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
+          const before=edgesEl.childElementCount;
+          const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
+          for(let i=before;i<edgesEl.childElementCount;i++){
+            const edge=edgesEl.children[i];edge.dataset.from=rel.id;edge.dataset.to=p.entityId;
+          }
+          addCardLabel(lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
           const stemKey = rel.id + ':' + p.entityId;
           if (!relStems[stemKey]) relStems[stemKey] = [];
           relStems[stemKey].push({ pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl });
@@ -2917,11 +2996,13 @@
       });
       const sx = 120 - minX, sy = 120 - minY;
       ents.forEach(function (e) {
+        if(board.locked(e.id))return;
         const bx = boxById[e.id], b = byId[e.id];
         e.x = Math.round(bx.cx + sx - b.w / 2);
         e.y = Math.round(bx.cy + sy - b.h / 2);
       });
       state.model.relationships.forEach(function (rel) {
+        if(board.locked(rel.id))return;
         const bx = boxById[rel.id], rm = relMeta[rel.id];
         rel.x = Math.round(bx.cx + sx - rm.w / 2);
         rel.y = Math.round(bx.cy + sy - rm.h / 2);
@@ -2930,8 +3011,8 @@
       function resetAttrPos(list) {
         (list || []).forEach(function (a) { a.x = null; a.y = null; a.ox = null; a.oy = null; resetAttrPos(a.children); });
       }
-      state.model.entities.forEach(function (e) { resetAttrPos(e.attributes); });
-      state.model.relationships.forEach(function (r) { resetAttrPos(r.attributes); });
+      state.model.entities.forEach(function (e) { if(!board.locked(e.id))resetAttrPos(e.attributes); });
+      state.model.relationships.forEach(function (r) { if(!board.locked(r.id))resetAttrPos(r.attributes); });
       attrLayoutCache = {};
       refresh();
       fitView(0.35);
@@ -3158,7 +3239,7 @@
         '.isa-box{fill:#fbfcff;stroke:#d6deee;stroke-width:1;}' +
         '.isa-txt{font-size:10.5px;font-weight:700;fill:#3c4356;}' +
         '</style>');
-      parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#f7f5ef"/>');
+      if(!board.config.transparent)parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#f7f5ef"/>');
       parts.push('<g>' + edgesEl.innerHTML + '</g>');
       state.model.entities.forEach(function (ent) {
         const g = geo[ent.id];
@@ -3217,6 +3298,7 @@
         else if (dir === 'left') { tx = p.x - (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'end'; }
         else if (dir === 'right') { tx = p.x + (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'start'; }
         else { ty = p.y - (p.comp ? 13 : r + 5); }
+        tx+=a.labelX||0;ty+=a.labelY||0;
         parts.push('<text class="' + txtCls + '" x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" text-anchor="' + anchor + '"' +
           (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + label + '</text>');
         parts.push('</g>');
@@ -3254,6 +3336,12 @@
           (role ? '<text class="role-txt" x="' + lx + '" y="' + (ly + 19) + '" text-anchor="middle">' + esc(role) + '</text>' : '') +
           '</g>');
       });
+      for(const note of state.model.annotations||[]){
+        if(note.resolved)continue;
+        const n=allNodes().find(it=>it.node.id===note.target)?.node;
+        const x=(n?.x||0)+note.x,y=(n?.y||0)+note.y;
+        parts.push('<text x="'+x+'" y="'+y+'" font-size="12">'+esc(note.name)+'</text>');
+      }
       parts.push('</svg>');
       return { svg: parts.join('\n'), width: vw, height: vh };
     }
@@ -3270,13 +3358,13 @@
       const url = URL.createObjectURL(svgBlob);
       const img = new Image();
       img.onload = function () {
-        const scale = Math.min(2, Math.max(1, 3200 / Math.max(out.width, out.height)));
+        const scale = Math.min(board.config.hd?4:2, 8192 / Math.max(out.width, out.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(out.width * scale);
         canvas.height = Math.round(out.height * scale);
         const ctx2 = canvas.getContext('2d');
         ctx2.fillStyle = '#f7f5ef';
-        ctx2.fillRect(0, 0, canvas.width, canvas.height);
+        if(!board.config.transparent)ctx2.fillRect(0, 0, canvas.width, canvas.height);
         ctx2.scale(scale, scale);
         ctx2.drawImage(img, 0, 0);
         URL.revokeObjectURL(url);
@@ -3449,8 +3537,9 @@
         if (Math.abs(e.clientX - drag.sx) > 3 || Math.abs(e.clientY - drag.sy) > 3) drag.moved = true;
         const n = getNode(drag.ntype, drag.id);
         if (!n) return;
-        n.x = Math.round(drag.ox + dx);
-        n.y = Math.round(drag.oy + dy);
+        const unit = document.documentElement.classList.contains('ws-grid') ? 16 : 1;
+        n.x = Math.round((drag.ox + dx)/unit)*unit;
+        n.y = Math.round((drag.oy + dy)/unit)*unit;
         drag.el.style.transform = 'translate(' + n.x + 'px,' + n.y + 'px)';
         if (!pendingFrame) {
           pendingFrame = true;
@@ -4034,6 +4123,14 @@
     if (allNodes().length) setTimeout(function () { if (!state.view.s || state.view.s === 1) fitView(); }, 60);
 
     root.addEventListener("ddb:invite", live.join);
+    const captureReport=()=>{
+      if(!root.isConnected||live.guest||!state.model.entities.length)return;
+      if(location.hash!=='#/tools/report'&&location.hash!=='#/tools/projects')return;
+      clearTimeout(draftTimer);
+      DDB.draft.save('er',{model:state.model,view:state.view});
+      WS.reportSvg={signature:JSON.stringify(state.model),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(buildStandaloneSvg().svg)};
+    };
+    window.addEventListener('hashchange',captureReport,true);
     live.join();
 
     /* 触屏双指缩放（手机 / 平板） */
@@ -4098,6 +4195,7 @@
       };
     })();
     return function unmount() {
+      window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);
       live.stop();
       if (removePinch) removePinch();

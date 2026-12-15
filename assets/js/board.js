@@ -1,0 +1,621 @@
+/* Canvas controls. Route-local selection and shared annotations. */
+window.boardTools = function ({
+  resetCache,
+  root,
+  canvas,
+  world,
+  state,
+  all,
+  geo,
+  node,
+  select,
+  refresh,
+  applyView,
+  fitView,
+  center,
+  findAttr,
+  positions,
+  commit,
+  edges,
+  live,
+  svg,
+}) {
+  const { t } = WS;
+  let ids = new Set(),
+    clip = [],
+    space = false,
+    dragBox,
+    batch,
+    move,
+    follow = null,
+    remote = new Map();
+  const uid = DDB.util.uid,
+    esc = DDB.util.esc;
+  const config = WS.json('canvas', {}),
+    saveConfig = () => WS.set('canvas', config);
+  const tool = document.createElement('button');
+  tool.className = 'btn btn--sm';
+  tool.type = 'button';
+  tool.dataset.board = 'tools';
+  tool.textContent = '✦ ' + t('Canvas', 'Tela', '画布');
+  root.querySelector('[data-act=live]').after(tool);
+  const status = document.createElement('div');
+  status.className = 'board-status';
+  status.dataset.i18nSkip = '';
+  canvas.append(status);
+  const minimap = document.createElement('canvas');
+  minimap.className = 'ws-map';
+  minimap.width = 320;
+  minimap.height = 200;
+  canvas.append(minimap);
+  const marks = document.createElement('div');
+  marks.className = 'board-marks';
+  marks.dataset.i18nSkip = '';
+  world.append(marks);
+  const cursors = document.createElement('div');
+  cursors.className = 'board-cursors';
+  cursors.dataset.i18nSkip = '';
+  world.append(cursors);
+  const rect = () => canvas.getBoundingClientRect();
+  const point = (e) => ({
+    x: (e.clientX - rect().left - state.view.x) / state.view.s,
+    y: (e.clientY - rect().top - state.view.y) / state.view.s,
+  });
+  const list = () =>
+    all()
+      .filter((x) => x.ntype !== 'isa')
+      .map((x) => x.node);
+  const selected = () => list().filter((n) => (ids.size ? ids.has(n.id) : n.id === state.selected?.id));
+  const locked = (id) => !!(state.model.locked || []).find((x) => x.id === id);
+  function paint() {
+    const nodes = list(),
+      box = rect(),
+      v = state.view;
+    if (nodes.length > 90 || canvas.dataset.culling) {
+      canvas.dataset.culling = '1';
+      for (const el of world.querySelectorAll('[data-node],[data-attr-node]')) {
+        const tr = el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/);
+        if (!tr) continue;
+        const x = +tr[1] * v.s + v.x,
+          y = +tr[2] * v.s + v.y,
+          pad = 350 * Math.max(1, v.s);
+        el.classList.toggle(
+          'ws-marker-off',
+          x < -pad || x > box.width + pad || y < -pad || y > box.height + pad,
+        );
+      }
+    }
+    root.querySelectorAll('[data-node]').forEach((el) => {
+      el.classList.toggle('ws-selected', ids.has(el.dataset.node));
+      el.classList.toggle('ws-locked', locked(el.dataset.node));
+    });
+    minimap.hidden = !config.map || !nodes.length;
+    if (!minimap.hidden) {
+      const ctx = minimap.getContext('2d'),
+        x = Math.min(...nodes.map((n) => n.x)) - 70,
+        y = Math.min(...nodes.map((n) => n.y)) - 70;
+      const scale = Math.min(
+        320 / (Math.max(...nodes.map((n) => n.x)) - x + 260),
+        200 / (Math.max(...nodes.map((n) => n.y)) - y + 160),
+      );
+      ctx.clearRect(0, 0, 320, 200);
+      for (const n of nodes) {
+        ctx.fillStyle = n.participants ? '#dc6736' : '#473dd2';
+        ctx.fillRect((n.x - x) * scale, (n.y - y) * scale, 150 * scale, 70 * scale);
+      }
+      ctx.strokeStyle = '#111827';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(
+        (-v.x / v.s - x) * scale,
+        (-v.y / v.s - y) * scale,
+        (box.width * scale) / v.s,
+        (box.height * scale) / v.s,
+      );
+      minimap.onclick = (e) => {
+        const r = minimap.getBoundingClientRect();
+        jump(
+          x + ((e.clientX - r.left) * 320) / r.width / scale,
+          y + ((e.clientY - r.top) * 200) / r.height / scale,
+        );
+      };
+    }
+    marks.replaceChildren();
+    for (const item of state.model.annotations || []) {
+      if (item.resolved) continue;
+      const target = nodes.find((x) => x.id === item.target);
+      const el = document.createElement('button');
+      el.className = 'ws-note' + (item.region ? ' region' : '');
+      el.textContent = item.name;
+      el.style.left = (target?.x || 0) + item.x + 'px';
+      el.style.top = (target?.y || 0) + item.y + 'px';
+      if (/^#[a-f0-9]{6}$/i.test(item.color)) el.style.background = item.color;
+      el.onpointerdown = (e) => {
+        e.stopPropagation();
+        const { x, y } = point(e),
+          a = item.x,
+          b = item.y;
+        el.setPointerCapture(e.pointerId);
+        let moved = false;
+        el.onpointermove = (ev) => {
+          const p = point(ev);
+          if (Math.hypot(p.x - x, p.y - y) < 3) return;
+          moved = true;
+          item.x = a + p.x - x;
+          item.y = b + p.y - y;
+          el.style.left = (target?.x || 0) + item.x + 'px';
+          el.style.top = (target?.y || 0) + item.y + 'px';
+        };
+        el.onpointerup = () => {
+          el.onpointermove = null;
+          if (!moved) {
+            const msg = prompt(
+              t(
+                'Reply or edit · empty resolves',
+                'Modifica · svuota per risolvere',
+                '编辑或追加回复，清空即解决',
+              ),
+              item.name,
+            );
+            if (msg === null) return;
+            item.name = msg;
+            item.resolved = !msg;
+          }
+          changed();
+        };
+      };
+      marks.append(el);
+    }
+    status.textContent = ids.size
+      ? '× ' + ids.size
+      : follow
+        ? '◎ ' + (remote.get(follow)?.name || '')
+        : space
+          ? '✋'
+          : '';
+  }
+  function changed() {
+    commit();
+    refresh();
+    paint();
+  }
+  function jump(x, y) {
+    const r = rect();
+    state.view.x = r.width / 2 - x * state.view.s;
+    state.view.y = r.height / 2 - y * state.view.s;
+    applyView();
+    paint();
+  }
+  function copy() {
+    clip = structuredClone(selected());
+  }
+  function paste() {
+    if (!clip.length) return;
+    const map = new Map(),
+      items = structuredClone(clip);
+    function fresh(o) {
+      if (!o || typeof o !== 'object') return;
+      if (o.id) {
+        const k = uid('copy');
+        map.set(o.id, k);
+        o.id = k;
+      }
+      Object.values(o).forEach(fresh);
+    }
+    fresh(items);
+    function refs(o) {
+      if (!o || typeof o !== 'object') return;
+      for (const k in o) {
+        if (k.endsWith('Id') && map.has(o[k])) o[k] = map.get(o[k]);
+        else refs(o[k]);
+      }
+    }
+    refs(items);
+    ids.clear();
+    for (const n of items) {
+      n.x += 52;
+      n.y += 52;
+      n.name = DDB.util.uniqueName(
+        n.name + '_copy',
+        list().map((x) => x.name),
+      );
+      ids.add(n.id);
+      (n.participants ? state.model.relationships : state.model.entities).push(n);
+    }
+    changed();
+    clip = structuredClone(items);
+  }
+  function lock() {
+    const set = new Set(selected().map((n) => n.id)),
+      locked = state.model.locked || [];
+    const enabled = locked.some((l) => set.has(l.id));
+    state.model.locked = locked.filter((l) => !set.has(l.id));
+    if (!enabled) for (const id of set) state.model.locked.push({ id });
+    changed();
+  }
+  function align(axis, space) {
+    const nodes = selected()
+      .filter((n) => !locked(n.id))
+      .sort((a, b) => a[axis] - b[axis]);
+    if (nodes.length < 2) return;
+    const min = nodes[0][axis],
+      d = space ? (nodes.at(-1)[axis] - min) / (nodes.length - 1) : 0;
+    nodes.forEach((n, i) => (n[axis] = Math.round(min + i * d)));
+    changed();
+  }
+  function note(region = false) {
+    const text = prompt(t('Note / comment', 'Nota / commento', '便签 / 评论'));
+    if (!text) return;
+    const n = selected()[0],
+      p = center();
+    (state.model.annotations ||= []).push({
+      id: uid('note'),
+      name: (WS.json('nickname', '') || '') + ' ' + text,
+      target: n?.id || '',
+      x: n ? 185 : p.x,
+      y: n ? -44 : p.y,
+      region,
+      color: config.color || '#fff0ae',
+      resolved: false,
+    });
+    changed();
+  }
+  function panel(search = false) {
+    const d = document.createElement('dialog');
+    d.className = 'ws-dialog';
+    d.dataset.i18nSkip = '';
+    const q = document.createElement('input');
+    q.placeholder = t(
+      'Find entity, relationship or attribute',
+      'Cerca entità, associazione o attributo',
+      '查找实体、联系或属性',
+    );
+    const results = document.createElement('div'),
+      actions = document.createElement('div');
+    actions.className = 'ws-row';
+    function btn(label, fn, where = actions) {
+      const el = document.createElement('button');
+      el.textContent = label;
+      el.onclick = () => {
+        d.close();
+        fn();
+      };
+      where.append(el);
+    }
+    q.oninput = () => {
+      results.replaceChildren();
+      for (const n of list()) {
+        const attrs = n.attributes.flatMap((a) => [a, ...(a.children || [])]);
+        const attr = q.value && attrs.find((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
+        if (!q.value && !search) break;
+        if (!attr && !n.name.toLowerCase().includes(q.value.toLowerCase())) continue;
+        btn(
+          n.name + (attr ? ' / ' + attr.name : ''),
+          () => {
+            ids.clear();
+            select(n.participants ? 'relationship' : 'entity', n.id, attr?.id);
+            jump(n.x + 80, n.y + 40);
+          },
+          results,
+        );
+      }
+    };
+    q.oninput();
+    btn(t('Copy', 'Copia', '复制'), copy);
+    btn(t('Paste', 'Incolla', '粘贴'), paste);
+    btn(t('Lock / unlock', 'Blocca / sblocca', '锁定 / 解锁'), lock);
+    btn('↔', () => align('y'));
+    btn('↕', () => align('x'));
+    btn('⇤ X ⇥', () => align('x', true));
+    btn('⇤ Y ⇥', () => align('y', true));
+    btn(t('Transparent PNG', 'PNG trasparente', '透明 PNG') + (config.transparent ? ' ✓' : ''), () => {
+      config.transparent = !config.transparent;
+      saveConfig();
+    });
+    btn('4× PNG ' + (config.hd ? '✓' : ''), () => {
+      config.hd = !config.hd;
+      saveConfig();
+    });
+    btn(t('Crossing bridges', 'Ponti', '跨线桥') + (config.bridges ? ' ✓' : ''), () => {
+      config.bridges = !config.bridges;
+      saveConfig();
+      edges();
+    });
+    btn(t('Fan layout', 'Ventaglio', '扇形排列') + (config.fan ? ' ✓' : ''), () => {
+      config.fan = !config.fan;
+      saveConfig();
+      resetCache();
+      edges();
+    });
+    btn('MiniMap ' + (config.map ? '✓' : ''), () => {
+      config.map = !config.map;
+      saveConfig();
+      paint();
+    });
+    btn(t('Note', 'Nota', '便签'), () => note());
+    btn(t('Region', 'Area', '区域'), () => note(true));
+    btn(t('Tidy attributes', 'Riordina attributi', '整理选中属性'), () => {
+      resetCache();
+      for (const n of selected())
+        for (const attr of n.attributes.flatMap((a) => [a, ...(a.children || [])]))
+          attr.x = attr.y = attr.ox = attr.oy = null;
+      changed();
+    });
+    btn(t('Label direction', 'Direzione nome', '名称方向'), () => {
+      const a = findAttr(state.selectedAttr);
+      if (a) {
+        const dirs = ['up', 'right', 'down', 'left', ''];
+        a.labelDir = dirs[(dirs.indexOf(a.labelDir) + 1) % 5];
+        changed();
+      }
+    });
+    btn(t('Fit', 'Adatta', '适应全部'), () => fitView());
+    btn(t('Report', 'Relazione', '作业报告'), () => (location.hash = '#/tools/report'));
+    btn(t('Presentation', 'Presentazione', '演示'), () => document.documentElement.classList.add('ws-focus'));
+    const opts = document.createElement('select');
+    ['straight', 'curve', 'elbow', 'avoid'].forEach((value, i) =>
+      opts.add(
+        new Option(
+          [
+            t('Straight', 'Retta', '直线'),
+            t('Curve', 'Curva', '曲线'),
+            t('Elbow', 'Angolo', '折线'),
+            t('Avoid nodes', 'Evita nodi', '避让节点'),
+          ][i],
+          value,
+        ),
+      ),
+    );
+    opts.value = config.lines || 'straight';
+    opts.onchange = () => {
+      config.lines = opts.value;
+      saveConfig();
+      edges();
+    };
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = config.color || '#fff0ae';
+    color.oninput = () => {
+      config.color = color.value;
+      saveConfig();
+    };
+    const help = document.createElement('p');
+    help.textContent = t(
+      'Shift + drag to select · Alt + drag labels or cardinalities · Space to pan',
+      'Maiusc + trascina per selezionare · Alt + trascina etichette o cardinalità · Spazio per spostare',
+      'Shift 拖动框选 · Alt 拖动名称或基数 · 空格平移',
+    );
+    help.textContent += t(
+      ' · Shift+Alt drag cardinality to bend',
+      ' · Maiusc+Alt trascina cardinalità per piegare',
+      ' · Shift+Alt 拖动基数设置转折点',
+    );
+    btn('×', () => {});
+    d.append(q, results, help, actions, opts, color);
+    d.onclose = () => d.remove();
+    document.body.append(d);
+    d.showModal();
+    q.focus();
+  }
+  tool.onclick = () => panel();
+  function stop(e) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.target === minimap) {
+        e.stopPropagation();
+        return;
+      }
+      if (e.button !== 0 || e.target.closest('[contenteditable],.ws-note')) return;
+      follow = null;
+      const n = e.target.closest('[data-node]'),
+        attr = e.target.closest('[data-attr-node]'),
+        card = e.target.closest('[data-pid]');
+      if (e.altKey && (attr || card)) {
+        const a = attr
+          ? findAttr(attr.dataset.attrId)
+          : state.model.relationships.flatMap((r) => r.participants).find((p) => p.id === card.dataset.pid);
+        if (a) {
+          stop(e);
+          const bend = e.shiftKey && card;
+          move = {
+            a,
+            bend,
+            start: point(e),
+            x: (bend ? a.bendX : a.labelX) || 0,
+            y: (bend ? a.bendY : a.labelY) || 0,
+          };
+          return;
+        }
+      }
+      if (e.target.closest('button,input,textarea')) return;
+      if (space) {
+        stop(e);
+        move = { pan: true, x: state.view.x, y: state.view.y, sx: e.clientX, sy: e.clientY };
+        return;
+      }
+      if (e.shiftKey) {
+        stop(e);
+        if (n) {
+          const k = n.dataset.node;
+          ids.has(k) ? ids.delete(k) : ids.add(k);
+          paint();
+          return;
+        }
+        const el = document.createElement('div');
+        el.className = 'ws-box';
+        world.append(el);
+        dragBox = { el, p: point(e) };
+        return;
+      }
+      if (n) {
+        const id = n.dataset.node;
+        if (!ids.has(id)) {
+          ids.clear();
+          paint();
+        }
+        if (locked(id)) {
+          stop(e);
+          select(n.dataset.ntype, id);
+          return;
+        }
+        if (e.altKey) {
+          stop(e);
+          ids.add(id);
+          copy();
+          paste();
+          return;
+        }
+        if (ids.size > 1) {
+          stop(e);
+          batch = {
+            start: point(e),
+            nodes: selected()
+              .filter((n) => !locked(n.id))
+              .map((n) => ({ n, x: n.x, y: n.y })),
+          };
+          return;
+        }
+      } else if (!attr) {
+        ids.clear();
+        paint();
+      }
+    },
+    true,
+  );
+  let last = 0;
+  window.addEventListener('pointermove', (e) => {
+    if (!root.isConnected) return;
+    const p = point(e);
+    if (live.active && Date.now() - last > 85) {
+      last = Date.now();
+      live.cursor({
+        ...p,
+        view: { ...state.view },
+        selected: state.selected?.id || '',
+        editing: !!root.querySelector('[contenteditable]'),
+      });
+    }
+    if (dragBox) {
+      const { el, p: s } = dragBox;
+      const x = Math.min(s.x, p.x),
+        y = Math.min(s.y, p.y),
+        w = Math.abs(s.x - p.x),
+        h = Math.abs(s.y - p.y);
+      Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+      ids = new Set(
+        list()
+          .filter((n) => n.x <= x + w && n.y <= y + h && n.x + 150 >= x && n.y + 68 >= y)
+          .map((n) => n.id),
+      );
+      paint();
+    }
+    if (batch) {
+      for (const { n, x, y } of batch.nodes) {
+        n.x = Math.round(x + p.x - batch.start.x);
+        n.y = Math.round(y + p.y - batch.start.y);
+      }
+      refresh({ keepInspector: true });
+    }
+    if (move?.pan) {
+      state.view.x = move.x + e.clientX - move.sx;
+      state.view.y = move.y + e.clientY - move.sy;
+      applyView();
+    } else if (move) {
+      move.a[move.bend ? 'bendX' : 'labelX'] = Math.round(move.x + p.x - move.start.x);
+      move.a[move.bend ? 'bendY' : 'labelY'] = Math.round(move.y + p.y - move.start.y);
+      edges();
+    }
+  });
+  function up() {
+    dragBox?.el.remove();
+    dragBox = null;
+    if (batch || (move && !move.pan)) changed();
+    batch = move = null;
+  }
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+  addEventListener('keyup', (e) => {
+    if (e.code === 'Space') {
+      space = false;
+      paint();
+    }
+  });
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!root.isConnected || DDB.util.inField(e) || document.querySelector('dialog[open]')) return;
+      const k = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        stop(e);
+        space = true;
+        paint();
+      }
+      if (e.ctrlKey || e.metaKey) {
+        const fn = { c: copy, v: paste, l: lock, f: () => panel(true) }[k];
+        if (fn) {
+          stop(e);
+          fn();
+        }
+      }
+      if (e.shiftKey && e.code === 'Digit1') {
+        stop(e);
+        fitView();
+      }
+      if (e.shiftKey && e.code === 'Digit2') {
+        stop(e);
+        const n = selected()[0];
+        if (n) jump(n.x + 85, n.y + 40);
+      }
+      if (k === 'escape') {
+        ids.clear();
+        follow = null;
+        paint();
+      }
+    },
+    true,
+  );
+  canvas.addEventListener('pointerover', (e) => {
+    const id = e.target.closest('[data-node]')?.dataset.node;
+    for (const path of canvas.querySelectorAll('[data-from]'))
+      path.classList.toggle('ws-hover', !!id && (path.dataset.from === id || path.dataset.to === id));
+  });
+  function cursor(id, p) {
+    if (!p) {
+      remote.delete(id);
+      if (follow === id) follow = null;
+    } else remote.set(id, p);
+    cursors.replaceChildren();
+    for (const [key, c] of remote) {
+      const el = document.createElement('span');
+      el.textContent = '➤ ' + c.name + (c.editing ? ' ✎' : '');
+      el.style.background = 'hsl(' + (parseInt(key.slice(0, 5), 16) % 360) + ' 62% 39%)';
+      el.style.left = c.x + 'px';
+      el.style.top = c.y + 'px';
+      cursors.append(el);
+      const n = list().find((n) => n.id === c.selected);
+      if (n) {
+        const mark = document.createElement('i');
+        Object.assign(mark.style, { left: n.x + 'px', top: n.y + 'px', borderColor: el.style.background });
+        cursors.append(mark);
+      }
+    }
+    if (follow === id && p?.view) {
+      Object.assign(state.view, p.view);
+      applyView();
+    }
+  }
+  return {
+    paint,
+    config,
+    locked,
+    cursor,
+    follow: (id) => {
+      follow = follow === id ? null : id;
+      paint();
+    },
+    busy: () => batch || move || dragBox,
+  };
+};

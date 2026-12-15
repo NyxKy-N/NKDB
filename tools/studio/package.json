@@ -1,0 +1,20 @@
+{
+  "name": "studio",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "node build.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "mingo": "^7.2.8",
+    "papaparse": "^5.7.2",
+    "qrcode": "^1.5.4",
+    "sql-formatter": "^15.10.1",
+    "sql.js": "^1.17.0"
+  },
+  "private": true
+}

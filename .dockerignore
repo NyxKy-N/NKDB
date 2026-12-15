@@ -4,3 +4,6 @@
 !assets/**
 !docker/
 !docker/nginx.conf
+!webmanifest.json
+!sw.js
+!docker/server.cjs

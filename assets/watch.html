@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>deepDB · Viewer</title>
+<style>body{margin:0;color:#29255c;background:#f6f6f9;font:16px system-ui}header{padding:16px}img{width:100%;height:calc(100vh - 60px);object-fit:contain}</style>
+<header>deepDB · 👁 <span>…</span></header><img alt="">
+<script src="js/sync.min.js"></script>
+<script>
+(async()=>{
+ const token=location.hash.slice(1),enc=new TextEncoder(),img=document.querySelector('img'),label=document.querySelector('span');
+ if(!/^[a-f0-9]{32}$/.test(token))return;
+ const key=await crypto.subtle.importKey('raw',enc.encode(token),'AES-GCM',false,['decrypt']);
+ const topic='deepdb/watch/'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(token)))).join('-');
+ const client=deepMQTT.connect('wss://broker.hivemq.com:8884/mqtt');
+ let timer;
+ client.on('connect',()=>client.subscribe(topic));
+ client.on('message',async(_,msg)=>{
+  try{
+   const svg=await crypto.subtle.decrypt({name:'AES-GCM',iv:msg.subarray(0,12)},key,msg.subarray(12));
+   URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+   label.textContent='● LIVE';clearTimeout(timer);timer=setTimeout(()=>{label.textContent='○ Offline';img.removeAttribute('src')},5500);
+  }catch{}
+ });
+})();
+</script>

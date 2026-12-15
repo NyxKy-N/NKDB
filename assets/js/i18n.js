@@ -231,6 +231,7 @@
 
   function doText(node) {
     var skipped = skip(node);
+    if (skipped) return;
     var raw = node.nodeValue;
     if (!raw || !/[^\s]/.test(raw)) return;
     if (!origText.has(node)) origText.set(node, raw);
@@ -344,6 +345,11 @@
     }
     window.DDB_I18N = {
       get lang() { return lang; },
+      text(value) {
+        const node = document.createTextNode(String(value));
+        doText(node);
+        return node.nodeValue;
+      },
       setLang: setLang,
       translate: function () { walk(document.body); },
     retranslate: function (el) { if (el) walk(el); },

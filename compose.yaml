@@ -1,0 +1,13 @@
+services:
+  deepdb:
+    build: .
+    image: deepdb:2.3.0
+    environment:
+      DEEPDB_TOKEN: ${DEEPDB_TOKEN:-}
+    volumes:
+      - deepdb_data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+volumes:
+  deepdb_data:

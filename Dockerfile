@@ -1,8 +1,10 @@
-FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
-COPY docker/nginx.conf /etc/nginx/nginx.conf
-COPY index.html /srv/deepdb/
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+RUN mkdir -p /data && chown node:node /data
+COPY docker/server.cjs /srv/server.cjs
+COPY index.html sw.js webmanifest.json /srv/deepdb/
 COPY assets /srv/deepdb/assets
-USER nginx
+USER node
 EXPOSE 8080
+VOLUME /data
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
-ENTRYPOINT ["nginx","-g","daemon off;"]
+CMD ["node","/srv/server.cjs"]

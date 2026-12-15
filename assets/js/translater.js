@@ -530,7 +530,8 @@
       if (!state.model || !state.model.entities || !state.model.entities.length) { ui.toast('Load an ER model first', 'warn'); return; }
       var built;
       try { built = ERSCHEMA.build(state.model); } catch (e) { ui.toast('Translate failed', 'err'); return; }
-      state.tables = (built.tables || []).map(function (t) {
+      const previousTables=state.tables.filter(t=>t.name&&t.attrs.length);
+      const generated = (built.tables || []).map(function (t) {
         var tb = { id: uid('t'), name: String(t.name || '').toUpperCase(), attrs: [], _uniqueGroups: (t.uniqueGroups || []).slice() };
         (t.columns || []).forEach(function (c) {
           tb.attrs.push({
@@ -548,6 +549,20 @@
         orderAttrs(tb);
         return tb;
       });
+      if(previousTables.length){
+        const byName=new Map(previousTables.map(t=>[t.name.toLowerCase(),t]));
+        const changes=generated.filter(t=>JSON.stringify(t.attrs.map(x=>x.name))!==JSON.stringify(byName.get(t.name.toLowerCase())?.attrs.map(x=>x.name))).map(x=>x.name);
+        const choice=prompt(WS.t('1 Merge new fields · 2 Replace · Cancel to keep current','1 Unisci nuovi campi · 2 Sostituisci · Annulla per mantenere','1 合并新字段 · 2 全部替换 · 取消保留原模式')+'\nΔ '+changes.join(', '),'1');
+        if(choice!=='1'&&choice!=='2')return;
+        if(choice==='1'){
+          for(const table of generated){
+            const old=byName.get(table.name.toLowerCase());
+            if(!old)previousTables.push(table);
+            else for(const col of table.attrs)if(!old.attrs.some(a=>a.name===col.name))old.attrs.push(col);
+          }
+          state.tables=previousTables;
+        }else state.tables=generated;
+      }else state.tables=generated;
       state.checked = false;
       renderTables(); renderOut(); clear();
       ui.toast('Translated ' + state.tables.length + ' tables', 'ok');
@@ -566,6 +581,7 @@
     }
 
     function renderOut(animateSwitch) {
+      DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:ddlOf(state.tables,state.model?.name)});
       var modelName = state.model ? state.model.name : '';
       var valid = state.tables.filter(function (t) { return t.name || t.attrs.length; });
       if (!valid.length) {
@@ -804,7 +820,11 @@
       }
     });
 
-    addTable('');
+    const previous=DDB.draft.load('translater');
+    if(previous && Array.isArray(previous.tables)){
+      state.tables=previous.tables;
+      state.model=previous.model;
+    }else addTable('');
     renderTables(); renderSrc(); renderOut();
     if (window.DDB_TR_HANDOFF) consumeHandoff(window.DDB_TR_HANDOFF);
     window.addEventListener('ddb:translater-load', function (ev) {

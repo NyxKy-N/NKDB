@@ -1,0 +1,130 @@
+"""Run with Playwright installed and a local deepDB server at TEST_URL."""
+
+import os
+import time
+from playwright.sync_api import sync_playwright
+
+w = sync_playwright().start()
+b = w.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
+
+
+def page(n, link, relay=False):
+    p = b.new_page(viewport=dict(width=1480, height=900))
+    p.set_default_timeout(16000)
+    p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
+    p.on("pageerror", lambda e: print(n, "ERR", e))
+    p.on(
+        "console",
+        lambda m: (
+            print(n, m.type, m.text[:130]) if m.type in ["error", "warning"] else None
+        ),
+    )
+    p.add_init_script("localStorage.setItem('designerdb:v1:lang','en')")
+    if os.getenv("CHANNEL") == "direct":
+        p.add_init_script("""window.WebSocket = class extends WebSocket {
+    constructor(url,...args) {
+      if (String(url).includes('hivemq')) url='wss://127.0.0.1:1/';
+      super(url,...args);
+    }
+  };""")
+    if os.getenv("CHANNEL") == "relay":
+        p.add_init_script("""window.WebSocket = class extends WebSocket {
+    constructor(...args) {super(...args); window.testSocket=this;}
+  };""")
+    if os.getenv("CHANNEL") == "relay":
+        p.route(
+            "**/peerjs.min.js",
+            lambda route: route.fulfill(
+                body="window.Peer=null;", content_type="application/javascript"
+            ),
+        )
+    p.goto(link, wait_until="domcontentloaded")
+    return p
+
+
+def act(p, a):
+    p.locator("[data-act=" + a + "]:visible").first.click()
+
+
+def names(p):
+    return p.locator("[data-edit-name]").all_text_contents()
+
+
+def wait(p, n):
+    p.wait_for_function(
+        'n=>document.querySelectorAll("[data-edit-name]").length===n', arg=n
+    )
+    print(names(p), p.locator("[data-act=live]").get_attribute("title"))
+
+
+def role(p, value):
+    p.wait_for_function(
+        'v=>document.querySelector("[data-act=live]").dataset.host===v',
+        arg=str(value).lower(),
+        timeout=26000,
+    )
+
+
+def leave(p):
+    act(p, "live")
+    p.locator(".collab-panel button").nth(1).click()
+
+
+h = page("H", url)
+h.evaluate(
+    "token=>sessionStorage.setItem('ddb:vault',token)", os.environ["DEEPDB_TEST_TOKEN"]
+)
+act(h, "add-entity")
+act(h, "live")
+link = h.locator(".collab-panel input").input_value()
+h.wait_for_function(
+    '''() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")''',
+    timeout=60000,
+)
+h.get_by_role("button", name="Read-only link").click()
+h.wait_for_function(
+    '''() => document.querySelector(".collab-panel input").value.includes("watch.html")'''
+)
+watch = h.locator(".collab-panel input").input_value()
+assert "watch.html" in watch
+viewer = b.new_page()
+viewer.goto(watch)
+viewer.wait_for_function(
+    '()=>document.querySelector("img").naturalWidth>0', timeout=14000
+)
+print("viewer OK")
+h.locator(".collab-panel button").last.click()
+ps = [h]
+for i in range(4):
+    p = page(str(i), link)
+    wait(p, 1)
+    ps.append(p)
+print("5 joined")
+for p in ps:
+    act(p, "add-entity")
+for p in ps:
+    wait(p, 6)
+assert all(names(p) == names(h) for p in ps)
+print("5 merged")
+h.evaluate("()=>WS.set('nickname','Host')")
+h.mouse.move(640, 525)
+h.mouse.move(715, 520, steps=6)
+ps[2].locator(".board-cursors span").first.wait_for()
+print("cursor OK")
+h.wait_for_timeout(2000)
+print("backup", h.locator("[data-act=live]").get_attribute("data-vault"))
+assert h.locator("[data-act=live]").get_attribute("data-vault") == "Backup ✓"
+for p in ps:
+    p.close()
+viewer.close()
+q = b.new_page(viewport=dict(width=1480, height=900))
+q.on("dialog", lambda d: d.accept())
+q.goto(url)
+q.evaluate(
+    "token=>sessionStorage.setItem('ddb:vault',token)", os.environ["DEEPDB_TEST_TOKEN"]
+)
+q.goto(link)
+wait(q, 6)
+print("PASS: recovery from encrypted server after everyone leaves")
+b.close()

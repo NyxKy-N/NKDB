@@ -14,7 +14,7 @@ const APP_DIR = path.resolve(HERE, '..');
 const SITE_DIR = path.resolve(APP_DIR, '..');
 const WEB_DIR = path.join(APP_DIR, 'web');
 
-const ENTRIES = ['index.html', 'assets', 'README.md'];
+const ENTRIES = ['index.html', 'assets', 'webmanifest.json', 'sw.js', 'README.md'];
 
 fs.rmSync(WEB_DIR, { recursive: true, force: true });
 fs.mkdirSync(WEB_DIR, { recursive: true });
