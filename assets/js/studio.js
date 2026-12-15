@@ -30,8 +30,14 @@
   const go = (k) => {
     location.hash = '#/tools/' + k;
   };
+  const restricted = new Set(
+    'bridge sample generate complete schema tr reverse ra steps tree catalog latex compare optimize infer stage insert edit'.split(
+      ' ',
+    ),
+  );
+  const blocked = (key) => !DDB.sqlUnlocked() && restricted.has(key.split(':')[0]);
   const button = (k, label, cls = '') =>
-    '<button class="' + cls + '" data-do="' + k + '">' + esc(label) + '</button>';
+    blocked(k) ? '' : '<button class="' + cls + '" data-do="' + k + '">' + esc(label) + '</button>';
   const input = (k, v = '', ph = '') =>
     '<input id="' + k + '" value="' + esc(v) + '" placeholder="' + esc(ph) + '">';
   const area = (k, v, rows = 6) =>
@@ -162,8 +168,9 @@
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.1</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.2</small></a>' +
         Object.entries(modules)
+          .filter(([key]) => !blocked(key))
           .map(
             ([m, f], i) =>
               '<a class="' +
@@ -191,7 +198,15 @@
         '</small><h1>' +
         esc(modules[k]()) +
         '</h1><p class="ws-tip">' +
-        esc(t(...tips[k])) +
+        esc(
+          k === 'sql' && !DDB.sqlUnlocked()
+            ? t(
+                'Write SQLite queries and run them with Ctrl+Enter.',
+                'Scrivi query SQLite ed eseguile con Ctrl+Invio.',
+                '输入 SQLite 查询，按 Ctrl+Enter 运行。',
+              )
+            : t(...tips[k]),
+        ) +
         '</p></header><main></main></section></div>';
       const main = root.querySelector('main'),
         $ = (q) => main.querySelector(q),
@@ -201,6 +216,7 @@
       main.onclick = async (e) => {
         const b = e.target.closest('[data-do]');
         if (!b) return;
+        if (blocked(b.dataset.do)) return;
         const [cmd, ...args] = b.dataset.do.split(':');
         try {
           await actions[cmd]?.(...args);
@@ -294,7 +310,7 @@
             button('pull', t('Download copy', 'Scarica copia', '下载副本')),
           ),
       );
-    if (!json('tour', false)) {
+    if (DDB.sqlUnlocked() && !json('tour', false)) {
       main.insertAdjacentHTML(
         'afterbegin',
         card(
@@ -611,7 +627,7 @@
   const sampleSQL =
     "CREATE TABLE IF NOT EXISTS Student (sid INTEGER PRIMARY KEY, sname TEXT, dept TEXT, score INTEGER);\nINSERT OR IGNORE INTO Student VALUES (1,'Ada','CS',94),(2,'Luca','Math',78),(3,'Mei','CS',97);\nSELECT * FROM Student;";
   pages.sql = async ({ main, $, v, actions: a }) => {
-    const d = get('sql') || { code: sampleSQL, history: [] };
+    const d = get('sql') || { code: DDB.sqlUnlocked() ? sampleSQL : '', history: [] };
     main.innerHTML =
       row(
         button('run', t('Run', 'Esegui', '运行') + '  Ctrl+Enter', 'primary'),
@@ -656,32 +672,34 @@
           ) +
           '</div>',
       ) +
-      fold(
-        t('Model conversion', 'Conversione dei modelli', '模型转换'),
-        row(
-          button('schema', t('Generate SQL from ER', 'Genera SQL dallo schema ER', '从 ER 图生成 SQL')),
-          button('tr', t('Use translatER tables', 'Usa tabelle di translatER', '使用 translatER 表')),
-          button(
-            'reverse',
-            t('Create ER project from tables', 'Crea progetto ER dalle tabelle', '从数据表新建 ER 项目'),
-          ),
-        ),
-      ) +
-      fold(
-        t('Relational algebra · designQT', 'Algebra relazionale · designQT', '关系代数 · designQT'),
-        row(
-          button('ra', t('Generate SQL from tree', 'Genera SQL dall’albero', '从查询树生成 SQL')),
-          button('steps', t('Run tree', 'Esegui albero', '逐步运行')),
-          button('tree', t('Build tree from SQL', 'Crea albero da SQL', '从 SQL 生成查询树')),
-          button(
-            'catalog',
-            t('Send tables to designQT', 'Invia tabelle a designQT', '发送数据表到 designQT'),
-          ),
-          button('latex', t('Export LaTeX', 'Esporta LaTeX', '导出 LaTeX')),
-          button('compare', t('Compare results', 'Confronta risultati', '比较结果')),
-          button('optimize', t('Optimize tree', 'Ottimizza albero', '优化查询树')),
-        ),
-      );
+      (DDB.sqlUnlocked()
+        ? fold(
+            t('Model conversion', 'Conversione dei modelli', '模型转换'),
+            row(
+              button('schema', t('Generate SQL from ER', 'Genera SQL dallo schema ER', '从 ER 图生成 SQL')),
+              button('tr', t('Use translatER tables', 'Usa tabelle di translatER', '使用 translatER 表')),
+              button(
+                'reverse',
+                t('Create ER project from tables', 'Crea progetto ER dalle tabelle', '从数据表新建 ER 项目'),
+              ),
+            ),
+          ) +
+          fold(
+            t('Relational algebra · designQT', 'Algebra relazionale · designQT', '关系代数 · designQT'),
+            row(
+              button('ra', t('Generate SQL from tree', 'Genera SQL dall’albero', '从查询树生成 SQL')),
+              button('steps', t('Run tree', 'Esegui albero', '逐步运行')),
+              button('tree', t('Build tree from SQL', 'Crea albero da SQL', '从 SQL 生成查询树')),
+              button(
+                'catalog',
+                t('Send tables to designQT', 'Invia tabelle a designQT', '发送数据表到 designQT'),
+              ),
+              button('latex', t('Export LaTeX', 'Esporta LaTeX', '导出 LaTeX')),
+              button('compare', t('Compare results', 'Confronta risultati', '比较结果')),
+              button('optimize', t('Optimize tree', 'Ottimizza albero', '优化查询树')),
+            ),
+          )
+        : '');
     let schema = [],
       last,
       active,
@@ -726,7 +744,7 @@
           .map(
             (s, i) =>
               '<details open><summary>' +
-              button('view:' + i, s.name) +
+              (DDB.sqlUnlocked() ? button('view:' + i, s.name) : esc(s.name)) +
               '</summary>' +
               s.fields
                 .map(
@@ -793,7 +811,7 @@
     }
     code.oninput = persist;
     code.onkeydown = (e) => {
-      if (e.ctrlKey && e.code === 'Space') {
+      if (DDB.sqlUnlocked() && e.ctrlKey && e.code === 'Space') {
         e.preventDefault();
         const prefix = code.value.slice(0, code.selectionStart).match(/\w+$/)?.[0] || '';
         const opt = Array.from($('#suggest').options).find((o) =>
@@ -1171,7 +1189,11 @@
   }
   WS.normal = normal;
   pages.normalize = ({ main, $, v, actions: a }) => {
-    const d = get('nf') || { attrs: 'ABCDE', rules: 'A -> B\nB -> C\nCD -> E', x: 'AD' };
+    const d =
+      get('nf') ||
+      (!DDB.sqlUnlocked()
+        ? { attrs: '', rules: '', x: '' }
+        : { attrs: 'ABCDE', rules: 'A -> B\nB -> C\nCD -> E', x: 'AD' });
     main.innerHTML =
       '<div class="ws-split">' +
       card(
@@ -1251,7 +1273,7 @@
           pre(r.mBad.map((x) => x.join(' ↠ ')).join('\n') || '—'),
         );
     };
-    a.calc();
+    if (DDB.sqlUnlocked()) a.calc();
   };
   function fields(docs, depth = 0) {
     if (depth > 10) return [];
@@ -1281,11 +1303,15 @@
     return JSON.parse(JSON.stringify(o, (k, v) => (k === 'id' ? undefined : v)));
   }
   pages.documents = ({ main, $, v, actions: a }) => {
-    const d = get('documents') || {
-      docs: '[{"name":"Ada","age":22},{"name":"Luca","age":18,"email":"l@example.org"}]',
-      pipe: '[{"$match":{"age":{"$gte":20}}}]',
-      name: 'Student',
-    };
+    const d =
+      get('documents') ||
+      (!DDB.sqlUnlocked()
+        ? { docs: '', pipe: '', name: '' }
+        : {
+            docs: '[{"name":"Ada","age":22},{"name":"Luca","age":18,"email":"l@example.org"}]',
+            pipe: '[{"$match":{"age":{"$gte":20}}}]',
+            name: 'Student',
+          });
     main.innerHTML =
       '<div class="ws-split">' +
       card(
@@ -1678,7 +1704,7 @@
     main.onmouseover = (e) => {
       const id = e.target.closest('[data-source]')?.dataset.source;
       for (const node of main.querySelectorAll('[data-ref]'))
-        node.style.filter = node.dataset.ref === id ? 'drop-shadow(0 0 6px #3920d5)' : '';
+        node.style.filter = node.dataset.ref === id ? 'drop-shadow(0 0 6px var(--accent))' : '';
     };
     $('#style').value = json('style', 'chen');
     $('#style').onchange = $('#strategy').onchange = () => {
@@ -1908,7 +1934,7 @@
     const render = () => {
       const fields = { student: v('student'), requirements: v('requirements'), language: v('outlang') };
       const stage = $('#paperBody');
-      const schema = m && ERSCHEMA.build(m);
+      const schema = DDB.sqlUnlocked() && m && ERSCHEMA.build(m);
       stage.innerHTML =
         '<h1>' +
         esc(current().name) +
@@ -1945,17 +1971,21 @@
                   ),
               )
               .join('') +
-            '<h2>02 / ' +
-            rt('Schema', 'Schema', '关系模式') +
-            '</h2>' +
-            pre(
-              schema.tables
-                .map((x) => x.name + '(' + x.columns.map((c) => c.name).join(', ') + ')')
-                .join('\n'),
-            ) +
-            '<h2>03 / SQL</h2>' +
-            pre(get('translater')?.sql || ddl(m)) +
-            '<h2>04 / ' +
+            (schema
+              ? '<h2>02 / ' +
+                rt('Schema', 'Schema', '关系模式') +
+                '</h2>' +
+                pre(
+                  schema.tables
+                    .map((x) => x.name + '(' + x.columns.map((c) => c.name).join(', ') + ')')
+                    .join('\n'),
+                ) +
+                '<h2>03 / SQL</h2>' +
+                pre(get('translater')?.sql || ddl(m))
+              : '') +
+            '<h2>' +
+            (schema ? '04' : '02') +
+            ' / ' +
             rt('Checks', 'Controlli', '检查') +
             '</h2>' +
             pre(
@@ -2009,7 +2039,7 @@
             'Aa <input id="font" type="range" min="12" max="21" value="' +
               (p.font || 14) +
               '"><input type="color" id="bg" value="' +
-              esc(p.bg || '#f8fafc') +
+              esc(p.bg || '#f8f6f0') +
               '">',
             button('focus', t('Focus · Esc', 'Focus · Esc', '专注 · Esc')),
             button('full', t('Fullscreen', 'Schermo intero', '全屏')),
@@ -2038,6 +2068,7 @@
       card(
         'Ctrl + Alt',
         Object.entries(modules)
+          .filter(([key]) => !blocked(key))
           .map(([k, f]) =>
             row(
               '<label>' + esc(f()) + '</label>',

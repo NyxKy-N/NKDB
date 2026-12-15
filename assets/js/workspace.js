@@ -235,7 +235,7 @@
     for (const k of ['dark', 'compact', 'contrast', 'grid', 'focus', 'dual'])
       document.documentElement.classList.toggle('ws-' + k, !!p[k]);
     document.documentElement.style.setProperty('--ws-font', (p.font || 14) + 'px');
-    document.documentElement.style.setProperty('--ws-bg', p.bg || '#f8fafc');
+    document.documentElement.style.setProperty('--ws-bg', p.bg || 'var(--surface-2)');
   }
   function palette() {
     const d = document.createElement('dialog');
@@ -254,7 +254,7 @@
     q.oninput = () => {
       d.lastChild.replaceChildren();
       for (const [k, f] of Object.entries(all))
-        if (f().toLowerCase().includes(q.value.toLowerCase())) {
+        if ((k !== 'bridge' || DDB.sqlUnlocked()) && f().toLowerCase().includes(q.value.toLowerCase())) {
           const a = document.createElement('a');
           a.textContent = f();
           a.href = '#/tools/' + k;

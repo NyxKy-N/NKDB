@@ -56,6 +56,7 @@ with sync_playwright() as pw:
     page.keyboard.press("Control+v")
     assert page.locator("[data-edit-name]").count() == 2
     print("canvas OK")
+    page.evaluate("DDB.setSqlUnlocked(true)")
     route("bridge")
     assert "CREATE TABLE" in page.locator("#conversion").inner_text()
     route("sql")

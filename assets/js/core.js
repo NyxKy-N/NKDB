@@ -575,7 +575,7 @@ window.DDB = (function () {
   function sqlUnlocked() {
     try {
       return document.documentElement.getAttribute('data-sql-unlock') === '1' ||
-        localStorage.getItem(SQL_UNLOCK_KEY) === '1';
+        sessionStorage.getItem(SQL_UNLOCK_KEY) === '1';
     } catch (e) {
       return document.documentElement.getAttribute('data-sql-unlock') === '1';
     }
@@ -583,7 +583,7 @@ window.DDB = (function () {
   function setSqlUnlocked(on) {
     const val = !!on;
     document.documentElement.setAttribute('data-sql-unlock', val ? '1' : '0');
-    try { localStorage.setItem(SQL_UNLOCK_KEY, val ? '1' : '0'); } catch (e) {}
+    try { sessionStorage.setItem(SQL_UNLOCK_KEY, val ? '1' : '0'); } catch (e) {}
     try { window.dispatchEvent(new CustomEvent('ddb:sql-unlock', { detail: { unlocked: val } })); } catch (e) {}
     return val;
   }

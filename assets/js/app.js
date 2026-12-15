@@ -222,6 +222,7 @@ const ROUTES = {
 
   function parseRoute() {
     const raw = String(location.hash || '').split('?join=')[0].replace(/^#\/?/, '').replace(/\/+$/, '');
+    if(raw==='tools/bridge' && !DDB.sqlUnlocked()) return ROUTES['tools/projects'];
     return ROUTES[raw] || ROUTES[''];
   }
 
@@ -997,7 +998,13 @@ const ROUTES = {
   if (!location.hash) location.replace('#/');
   render();
 
-  /* Triple-click About author avatar to reveal/hide Translate, Export SQL, and SQL DDL */
+
+  document.addEventListener('click', function(e) {
+    if (!DDB.sqlUnlocked() && e.target.closest?.('[data-act="sample"],[data-tr="sample"],[data-act="gen"],[data-tab="expr"],[data-act="copy-expr"],[data-act="export-expr"]')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
   (function wireAuthorEasterEgg() {
     let taps = 0;
     let lastTap = 0;
@@ -1018,9 +1025,6 @@ const ROUTES = {
           [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }],
           { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' }
         );
-      }
-      if (ui && ui.toast) {
-        ui.toast(next ? '已解锁 Translate 与 SQL DDL 选项' : '已隐藏 Translate 与 SQL DDL 选项', next ? 'ok' : 'info');
       }
     });
   })();

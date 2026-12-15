@@ -631,7 +631,12 @@
     }
 
     /* ---------- 表达式输出 ---------- */
+    window.addEventListener('ddb:sql-unlock',function(){
+      if(!DDB.sqlUnlocked())setTab('insp');
+      renderExpr();
+    });
     function renderExpr() {
+      if(!DDB.sqlUnlocked()){root.querySelector('#raTabExpr').replaceChildren();return;}
       const box = $('#raTabExpr');
       if (!box) return;
       const txt = exprOf(state.model.root);

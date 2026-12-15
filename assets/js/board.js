@@ -98,12 +98,15 @@ window.boardTools = function ({
         320 / (Math.max(...nodes.map((n) => n.x)) - x + 260),
         200 / (Math.max(...nodes.map((n) => n.y)) - y + 160),
       );
+      const theme = getComputedStyle(document.documentElement);
+      const entityColor = theme.getPropertyValue('--accent').trim();
+      const relationColor = theme.getPropertyValue('--amber').trim();
       ctx.clearRect(0, 0, 320, 200);
       for (const n of nodes) {
-        ctx.fillStyle = n.participants ? '#dc6736' : '#473dd2';
+        ctx.fillStyle = n.participants ? relationColor : entityColor;
         ctx.fillRect((n.x - x) * scale, (n.y - y) * scale, 150 * scale, 70 * scale);
       }
-      ctx.strokeStyle = '#111827';
+      ctx.strokeStyle = theme.getPropertyValue('--ink').trim();
       ctx.lineWidth = 3;
       ctx.strokeRect(
         (-v.x / v.s - x) * scale,

@@ -581,7 +581,7 @@
     }
 
     function renderOut(animateSwitch) {
-      DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:ddlOf(state.tables,state.model?.name)});
+      DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:isSqlUnlocked()?ddlOf(state.tables,state.model?.name):''});
       var modelName = state.model ? state.model.name : '';
       var valid = state.tables.filter(function (t) { return t.name || t.attrs.length; });
       if (!valid.length) {
@@ -639,7 +639,7 @@
           (fkRows.length ? '<div class="tr-out-meta"><b>Foreign keys</b>' + fkRows.join('') + '</div>' : '') +
           (uqRows.length ? '<div class="tr-out-meta"><b>Unique</b>' + uqRows.join('') + '</div>' : '');
       }
-      var ddl = ddlOf(state.tables, modelName);
+      var ddl = isSqlUnlocked()?ddlOf(state.tables, modelName):'';
       outSqlEl.textContent = ddl || '-- (empty)';
       outSqlEl.classList.toggle('is-empty', !ddl);
       var targetEl = state.outMode === 'sql' ? outSqlEl : outSchemaEl;
@@ -816,8 +816,8 @@
     window.addEventListener('ddb:sql-unlock', function () {
       if (!isSqlUnlocked() && state.outMode === 'sql') {
         state.outMode = 'schema';
-        renderOut(false);
       }
+      renderOut(false);
     });
 
     const previous=DDB.draft.load('translater');

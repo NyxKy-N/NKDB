@@ -2240,7 +2240,13 @@
         '</div>';
     }
 
+    window.addEventListener('ddb:sql-unlock',function(){
+      if(!DDB.sqlUnlocked()) setTab('insp');
+      rebuildOutputs();
+      renderSchema();
+    });
     function renderSchema() {
+      if(!DDB.sqlUnlocked()){ $('#erTabSchema').replaceChildren(); return; }
       const box = $('#erTabSchema');
       let html = '<div class="insp">';
       if (!state.schema || !state.schema.tables.length) {
@@ -2293,7 +2299,7 @@
     /* ---------- 刷新 ---------- */
     function rebuildOutputs() {
       try {
-        state.schema = ERSCHEMA.build(state.model);
+        state.schema = DDB.sqlUnlocked() ? ERSCHEMA.build(state.model) : null;
       } catch (e) {
         state.schema = null;
         console.error(e);
@@ -2341,6 +2347,7 @@
       }
     }
     function setTab(name) {
+      if(name==='schema'&&!DDB.sqlUnlocked())return;
       const prev = state.tab;
       state.tab = name;
       root.querySelectorAll('#erTabs .tab').forEach(function (t) {
@@ -3767,6 +3774,7 @@
         case 'export-svg': exportSvg(); break;
         case 'export-png': exportPng(); break;
         case 'copy-schema': {
+          if(!DDB.sqlUnlocked())break;
           const txt = schemaTextOf(state.schema);
           if (!txt) { ui.toast('没有可复制的模式', 'warn'); break; }
           io.copy(txt).then(function (ok) {
