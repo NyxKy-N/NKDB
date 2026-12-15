@@ -1,6 +1,6 @@
 window.DDB.liveShare = function (button, editor) {
   const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
-  let invite = invitation();
+  let invite = invitation(), previous = null;
   let suffix = guestId();
   function guestId() {
     return invite ? '_' + crypto.getRandomValues(new Uint16Array(1))[0].toString(36) : '';
@@ -25,27 +25,24 @@ window.DDB.liveShare = function (button, editor) {
     active?.stop();
     active = null;
     button.textContent = 'P2P';
+    delete button.dataset.host;
+    if (location.hash === '#/tools/er?join=' + invite) window.history.replaceState(null, '', '#/tools/er');
     button.title = t('多人协作','Collaborate','Collabora');
     if (guest) {
       guest = false;
-      if (location.hash === '#/tools/er?join=' + invite) window.history.replaceState(null, '', '#/tools/er');
       editor.restore();
     }
     editor.toolbar();
   }
   function show() {
     if (!active) return;
-    if (!active.link) {
-      if (confirm(t('离开协作并恢复个人草稿？','Leave and restore your draft?', 'Uscire e ripristinare la bozza?'))) stop();
-      return;
-    }
     panel?.remove();
     panel = document.createElement('dialog');
     panel.className = 'collab-panel';
     const title = document.createElement('h3');
     title.textContent = t('邀请协作','Invite editors','Invita a collaborare');
     const note = document.createElement('p');
-    note.textContent = t('持链接者均可编辑。请保持此页面开启。','Anyone with this link can edit. Keep this page open.', 'Chiunque abbia il link può modificare. Tieni aperta questa pagina.');
+    note.textContent = t('持链接者均可编辑。房主离开后自动交接，所有人离开后房间关闭。','Anyone with the link can edit. Hosting transfers automatically until everyone leaves.', 'Chi ha il link può modificare. Il ruolo di host passa automaticamente finché rimane qualcuno.');
     const input = document.createElement('input');
     input.readOnly = true;
     input.value = active.link;
@@ -66,7 +63,10 @@ window.DDB.liveShare = function (button, editor) {
         copy.textContent = t('已复制','Copied','Copiato');
       } catch { document.execCommand('copy'); }
     });
-    action(t('停止分享','Stop sharing','Termina'), stop);
+    action(t('离开协作','Leave room','Esci'), () => {
+      previous = invite;
+      stop();
+    });
     action(t('关闭','Close','Chiudi'), () => panel.close());
     panel.append(title, note, input, actions);
     document.body.append(panel);
@@ -92,17 +92,13 @@ window.DDB.liveShare = function (button, editor) {
       if (token !== generation) return;
       const session = await window.startCollab({
         ...editor, fail,
-        ended() {
-          if (token !== generation) return;
-          alert(t('分享已结束','Sharing ended','Condivisione terminata'));
-          stop();
-        },
-        status(ready, count, direct, relay) {
+        status(ready, count, direct, relay, isHost) {
           if (token !== generation) return;
           if (ready) clearTimeout(timeout);
-          const text = !ready ? 'P2P …' : id && !count ? 'P2P ↻' : '● P2P · ' + (count + 1);
+          button.dataset.host = String(isHost);
+          const text = !ready ? 'P2P …' : (isHost ? '★ ' : '● ') + 'P2P · ' + (count + 1);
           if (button.textContent !== text) button.textContent = text;
-          button.title = 'WebRTC × ' + direct + (relay ? ' · ' + t('加密中继','Encrypted relay','Relay cifrato') : '');
+          button.title = (isHost ? t('房主','Host','Host') : t('编辑者','Editor','Editor')) + ' · WebRTC × ' + direct + (relay ? ' · ' + t('加密中继','Encrypted relay','Relay cifrato') : '');
           editor.toolbar();
         }
       }, id);
@@ -110,15 +106,29 @@ window.DDB.liveShare = function (button, editor) {
       active = session;
       joining = false;
       editor.toolbar();
-      if (!id) show();
+      if (!id) {
+        invite = session.link.split('?join=')[1];
+        window.history.replaceState(null, '', '#/tools/er?join=' + invite);
+        try { sessionStorage.setItem('ddb-owner-' + invite.split('.')[0], '1'); } catch {}
+        show();
+      }
     } catch (e) { console.warn(e); fail(); }
   }
   function toggle() {
     if (active) return show();
     if (joining) return stop();
+    if (previous) {
+      const room = previous;
+      previous = null;
+      if (confirm(t('重新加入上次协作并同步最新改动？','Rejoin the last room and sync changes?', 'Rientrare nella stanza e sincronizzare le modifiche?'))) {
+        window.history.replaceState(null, '', '#/tools/er?join=' + room);
+        join(true);
+        return;
+      }
+    }
     if (confirm(t('允许持链接者编辑当前 ER 图？使用 WebRTC 和加密公共中继。','Allow anyone with the link to edit this ER diagram via WebRTC and an encrypted public relay?', 'Consentire a chi ha il link di modificare il diagramma tramite WebRTC e relay pubblico cifrato?'))) start();
   }
-  function join() {
+  function join(resume) {
     const next = invitation();
     if (!next || ((active || joining) && next === invite)) return;
     if (active || joining) stop();
@@ -126,7 +136,9 @@ window.DDB.liveShare = function (button, editor) {
     guest = true;
     suffix = guestId();
     editor.lock();
-    if (confirm(t('加入多人编辑？仅打开可信链接。你的个人草稿会保留。','Join this shared editor? Only open trusted links. Your local draft is preserved.', 'Partecipare alla modifica? Apri solo link fidati. La tua bozza sarà conservata.'))) start(invite);
+    let owner = false;
+    try { owner = sessionStorage.getItem('ddb-owner-' + next.split('.')[0]) === '1'; } catch {}
+    if (resume === true || owner || confirm(t('加入多人编辑？仅打开可信链接。你的个人草稿会保留。','Join this shared editor? Only open trusted links. Your local draft is preserved.', 'Partecipare alla modifica? Apri solo link fidati. La tua bozza sarà conservata.'))) start(invite);
     else stop();
   }
   return {toggle, join, stop, get suffix() { return guest ? suffix : ""; }, get guest() { return guest; }, get undo() { return active?.undo; }, update(typing) { active?.update(typing); }};

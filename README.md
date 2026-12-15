@@ -180,23 +180,27 @@ another computer"* message, the file carries the "downloaded from the internet" 
 - Data lives only in your browser; use **Export / Download** to keep a copy.
 
 
-### Multiplayer ER editing (v1.5.26)
+### Multiplayer ER editing (v1.5.27)
 
-Click **P2P** in designER and copy the invitation. Anyone with the link can edit the model, so share it only with trusted people. Keep the host tab open. Click **P2P** again to stop sharing or leave as a guest. Guest drafts are kept separate. Save a copy before leaving if you need one.
+Click **P2P** in designER and copy the invitation. Anyone with the link can edit the model, so share it only with trusted people. Use v1.5.27 on all participants and create a new invitation for sessions from older versions.
 
-Yjs merges changes to individual fields and items. Simultaneous changes to a single field converge on one value. Undo during a session affects your own edits. After brief disconnections the editors exchange state vectors to catch up. Closing the host ends live synchronization. Offline guests can miss the end notification.
+**★** marks the current host. Choose **P2P → Leave room** to leave without interrupting the other editors. The earliest remaining synchronized editor takes over automatically. An abrupt disconnect normally takes about 11–14 seconds to detect. If two people join simultaneously their session IDs break the tie. Reopen the original invitation or click **P2P** after leaving to rejoin and load the current shared model. A returning participant does not preempt the new host.
+
+The room exists while at least one synced editor stays online. Guest drafts are separate. Save or export a copy before leaving, especially if you are the last editor. There is no permanent server copy. All participants need a reachable network path to another editor. Network partitions can temporarily produce different hosts. Reconnected editors exchange state vectors and merge changes through Yjs. Simultaneous changes to a single field converge on one value. Undo during a session affects your own edits.
 
 The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a public WebSocket relay (HiveMQ, port 8884) start in parallel. Updates use AES-GCM on both paths. Services may observe connection metadata. Sharing requires at least one reachable path and a secure context. Public services have no availability guarantee. Local editing needs no network.
 
 ### Docker (Linux amd64)
 
-Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v1.5.26/deepDB-1.5.26-docker-linux-amd64.tar.gz), then run
+Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v1.5.27/deepDB-1.5.27-docker-linux-amd64.tar.gz), then run
 
 ```sh
-docker load -i deepDB-1.5.26-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 deepdb:1.5.26
+docker load -i deepDB-1.5.27-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 deepdb:1.5.27
 ```
 
-Open http://localhost:8080/ or build from source with `docker build -t deepdb:1.5.26 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
+Open http://localhost:8080/ or build from source with `docker build -t deepdb:1.5.27 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
 
 Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm run build`. With Python Playwright and Chromium installed, run `TEST_URL=http://localhost:8080/ python tools/collab/test_sync.py` from the repository root. This test uses the external signaling and relay services with temporary sample data.
+
+Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
