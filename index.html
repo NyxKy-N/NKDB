@@ -6,6 +6,17 @@
 <title>deepDB · database design tools</title>
 <meta name="description" content="A local, offline toolkit for ER modelling, document schemas, relational-algebra expressions and ER-to-schema translation.">
 <meta name="theme-color" content="#f1efe7">
+<script>
+if (/^#\/tools\/er\?join=/.test(location.hash)) {
+  for (const name of ['peerjs.min','sync.min','er-schema','er']) {
+    const hint = document.createElement('link');
+    hint.rel = 'preload';
+    hint.as = 'script';
+    hint.href = 'assets/js/' + name + '.js';
+    document.head.appendChild(hint);
+  }
+}
+</script>
 <script src="assets/js/boot.js"></script>
 <link rel="stylesheet" href="assets/css/style.css">
   <link rel="stylesheet" href="assets/css/home-alt.css">
@@ -34,7 +45,6 @@
 <script src="assets/js/core.js"></script>
 <script src="assets/js/i18n-dict.js"></script>
 <script src="assets/js/i18n.js"></script>
-  <script src="assets/js/peerjs.min.js"></script>
   <script src="assets/js/live.js"></script>
   <script src="assets/js/app.js"></script>
 </body>
