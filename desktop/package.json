@@ -1,7 +1,7 @@
 {
   "name": "deepdb-desktop",
   "productName": "deepDB",
-  "version": "2.3.6",
+  "version": "2.3.7",
   "description": "deepDB — database design teaching tools, packaged as a standalone Windows app.",
   "main": "main.js",
   "author": "NyxKy",
@@ -10,7 +10,7 @@
   "scripts": {
     "prepare:web": "node build/prepare.mjs",
     "start": "node build/prepare.mjs && electron .",
-    "build:exe": "node build/prepare.mjs && electron-builder --win",
+    "build:exe": "node build/prepare.mjs && electron-builder --win --publish never",
     "build:clean": "node build/clean.mjs"
   },
   "dependencies": {
@@ -42,12 +42,6 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
         }
       ],
       "icon": "build/icon.png",
@@ -59,9 +53,6 @@
       "createDesktopShortcut": true,
       "shortcutName": "deepDB",
       "artifactName": "deepDB-${version}-windows-${arch}-setup.${ext}"
-    },
-    "portable": {
-      "artifactName": "deepDB-${version}-windows-${arch}-portable.${ext}"
     },
     "publish": [
       {

@@ -1,0 +1,100 @@
+(() => {
+  const {categories, releases} = window.deepDBHistory;
+  const {esc} = DDB.util;
+  const fold = value => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  const search = releases.map(r => fold([r.version, r.date, r.title, ...r.changes.map(c=>c.text),
+    ...Object.values(r.translations).flatMap(x=>[x.title,...x.changes])].join(' ')));
+  window.mountChangelog = view => {
+    const t = WS.t;
+    const latest = releases[0].version;
+    const requested = location.hash.split('/')[2];
+    // A shared URL opens a single release, independent of browser scroll restoration.
+    const selected = releases.find(r => r.version === requested);
+    let query = selected ? 'v'+requested : '', filter = '', limit = 10;
+    const open = new Set([selected?.version || latest]);
+    const root = document.createElement('section');
+    root.className = 'release-page';
+    root.dataset.i18nSkip = '';
+    view.replaceChildren(root);
+    let list, count, more;
+    function draw() {
+      const language = document.documentElement.lang;
+      const lang = language.slice(0,2);
+      const idx = ['en','it','zh'].indexOf(lang);
+      const date = new Intl.DateTimeFormat(language,{dateStyle:'long',timeZone:'UTC'});
+      const words = fold(query.trim()).split(/\s+/);
+      const exact = /^v?(\d+\.\d+\.\d+)$/.exec(fold(query.trim()));
+      const matches = releases.filter((r,i) =>
+        (!filter || r.changes.some(c=>c.category===filter)) && (exact ? r.version===exact[1] : words.every(w=>search[i].includes(w))));
+      count.textContent = matches.length ? t(matches.length===1?'1 release':matches.length+' releases',matches.length===1?'1 versione':matches.length+' versioni',matches.length+' 个版本')
+        : t('No matches. Try another term or category.','Nessun risultato. Cambia parola o categoria.','未找到匹配版本，请更换关键词或分类。');
+      more.hidden = limit >= matches.length;
+      list.innerHTML = matches.slice(0,limit).map(r=>{
+        const local = r.translations[lang] || r;
+        const v = r.version;
+        const changes = r.changes.map((c,i)=>
+          '<li><b>'+esc(categories[c.category][idx] || categories[c.category][0])+'</b><span>'+
+          esc(local===r?c.text:local.changes[i])+'</span></li>').join('');
+        return `<details data-version="${v}" ${open.has(v)?'open':''}>
+          <summary><span class="release-meta"><strong>v${v}</strong>
+          ${v===latest?'<em>'+t('Latest','Ultima','最新')+'</em>':''}
+          <time datetime="${r.date}">${date.format(new Date(r.date))}</time></span>
+          <span class="release-title">${esc(local.title)}</span></summary>
+          <ul>${changes}</ul>
+          <footer><a href="#/changelog/${v}">${t('Link to this version','Link alla versione','版本链接')}</a>
+          <a target="_blank" rel="noopener noreferrer" href="https://github.com/NyxKy-N/deepDB/releases/tag/v${v}">GitHub Release</a></footer>
+        </details>`;
+      }).join('');
+    }
+    function render() {
+      const label = t('Changelog','Cronologia versioni','更新日志');
+      const searchLabel = t('Version, keyword or year','Versione, parola o anno','版本号、关键词或年份');
+      document.title = label+' · deepDB';
+      root.innerHTML = `<a href="#/about">${t('About deepDB','Informazioni su deepDB','关于 deepDB')}</a>
+        <h1>${label}</h1>
+        <div class="release-filters">
+        <input type="search" aria-label="${searchLabel}" placeholder="${searchLabel}">
+        <select aria-label="${t('Category','Categoria','类别')}"><option value="">${t('All categories','Tutte le categorie','全部类别')}</option>
+        ${Object.entries(categories).map(([k,a])=>'<option value="'+k+'">'+esc(t(...a))+'</option>').join('')}</select>
+        <button type="button" class="to-latest">${t('Latest release','Ultima versione','回到最新')}</button></div>
+        <p role="status"></p><div class="release-list"></div>
+        <button type="button" class="more-releases">${t('Show older releases','Mostra versioni precedenti','查看更多历史版本')}</button>`;
+      const input = root.querySelector('input'), select = root.querySelector('select');
+      list = root.querySelector('.release-list');
+      more = root.querySelector('.more-releases');
+      count = root.querySelector('[role=status]');
+      input.value = query;
+      select.value = filter;
+      input.oninput = select.onchange = () => {
+        query = input.value; filter = select.value; limit = 10;
+        if (location.hash.split('/')[2]) history.replaceState(history.state,'','#/changelog');
+        draw();
+      };
+      list.addEventListener('toggle', e => {
+        if (e.target.isConnected && e.target.matches('details')) {
+          const v = e.target.dataset.version;
+          if (e.target.open) open.add(v); else open.delete(v);
+        }
+      },true);
+      more.onclick = () => {
+        const first = limit;
+        limit += 10;
+        draw();
+        list.children[first]?.querySelector('summary').focus();
+      };
+      root.querySelector('.to-latest').onclick = () => {
+        open.clear(); open.add(latest);
+        input.value = select.value = '';
+        input.oninput();
+        window.scrollTo(0,0);
+        list.querySelector('summary').focus({preventScroll:true});
+      };
+      draw();
+    }
+    root.addEventListener('localize',render);
+    render();
+    window.scrollTo(0,0);
+    if (selected) list.querySelector('summary').focus({preventScroll:true});
+    else if (requested) count.textContent=t('Version not found','Versione non trovata','版本不存在');
+  };
+})();

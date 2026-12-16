@@ -1,12 +1,17 @@
-const NAME = 'deepdb-2.3.6-v6';
+importScripts('./assets/js/version.js');
+const NAME = 'deepdb-' + self.DEEPDB_VERSION + '-v7';
 const shell = [
   './',
   './index.html',
   './webmanifest.json',
   './assets/img/deepdb.svg',
+  './assets/data/changelog.js',
+  './assets/css/info.css',
+  ...['avatar.jpg','chatgpt.svg','deepseek-icon.png','gemini.png'].map(s=>'./assets/img/'+s),
+  ...['designer','translater','designqt','noer'].map(s=>'./assets/img/shots/'+s+'.png'),
   ...['theme', 'studio', 'style', 'editorial-ui', 'home-alt'].map((s) => './assets/css/' + s + '.css'),
   ...[
-    'workspace',
+    'version', 'changelog', 'workspace',
     'studio',
     'app',
     'boot',
@@ -27,6 +32,7 @@ const shell = [
   ].map((s) => './assets/js/' + s + '.js'),
   './assets/vendor/extras.js',
 ];
+const shellURLs = new Set(shell.map(x=>new URL(x,self.registration.scope).href));
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(shell))));
 self.addEventListener('activate', (e) =>
   e.waitUntil(
@@ -34,7 +40,7 @@ self.addEventListener('activate', (e) =>
       .keys()
       .then((keys) =>
         Promise.all(keys.filter((k) => k.startsWith('deepdb-') && k !== NAME).map((k) => caches.delete(k))),
-      ),
+      ).then(() => self.clients.claim()),
   ),
 );
 self.addEventListener('fetch', (e) => {
@@ -51,7 +57,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(e.request).catch(() => caches.match(u.href)));
     return;
   }
-  if (shell.some((x) => new URL(x, self.registration.scope).href === u.href))
+  u.hash = "";
+  if (shellURLs.has(u.href))
     e.respondWith(
       caches.open(NAME).then(async (c) => {
         try {

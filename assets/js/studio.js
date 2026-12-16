@@ -119,7 +119,7 @@
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.6</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>' + DEEPDB_VERSION + '</small></a>' +
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(
@@ -175,18 +175,6 @@
           outlang: t('Report language', 'Lingua della relazione', '报告语言'),
           orientation: t('Orientation', 'Orientamento', '纸张方向'),
           paper: t('Paper size', 'Formato carta', '纸张大小'),
-          nickname: t('Name shown to collaborators', 'Nome visibile ai collaboratori', '协作显示名称'),
-          font: t('Text size', 'Dimensione testo', '文字大小'),
-          bg: t('Canvas color', 'Colore della tela', '画布底色'),
-          attrs: t('Attributes', 'Attributi', '属性集'),
-          rules: t('Dependencies · one per line', 'Dipendenze · una per riga', '依赖关系 · 每行一条'),
-          x: t('Closure of', 'Chiusura di', '求闭包的属性'),
-          decomposition: t('Proposed split', 'Decomposizione proposta', '待检查的分解'),
-          collection: t('Collection', 'Collezione', '集合名称'),
-          docs: t('Document list', 'Elenco documenti', '文档列表'),
-          exercise: t('Exercise', 'Esercizio', '选择练习'),
-          style: t('Notation', 'Notazione', '表示法'),
-          strategy: t('Inheritance mapping', 'Strategia di ereditarietà', '继承映射'),
         };
         for (const [key, name] of Object.entries(labels)) {
           const control = $('#' + key);
@@ -227,14 +215,22 @@
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
     const history = (await file(id + '/history')) || [];
     const active = current();
+    const invalidProject = () => t('Invalid deepDB project file.', 'File di progetto deepDB non valido.', '无效的 deepDB 项目文件。');
+    const validate = o => {
+      if (o?.format !== 'deepDB/2' || typeof o.name !== 'string' || !o.name.trim() ||
+          !o.data || typeof o.data !== 'object' || Array.isArray(o.data)) throw Error(invalidProject());
+    };
     const importOne = async (f) => {
-      const o = JSON.parse(await f.text());
-      if (o.format === 'deepDB/batch' && Array.isArray(o.projects)) {
-        for (const x of o.projects) if (x.format === 'deepDB/2') await create(x.name, x, null);
+      const text = await f.text();
+      let o;
+      try { o = JSON.parse(text); } catch { throw Error(invalidProject()); }
+      if (o?.format === 'deepDB/batch' && Array.isArray(o.projects)) {
+        o.projects.forEach(validate);
+        for (const x of o.projects) await create(x.name, x, null);
         draw();
         return;
       }
-      if (o.format !== 'deepDB/2' || !o.data) throw Error('Invalid .deepdb');
+      validate(o);
       await create(o.name, o);
     };
     main.innerHTML =
@@ -358,8 +354,8 @@
     const server = async (push) => {
       const url = new URL(v('server').replace(/\/?$/, '/') + encodeURIComponent(v('room')), location.href);
       if (!['localhost', '127.0.0.1'].includes(url.hostname) && url.protocol !== 'https:')
-        throw Error('HTTPS required');
-      if (!v('token')) throw Error('Token required');
+        throw Error(t('Use HTTPS for remote servers.', 'Usa HTTPS per i server remoti.', '远程服务器必须使用 HTTPS。'));
+      if (!v('token')) throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
       const res = await fetch(url, {
         headers: { Authorization: 'Bearer ' + v('token'), 'Content-Type': 'application/json' },
         method: push ? 'POST' : 'GET',
@@ -368,9 +364,10 @@
       });
       if (!res.ok) throw Error('HTTP ' + res.status);
       set('server', v('server'));
-      if (push) toast('✓');
+      if (push) toast(t('Backup saved.', 'Backup salvato.', '备份已保存。'));
       else {
-        const o = await res.json();
+        const o = await res.json().catch(() => null);
+        validate(o);
         await create(o.name, o);
       }
     };

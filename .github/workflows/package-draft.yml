@@ -40,11 +40,15 @@ jobs:
             npm run prepare:web
             npx electron-builder --win --publish never
             dir=dist
-            cp dist/latest.yml dist/*.blockmap ../out/
+            cp dist/latest.yml "dist/deepDB-$v-windows-x64-setup.exe.blockmap" ../out/
             node -e "const fs=require('fs'),hash=require('crypto').createHash('sha512').update(fs.readFileSync('dist/deepDB-$v-windows-x64-setup.exe')).digest('base64');if(!fs.readFileSync('dist/latest.yml','utf8').includes(hash))throw Error('update digest')"
           fi
           node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='clean'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"
-          cp "$dir"/*.exe ../out/
+          prefix=deepDB
+          if [ "$EDITION" = clean ]; then prefix=deepDB-Clean; fi
+          setup="$prefix-$v-windows-x64-setup.exe"
+          test "$(find "$dir" -maxdepth 1 -iname '*.exe' -printf '%f')" = "$setup"
+          cp "$dir/$setup" ../out/
       - name: Docker
         if: matrix.edition == 'docker'
         run: |
@@ -78,11 +82,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          test "$(ls out | wc -l)" = 7
+          set -euo pipefail
+          v=${RELEASE_TAG#v}
+          files=("out/deepDB-$v-windows-x64-setup.exe" "out/deepDB-Clean-$v-windows-x64-setup.exe" "out/deepDB-$v-windows-x64-setup.exe.blockmap" "out/latest.yml" "out/deepDB-$v-docker-linux-amd64.tar.gz")
+          diff <(printf '%s\n' "${files[@]}" | sort) <(find out -mindepth 1 | sort)
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           draft=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name==\"$RELEASE_TAG\") | .id")
           test -n "$draft"
           sha256sum out/* > /tmp/expected
-          gh release upload "$RELEASE_TAG" out/*
+          gh release upload "$RELEASE_TAG" "${files[@]}"
           gh api "repos/$GH_REPO/releases/$draft" --jq '.assets[] | [.digest,.name] | @tsv' | sed 's/^sha256://;s|\t|  out/|' > /tmp/actual
           diff <(sort /tmp/expected) <(sort /tmp/actual)

@@ -39,7 +39,7 @@ config.directories={output:'../clean-win-'+pkg.version,buildResources:'../../bui
 config.win.icon='../../build/icon.png';
 config.electronVersion=pkg.devDependencies.electron;
 config.npmRebuild=false;
-for(const k of ['win','nsis','portable'])config[k].artifactName=config[k].artifactName.replace('deepDB-','deepDB-Clean-');
+for(const k of ['win','nsis'])config[k].artifactName=config[k].artifactName.replace('deepDB-','deepDB-Clean-');
 config.publish=null;
 delete pkg.build;
 delete pkg.scripts;

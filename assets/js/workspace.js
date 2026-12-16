@@ -49,8 +49,11 @@
     return (connection ||= new Promise((resolve, reject) => {
       const q = indexedDB.open('deepDB-studio', 1);
       q.onupgradeneeded = () => q.result.createObjectStore('files');
-      q.onsuccess = () => resolve(q.result);
-      q.onerror = () => reject(q.error);
+      q.onsuccess = () => {
+        q.result.onversionchange = () => { q.result.close(); connection = null; };
+        resolve(q.result);
+      };
+      q.onerror = () => { connection = null; reject(q.error); };
     }));
   }
   async function file(k, value) {
@@ -82,7 +85,7 @@
       history: (await file(pid + '/history')) || [],
     };
   }
-  const data = () => Object.fromEntries(kinds.map((k) => [k, get(k)]).filter((x) => x[1]));
+  const data = () => Object.fromEntries(kinds.map((k) => [k, readDraft(k)]).filter((x) => x[1]));
   function base64(bytes) {
     let s = '';
     for (let i = 0; i < bytes.length; i += 16000) s += String.fromCharCode(...bytes.slice(i, i + 16000));
@@ -100,20 +103,102 @@
     };
   }
   async function snapshot(label) {
-    if (!label && Date.now() - (snapshot.last || 0) < 60000) return;
+    if (!label && Date.now() - (snapshot.last || 0) < 60000) {
+      clearTimeout(timer);
+      timer = setTimeout(() => snapshot().catch(() => {}),60020 - (Date.now() - snapshot.last));
+      return;
+    }
+    const bytes = await file(id + '/db');
+    const obj = { format:'deepDB/2', name:current().name, created:new Date().toISOString(),
+      data:data(), database:bytes ? base64(bytes) : '' };
+    // A single read/write transaction serializes concurrent snapshot inserts.
+    const d = await db();
+    await new Promise((resolve,reject) => {
+      const tx = d.transaction('files','readwrite');
+      const store = tx.objectStore('files');
+      const key = id + '/history';
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const history = read.result || [];
+        if (!label && history.length && Date.now() - history[0].at < 60000) return;
+        history.unshift({at:Date.now(),label:label || 'Auto',author:json('nickname','Local'),obj});
+        store.put(history.slice(0,30),key);
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
     snapshot.last = Date.now();
-    const obj = await pack(),
-      history = obj.history;
-    delete obj.history;
-    if (!label && history.length && Date.now() - history[0].at < 60000) return;
-    history.unshift({ at: Date.now(), label: label || 'Auto', author: json('nickname', 'Local'), obj });
-    await file(id + '/history', history.slice(0, 30));
   }
+  // Keep the draft last seen by this editor separate from background reads
+  // made by the project list, exports and snapshots.
+  const baseline = new Map(), forks = new Map();
+  const readDraft = DDB.draft.load;
+  function stored(k) {
+    try { return localStorage.getItem(DDB.draft.key(k)); } catch { return null; }
+  }
+  DDB.draft.load = function(k) {
+    const value = readDraft(k);
+    if (!baseline.has(k)) baseline.set(k,stored(k));
+    return value;
+  };
+  function conflict(k,value) {
+    const raw = stored(k);
+    if (!baseline.has(k) || baseline.get(k) === raw) return false;
+    const next = JSON.stringify(value);
+    if (next === JSON.stringify(JSON.parse(raw)?.data ?? null)) { baseline.set(k,raw); return false; }
+    // A stale tab that only changed its zoom must not replace a newer model.
+    const base = JSON.parse(baseline.get(k))?.data ?? null;
+    if (next === JSON.stringify(base) || (value?.model && k !== 'translater' &&
+        JSON.stringify(base?.model) === JSON.stringify(value.model))) return true;
+    if (value === null) {
+      DDB.ui.toast(t('Draft changed in another tab. Reload before deleting.', 'Bozza modificata in un’altra scheda. Ricarica prima di eliminare.', '其他标签页已更改草稿，请刷新后再删除。'),'warn');
+      return true;
+    }
+    const previous = forks.get(k);
+    if (previous?.content === next) return true;
+    const pid = previous?.id || DDB.util.uid('project');
+    const target = original(k) + ':' + pid;
+    const prior = localStorage.getItem(target);
+    if (previous && previous.raw !== prior) forks.delete(k);
+    const copy = forks.has(k) || !previous ? pid : DDB.util.uid('project');
+    const saved = JSON.stringify({kind:k,data:value,savedAt:Date.now()});
+    const label = t('Recovered edits','Modifiche recuperate','恢复的编辑');
+    localStorage.setItem(original(k) + ':' + copy,saved);
+    meta({name:current().name+' · '+label+' ('+k+')',updated:Date.now()},copy);
+    if (!forks.has(k)) DDB.ui.toast(t(
+      'Another tab changed this draft. Your edits are in Projects under Recovered edits. Reload before continuing.',
+      'Un’altra scheda ha modificato la bozza. Trovi le tue modifiche in Progetti, sotto Modifiche recuperate. Ricarica prima di continuare.',
+      '其他标签页已修改草稿。本页编辑已在项目中另存为“恢复的编辑”，请刷新后继续。'),'warn');
+    forks.set(k,{id:copy,content:next,raw:saved});
+    return true;
+  }
+  window.addEventListener('storage', e => {
+    if (e.key === key + 'prefs') prefs();
+    if (e.key === key + 'projects') {
+      header();
+      const page = document.querySelector('body[data-route="projects"] .view-tool');
+      if (page && !page.contains(document.activeElement)) page.dispatchEvent(new Event('ws:refresh'));
+    }
+  });
+  const clear = DDB.draft.clear;
+  DDB.draft.clear = function(k) {
+    try {
+      if (conflict(k,null)) return false;
+      const ok = clear(k);
+      if (ok) baseline.set(k,null);
+      return ok;
+    } catch { return false; }
+  };
   let timer,
     changed = false;
   const save = DDB.draft.save;
   DDB.draft.save = function (k, v) {
-    const ok = save(k, v);
+    let ok = false;
+    try {
+      if (conflict(k,v)) return false;
+      ok = save(k,v);
+      if (ok) baseline.set(k,stored(k));
+    } catch { ok = false; }
     if (!ok) {
       DDB.ui.toast(
         t(
@@ -156,12 +241,12 @@
     else location.replace(u.href);
   }
   function check(o, depth = 0) {
-    if (depth > 100) throw Error('Too deep');
+    if (depth > 100) throw Error(t('Project nesting is too deep.','Troppi livelli nel progetto.','项目嵌套过深。'));
     if (!o || typeof o !== 'object') return;
     for (const [k, v] of Object.entries(o)) {
-      if (['__proto__', 'prototype', 'constructor'].includes(k)) throw Error('Invalid key');
+      if (['__proto__', 'prototype', 'constructor'].includes(k)) throw Error(t('Invalid project field.','Campo del progetto non valido.','项目字段无效。'));
       if (/^(id|\w+Id)$/.test(k) && v && (!/^[\w.:-]{1,160}$/.test(v) || v in Object.prototype))
-        throw Error('Invalid ID');
+        throw Error(t('Invalid element ID.','ID elemento non valido.','元素标识无效。'));
       check(v, depth + 1);
     }
   }
@@ -234,12 +319,14 @@
     DDB_BOOT.theme(p);
   }
   function palette() {
+    if (document.querySelector('.ws-dialog[open]')) return;
     const d = document.createElement('dialog');
     d.className = 'ws-dialog';
     d.dataset.i18nSkip = '';
     d.innerHTML = '<input autofocus><div></div>';
     const q = d.firstChild;
     q.placeholder = t('Find a tool…', 'Cerca strumento…', '搜索工具…');
+    q.setAttribute('aria-label',q.placeholder);
     const all = {
       er: () => 'designER',
       translater: () => 'translatER',

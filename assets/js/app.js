@@ -25,6 +25,7 @@ const ROUTES = {
   Object.entries(WS.modules).forEach(([key,label]) => {
     ROUTES['tools/'+key] = { key, nav:key, title:label()+' · deepDB', scripts:['assets/js/er-schema.js','assets/js/studio.js'] };
   });
+  ROUTES.changelog = {key:'changelog', nav:'', title:'Changelog · deepDB', scripts:['assets/data/changelog.js','assets/js/changelog.js']};
   ROUTES['about'] = { key: 'about', nav: '', title: 'About · deepDB' };
 
   /* ---------------- 界面（单一浅色主题） ---------------- */
@@ -226,6 +227,7 @@ const ROUTES = {
   function parseRoute() {
     const raw = String(location.hash || '').split('?join=')[0].replace(/^#\/?/, '').replace(/\/+$/, '');
     if(/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)) return ROUTES['tools/projects'];
+    if (/^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)) return ROUTES.changelog;
     return ROUTES[raw] || ROUTES[''];
   }
 
@@ -271,6 +273,7 @@ const ROUTES = {
   function routeReady(route) {
     if (route.key === 'home') return !!window.DDB_HOMEALT;
     if (route.key === 'about') return true;
+    if (route.key === 'changelog') return !!(window.deepDBHistory && window.mountChangelog);
     return !!(DDB.tools && DDB.tools[route.key]);
   }
 
@@ -289,51 +292,47 @@ const ROUTES = {
 
   /* ---------------- About page ---------------- */
   function showAbout() {
-    if (altUnmount) { try { altUnmount(); } catch (e) {} altUnmount = null; }
-    view.classList.remove('view--tool', 'view--althome');
-    view.innerHTML = [
-      '<div class="aboutpage">',
-      '  <section class="about-hero">',
-      '    <a class="btn btn--sm about-back" href="#/"><span>← HOME</span></a>',
-      '    <div class="about-label">( ABOUT DEEPDB )</div>',
-      '    <h1 class="about-title">ABOUT</h1>',
-      '    <p class="about-lead">A tiny database-design studio in the browser. Four tools, three languages, one theme — drawn by one author and helped by one very patient whale.</p>',
-      '  </section>',
-      '  <div class="about-grid">',
-      '    <article class="about-card">',
-      '      <div class="about-card-head">',
-      '        <img class="about-avatar" data-author-avatar src="assets/img/avatar.jpg" alt="NyxKy" loading="lazy">',
-      '        <div><div class="about-label">AUTHOR</div><h2>NyxKy</h2></div>',
-      '      </div>',
-      '      <p>Designs and codes deepDB. Draws ER models for fun, then argues with the foreign-key checker.</p>',
-      '      <div class="about-tags"><span>DESIGN</span><span>FRONT-END</span><span>ER MODELLING</span></div>',
-      '      <div class="about-links">',
-      '        <a href="https://github.com/NyxKy-N" target="_blank" rel="noopener"><span>GITHUB ↗</span></a>',
-      '        <a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener"><span>REPO ↗</span></a>',
-      '      </div>',
-      '    </article>',
-      '    <article class="about-card">',
-      '      <div class="about-card-head">',
-      '        <img class="about-avatar dark" src="assets/img/deepseek.png" alt="Deepseek" loading="lazy">',
-      '        <div><div class="about-label">HELPER</div><h2>Deepseek</h2></div>',
-      '      </div>',
-      '      <p>Mascot, rubber duck and co-author of the long patches. Stays calm while the layout gets rebuilt for the ninth time.</p>',
-      '      <div class="about-tags"><span>CODE</span><span>COPY</span><span>DESIGN FEEDBACK</span></div>',
-      '      <div class="about-links">',
-      '        <a href="https://www.deepseek.com" target="_blank" rel="noopener"><span>DEEPSEEK ↗</span></a>',
-      '      </div>',
-      '    </article>',
-      '  </div>',
-      '  <div class="about-table">',
-      '    <div class="about-row"><b>WHAT IT IS</b><span>A pure-static teaching site for relational and document models — no build step, no server, no upload. Models stay in your browser.</span></div>',
-      '    <div class="about-row"><b>STACK</b><span>Vanilla HTML / CSS / JavaScript. Classic scripts, localStorage drafts, CSS-first motion. Fonts: Anton, Space Grotesk, Instrument Serif.</span></div>',
-      '    <div class="about-row"><b>INSPIRATION</b><span>Tool set modelled on <a href="https://designerdb.io/#tools" target="_blank" rel="noopener">designerdb.io</a>; the editorial home language nods to <a href="https://altshift.agency/" target="_blank" rel="noopener">altshift.agency</a>.</span></div>',
-      '    <div class="about-row"><b>SOURCE</b><span><a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener">github.com/NyxKy-N/deepDB</a> · <a href="https://deepdbweb.vercel.app/#/" target="_blank" rel="noopener">deepdbweb.vercel.app</a></span></div>',
-      '    <div class="about-row"><b>LICENCE</b><span>© 2026 deepDB® — models designed differently. Content and code by the author; helper credits to Deepseek.</span></div>',
-      '  </div>',
-      '</div>',
-    ].join('\n');
-    window.scrollTo(0, 0);
+    const t = WS.t;
+    const repo = 'https://github.com/NyxKy-N/deepDB';
+    const link = (url, label) => '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
+    const helpers = [
+      ['DeepSeek', '', 'deepseek-icon.png', 'https://www.deepseek.com/'],
+      ['GPT', 'OpenAI', 'chatgpt.svg', 'https://chatgpt.com/'],
+      ['Gemini', 'Google', 'gemini.png', 'https://gemini.google.com/'],
+    ];
+    const title = t('About','Informazioni','关于');
+    document.title = title + ' · deepDB';
+    view.innerHTML = `
+      <div class="aboutpage info-page" data-i18n-skip>
+        <section class="about-hero">
+          <div class="about-label">deepDB / v${DEEPDB_VERSION}</div>
+          <h1 class="about-title">${title}</h1>
+          <p class="about-lead">${t('Draw ER diagrams, write relational schemas, model documents and explore relational algebra. Work locally or invite others to edit together.', 'Disegna diagrammi ER, scrivi schemi relazionali, modella documenti ed esplora l’algebra relazionale. Lavora in locale o invita altre persone a collaborare.', '用四个编辑器绘制 ER 图、编写关系模式、设计文档模型、探索关系代数。可以本地工作，也可以邀请他人一起编辑。')}</p>
+          <div class="about-actions"><a href="#/changelog">${t('Changelog','Cronologia versioni','更新日志')}</a>
+          ${link(repo+'/releases/latest',t('Download latest','Scarica l’ultima versione','下载最新版'))}</div>
+        </section>
+        <div class="about-grid">
+          <article class="about-card">
+            <div class="about-card-head">
+              <img class="about-avatar" data-author-avatar src="assets/img/avatar.jpg" alt="NyxKy">
+              <div><div class="about-label">${t('Author','Autore','作者')}</div><h2>NyxKy</h2></div>
+            </div>
+            <p>${t('Designs and develops deepDB, from the modelling tools to the interface.','Progetta e sviluppa deepDB, dagli strumenti di modellazione all’interfaccia.','负责 deepDB 的设计与开发，包括建模工具和界面。')}</p>
+            <div class="about-links">${link('https://github.com/NyxKy-N',t('GitHub profile','Profilo GitHub','GitHub 主页'))}</div>
+          </article>
+          <article class="about-card">
+            <h2 class="about-label">${t('AI helpers','Assistenti IA','AI 助手')}</h2>
+            <div class="helper-list">${helpers.map(([name,org,img,url])=>link(url,
+              '<img alt="'+name+'" src="assets/img/'+img+'"><span>'+name+(org?'<small>'+org+'</small>':'')+'</span>')).join('')}</div>
+          </article>
+        </div>
+        <div class="about-table">
+          <div class="about-row"><b>${t('Project','Progetto','项目')}</b><span>${link(repo,'GitHub')} · ${link(repo+'/issues',t('Report an issue','Segnala un problema','反馈问题'))} · ${link('https://deepdbweb.vercel.app/#/',t('Website','Sito web','项目网站'))}</span></div>
+          <div class="about-row"><b>${t('Inspiration','Ispirazione','设计灵感')}</b><span>${link('https://designerdb.io/#tools','designerdb.io')} · ${link('https://altshift.agency/','Alt Shift')}</span></div>
+          <div class="about-row"><b>© 2026 NyxKy</b><span>deepDB · HTML, CSS, JavaScript · Anton, Space Grotesk, Instrument Serif</span></div>
+        </div>
+      </div>`;
+    window.scrollTo(0,0);
   }
 
   /* ---------------- Global menu drawer ---------------- */
@@ -847,13 +846,22 @@ const ROUTES = {
 
   let prevRouteKey = null;
 
+  let revision = 0;
   function render() {
+    const ticket = ++revision;
+    view.style.viewTransitionName = '';
     const route = parseRoute();
+    if (['about','changelog'].includes(route.key) && !document.getElementById('info-css')) {
+      const css=document.createElement('link');
+      css.id='info-css'; css.rel='stylesheet'; css.href='assets/css/info.css'; document.head.append(css);
+    }
     if (!routeReady(route)) {
-      view.innerHTML = '<div class="router-loading" role="status">Loading…</div>';
-      ensureRoute(route).then(renderNow, function (err) {
+      view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
+      ensureRoute(route).then(() => { if (ticket === revision) renderNow(); }, function (err) {
+        if (ticket !== revision) return;
+        for (const src of route.scripts || []) delete SCRIPT_CACHE[src];
         console.error('[deepDB] route load failed', err);
-        view.innerHTML = '<div class="home"><div class="err-note">Page failed to load. Please check assets/js files.</div></div>';
+        view.innerHTML = '<div class="home"><div class="err-note">' + WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。') + '</div></div>';
       });
       return;
     }
@@ -871,6 +879,7 @@ const ROUTES = {
     while (view.firstChild) view.removeChild(view.firstChild);
     if (route.key === 'home') showHome();
     else if (route.key === 'about') showAbout();
+    else if (route.key === 'changelog') window.mountChangelog(view);
     else showTool(route);
     ensureHeaderMenu();
     bindMenuTriggers();
@@ -886,6 +895,7 @@ const ROUTES = {
   }
 
   function renderNow() {
+    const ticket = revision;
     const route = parseRoute();
     const isRouteChange = !!prevRouteKey && prevRouteKey !== route.key;
     const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
@@ -897,9 +907,11 @@ const ROUTES = {
       view.style.viewTransitionName = 'ddb-workspace';
       try {
         const vt = document.startViewTransition(function () {
-          applyRouteDom(route);
+          if (ticket === revision) applyRouteDom(route);
         });
-        vt.finished.finally(function () {
+        vt.ready.catch(() => {}); // A later navigation may skip this transition.
+        vt.finished.catch(() => {}).then(function () {
+          if (ticket !== revision) return;
           view.style.viewTransitionName = '';
           routeFocus(route);
           prevRouteKey = route.key;
@@ -949,7 +961,11 @@ const ROUTES = {
     e.stopPropagation();
     if (window.DDB_I18N) window.DDB_I18N.setLang(t.getAttribute('data-set-lang'));
   });
-  window.addEventListener('ddb:lang', syncLangChips);
+  window.addEventListener('ddb:lang', () => {
+    syncLangChips();
+    if (view.querySelector('.info-page')) showAbout();
+    view.querySelector('.release-page')?.dispatchEvent(new Event('localize'));
+  });
 
   let lastCompact = window.innerWidth <= 1024;
   window.addEventListener('resize', function () {

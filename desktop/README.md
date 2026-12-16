@@ -1,12 +1,12 @@
 # deepDB Desktop (Windows)
 
-A thin Electron shell around the static deepDB site: one portable `.exe` that runs
+A thin Electron shell around the static deepDB site: an installed application that runs
 the whole toolset offline — no browser setup, no source code download.
 
 ## Download
 
-Grab `deepDB-<version>-win-x64.exe` from the [Releases page](https://github.com/NyxKy-N/deepDB/releases).
-Double-click to run (portable, no installation).
+Grab `deepDB-<version>-windows-x64-setup.exe` from the [Releases page](https://github.com/NyxKy-N/deepDB/releases).
+Run the x64 installer. Export projects before changing editions. Standard and Clean use separate profiles.
 
 ## Build from source
 
@@ -14,7 +14,7 @@ Double-click to run (portable, no installation).
 cd desktop
 npm install
 npm run build:exe
-# -> dist/deepDB-<version>-win-x64.exe
+# -> dist/deepDB-<version>-windows-x64-setup.exe
 ```
 
 `npm run prepare:web` copies the repository root `index.html` and `assets/` into

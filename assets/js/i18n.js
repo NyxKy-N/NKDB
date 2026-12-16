@@ -340,7 +340,9 @@
     try { walk(document.body); } finally { applying = false; }
 
     if (window.MutationObserver && document.body) {
-      var mo = new MutationObserver(function () { schedule(); });
+      var mo = new MutationObserver(function (records) {
+        if (records.some(r => !r.target.closest?.('[data-i18n-skip]'))) schedule();
+      });
       mo.observe(document.body, { childList: true, subtree: true });
     }
     window.DDB_I18N = {
