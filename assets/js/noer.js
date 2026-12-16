@@ -235,6 +235,8 @@
 
     /* 草稿：刷新后保留当前编辑内容 */
     function saveDraft() {
+      DDB.room.change('noer');
+      if(DDB.room.guest){clearTimeout(draftTimer);return;}
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
         DDB.draft.save('noer', { model: state.model, view: state.view });
@@ -264,6 +266,7 @@
       saveDraft();
     }
     function schedulePush() {
+      DDB.room.change('noer');
       dirty = true;
       clearTimeout(histTimer);
       histTimer = setTimeout(function () {
@@ -1248,6 +1251,21 @@
 
     // 对外暴露给 app.js 的保存/载入辅助（打开工具时若有草稿则恢复）
     boot();
+
+    function applyShared(value) {
+      clearTimeout(draftTimer); clearTimeout(histTimer);
+      dirty=false;state.refMode=false;state.refFrom=null;
+      state.model = normalize(value || emptyModel());
+      state.sel=null; history.reset(); refresh();
+    }
+    DDB.room.attach('noer',{
+      root,
+      read:()=>structuredClone(state.model),
+      snapshot:()=>structuredClone({model:state.model,view:state.view}),
+      write:applyShared,
+      restore(saved){state.view=saved.view;applyShared(saved.model);applyView()},
+      busy:()=>drag || (!!root.querySelector('.dragging'))
+    });
 
     /* 触屏双指缩放（手机 / 平板） */
     const removePinch = (function () {

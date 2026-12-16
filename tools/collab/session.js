@@ -86,6 +86,97 @@ window.startCollab = async function (ui, invite) {
   const model = doc.getMap('er');
   let base = host ? ui.get() : {};
   if (host) patch(model, {}, base);
+  // Independent shared records prevent a table edit from replacing a collection or query.
+  const channels = new Map();
+  function splitTool(k, value) {
+    const records = new Map();
+    if (!value) return records;
+    const field = k === 'noer' ? 'collections' : k === 'translater' ? 'tables' : null;
+    const meta = { ...value };
+    if (field) {
+      const nested = k === 'noer' ? 'fields' : 'attrs';
+      delete meta[field];
+      for (const [index, row] of value[field].entries()) {
+        const { [nested]: children, ...head } = row;
+        records.set('row:' + row.id, JSON.stringify([index, head]));
+        for (const [at, item] of (children || []).entries())
+          records.set('item:' + row.id + ':' + item.id, JSON.stringify([at, item, row.id]));
+      }
+    } else if (value.root) {
+      // A node references its children by ID, so editing siblings is independent.
+      function visit(n) {
+        const row = { ...n, children: (n.children || []).map(visit) };
+        records.set('node:' + n.id, JSON.stringify(row));
+        return n.id;
+      }
+      meta.root = visit(value.root);
+    }
+    records.set('meta', JSON.stringify(meta));
+    return records;
+  }
+  function toolValue(k) {
+    const map = channels.get(k);
+    if (!map.has('meta')) return null;
+    const value = JSON.parse(map.get('meta'));
+    if (k === 'ra') {
+      const visited = new Set();
+      function readNode(id, depth) {
+        if (depth > 64 || visited.has(id) || !map.has('node:' + id)) return null;
+        visited.add(id);
+        const row = JSON.parse(map.get('node:' + id));
+        row.children = row.children.map((child) => readNode(child, depth + 1));
+        return row;
+      }
+      value.root = readNode(value.root, 0);
+    } else {
+      const rows = [],
+        items = new Map();
+      for (const [id, payload] of map) {
+        if (id.startsWith('row:')) rows.push(JSON.parse(payload));
+        if (id.startsWith('item:')) {
+          const child = JSON.parse(payload);
+          if (!items.has(child[2])) items.set(child[2], []);
+          items.get(child[2]).push(child);
+        }
+      }
+      const order = (a, b) => a[0] - b[0] || (a[1].id < b[1].id ? -1 : 1);
+      value[k === 'noer' ? 'collections' : 'tables'] = rows.sort(order).map(([, row]) => {
+        row[k === 'noer' ? 'fields' : 'attrs'] = (items.get(row.id) || [])
+          .sort(order)
+          .map(([, item]) => item);
+        return row;
+      });
+    }
+    return value;
+  }
+  function writeTool(k, prev, next) {
+    const map = channels.get(k),
+      old = splitTool(k, prev),
+      entries = splitTool(k, next);
+    doc.transact(() => {
+      for (const [key, val] of entries)
+        if (old.get(key) !== val || (!map.has('meta') && key === 'meta')) map.set(key, val);
+      for (const key of old.keys()) if (!entries.has(key)) map.delete(key);
+    }, 'tool');
+    return toolValue(k);
+  }
+  for (const k of ['translater', 'noer', 'ra']) {
+    const map = doc.getMap('workspace-' + k);
+    channels.set(k, map);
+    if (host) writeTool(k, null, ui.initial(k));
+    map.observe((_, tx) => {
+      if (tx.origin === 'tool' || !ready || stopped) return;
+      try {
+        ui.receive(k, toolValue(k));
+      } catch (e) {
+        ui.fail();
+      }
+    });
+  }
+  let erChanged = false;
+  model.observeDeep(() => {
+    erChanged = true;
+  });
   const undo = new Y.UndoManager(model, { trackedOrigins: new Set(['local']) });
   const peers = new Map(),
     direct = new Map();
@@ -108,7 +199,7 @@ window.startCollab = async function (ui, invite) {
     seq = 0,
     leader = null;
   const decoder = new TextDecoder();
-  const topic = 'deepdb/v4/' + room + '/';
+  const topic = 'deepdb/v5/' + room + '/';
   const address = topic + me;
   const link = new URL('./', location.protocol === 'file:' ? 'https://deepdbweb.vercel.app/' : location.href);
   link.hash = '/tools/er?join=' + room + '.' + secret;
@@ -246,6 +337,7 @@ window.startCollab = async function (ui, invite) {
       ui.set(read(model), first);
       base = ui.get();
       if (first) {
+        for (const k of channels.keys()) ui.receive(k, toolValue(k));
         rank = ++highestRank;
         ready = true;
         announce();
@@ -295,7 +387,9 @@ window.startCollab = async function (ui, invite) {
     clearTimeout(vaultTimer);
     vaultTimer = setTimeout(persist, 650);
     broadcast(pack(EDIT, bytes), origin);
-    if (origin !== 'local' && !pending)
+    const refreshER = erChanged;
+    erChanged = false;
+    if (origin !== 'local' && refreshER && !pending)
       pending = setTimeout(() => {
         pending = null;
         render();
@@ -303,7 +397,18 @@ window.startCollab = async function (ui, invite) {
   });
   const hello = (id) => send(id, pack(HELLO, Y.encodeStateVector(doc)));
   const presence = (id, order, serial) =>
-    pack(PRESENT, enc.encode(JSON.stringify([id, order, serial, id === me ? nick() : names.get(id)])));
+    pack(
+      PRESENT,
+      enc.encode(
+        JSON.stringify([
+          id,
+          order,
+          serial,
+          id === me ? nick() : names.get(id),
+          id === me ? document.body.dataset.route : members.get(id)?.tool,
+        ]),
+      ),
+    );
   function announce() {
     if (!ready || stopped) return;
     const message = presence(me, rank, ++seq);
@@ -371,7 +476,7 @@ window.startCollab = async function (ui, invite) {
     const first = !peers.has(id);
     peers.set(id, Date.now());
     if (kind === PRESENT) {
-      const [who, order, serial, name] = JSON.parse(decoder.decode(body));
+      const [who, order, serial, name, tool] = JSON.parse(decoder.decode(body));
       if (
         !valid(who) ||
         departed.has(who) ||
@@ -384,7 +489,12 @@ window.startCollab = async function (ui, invite) {
       highestRank = Math.max(highestRank, order);
       if (typeof name === 'string') names.set(who, name.slice(0, 28));
       const fresh = !members.has(who);
-      members.set(who, { rank: order, serial, seen: Date.now() });
+      members.set(who, {
+        rank: order,
+        serial,
+        seen: Date.now(),
+        tool: ['er', 'ra', 'noer', 'translater'].includes(tool) ? tool : null,
+      });
       // Forward presence once across mixed WebRTC/relay networks.
       for (const other of peers.keys()) {
         if (other !== id && other !== who && (direct.has(id) || direct.has(other))) send(other, packet);
@@ -570,6 +680,13 @@ window.startCollab = async function (ui, invite) {
   status();
   return {
     link: link.href,
+    announce,
+    toolEdit(k, prev, next) {
+      if (ready && !stopped) return writeTool(k, prev, next);
+    },
+    initTools() {
+      if (ready) for (const k of channels.keys()) ui.receive(k, toolValue(k));
+    },
     update,
     undo,
     shareView,
@@ -586,6 +703,7 @@ window.startCollab = async function (ui, invite) {
     },
     roster() {
       return [...members.keys()].map((id) => ({
+        tool: members.get(id).tool,
         id,
         name: names.get(id) || id.slice(0, 5),
         leader: id === leader,

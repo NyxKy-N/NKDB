@@ -174,7 +174,7 @@
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.3</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.4</small></a>' +
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(
@@ -229,6 +229,36 @@
             activeLink.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().bottom + 10;
       }
       const actions = {};
+      function describe() {
+        const labels = {
+          student: t('Student or ID', 'Studente o matricola', '学生姓名或学号'),
+          requirements: t('Report notes', 'Note della relazione', '报告备注'),
+          outlang: t('Report language', 'Lingua della relazione', '报告语言'),
+          orientation: t('Orientation', 'Orientamento', '纸张方向'),
+          paper: t('Paper size', 'Formato carta', '纸张大小'),
+          nickname: t('Name shown to collaborators', 'Nome visibile ai collaboratori', '协作显示名称'),
+          font: t('Text size', 'Dimensione testo', '文字大小'),
+          bg: t('Canvas color', 'Colore della tela', '画布底色'),
+          attrs: t('Attributes', 'Attributi', '属性集'),
+          rules: t('Dependencies · one per line', 'Dipendenze · una per riga', '依赖关系 · 每行一条'),
+          x: t('Closure of', 'Chiusura di', '求闭包的属性'),
+          decomposition: t('Proposed split', 'Decomposizione proposta', '待检查的分解'),
+          collection: t('Collection', 'Collezione', '集合名称'),
+          docs: t('Document list', 'Elenco documenti', '文档列表'),
+          exercise: t('Exercise', 'Esercizio', '选择练习'),
+          style: t('Notation', 'Notazione', '表示法'),
+          strategy: t('Inheritance mapping', 'Strategia di ereditarietà', '继承映射'),
+        };
+        for (const [key, name] of Object.entries(labels)) {
+          const control = $('#' + key);
+          if (!control || control.closest('label')) continue;
+          const wrap = document.createElement('label');
+          wrap.className = 'ws-labeled';
+          wrap.textContent = name;
+          control.before(wrap);
+          wrap.append(control);
+        }
+      }
       page = { main, $, v, actions, draw };
       main.onclick = async (e) => {
         const b = e.target.closest('[data-do]');
@@ -241,9 +271,11 @@
           fail(err);
         }
       };
-      Promise.resolve(pages[k](page)).catch((e) => {
-        main.innerHTML = pre(e.message);
-      });
+      Promise.resolve(pages[k](page))
+        .then(describe)
+        .catch((e) => {
+          main.innerHTML = pre(e.message);
+        });
     }
     root.addEventListener('ws:refresh', draw);
     addEventListener('ddb:lang', () => {
@@ -1942,7 +1974,11 @@
       row(
         input('student', d.student, t('Student / ID', 'Studente / ID', '姓名 / 学号')),
         '<select id="outlang"><option value="0">EN</option><option value="1">IT</option><option value="2">中文</option></select>',
-        '<select id="paper"><option>A4</option><option>A3</option></select><select id="orientation"><option>portrait</option><option>landscape</option></select>',
+        '<select id="paper"><option>A4</option><option>A3</option></select><select id="orientation"><option value="portrait">' +
+          t('Portrait', 'Verticale', '纵向') +
+          '</option><option value="landscape">' +
+          t('Landscape', 'Orizzontale', '横向') +
+          '</option></select>',
         button('print', 'PDF / ' + t('Print', 'Stampa', '打印'), 'primary'),
         button('word', t('Save HTML', 'Salva HTML', '保存 HTML')),
       ) +
@@ -2053,7 +2089,7 @@
           )
           .join('') +
           row(
-            'Aa <input id="font" type="range" min="12" max="21" value="' +
+            '<input id="font" type="range" min="12" max="21" value="' +
               (p.font || 14) +
               '"><input type="color" id="bg" value="' +
               esc(p.bg || '#f8f6f0') +
@@ -2063,8 +2099,8 @@
           ),
       ) +
       card(t('Identity', 'Profilo', '身份'), input('nickname', json('nickname', ''))) +
-      card(
-        '⌘ / Ctrl',
+      fold(
+        t('Keyboard shortcuts', 'Scorciatoie da tastiera', '键盘快捷键') + ' · ⌘ / Ctrl',
         pre(
           'K · ' +
             t('Command palette', 'Comandi', '命令面板') +
@@ -2072,24 +2108,35 @@
             t('Find', 'Cerca', '查找') +
             '\nC / V · ' +
             t('Copy / paste', 'Copia / incolla', '复制粘贴') +
-            '\nShift + 1 · Fit\nShift + 2 · Selection\nEsc · Exit',
+            '\nShift + 1 · ' +
+            t('Fit diagram', 'Mostra tutto', '适应整图') +
+            '\nShift + 2 · ' +
+            t('Selection', 'Selezione', '选中范围') +
+            '\nEsc · ' +
+            t('Exit', 'Esci', '退出'),
         ),
       );
     main.insertAdjacentHTML(
       'beforeend',
-      card(t('Glossary', 'Glossario', '术语表'), table(['EN', 'IT', '中文'], WS.words)),
+      fold(t('Glossary', 'Glossario', '术语表'), table(['EN', 'IT', '中文'], WS.words)),
     );
     const shortcuts = json('shortcuts', {});
     main.insertAdjacentHTML(
       'beforeend',
-      card(
-        'Ctrl + Alt',
+      fold(
+        t('Custom shortcuts', 'Scorciatoie personalizzate', '自定义快捷键') + ' · Ctrl + Alt',
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(([k, f]) =>
             row(
-              '<label>' + esc(f()) + '</label>',
-              '<input maxlength="1" data-shortcut="' + k + '" value="' + esc(shortcuts[k] || '') + '">',
+              '<label for="shortcut-' + k + '">' + esc(f()) + '</label>',
+              '<input maxlength="1" id="shortcut-' +
+                k +
+                '" data-shortcut="' +
+                k +
+                '" value="' +
+                esc(shortcuts[k] || '') +
+                '">',
             ),
           )
           .join(''),
@@ -2097,7 +2144,16 @@
     );
     main.oninput = (e) => {
       if (e.target.dataset.shortcut) {
-        shortcuts[e.target.dataset.shortcut] = e.target.value.toLowerCase();
+        const choice = e.target.value.toLowerCase();
+        if (
+          choice &&
+          Object.entries(shortcuts).some(([key, val]) => key !== e.target.dataset.shortcut && val === choice)
+        ) {
+          e.target.value = shortcuts[e.target.dataset.shortcut] || '';
+          toast(t('Shortcut already in use', 'Scorciatoia già in uso', '快捷键已被占用'));
+          return;
+        }
+        shortcuts[e.target.dataset.shortcut] = choice;
         set('shortcuts', shortcuts);
         return;
       }

@@ -180,41 +180,43 @@ another computer"* message, the file carries the "downloaded from the internet" 
 - Local drafts live in your browser; use **Export / Download** to keep a copy.
 
 
-### Multiplayer ER editing (v2.3.3)
+### Multiplayer ER editing (v2.3.4)
 
-Click **P2P** in designER and copy the invitation. Anyone with the link can edit the model, so share it only with trusted people. Use v2.3.3 on all participants and create a new invitation for sessions from older versions.
+Click **P2P** in any of the four editors and copy the invitation. Anyone with the link can edit all four diagrams, so share it only with trusted people. Use v2.3.4 on all participants and create a new invitation for sessions from older versions.
 
 **★** marks the current host. Choose **P2P → Leave room** to leave without interrupting the other editors. The earliest remaining synchronized editor takes over automatically. An abrupt disconnect normally takes about 11–14 seconds to detect. If two people join simultaneously their session IDs break the tie. Reopen the original invitation or click **P2P** after leaving to rejoin and load the current shared model. A returning participant does not preempt the new host.
 
-By default the room exists while at least one synced editor stays online. Guest drafts are separate. Save or export a copy before leaving, especially if you are the last editor. The public site keeps no permanent server copy. All participants need a reachable network path to another editor. Network partitions can temporarily produce different hosts. Reconnected editors exchange state vectors and merge changes through Yjs. Simultaneous changes to a single field converge on one value. Undo during a session affects your own edits.
+By default the room exists while at least one synced editor stays online. Guest drafts are separate. Save or export a copy before leaving, especially if you are the last editor. The public site keeps no permanent server copy. All participants need a reachable network path to another editor. Network partitions can temporarily produce different hosts. Reconnected editors exchange state vectors and merge changes through Yjs. Simultaneous changes to a single field converge on one value. designER undo affects your own edits. noER and designQT reset local undo history after applying a remote model.
 
 The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a public WebSocket relay (HiveMQ, port 8884) start in parallel. Updates use AES-GCM on both paths. Services may observe connection metadata. Sharing requires at least one reachable path and a secure context. Public services have no availability guarantee. Local editing needs no network.
 
 ### Docker (Linux amd64)
 
-Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.3/deepDB-2.3.3-docker-linux-amd64.tar.gz), then run
+Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.4/deepDB-2.3.4-docker-linux-amd64.tar.gz), then run
 
 ```sh
-docker load -i deepDB-2.3.3-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.3
+docker load -i deepDB-2.3.4-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.4
 ```
 
-Open http://localhost:8080/ or build from source with `docker build -t deepdb:2.3.3 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
+Open http://localhost:8080/ or build from source with `docker build -t deepdb:2.3.4 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
 
 Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm run build`. With Python Playwright and Chromium installed, run `TEST_URL=http://localhost:8080/ python tools/collab/test_sync.py` from the repository root. This test uses the external signaling and relay services with temporary sample data.
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## Studio in 2.3.3
+## Studio in 2.3.4
 
 Open Projects to create workspaces, search, restore snapshots and export .deepdb files. Browser storage has quotas and clearing site data can remove all local projects. Export important work regularly. Run SQLite in the SQL lab, explore relational algebra and normal forms, try document pipelines or print a report. Use HTTPS or localhost for offline caching and collaboration.
 
-Live editing covers the designER model. The viewer link shows a preview while its publisher is connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
+Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. SQL Lab, reports and other workspace pages stay local. Concurrent edits to the same record or tree structure can supersede each other. The viewer link shows only the designER preview while its publisher is connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
 
 For optional shared storage on a trusted Docker instance, set DEEPDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.3
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.4
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Manual project backups are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 
 Rebuild Studio dependencies with `cd tools/studio && npm ci && npm run build`. Run tools/studio/test_studio.py and tools/collab/test_five.py with the Playwright environment above. For full recovery coverage set DEEPDB_TEST_TOKEN to the test server token.
+
+Run tools/collab/test_workspace.py with TEST_URL and Python Playwright for multi-editor sync, late joins, refresh, takeover and return.

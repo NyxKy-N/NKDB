@@ -82,6 +82,7 @@ h.wait_for_function(
     '''() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")''',
     timeout=60000,
 )
+h.locator(".collab-panel summary").click()
 h.get_by_role("button", name="Read-only link").click()
 h.wait_for_function(
     '''() => document.querySelector(".collab-panel input").value.includes("watch.html")'''

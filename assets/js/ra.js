@@ -192,6 +192,8 @@
     /* 草稿：刷新后保留当前表达式 */
     function isEmptyModel(m) { return !m || !m.root || m.root.kind === 'slot'; }
     function saveDraft() {
+      DDB.room.change('ra');
+      if(DDB.room.guest){clearTimeout(draftTimer);return;}
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
         if (isEmptyModel(state.model)) { DDB.draft.clear('ra'); return; }
@@ -292,6 +294,7 @@
     /* ---------- 历史 ---------- */
     function pushNow() { clearTimeout(histTimer); history.push(); updateToolbar(); saveDraft(); }
     function schedulePush() {
+      DDB.room.change('ra');
       clearTimeout(histTimer);
       histTimer = setTimeout(function () { history.push(); saveDraft(); }, 500);
     }
@@ -1084,6 +1087,21 @@
     applyView();
     refresh();
     if (restored) setTimeout(fitView, 60);
+
+    function applyShared(value) {
+      clearTimeout(draftTimer); clearTimeout(histTimer);
+
+      state.model = normalize(value || emptyModel());
+      state.sel=null; history.reset(); refresh();
+    }
+    DDB.room.attach('ra',{
+      root,
+      read:()=>structuredClone(state.model),
+      snapshot:()=>structuredClone({model:state.model,view:state.view}),
+      write:applyShared,
+      restore(saved){state.view=saved.view;applyShared(saved.model);applyView()},
+      busy:()=> (!!root.querySelector('.dragging'))
+    });
 
     /* 触屏双指缩放（手机 / 平板） */
     const removePinch = (function () {

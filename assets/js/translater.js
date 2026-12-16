@@ -300,7 +300,7 @@
     function renderSrc() {
       nameEl.textContent = state.model ? (state.model.name || '—') : '—';
       if (!state.model) {
-        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>Use the File menu (Sample ER, Open saved ER, Import JSON), or start typing tables on the right.</span></div>';
+        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>Open an ER model from File or start with a table on the right.</span></div>';
         return;
       }
       var html = '';
@@ -342,7 +342,7 @@
     }
 
     function chips(t) {
-      if (!t.attrs.length) return '<span class="tr-chips-empty">type attribute names, comma separated</span>';
+      if (!t.attrs.length) return '';
       return t.attrs.map(function (a) {
         return '<button type="button" class="tr-chip' + (a.pk ? ' pk' : '') + (a.fk ? ' fk' : '') + '" data-chip="' + a.id + '" data-table="' + t.id + '">' + esc(a.name) + (a.fk ? '<i>(FK)</i>' : '') + '</button>';
       }).join('');
@@ -369,7 +369,7 @@
       tablesEl.querySelectorAll('[data-table-name]').forEach(function (inp) {
         inp.addEventListener('input', function () {
           var t = tableById(inp.getAttribute('data-table-name')); if (!t) return;
-          t.name = inp.value; state.checked = false; clear();
+          t.name = inp.value; state.checked = false; clear(); DDB.room.change('translater');
         });
         inp.addEventListener('change', function () { commit(tableById(inp.getAttribute('data-table-name')), inp); });
         inp.addEventListener('keydown', function (e) {
@@ -387,13 +387,13 @@
           var t = tableById(inp.getAttribute('data-attr-input')); if (!t) return;
           var raw = inp.value + (e.key === ',' ? ',' : '');
           addAttrs(t, raw); inp.value = '';
-          renderTables();
+          renderTables(); renderOut();
           var again = tablesEl.querySelector('[data-attr-input="' + t.id + '"]'); if (again) again.focus();
         });
         inp.addEventListener('blur', function () {
           var t = tableById(inp.getAttribute('data-attr-input'));
           if (!t || !inp.value.trim()) return;
-          addAttrs(t, inp.value); inp.value = ''; renderTables();
+          addAttrs(t, inp.value); inp.value = ''; renderTables(); renderOut();
         });
       });
       tablesEl.querySelectorAll('[data-chip]').forEach(function (chip) {
@@ -581,7 +581,8 @@
     }
 
     function renderOut(animateSwitch) {
-      DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:isSqlUnlocked()?ddlOf(state.tables,state.model?.name):''});
+      DDB.room.change('translater');
+      if(!DDB.room.guest)DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:isSqlUnlocked()?ddlOf(state.tables,state.model?.name):''});
       var modelName = state.model ? state.model.name : '';
       var valid = state.tables.filter(function (t) { return t.name || t.attrs.length; });
       if (!valid.length) {
@@ -749,7 +750,8 @@
         var model = norm(data && data.model ? data.model : data);
         if (!model || (!model.entities.length && !model.relationships.length)) { ui.toast('This JSON does not contain an ER model', 'err'); return; }
         model.name = model.name || f.name.replace(/\.json$/i, '');
-        loadModel(model);
+        if(DDB.room.active){state.model=norm(model);renderSrc();return;}
+      loadModel(model);
         ui.toast('Imported: ' + model.name, 'ok');
       } catch (e) { ui.toast('Could not parse the JSON', 'err'); }
     }
@@ -775,7 +777,7 @@
       else if (act === 'sample') { loadModel(sampleModel()); ui.toast('Sample ER model loaded', 'ok'); }
       else if (act === 'translate') { if (!isSqlUnlocked()) return; translateAll(); }
       else if (act === 'add-table') {
-        addTable(''); renderTables();
+        addTable(''); renderTables(); renderOut();
         requestAnimationFrame(function () { var a = tablesEl.querySelectorAll('[data-table-name]'); if (a.length) a[a.length - 1].focus(); });
       }
       else if (act === 'open') openSaved();
@@ -826,6 +828,15 @@
       state.model=previous.model;
     }else addTable('');
     renderTables(); renderSrc(); renderOut();
+    DDB.room.attach('translater',{
+      root,
+      read:()=>structuredClone({tables:state.tables}),
+      snapshot:()=>structuredClone({tables:state.tables,model:state.model}),
+      write(value){state.tables=value?.tables||[];clear();renderTables();renderOut()},
+      source(m){state.model=norm(m);renderSrc();clear()},
+      restore(saved){state.model=saved.model;state.tables=saved.tables;clear();renderSrc();renderTables();renderOut()},
+      busy:()=>root.isConnected && root.contains(document.activeElement) && document.activeElement.matches('[data-attr-input]') && !!document.activeElement.value
+    });
     if (window.DDB_TR_HANDOFF) consumeHandoff(window.DDB_TR_HANDOFF);
     window.addEventListener('ddb:translater-load', function (ev) {
       var m = (ev && ev.detail && ev.detail.model) || window.DDB_TR_HANDOFF;

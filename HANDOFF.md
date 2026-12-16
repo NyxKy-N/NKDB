@@ -1,6 +1,6 @@
 # deepDB 交接文档（给下一个 AI / 开发者）
 
-> 2026-12-15 · v2.3.3
+> 2026-12-15 · v2.3.4
 > 静态资源已打包。修改 tools/studio 或 tools/collab 后需分别执行 npm ci 和 npm run build。可选 Docker 存储与 Playwright 测试见 README。下文保留旧版开发记录。
 
 ---

@@ -1,3 +1,305 @@
+const sharedReturn = location.hash.match(
+  /^#\/tools\/(translater|noer|ra)\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/,
+);
+if (sharedReturn) history.replaceState(null, '', '#/tools/er?join=' + sharedReturn[2]);
+// The ER editor owns the connection even when its DOM is parked by the router.
+window.DDB.room = (() => {
+  const tools = { er: 'designER', translater: 'translatER', noer: 'noER', ra: 'designQT' };
+  const editors = new Map(),
+    personal = new Map(),
+    buffers = new Map(),
+    timers = new Map();
+  let session = null,
+    guest = false,
+    applying = false,
+    source = null,
+    entry = null;
+  const clone = structuredClone;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function initial(k) {
+    if (session && guest && buffers.has(k)) return clone(buffers.get(k));
+    if (editors.has(k)) return editors.get(k).read();
+    const draft = DDB.draft.load(k);
+    return k === 'translater'
+      ? { tables: draft?.tables || [{ id: 'first', name: '', attrs: [] }] }
+      : draft?.model || null;
+  }
+  function sync(k) {
+    const adapter = editors.get(k),
+      value = buffers.get(k);
+    if (!adapter || !session || !buffers.has(k)) return;
+    clearTimeout(timers.get(k));
+    if (adapter.busy() || adapter.until > Date.now()) {
+      timers.set(
+        k,
+        setTimeout(() => sync(k), 160),
+      );
+      return;
+    }
+    applying = true;
+    try {
+      if (!same(adapter.last, value)) {
+        adapter.write(clone(value));
+        adapter.last = clone(value);
+      }
+      if (k === 'translater') adapter.source(source);
+    } finally {
+      applying = false;
+    }
+  }
+  function receive(k, value) {
+    WS.check(value);
+    buffers.set(k, clone(value));
+    if (session && !guest && !editors.has(k) && !same(initial(k), value)) {
+      const old = DDB.draft.load(k) || {};
+      if (k === 'translater') DDB.draft.save(k, { tables: value.tables, model: source, sql: '' });
+      else if (value) DDB.draft.save(k, { ...old, model: value });
+      else DDB.draft.clear(k);
+    }
+    sync(k);
+    if (k === 'translater') for (const key of bars.keys()) refresh(key);
+  }
+  function change(k) {
+    const a = editors.get(k);
+    if (!a || applying || !session || !buffers.has(k)) return;
+    const next = a.read();
+    if (same(a.local, next)) return;
+    const prev = a.local;
+    a.local = clone(next);
+    a.last = clone(next);
+    const merged = session.toolEdit(k, prev, next);
+    if (merged !== undefined) {
+      buffers.set(k, merged);
+      if (!same(next, merged)) sync(k);
+    }
+  }
+  function attach(k, a) {
+    a.local = a.read();
+    a.root.addEventListener(
+      'input',
+      () => {
+        a.until = Date.now() + 650;
+      },
+      true,
+    );
+    const apply = a.write;
+    a.write = (v) => {
+      apply(v);
+      a.local = a.read();
+    };
+    editors.set(k, a);
+    if (session) {
+      personal.set(k, a.snapshot());
+      sync(k);
+    }
+  }
+  function begin(s, isGuest, er) {
+    session = s;
+    guest = isGuest;
+    source = er;
+    for (const [k, a] of editors) {
+      if (!personal.has(k)) personal.set(k, a.snapshot());
+      a.last = undefined;
+      sync(k);
+    }
+    document.documentElement.classList.add('in-room');
+    for (const k of Object.keys(tools)) refresh(k);
+  }
+  function end() {
+    session = null;
+    document.documentElement.classList.remove('in-room');
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+    buffers.clear();
+    applying = true;
+    try {
+      for (const [k, a] of editors) {
+        if (guest && personal.has(k)) a.restore(personal.get(k));
+        a.local = a.read();
+        a.last = undefined;
+      }
+    } finally {
+      applying = false;
+      personal.clear();
+      guest = false;
+      source = null;
+    }
+    for (const k of Object.keys(tools)) refresh(k);
+  }
+  const bars = new Map();
+  function refresh(k) {
+    const bar = bars.get(k);
+    if (!bar) return;
+    bar.nav.hidden = !session || !buffers.has('translater');
+    if (k === 'er') return;
+    bar.btn.textContent = entry?.textContent || 'P2P';
+    bar.btn.title = entry?.title || 'P2P';
+    bar.btn.disabled = !!session && !buffers.has('translater');
+  }
+  function decorate(k, root) {
+    if (!tools[k]) return;
+    const bar = root.querySelector('.tool-bar');
+    if (!bar) return;
+    const nav = document.createElement('nav');
+    nav.className = 'room-switch';
+    nav.dataset.i18nSkip = '';
+    nav.setAttribute('aria-label', WS.t('Shared tools', 'Strumenti condivisi', '共享工具'));
+    for (const [key, name] of Object.entries(tools)) {
+      const link = document.createElement('a');
+      link.href = '#/tools/' + key;
+      link.textContent = name;
+      if (k === key) link.setAttribute('aria-current', 'page');
+      nav.append(link);
+    }
+    bar.after(nav);
+    nav.addEventListener('click', (e) => e.stopPropagation());
+    if (k === 'ra') {
+      const ops = root.querySelector('.ra-ops');
+      const empty = root.querySelector('#raHint span');
+      if (empty) {
+        empty.dataset.i18nSkip = '';
+        empty.textContent = WS.t(
+          'Choose Relation to add your first table.',
+          'Scegli Relazione per aggiungere la prima tabella.',
+          '点击“关系”添加第一张表。',
+        );
+      }
+      if (ops) {
+        for (const [key, text] of [
+          ['relation', WS.t('Start here', 'Inizia qui', '起点')],
+          ['select', WS.t('Filter and shape', 'Filtra e trasforma', '筛选与变换')],
+          ['join', WS.t('Combine relations', 'Combina relazioni', '合并关系')],
+        ]) {
+          const label = document.createElement('strong');
+          label.textContent = text;
+          label.dataset.i18nSkip = '';
+          ops.querySelector('[data-kind="' + key + '"]').before(label);
+        }
+      }
+    }
+    if (k === 'translater') {
+      const tools = root.querySelector('.tr-head-actions');
+      const menu = document.createElement('details');
+      menu.className = 'dd-file-menu tr-exports';
+      const title = document.createElement('summary');
+      title.className = 'btn btn--sm';
+      title.textContent = WS.t('Export', 'Esporta', '导出');
+      title.dataset.i18nSkip = '';
+      const pop = document.createElement('div');
+      pop.className = 'dd-file-pop';
+      for (const [cmd, label] of [
+        ['download', WS.t('Text file', 'File di testo', '文本文件')],
+        ['download-sql', 'SQL'],
+        ['download-md', 'Markdown'],
+      ]) {
+        const el = tools.querySelector('[data-tr="' + cmd + '"]');
+        el.textContent = label;
+        el.dataset.i18nSkip = '';
+        pop.append(el);
+      }
+      menu.append(title, pop);
+      tools.append(menu);
+      tools.querySelector('[data-tr=copy]').remove();
+      const tip = document.createElement('p');
+      tip.className = 'tr-guide';
+      tip.dataset.i18nSkip = '';
+      tip.textContent = WS.t(
+        'Name a table, then enter columns separated by commas. Press Enter to add them.',
+        'Dai un nome alla tabella, poi inserisci le colonne separate da virgole e premi Invio.',
+        '先填写表名，再用逗号分隔列名，按回车添加。',
+      );
+      tools.closest('.tr-pane-head').after(tip);
+      const done = root.querySelector('[data-tr=done]');
+      done.dataset.i18nSkip = '';
+      done.textContent = WS.t('Check schema', 'Verifica schema', '检查模式');
+      const sourcePane = root.querySelector('.tr-src');
+      const toggle = document.createElement('button');
+      toggle.className = 'btn btn--sm source-toggle';
+      toggle.dataset.i18nSkip = '';
+      toggle.textContent = WS.t('Source ER', 'Schema ER', '查看 ER 图');
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.onclick = () =>
+        toggle.setAttribute('aria-expanded', String(sourcePane.classList.toggle('show-source')));
+      tools.prepend(toggle);
+    }
+    if (k === 'noer') {
+      const section = root.querySelector('.tool-left [data-act=ref-mode]');
+      if (section) {
+        const tip = document.createElement('p');
+        tip.className = 'hint';
+        tip.dataset.i18nSkip = '';
+        tip.textContent = WS.t(
+          'Add a collection, then add fields inside it. To link two collections, select the source first.',
+          'Crea una collezione e aggiungi i campi. Per collegarne due, seleziona prima la sorgente.',
+          '先新增集合，再在集合内添加字段。建立引用时先选来源，再选目标。',
+        );
+        section.after(tip);
+      }
+    }
+    let btn = bar.querySelector('[data-act=live]');
+    if (k === 'er') {
+      entry = btn;
+      new MutationObserver(() => {
+        for (const key of Object.keys(tools)) if (key !== 'er') refresh(key);
+      }).observe(entry, { childList: true, attributes: true, attributeFilter: ['title'] });
+      if (pending) {
+        const previous = pending;
+        pending = false;
+        setTimeout(() => {
+          entry.click();
+          location.hash = '#/tools/' + previous;
+        }, 0);
+      }
+    } else {
+      btn = document.createElement('button');
+      btn.className = 'btn btn--sm';
+      btn.dataset.room = '';
+      btn.dataset.i18nSkip = '';
+      bar.querySelector('.tool-title').after(btn);
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (entry) entry.click();
+        else {
+          pending = k;
+          location.hash = '#/tools/er';
+        }
+      };
+    }
+    bars.set(k, { btn, nav });
+    refresh(k);
+  }
+  let pending = false;
+  function route(k) {
+    session?.announce();
+    if (session && tools[k] && !location.hash.includes('?join=')) {
+      history.replaceState(null, '', location.hash + '?join=' + session.link.split('?join=')[1]);
+    }
+  }
+  return {
+    initial,
+    receive,
+    change,
+    attach,
+    begin,
+    end,
+    decorate,
+    route,
+    get guest() {
+      return guest;
+    },
+    get active() {
+      return !!session;
+    },
+    source(m) {
+      if (!session || same(m, source)) return;
+      source = clone(m);
+      editors.get('translater')?.source(source);
+    },
+    ready() {
+      for (const k of Object.keys(tools)) if (k !== 'er') refresh(k);
+    },
+  };
+})();
 window.DDB.liveShare = function (button, editor) {
   const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
   let invite = invitation(),
@@ -32,10 +334,12 @@ window.DDB.liveShare = function (button, editor) {
     clearTimeout(timeout);
     panel?.remove();
     active?.stop();
+    DDB.room.end();
     active = null;
     button.textContent = 'P2P';
     delete button.dataset.host;
-    if (location.hash === '#/tools/er?join=' + invite) window.history.replaceState(null, '', '#/tools/er');
+    if (invite && location.hash.endsWith('?join=' + invite))
+      window.history.replaceState(null, '', location.hash.split('?')[0]);
     button.title = t('多人协作', 'Collaborate', 'Collabora');
     if (guest) {
       guest = false;
@@ -50,6 +354,8 @@ window.DDB.liveShare = function (button, editor) {
     panel.className = 'collab-panel';
     panel.dataset.i18nSkip = '';
     const title = document.createElement('h3');
+    title.id = 'room-heading';
+    panel.setAttribute('aria-labelledby', title.id);
     title.textContent = t('邀请协作', 'Invite editors', 'Invita a collaborare');
     const note = document.createElement('p');
     note.textContent = t(
@@ -58,6 +364,7 @@ window.DDB.liveShare = function (button, editor) {
       'Chi ha il link può modificare. Il ruolo di host passa automaticamente finché rimane qualcuno.',
     );
     const input = document.createElement('input');
+    input.setAttribute('aria-label', WS.t('Collaboration link', 'Link di collaborazione', '协作链接'));
     input.readOnly = true;
     input.value = active.link;
     input.onclick = () => input.select();
@@ -96,26 +403,31 @@ window.DDB.liveShare = function (button, editor) {
           (member.leader ? '★ ' : '') +
           member.name +
           ' · ' +
+          ({ er: 'designER', noer: 'noER', ra: 'designQT', translater: 'translatER' }[member.tool] ||
+            WS.t('Away', 'Assente', '离开编辑器')) +
+          ' · ' +
           (member.direct ? 'RTC' : 'Relay') +
           ' · ' +
           (member.ms ?? '…') +
           ' ms · ' +
           WS.t('Follow', 'Segui', '跟随');
         b.onclick = () => {
-          editor.follow(member.id);
+          const dest = member.tool || 'er';
+          if (document.body.dataset.route !== dest) location.hash = '#/tools/' + dest;
+          if (dest === 'er') editor.follow(member.id);
           panel.close();
         };
         roster.append(b);
         if (active.host) {
           const hand = document.createElement('button'),
             remove = document.createElement('button');
-          hand.textContent = '★';
+          hand.textContent = WS.t('Make host', 'Rendi host', '转让房主');
           hand.title = WS.t('Transfer hosting', 'Trasferisci ruolo', '转让房主');
           hand.onclick = () => {
             active.transfer(member.id);
             panel.close();
           };
-          remove.textContent = '×';
+          remove.textContent = WS.t('Disconnect', 'Disconnetti', '断开');
           remove.title = WS.t('Disconnect', 'Disconnetti', '断开连接');
           remove.onclick = () => {
             if (
@@ -193,7 +505,29 @@ window.DDB.liveShare = function (button, editor) {
         previous = null;
         start();
       });
-    panel.append(title, note, input, actions, diagnostic, roster);
+    const more = document.createElement('details'),
+      summary = document.createElement('summary');
+    summary.textContent = WS.t(
+      'ER preview, QR and backups',
+      'Anteprima ER, QR e backup',
+      'ER 预览、二维码与备份',
+    );
+    const extra = document.createElement('div');
+    for (const node of Array.from(actions.children).slice(2)) extra.append(node);
+    more.append(summary, extra);
+    const members = document.createElement('h4');
+    members.textContent = WS.t('Participants', 'Partecipanti', '在线成员');
+    const shared = document.createElement('p');
+    shared.textContent = 'designER · translatER · noER · designQT';
+    shared.className = 'room-targets';
+    const privacy = document.createElement('p');
+    privacy.textContent = WS.t(
+      'Other workspace pages stay local. The read-only link previews designER only.',
+      'Le altre pagine restano locali. Il link di sola lettura mostra solo designER.',
+      '其他页面保留在本地。只读链接仅预览 designER。',
+    );
+    more.append(privacy);
+    panel.append(title, shared, note, input, actions, members, diagnostic, roster, more);
     const close = action(t('关闭', 'Close', 'Chiudi'), () => panel.close());
     panel.append(close);
     active.ping();
@@ -238,6 +572,12 @@ window.DDB.liveShare = function (button, editor) {
       const session = await window.startCollab(
         {
           ...editor,
+          initial: DDB.room.initial,
+          receive: DDB.room.receive,
+          set(m, first) {
+            editor.set(m, first);
+            DDB.room.source(m);
+          },
           fail,
           removed() {
             if (token === generation) {
@@ -250,7 +590,15 @@ window.DDB.liveShare = function (button, editor) {
           },
           status(ready, count, direct, relay, isHost) {
             if (token !== generation) return;
-            if (ready) clearTimeout(timeout);
+            if (ready) {
+              clearTimeout(timeout);
+              if (sharedReturn && id === sharedReturn[2] && !sharedReturn.used) {
+                sharedReturn.used = true;
+                setTimeout(() => {
+                  if (token === generation) location.hash = '#/tools/' + sharedReturn[1];
+                }, 0);
+              }
+            }
             button.dataset.host = String(isHost);
             const text = !ready ? 'P2P …' : (isHost ? '★ ' : '● ') + 'P2P · ' + (count + 1);
             if (button.textContent !== text) button.textContent = text;
@@ -266,11 +614,17 @@ window.DDB.liveShare = function (button, editor) {
       );
       if (token !== generation) return session.stop();
       active = session;
+      DDB.room.begin(session, guest, editor.get());
+      session.initTools();
+      DDB.room.ready();
       joining = false;
       editor.toolbar();
       if (!id) {
         invite = session.link.split('?join=')[1];
-        window.history.replaceState(null, '', '#/tools/er?join=' + invite);
+        const currentTool = ['ra', 'noer', 'translater'].includes(document.body.dataset.route)
+          ? document.body.dataset.route
+          : 'er';
+        window.history.replaceState(null, '', '#/tools/' + currentTool + '?join=' + invite);
         try {
           sessionStorage.setItem('ddb-owner-' + invite.split('.')[0], '1');
         } catch {}
@@ -296,17 +650,20 @@ window.DDB.liveShare = function (button, editor) {
           ),
         )
       ) {
+        const original = location.hash;
         window.history.replaceState(null, '', '#/tools/er?join=' + room);
         join(true);
+        if (/^#\/tools\/(ra|noer|translater)$/.test(original))
+          window.history.replaceState(null, '', original + '?join=' + room);
         return;
       }
     }
     if (
       confirm(
         t(
-          '允许持链接者编辑当前 ER 图？使用 WebRTC 和加密公共中继。',
-          'Allow anyone with the link to edit this ER diagram via WebRTC and an encrypted public relay?',
-          'Consentire a chi ha il link di modificare il diagramma tramite WebRTC e relay pubblico cifrato?',
+          '共享当前项目的 designER、translatER、noER 和 designQT 内容？使用 WebRTC 和加密公共中继。',
+          'Allow anyone with the link to edit designER, translatER, noER and designQT via WebRTC and an encrypted public relay?',
+          'Consentire a chi ha il link di modificare designER, translatER, noER e designQT tramite WebRTC e relay pubblico cifrato?',
         ),
       )
     )
@@ -329,9 +686,9 @@ window.DDB.liveShare = function (button, editor) {
       owner ||
       confirm(
         t(
-          '加入多人编辑？仅打开可信链接。你的个人草稿会保留。',
-          'Join this shared editor? Only open trusted links. Your local draft is preserved.',
-          'Partecipare alla modifica? Apri solo link fidati. La tua bozza sarà conservata.',
+          '加入四个工具的多人编辑？仅打开可信链接。你的个人草稿会保留。',
+          'Join all four shared editors? Only open trusted links. Your local draft is preserved.',
+          'Collaborare nei quattro editor? Apri solo link fidati. La tua bozza sarà conservata.',
         ),
       )
     )
@@ -357,6 +714,7 @@ window.DDB.liveShare = function (button, editor) {
     },
     update(typing) {
       active?.update(typing);
+      if (active) DDB.room.source(editor.get());
     },
   };
 };

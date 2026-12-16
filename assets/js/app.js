@@ -562,14 +562,14 @@ const ROUTES = {
     const lb = body.querySelector('.side-toggle[data-side="left"]');
     const rb = body.querySelector('.side-toggle[data-side="right"]');
     if (lb) {
-      lb.textContent = phone ? (p.left ? '↑' : '↓') : (p.left ? '›' : '‹');
+      lb.textContent = phone ? (p.left ? WS.t('Tools','Strumenti','工具') : WS.t('Close','Chiudi','关闭')) : (p.left ? '›' : '‹');
       lb.setAttribute('aria-pressed', p.left ? 'true' : 'false');
       lb.setAttribute('aria-label', p.left ? '展开左栏' : '隐藏左栏');
       lb.setAttribute('title', p.left ? '展开左栏' : '隐藏左栏');
       if (window.DDB_I18N && window.DDB_I18N.retranslate) window.DDB_I18N.retranslate(lb);
     }
     if (rb) {
-      rb.textContent = phone ? (p.right ? '↑' : '↓') : (p.right ? '‹' : '›');
+      rb.textContent = phone ? (p.right ? WS.t('Details','Dettagli','详情') : WS.t('Close','Chiudi','关闭')) : (p.right ? '‹' : '›');
       rb.setAttribute('aria-pressed', p.right ? 'true' : 'false');
       rb.setAttribute('aria-label', p.right ? '展开右栏' : '隐藏右栏');
       rb.setAttribute('title', p.right ? '展开右栏' : '隐藏右栏');
@@ -828,10 +828,11 @@ const ROUTES = {
         const next={er:'bridge',noer:'documents',translater:'sql',ra:'sql'}[route.key];
         if(next&&box.querySelector('.tool-bar')){
           const jump=document.createElement('a');jump.className='btn btn--sm';jump.dataset.i18nSkip='';
-          jump.href='#/tools/'+next;jump.textContent=WS.modules[next]()+' ↗';
+          jump.href='#/tools/'+next;jump.textContent=WS.modules[next]();
           box.querySelector('.tool-bar').append(jump);
         }
         decorateTool(box);
+        DDB.room.decorate(route.key,box);
       } catch (err) {
         console.error('[deepDB] mount ' + route.key + ' failed', err);
         box.innerHTML = '<div class="home"><div class="err-note">工具初始化失败：' + util.esc(String(err && err.message || err)) + '</div></div>';
@@ -841,6 +842,7 @@ const ROUTES = {
       if (WS.modules[route.key]) box.dispatchEvent(new Event('ws:refresh'));
       if (route.key === 'er') box.dispatchEvent(new Event('ddb:invite'));
     }
+    DDB.room.route(route.key);
     view.classList.add('view--tool');
     window.scrollTo(0, 0);
     window.dispatchEvent(new Event('resize'));
