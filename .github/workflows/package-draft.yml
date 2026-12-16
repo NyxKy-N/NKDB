@@ -1,0 +1,95 @@
+name: Package draft release
+on:
+  workflow_dispatch:
+  push:
+    tags: [v2.3.5]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [standard, clean, mac, docker]
+    runs-on: ${{ (matrix.edition == 'standard' || matrix.edition == 'clean') && 'windows-latest' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Windows
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        shell: bash
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          set -eu
+          npm ci --no-audit --no-fund
+          mkdir ../out
+          v=$(node -p "require('./package.json').version")
+          if [ "$EDITION" = clean ]; then
+            npm run build:clean
+            dir="dist/clean-win-$v"
+          else
+            npm run prepare:web
+            npx electron-builder --win --publish never
+            dir=dist
+            cp dist/latest.yml dist/*.blockmap ../out/
+            node -e "const fs=require('fs'),hash=require('crypto').createHash('sha512').update(fs.readFileSync('dist/deepDB-$v-windows-x64-setup.exe')).digest('base64');if(!fs.readFileSync('dist/latest.yml','utf8').includes(hash))throw Error('update digest')"
+          fi
+          node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='clean'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"
+          cp "$dir"/*.exe ../out/
+      - name: macOS
+        if: matrix.edition == 'mac'
+        working-directory: desktop-mac
+        run: |
+          mkdir ../out
+          node build/prepare.mjs
+          v=$(node -p "require('./package.json').version")
+          e=$(node -p "require('./package.json').devDependencies.electron")
+          base="https://github.com/electron/electron/releases/download/v$e"
+          curl -fsSL --retry 3 "$base/SHASUMS256.txt" -o ../checksums
+          for arch in arm64 x64; do
+            zip="electron-v$e-darwin-$arch.zip"
+            (cd .. && curl -fsSL --retry 3 "$base/$zip" -o "$zip" && grep -F "$zip" checksums | sha256sum -c -)
+            dest="../out/deepDB-$v-macos-$arch.zip"
+            node build/make-mac-bundle.cjs --electron "../$zip" --payload . --icon build/icon.icns --out "$dest" --arch "$arch"
+            node build/make-mac-bundle.cjs --verify "$dest"
+          done
+      - name: Docker
+        if: matrix.edition == 'docker'
+        run: |
+          mkdir out
+          v=$(node -p "require('./desktop/package.json').version")
+          docker build -t "deepdb:$v" .
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 "deepdb:$v"
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/assets/img/shots/designer.png | cmp - assets/img/shots/designer.png
+          docker save "deepdb:$v" | gzip > "out/deepDB-$v-docker-linux-amd64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.edition }}
+          path: out/*
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+  attach:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(ls out | wc -l)" = 9
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          sha256sum out/*
+          gh release upload "$GITHUB_REF_NAME" out/*
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | [.digest,.name] | @tsv' | sed 's/^sha256://;s|\t|  out/|' | sha256sum -c -
