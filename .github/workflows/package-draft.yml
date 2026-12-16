@@ -1,8 +1,11 @@
 name: Package draft release
 on:
   workflow_dispatch:
-  push:
-    tags: [v2.3.5]
+    inputs:
+      tag:
+        description: Existing version tag with an unpublished draft
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -14,6 +17,8 @@ jobs:
     runs-on: ${{ (matrix.edition == 'standard' || matrix.edition == 'clean') && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -64,7 +69,8 @@ jobs:
           v=$(node -p "require('./desktop/package.json').version")
           docker build -t "deepdb:$v" .
           docker run -d --name smoke -p 127.0.0.1:8080:8080 "deepdb:$v"
-          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/assets/img/shots/designer.png | cmp - assets/img/shots/designer.png
+          curl --retry 6 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8080/assets/img/shots/designer.png -o /tmp/designer.png
+          cmp /tmp/designer.png assets/img/shots/designer.png
           docker save "deepdb:$v" | gzip > "out/deepDB-$v-docker-linux-amd64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
@@ -85,11 +91,15 @@ jobs:
           merge-multiple: true
           path: out
       - env:
+          RELEASE_TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           test "$(ls out | wc -l)" = 9
-          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          sha256sum out/*
-          gh release upload "$GITHUB_REF_NAME" out/*
-          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | [.digest,.name] | @tsv' | sed 's/^sha256://;s|\t|  out/|' | sha256sum -c -
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          draft=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name==\"$RELEASE_TAG\") | .id")
+          test -n "$draft"
+          sha256sum out/* > /tmp/expected
+          gh release upload "$RELEASE_TAG" out/*
+          gh api "repos/$GH_REPO/releases/$draft" --jq '.assets[] | [.digest,.name] | @tsv' | sed 's/^sha256://;s|\t|  out/|' > /tmp/actual
+          diff <(sort /tmp/expected) <(sort /tmp/actual)
