@@ -19,12 +19,7 @@ with sync_playwright() as pw:
             "home",
             "about",
             "projects",
-            "sql",
-            "normalize",
-            "documents",
-            "learn",
             "report",
-            "preferences",
             "er",
             "noer",
             "ra",
@@ -85,7 +80,7 @@ with sync_playwright() as pw:
                 assert data[3] == "none"
                 if (
                     width == 1366
-                    and route in ["home", "er", "translater", "projects", "sql"]
+                    and route in ["home", "er", "translater", "projects"]
                     and mode in ["light", "dark"]
                 ):
                     p.screenshot(

@@ -1,4 +1,4 @@
-const NAME = 'deepdb-2.3.5-v6';
+const NAME = 'deepdb-2.3.6-v6';
 const shell = [
   './',
   './index.html',
@@ -25,7 +25,6 @@ const shell = [
     'i18n',
     'i18n-dict',
   ].map((s) => './assets/js/' + s + '.js'),
-  './assets/vendor/sqlite.js',
   './assets/vendor/extras.js',
 ];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(shell))));

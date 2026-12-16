@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        edition: [standard, clean, mac, docker]
+        edition: [standard, clean, docker]
     runs-on: ${{ (matrix.edition == 'standard' || matrix.edition == 'clean') && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -45,23 +45,6 @@ jobs:
           fi
           node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='clean'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"
           cp "$dir"/*.exe ../out/
-      - name: macOS
-        if: matrix.edition == 'mac'
-        working-directory: desktop-mac
-        run: |
-          mkdir ../out
-          node build/prepare.mjs
-          v=$(node -p "require('./package.json').version")
-          e=$(node -p "require('./package.json').devDependencies.electron")
-          base="https://github.com/electron/electron/releases/download/v$e"
-          curl -fsSL --retry 3 "$base/SHASUMS256.txt" -o ../checksums
-          for arch in arm64 x64; do
-            zip="electron-v$e-darwin-$arch.zip"
-            (cd .. && curl -fsSL --retry 3 "$base/$zip" -o "$zip" && grep -F "$zip" checksums | sha256sum -c -)
-            dest="../out/deepDB-$v-macos-$arch.zip"
-            node build/make-mac-bundle.cjs --electron "../$zip" --payload . --icon build/icon.icns --out "$dest" --arch "$arch"
-            node build/make-mac-bundle.cjs --verify "$dest"
-          done
       - name: Docker
         if: matrix.edition == 'docker'
         run: |
@@ -95,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          test "$(ls out | wc -l)" = 9
+          test "$(ls out | wc -l)" = 7
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           draft=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name==\"$RELEASE_TAG\") | .id")
           test -n "$draft"

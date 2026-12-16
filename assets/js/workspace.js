@@ -204,13 +204,7 @@
   }
   const modules = {
     projects: () => t('Projects', 'Progetti', '项目中心'),
-    sql: () => 'SQL Lab',
-    normalize: () => 'NormalizER',
-    bridge: () => t('Model lab', 'Modelli', '模型转换'),
-    documents: () => t('Document lab', 'Documenti', '文档实验室'),
-    learn: () => t('Practice', 'Esercizi', '练习与考试'),
     report: () => t('Report', 'Relazione', '作业报告'),
-    preferences: () => t('Preferences', 'Preferenze', '偏好设置'),
   };
   const loads = {};
   function load(src) {
@@ -256,7 +250,7 @@
     q.oninput = () => {
       d.lastChild.replaceChildren();
       for (const [k, f] of Object.entries(all))
-        if ((k !== 'bridge' || DDB.sqlUnlocked()) && f().toLowerCase().includes(q.value.toLowerCase())) {
+        if (f().toLowerCase().includes(q.value.toLowerCase())) {
           const a = document.createElement('a');
           a.textContent = f();
           a.href = '#/tools/' + k;
@@ -321,28 +315,6 @@
     palette,
     check,
   };
-  const clock = document.createElement('a');
-  clock.id = 'wsTimer';
-  clock.href = '#/tools/learn';
-  clock.hidden = true;
-  document.querySelector('.app-header').append(clock);
-  function examClock() {
-    const o = get('study'),
-      until = o?.until || 0;
-    clock.hidden = !until;
-    document.documentElement.classList.toggle('ws-exam', !!until);
-    if (!until) return;
-    const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-    clock.textContent = '⏱ ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
-    if (!left) {
-      o.until = 0;
-      DDB.draft.save('study', o);
-      location.hash = '#/tools/learn';
-      DDB.ui.toast(t('Time is up', 'Tempo scaduto', '时间到'));
-    }
-  }
-  setInterval(examClock, 1000);
-  examClock();
   const words = [
     ['Entity', 'Entità', '实体'],
     ['Relationship', 'Associazione', '联系'],
@@ -371,7 +343,7 @@
       if (DDB.util.inField(e) || (!e.ctrlKey && !e.metaKey) || !e.altKey) return;
       const shortcuts = json('shortcuts', {});
       for (const [k, v] of Object.entries(shortcuts))
-        if (v && e.key.toLowerCase() === v) {
+        if (Object.hasOwn(modules,k) && v && e.key.toLowerCase() === v) {
           e.preventDefault();
           e.stopImmediatePropagation();
           location.hash = '#/tools/' + k;

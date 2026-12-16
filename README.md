@@ -192,11 +192,11 @@ The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a
 
 ### Docker (Linux amd64)
 
-For these changes build the current source with `docker compose up --build -d`. For v2.3.5, download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.5/deepDB-2.3.5-docker-linux-amd64.tar.gz), then run
+For these changes build the current source with `docker compose up --build -d`. For v2.3.6, download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.6/deepDB-2.3.6-docker-linux-amd64.tar.gz), then run
 
 ```sh
-docker load -i deepDB-2.3.5-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.5
+docker load -i deepDB-2.3.6-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.6
 ```
 
 Open http://localhost:8080/ or build from source with `docker build -t deepdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
@@ -205,15 +205,15 @@ Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## Studio in 2.3.5
+## Workspace in 2.3.6
 
-Open Projects to create workspaces, search, restore snapshots and export .deepdb files. Browser storage has quotas and clearing site data can remove all local projects. Export important work regularly. Run SQLite in the SQL lab, explore relational algebra and normal forms, try document pipelines or print a report. Use HTTPS or localhost for offline caching and collaboration.
+Projects and Report share the workspace. Open Settings for display options, identity and shortcuts. Previous project data is retained. New releases support Windows x64 (Standard and Clean) and Docker Linux amd64.
 
-Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. SQL Lab, reports and other workspace pages stay local. Conflicting replacements of the same tree slot can supersede each other. Choose either a designER preview or a read-only summary of all four tools while the publisher stays connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
+Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. Reports and other workspace pages stay local. Conflicting replacements of the same tree slot can supersede each other. Choose either a designER preview or a read-only summary of all four tools while the publisher stays connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
 
 For optional shared storage on a trusted Docker instance, set DEEPDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.5
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.6
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Manual project backups are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 

@@ -187,7 +187,7 @@ const ROUTES = {
           return '<button type="button" class="swatch' + (on ? ' active' : '') + '" data-set-accent="' + a.id + '" style="--sw:' + a.hex + '" aria-label="' + a.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"><span></span></button>';
         }).join('') +
         '</div><div class="hint">只改变按钮、链接与高亮等强调色，不影响界面底色。</div></div>'
-      ].join(''),
+      ].join('') + '<div class="workspace-prefs" data-i18n-skip></div>',
       actions: [{ label: '完成', primary: true, onClick: function (close) { close(); } }]
     });
     m.addEventListener('click', function (e) {
@@ -216,13 +216,16 @@ const ROUTES = {
       }
     });
     wireDesktopUpdate(m);
+    loadScript('assets/js/studio.js').then(() => {
+      if (m.isConnected) WS.mountPreferences(m.querySelector('.workspace-prefs'));
+    }).catch(err => DDB.ui.toast(err.message, 'err'));
   }
 
   /* ---------------- 首页 ---------------- */
 
   function parseRoute() {
     const raw = String(location.hash || '').split('?join=')[0].replace(/^#\/?/, '').replace(/\/+$/, '');
-    if(raw==='tools/bridge' && !DDB.sqlUnlocked()) return ROUTES['tools/projects'];
+    if(/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)) return ROUTES['tools/projects'];
     return ROUTES[raw] || ROUTES[''];
   }
 
@@ -825,12 +828,6 @@ const ROUTES = {
       }
       try {
         tool.mount(box, { mode: 'full' });
-        const next={er:'bridge',noer:'documents',translater:'sql',ra:'sql'}[route.key];
-        if(next&&box.querySelector('.tool-bar')){
-          const jump=document.createElement('a');jump.className='btn btn--sm';jump.dataset.i18nSkip='';
-          jump.href='#/tools/'+next;jump.textContent=WS.modules[next]();
-          box.querySelector('.tool-bar').append(jump);
-        }
         decorateTool(box);
         DDB.room.decorate(route.key,box);
       } catch (err) {
