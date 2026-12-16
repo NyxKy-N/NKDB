@@ -23,7 +23,7 @@ window.DDB = (function () {
   const util = {
     uid(prefix) {
       seq += 1;
-      return (prefix || 'n') + '_' + Date.now().toString(36) + '_' + seq.toString(36) + Math.floor(Math.random() * 1296).toString(36);
+      return (prefix || 'n') + '_' + Date.now().toString(36) + '_' + seq.toString(36) + Array.from(crypto.getRandomValues(new Uint32Array(2)),n=>n.toString(36)).join('');
     },
     esc(s) {
       return String(s == null ? '' : s)

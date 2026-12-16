@@ -1,15 +1,18 @@
-const NAME = 'deepdb-2.3.4-v3';
+const NAME = 'deepdb-2.3.5-v6';
 const shell = [
   './',
   './index.html',
   './webmanifest.json',
   './assets/img/deepdb.svg',
-  ...['studio', 'style', 'editorial-ui', 'home-alt'].map((s) => './assets/css/' + s + '.css'),
+  ...['theme', 'studio', 'style', 'editorial-ui', 'home-alt'].map((s) => './assets/css/' + s + '.css'),
   ...[
     'workspace',
     'studio',
     'app',
     'boot',
+    'network',
+    'peerjs.min',
+    'sync.min',
     'board',
     'core',
     'live',

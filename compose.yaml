@@ -1,8 +1,10 @@
 services:
   deepdb:
     build: .
-    image: deepdb:2.3.0
+    image: deepdb:local
     environment:
+      TURN_HOST: ${TURN_HOST:-}
+      TURN_SECRET: ${TURN_SECRET:-}
       DEEPDB_TOKEN: ${DEEPDB_TOKEN:-}
     volumes:
       - deepdb_data:/data

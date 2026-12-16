@@ -11,9 +11,9 @@
   --ink: #12120e;
   --ink-2: #2c2b25;
   --muted: #6f6c62;
-  --surface: #f1efe7;
-  --surface-2: #f8f6f0;
-  --panel: #fbf9f3;
+  --surface: #f7f8fa;
+  --surface-2: var(--surface);
+  --panel: #ffffff;
   --border: rgba(18, 18, 14, 0.13);
   --border-strong: rgba(18, 18, 14, 0.26);
   --amber: #a5541a;
@@ -31,10 +31,10 @@
   --shadow-lg: 0 40px 120px rgba(18, 18, 14, 0.22);
   --sans: "Space Grotesk", "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
-  --ed-bg: #f1efe7;
-  --ed-fg: #12120e;
+  --ed-bg: var(--surface);
+  --ed-fg: var(--ink);
   --ed-panel: rgba(251, 249, 243, 0.72);
-  --ed-panel-solid: #fbf9f3;
+  --ed-panel-solid: var(--panel);
   --ed-blur: 22px;
   --ed-accent: #1b18ff;
   --ed-line: rgba(18, 18, 14, 0.12);
@@ -359,7 +359,7 @@ textarea:focus{
   margin: 12px;
   overflow: hidden;
 }html[data-theme="light"] .tool-canvas .canvas{
-  background-color: #fbf9f3;
+  background-color: var(--panel);
 }/* side toggles + zoom pills */
 .side-toggle,
 .canvas-tools,
@@ -637,7 +637,7 @@ textarea:focus{
   line-height: 0.92;
   letter-spacing: -0.02em;
   margin: 18px 0 24px;
-  color: #12120e;
+  color: var(--ink);
 }.about-lead{
   max-width: 620px;
   font-size: 15px;
@@ -1017,14 +1017,14 @@ body[data-route="home"] .settings-btn{
 .ah-statement{ height: 210vh !important; }.ah-halftone span{ opacity: 1; }.ah-hw{ opacity: 0.08; }/* menu on the cream landing should read as a cream card */
 body[data-route="home"] .dd-menu-panel{
   background: rgba(248, 246, 238, 0.92);
-  color: #12120e;
+  color: var(--ink);
   border-color: rgba(18, 18, 14, 0.14);
   box-shadow: 0 30px 80px rgba(24, 18, 8, 0.22);
 }body[data-route="home"] .dd-menu-bd{ background: rgba(236, 231, 222, 0.2); }body[data-route="home"] .dd-link{ border-color: rgba(18, 18, 14, 0.1); }body[data-route="home"] .dd-link b{ color: #12120e; }body[data-route="home"] .dd-link .dd-num,
 body[data-route="home"] .dd-menu-meta{ color: #7d7a6e; }body[data-route="home"] .dd-menu-x{
   background: rgba(18, 18, 14, 0.06);
   border-color: rgba(18, 18, 14, 0.18);
-  color: #12120e;
+  color: var(--ink);
 }body[data-route="home"] .dd-menu-top .dd-mono{ color: #7d7a6e; }/* pills: final whiter glass (loaded after the base override) */
 .ah-pill{
   background: rgba(249, 247, 241, 0.86) !important;
@@ -1111,7 +1111,7 @@ body[data-route="home"] .dd-menu-meta{ color: #7d7a6e; }body[data-route="home"] 
 }.dd-nav-pill.open .dd-dots{ transform: rotate(180deg); }/* 2. SEE ALL TOOLS: ink on frosted cream, no ghost tint */
 .ah-see.ah-pill,
 .ah-see.ah-pill.ah-pill-ghost{
-  color: #12120e !important;
+  color: var(--ink) !important;
   background: rgba(249, 247, 241, 0.9) !important;
   border-color: rgba(255, 255, 255, 0.72) !important;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
@@ -1119,7 +1119,7 @@ body[data-route="home"] .dd-menu-meta{ color: #7d7a6e; }body[data-route="home"] 
 .ah-see.ah-pill.ah-pill-ghost i{ color: #12120e; opacity: 0.62; }.ah-see.ah-pill:hover,
 .ah-see.ah-pill.ah-pill-ghost:hover{
   background: rgba(253, 251, 246, 0.98) !important;
-  color: #12120e !important;
+  color: var(--ink) !important;
 }/* 3. halftone statement: crisper, whiter dots */
 .ah-halftone span,
 .ah-halftone span:nth-child(4){
@@ -1364,9 +1364,9 @@ html[data-theme="light"] .canvas{
   background-size: 22px 22px !important;
 }html[data-theme="light"] .tool-left,
 html[data-theme="light"] .tool-right{
-  background: #fbf8f1 !important;
-}html[data-theme="light"] .tool-bar{ background: #faf6ee !important; }html[data-theme="light"] .er-entity{
-  background: #fffdf8 !important;
+  background: var(--panel) !important;
+}html[data-theme="light"] .tool-bar{ background: var(--panel) !important; }html[data-theme="light"] .er-entity{
+  background: var(--panel) !important;
   border-color: rgba(48, 40, 26, 0.18) !important;
 }html[data-theme="light"] .toast{
   background: #1b1712 !important;
@@ -1397,12 +1397,12 @@ html[data-theme]{
 .e-line{ stroke: var(--edge) !important; }.edges .e-line.attr,
 .e-line.attr,
 .attr.child{ stroke: var(--edge-soft) !important; }.edges .keychain,
-.keychain{ stroke: var(--edge-strong) !important; }.edges .e-line.active{ stroke: var(--accent) !important; }.e-dot{ fill: var(--panel-solid, #fffdf8) !important; stroke: var(--edge) !important; }.e-isa-tri{ fill: var(--panel-solid, #fffdf8) !important; stroke: var(--edge) !important; }.ra-edge{ stroke: var(--edge) !important; }/* 2) warm neutral chrome — no more cold blue-grey */
+.keychain{ stroke: var(--edge-strong) !important; }.edges .e-line.active{ stroke: var(--accent) !important; }.e-dot{ fill: var(--panel-solid, var(--panel)) !important; stroke: var(--edge) !important; }.e-isa-tri{ fill: var(--panel-solid, var(--panel)) !important; stroke: var(--edge) !important; }.ra-edge{ stroke: var(--edge) !important; }/* 2) warm neutral chrome — no more cold blue-grey */
 .side-toggle,
 .canvas-tools,
 .edge-toggle{
   border-color: color-mix(in srgb, var(--ink) 14%, transparent) !important;
-  background: color-mix(in srgb, var(--panel, #fbf8f1) 78%, transparent) !important;
+  background: color-mix(in srgb, var(--panel) 78%, transparent) !important;
   color: var(--ink-2) !important;
 }.tool-bar .btn:not(.btn--primary){
   background: color-mix(in srgb, var(--ink) 5%, transparent) !important;
@@ -1413,7 +1413,7 @@ html[data-theme]{
   border-color: color-mix(in srgb, var(--ink) 8%, transparent) !important;
 }/* 3) attribute balls — warm instead of white/blue */
 .er-attr-node{
-  background: var(--panel-solid, #fffdf8) !important;
+  background: var(--panel-solid, var(--panel)) !important;
   border-color: color-mix(in srgb, var(--ink) 42%, transparent) !important;
   transition: border-color .12s ease, background-color .12s ease, box-shadow .12s ease !important;
 }.er-attr-node.is-key,
@@ -1456,7 +1456,7 @@ html[data-theme="dark"] .dd-nav-pill{
   height: 38px; padding: 0 15px;
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--panel, #fbf8f1) 82%, transparent);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
   color: var(--ink);
   font: 600 12.5px/1 var(--sans, system-ui);
   cursor: pointer;
@@ -1467,7 +1467,7 @@ html[data-theme="dark"] .dd-nav-pill{
   display: flex; flex-direction: column; gap: 2px;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
-  background: color-mix(in srgb, var(--panel, #fbf8f1) 94%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   backdrop-filter: blur(30px) saturate(1.4);
   box-shadow: 0 18px 42px rgba(20, 16, 8, 0.22);
   opacity: 0; transform: translateY(-6px) scale(.985); pointer-events: none;
@@ -1517,9 +1517,9 @@ html[data-theme="dark"] .tool-right .btn{
   border-color: #332f26 !important;
   color: #e9e3d4 !important;
 }/* 4. attribute balls: warm, key balls follow ink (not blue-white) */
-.er-attr-node{ background: #fbf8f1 !important; }.er-attr-node.is-key, .er-attr-node.is-partial{
-  background: var(--ed-fg, #12120e) !important;
-  border-color: var(--ed-fg, #12120e) !important;
+.er-attr-node{ background: var(--panel) !important; }.er-attr-node.is-key, .er-attr-node.is-partial{
+  background: var(--ed-fg, var(--ink)) !important;
+  border-color: var(--ed-fg, var(--ink)) !important;
 }.er-attr-node.selected{ box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent) !important; }/* 5. edges / relationship lines follow the accent */
 .edges .e-line, .e-line{ stroke: var(--edge) !important; }.edges .e-line.thick{ stroke: var(--edge-strong) !important; }.edges .e-line.total{ stroke: var(--edge-soft) !important; }.edges .e-line.active, .e-line.active{ stroke: var(--accent) !important; }.e-line.attr{ stroke: var(--edge-soft) !important; }.e-line.attr.child, .e-line.child{ stroke: var(--edge-soft) !important; }.keychain{ stroke: var(--edge-strong) !important; }.e-dot{ fill: var(--ed-panel-solid, #16140f) !important; stroke: var(--edge) !important; }.e-isa-tri{ fill: var(--ed-panel-solid, #16140f) !important; stroke: var(--edge) !important; }.ra-edge{ stroke: var(--edge) !important; }.ra-edge.thick{ stroke: var(--edge-strong) !important; }/* 6. header: one Menu pill holding tool links + settings/about */
 .app-nav{ display: none !important; }.dd-nav-pill .ddq-tool{ white-space: nowrap; }.dd-nav-pill .ddq-tool:hover{ color: var(--accent) !important; }/* 7. brand DB follows accent in every theme */
@@ -1536,7 +1536,7 @@ html[data-theme="light"] .brand-text strong{ color: var(--accent) !important; }/
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: var(--ed-panel-solid, #fffdf8);
+  background: var(--ed-panel-solid, var(--panel));
   border: 1px solid var(--ed-line, rgba(0,0,0,.12));
   box-shadow: 0 22px 54px rgba(0, 0, 0, .28);
   animation: ddFileIn .18s ease both;
@@ -1546,7 +1546,7 @@ html[data-theme="light"] .brand-text strong{ color: var(--accent) !important; }/
   height: 38px;
   border: 0 !important;
   background: transparent !important;
-  color: var(--ed-fg, #17140f) !important;
+  color: var(--ed-fg, var(--ink)) !important;
   font-weight: 500 !important;
 }.dd-file-pop .btn:hover{
   background: color-mix(in srgb, var(--accent) 16%, transparent) !important;
@@ -1767,7 +1767,7 @@ html[data-theme="dark"] .tabbar .tab.active{
   padding: 5px 12px 5px 10px !important;
   border-radius: 999px !important;
   border: 1px solid var(--ed-line, rgba(0,0,0,.12)) !important;
-  background: var(--panel-solid, #fffdf8) !important;
+  background: var(--panel-solid, var(--panel)) !important;
   box-shadow: 0 2px 8px rgba(20,16,8,.05);
 }.insp .attr-row::before{
   content: "";
@@ -1782,8 +1782,7 @@ html[data-theme="dark"] .tabbar .tab.active{
   min-width: 34px !important;
   height: 16px !important;
 }.er-attr-node:not(.is-composite){ border-radius: 50% !important; }/* m10999: unified rounder corners; entity cards intentionally untouched */
-*{ corner-shape: round !important; }.tool-bar, .tool-left, .tool-right, .tool-canvas, .tool-body{ border-radius: 28px !important; }.tool-bar{ border-radius: 22px !important; }.btn, .icon-btn, .icon-x, .seg button, .tab, .badge, .tag, .tr-chip, .dd-nav-pill, .dd-menu-btn, .ddq{ border-radius: 18px !important; }.seg, .tabbar, .dd-file-pop, .dd-menu-panel, .modal-card, .toast, .card, .tool-card, .insp-card, .m-card, .tool-row, .hstep, .dd-file-sum{ border-radius: 26px !important; }.field input, .field select, .dd-file-pop button, .insp input, .insp select{ border-radius: 14px !important; }.er-entity, .er-rel{ corner-shape: initial !important; }/* m10999: no dark mode — force the warm light canvas tokens */
-html{ color-scheme: light !important; }/* m10999: closed state must win over legacy [open]-era opacity rules */
+*{ corner-shape: round !important; }.tool-bar, .tool-left, .tool-right, .tool-canvas, .tool-body{ border-radius: 28px !important; }.tool-bar{ border-radius: 22px !important; }.btn, .icon-btn, .icon-x, .seg button, .tab, .badge, .tag, .tr-chip, .dd-nav-pill, .dd-menu-btn, .ddq{ border-radius: 18px !important; }.seg, .tabbar, .dd-file-pop, .dd-menu-panel, .modal-card, .toast, .card, .tool-card, .insp-card, .m-card, .tool-row, .hstep, .dd-file-sum{ border-radius: 26px !important; }.field input, .field select, .dd-file-pop button, .insp input, .insp select{ border-radius: 14px !important; }.er-entity, .er-rel{ corner-shape: initial !important; }/* m10999: closed state must win over legacy [open]-era opacity rules */
 .dd-file-menu:not(.is-open) .dd-file-pop{
   visibility: hidden !important;
   opacity: 0;
@@ -1828,7 +1827,7 @@ html{ color-scheme: light !important; }/* m10999: closed state must win over leg
     padding: 8px 10px !important;
     row-gap: 6px !important;
   }}/* ===== m11365: settings modal opaque + warm backdrop ===== */
-.modal-backdrop{ background: color-mix(in srgb, #141310 42%, transparent) !important; }.modal{ background: var(--ed-panel-solid, #fbf8f1) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }/* ===== m11365: translater mobile fills viewport, no blank tail ===== */
+.modal-backdrop{ background: color-mix(in srgb, #141310 42%, transparent) !important; }.modal{ background: var(--ed-panel-solid, var(--panel)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }/* ===== m11365: translater mobile fills viewport, no blank tail ===== */
 @media (max-width: 640px){
   .tool.tr-tool {
     height: calc(100dvh - var(--header-h)) !important;
@@ -1982,7 +1981,7 @@ html body .app-header .dd-nav-pill .dd-menu-btn{
     align-items: center !important;
     justify-content: center !important;
     font-size: 17px !important;
-    background: var(--ed-panel-solid, #fbf8f1) !important;
+    background: var(--ed-panel-solid, var(--panel)) !important;
     border: 1px solid var(--ed-line) !important;
     box-shadow: 0 8px 22px rgba(24, 17, 8, .16) !important;
   }
@@ -2008,7 +2007,7 @@ html body .app-header .dd-nav-pill .dd-menu-btn{
     overflow-y: hidden !important;
     border-radius: 999px !important;
     border: 1px solid var(--ed-line) !important;
-    background: var(--ed-panel-solid, #fbf8f1) !important;
+    background: var(--ed-panel-solid, var(--panel)) !important;
     box-shadow: 0 10px 26px rgba(24, 17, 8, .16) !important;
     z-index: 90 !important;
     scrollbar-width: none !important;
@@ -2055,7 +2054,7 @@ html body .app-header .dd-nav-pill .dd-menu-btn{
     padding: 16px 16px 20px !important;
     border: 1px solid var(--ed-line) !important;
     border-radius: 24px !important;
-    background: var(--ed-panel-solid, #fbf8f1) !important;
+    background: var(--ed-panel-solid, var(--panel)) !important;
     box-shadow: 0 20px 60px rgba(20, 14, 6, .28) !important;
     overflow: auto !important;
     visibility: visible !important;
@@ -2450,14 +2449,14 @@ html[data-motion="off"] *::after {
 
 /* designER: Italian ER chiave composta / chiave esterna & ISA stem notation */
 .edges .e-line.keychain {
-  stroke: var(--ink, #17140f) !important;
+  stroke: var(--ink, var(--ink)) !important;
   stroke-width: 1.9 !important;
   stroke-linecap: round;
   fill: none;
 }
 .edges .e-keydot,
 .edges .e-keycross {
-  fill: var(--ink, #17140f) !important;
+  fill: var(--ink, var(--ink)) !important;
 }
 .edges .e-keyhit {
   fill: transparent;
@@ -2466,7 +2465,7 @@ html[data-motion="off"] *::after {
   cursor: pointer;
 }
 .edges .e-isa-tri {
-  fill: #fffdf8 !important;
+  fill: var(--panel) !important;
   stroke: var(--edge-strong) !important;
   stroke-width: 1.9 !important;
   stroke-linejoin: round;
@@ -3077,28 +3076,28 @@ body:not([data-route="home"]) .tool-right .schema-actions .btn {
 .er-entity {
   border-radius: 14px !important;
   border: 1.8px solid color-mix(in srgb, var(--ink) 74%, transparent) !important;
-  background: #fffdf9 !important;
+  background: var(--panel) !important;
   box-shadow: 0 2px 10px rgba(20, 16, 8, 0.06) !important;
 }
 .er-entity.weak {
-  box-shadow: inset 0 0 0 3px #fffdf9, inset 0 0 0 4.4px color-mix(in srgb, var(--ink) 70%, transparent), 0 2px 10px rgba(20, 16, 8, 0.06) !important;
+  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4.4px color-mix(in srgb, var(--ink) 70%, transparent), 0 2px 10px rgba(20, 16, 8, 0.06) !important;
 }
 .er-entity.selected {
   border-color: var(--accent) !important;
-  background: color-mix(in srgb, var(--accent) 5%, #fffdf9) !important;
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel)) !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 20px rgba(20, 16, 8, 0.08) !important;
 }
 .er-entity-head {
   padding: 12px 16px !important;
 }
 .er-rel .er-diamond polygon {
-  fill: #fffdf9;
+  fill: var(--panel);
   stroke: color-mix(in srgb, var(--ink) 78%, transparent);
   stroke-width: 1.9;
 }
 .er-rel.selected .er-diamond polygon {
   stroke: var(--accent);
-  fill: color-mix(in srgb, var(--accent) 6%, #fffdf9);
+  fill: color-mix(in srgb, var(--accent) 6%, var(--panel));
 }
 .edges .e-line {
   stroke-width: 1.65;
@@ -3147,7 +3146,7 @@ body:not([data-route="home"]) .insp-title {
   text-decoration-thickness: 1.8px;
 }
 .tr-table {
-  background: #fffdf9;
+  background: var(--panel);
   border: 1px solid var(--ed-line);
   box-shadow: 0 1px 4px rgba(18, 18, 14, 0.04);
 }
@@ -3159,7 +3158,7 @@ body:not([data-route="home"]) .insp-title {
   margin-bottom: 8px;
   border: 1px solid var(--ed-line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--panel-solid, #fffdf8) 76%, transparent);
+  background: color-mix(in srgb, var(--panel-solid, var(--panel)) 76%, transparent);
 }
 .tr-src-block:last-child {
   margin-bottom: 0;
@@ -3167,7 +3166,7 @@ body:not([data-route="home"]) .insp-title {
 
 /* 7. noER, designQT & About refinements */
 .noer-card {
-  background: #fffdf9 !important;
+  background: var(--panel) !important;
   border: 1.5px solid var(--border-strong) !important;
   box-shadow: 0 4px 14px rgba(18, 18, 14, 0.06) !important;
 }
@@ -3178,7 +3177,7 @@ body:not([data-route="home"]) .insp-title {
 }
 .ra-ops .btn {
   min-height: 34px;
-  background: var(--panel-solid, #fffdf9) !important;
+  background: var(--panel-solid, var(--panel)) !important;
   border: 1px solid var(--ed-line) !important;
   font-weight: 500;
 }
@@ -3188,7 +3187,7 @@ body:not([data-route="home"]) .insp-title {
   background: var(--accent-soft) !important;
 }
 .ra-card {
-  background: #fffdf9 !important;
+  background: var(--panel) !important;
   border: 1.5px solid var(--border-strong) !important;
 }
 .about-hero {
@@ -3250,8 +3249,8 @@ body:not([data-route="home"]) .insp-title {
     transform: rotate(180deg);
   }
   body:not([data-route="home"]) select::picker(select) {
-    background: var(--ed-panel-solid, #fbf9f3);
-    color: var(--ed-fg, #12120e);
+    background: var(--ed-panel-solid, var(--panel));
+    color: var(--ed-fg, var(--ink));
     border: 1px solid var(--border-strong, rgba(18, 18, 14, 0.18));
     border-radius: 12px;
     padding: 4px;
@@ -3263,7 +3262,7 @@ body:not([data-route="home"]) .insp-title {
     border-radius: 8px;
     font-size: 12.5px;
     font-weight: 500;
-    color: var(--ed-fg, #12120e);
+    color: var(--ed-fg, var(--ink));
     display: flex;
     align-items: center;
     gap: 6px;

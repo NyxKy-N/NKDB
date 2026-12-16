@@ -1,16 +1,105 @@
+import { checkpoint, frames, assembly, network } from './transport.js';
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
 
+// Retain the indices visible in a parked editor while remote transactions arrive.
+// Positions are UTF-16 offsets. Never delete characters inserted by a remote user.
+const shadows = new WeakMap();
+function watchText(text) {
+  if (shadows.has(text)) return;
+  shadows.set(text, null);
+  text.observe((event, tx) => {
+    if (tx.local) return;
+    const prev = shadows.get(text);
+    const delta = event.delta;
+    const before = text.length + delta.reduce((n, d) => n + (d.delete || 0) - (d.insert?.length || 0), 0);
+    const indices = prev || Array.from({ length: before }, (_, i) => i);
+    let at = 0;
+    for (const d of delta) {
+      at += d.retain || 0;
+      if (d.insert) {
+        for (let i = 0; i < indices.length; i++) if (indices[i] >= at) indices[i] += d.insert.length;
+        at += d.insert.length;
+      } else if (d.delete) {
+        for (let i = 0; i < indices.length; i++)
+          if (indices[i] >= at) indices[i] = indices[i] < at + d.delete ? -1 : indices[i] - d.delete;
+      }
+    }
+    shadows.set(text, indices);
+  });
+}
+function editText(text, old, next) {
+  let a = 0,
+    b = 0;
+  while (a < old.length && old[a] === next[a]) a++;
+  while (b < Math.min(old.length, next.length) - a && old[old.length - b - 1] === next[next.length - b - 1])
+    b++;
+  if (a && /[\uD800-\uDBFF]/.test(old[a - 1])) a--;
+  if (b && /[\uDC00-\uDFFF]/.test(old[old.length - b])) b--;
+  const indices = shadows.get(text);
+  const added = next.slice(a, next.length - b);
+  if (!indices) {
+    if (old.length - a - b > 0) text.delete(a, old.length - a - b);
+    if (added) text.insert(a, added);
+    return;
+  }
+  const removed = indices.splice(a, old.length - a - b);
+  let count = 0;
+  for (let i = removed.length - 1; i >= 0; i--) {
+    if (removed[i] < 0) continue;
+    const end = removed[i] + 1;
+    while (i > 0 && removed[i - 1] === removed[i] - 1 && removed[i - 1] >= 0) i--;
+    const length = end - removed[i];
+    text.delete(removed[i], length);
+    count += length;
+  }
+  for (let i = a; i < indices.length; i++) if (indices[i] >= 0) indices[i] -= count;
+  const pos = indices.slice(a).find((x) => x >= 0) ?? text.length;
+  if (added) text.insert(pos, added);
+  shadows.set(text, [
+    ...indices.slice(0, a),
+    ...Array.from({ length: added.length }, (_, i) => pos + i),
+    ...indices.slice(a).map((x) => (x < 0 ? x : x + added.length)),
+  ]);
+}
+const textFields = new Set(['name', 'role', 'cols', 'pred', 'map', 'cond', 'groupBy', 'aggs', 'description']);
 // Lists are maps keyed by persistent ER ids. Only touch fields changed locally
 // since the last render, even when remote edits arrived during a drag or IME.
 function patch(map, before, after) {
+  for (const field of Object.keys(before)) if (!Object.hasOwn(after, field)) map.delete(field);
   for (const [field, value] of Object.entries(after)) {
     const old = before[field];
+    if (field === '_uniqueGroups' && Array.isArray(value)) {
+      let groups = map.get(field);
+      if (!groups) map.set(field, (groups = new Y.Map()));
+      const prev = new Set((old || []).map((g) => JSON.stringify(g)));
+      for (const group of value) {
+        const id = JSON.stringify(group);
+        if (!prev.delete(id)) groups.set(id, true);
+      }
+      for (const id of prev) groups.delete(id);
+      continue;
+    }
+    if (field === '_fk' && value && typeof value === 'object') {
+      let fk = map.get(field);
+      if (!(fk instanceof Y.Map)) map.set(field, (fk = new Y.Map()));
+      patch(fk, old || {}, value);
+      continue;
+    }
     if (!Array.isArray(value)) {
-      if (value !== old) map.set(field, value);
+      if (value === old) continue;
+      if (textFields.has(field) && typeof value === 'string') {
+        let text = map.get(field);
+        if (!(text instanceof Y.Text)) {
+          text = new Y.Text(value);
+          map.set(field, text);
+          watchText(text);
+        } else editText(text, old || '', value);
+      } else map.set(field, value);
       continue;
     }
     let list = map.get(field);
+    if (!list && old) continue;
     if (!list) map.set(field, (list = new Y.Map()));
     const key = (item) => (typeof item === 'string' ? item : item.id);
     const prev = new Map((old || []).map((x) => [key(x), x]));
@@ -28,19 +117,64 @@ function patch(map, before, after) {
   }
 }
 
-function read(map, depth = 0) {
+function read(map, depth = 0, reset = true) {
   if (depth > 4) throw Error('Invalid nesting');
   const result = Object.create(null);
   for (const [field, value] of map) {
     if (field === '_order') continue;
-    if (value instanceof Y.Map) {
+    if (field in Object.prototype || field === 'prototype') throw Error('Invalid field');
+    if (value instanceof Y.Text) {
+      if (!textFields.has(field) || value.length > 65536) throw Error('Invalid text');
+      watchText(value);
+      if (reset) shadows.set(value, null);
+      result[field] = value.toString();
+    } else if (value instanceof Y.Map) {
+      if (field === '_uniqueGroups') {
+        result[field] = [...value.keys()].sort().map((key) => {
+          const group = JSON.parse(key);
+          if (!Array.isArray(group) || !group.every((x) => typeof x === 'string'))
+            throw Error('Invalid constraint');
+          return group;
+        });
+        continue;
+      }
+      if (field === '_fk') {
+        result[field] = read(value, depth + 1, reset);
+        continue;
+      }
+      if (value.size > 50000) throw Error('List too long');
       const entries = Array.from(value);
       entries.sort(([a, x], [b, y]) => x.get('_order') - y.get('_order') || (a < b ? -1 : 1));
       result[field] = entries.map(([id, row]) => {
         if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id');
-        return field === 'childIds' ? id : read(row, depth + 1);
+        if (field === 'childIds') return id;
+        if (row.get('id') !== id) throw Error('Row reference mismatch');
+        return read(row, depth + 1, reset);
       });
     } else {
+      if (
+        [
+          'attributes',
+          'participants',
+          'entities',
+          'relationships',
+          'isas',
+          'collections',
+          'tables',
+          'fields',
+          'nodes',
+          'childIds',
+          'children',
+          'attrs',
+          'fks',
+          'annotations',
+          'locked',
+          '_uniqueGroups',
+        ].includes(field)
+      )
+        throw Error('Invalid list');
+      if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Invalid number');
+      if (typeof value === 'string' && value.length > 65536) throw Error('Too long');
       if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
         throw Error('Invalid field');
       if (
@@ -76,99 +210,120 @@ const pack = (kind, bytes = []) => {
 
 window.startCollab = async function (ui, invite) {
   const host = !invite;
+  if (invite && !/^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(invite)) throw Error('Invalid invitation');
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), 'AES-GCM', false, [
     'encrypt',
     'decrypt',
   ]);
+  const net = await network(),
+    incoming = assembly();
+  let cached, cacheTimer;
+  function mergeCache() {
+    if (!cached || stopped) return;
+    const bytes = cached;
+    cached = null;
+    Y.applyUpdate(doc, bytes, 'disk');
+  }
   const doc = new Y.Doc();
   const model = doc.getMap('er');
   let base = host ? ui.get() : {};
   if (host) patch(model, {}, base);
   // Independent shared records prevent a table edit from replacing a collection or query.
   const channels = new Map();
-  function splitTool(k, value) {
-    const records = new Map();
-    if (!value) return records;
-    const field = k === 'noer' ? 'collections' : k === 'translater' ? 'tables' : null;
-    const meta = { ...value };
-    if (field) {
-      const nested = k === 'noer' ? 'fields' : 'attrs';
-      delete meta[field];
-      for (const [index, row] of value[field].entries()) {
-        const { [nested]: children, ...head } = row;
-        records.set('row:' + row.id, JSON.stringify([index, head]));
-        for (const [at, item] of (children || []).entries())
-          records.set('item:' + row.id + ':' + item.id, JSON.stringify([at, item, row.id]));
-      }
-    } else if (value.root) {
-      // A node references its children by ID, so editing siblings is independent.
-      function visit(n) {
-        const row = { ...n, children: (n.children || []).map(visit) };
-        records.set('node:' + n.id, JSON.stringify(row));
-        return n.id;
-      }
-      meta.root = visit(value.root);
+  const histories = new Map();
+  function flatten(k, value) {
+    if (!value) return {};
+    if (k === 'noer')
+      return {
+        ...value,
+        collections: value.collections.map((c) => ({
+          ...c,
+          fields: (c.fields || []).map((f) => ({ ...f, children: f.children || [] })),
+        })),
+      };
+    if (k !== 'ra') return value;
+    const nodes = [];
+    function visit(n) {
+      if (!n) return '';
+      const { children = [], x, y, bx, by, w, h, ...row } = n;
+      nodes.push(row);
+      row.left = visit(children[0]);
+      row.right = visit(children[1]);
+      return row.id;
     }
-    records.set('meta', JSON.stringify(meta));
-    return records;
+    return { ...value, root: visit(value.root), nodes };
   }
-  function toolValue(k) {
-    const map = channels.get(k);
-    if (!map.has('meta')) return null;
-    const value = JSON.parse(map.get('meta'));
+  function toolValue(k, reset = false) {
+    const value = read(channels.get(k), 0, reset);
+    if (
+      k === 'translater' &&
+      (!Array.isArray(value.tables) || value.tables.some((t) => !Array.isArray(t.attrs)))
+    )
+      throw Error('Invalid table');
+    if (k === 'translater') {
+      const priority = (a) => (a.pk ? 0 : a.fk ? 1 : 2);
+      for (const row of value.tables)
+        row.attrs.sort((a, b) => priority(a) - priority(b) || (a._ord ?? 0) - (b._ord ?? 0));
+    }
     if (k === 'ra') {
-      const visited = new Set();
-      function readNode(id, depth) {
-        if (depth > 64 || visited.has(id) || !map.has('node:' + id)) return null;
-        visited.add(id);
-        const row = JSON.parse(map.get('node:' + id));
-        row.children = row.children.map((child) => readNode(child, depth + 1));
+      const nodes = new Map((value.nodes || []).map((row) => [row.id, row]));
+      function expand(id, depth = 0) {
+        if (!nodes.has(id) || depth > 48) return null;
+        const { left, right, ...row } = nodes.get(id);
+        nodes.delete(id);
+        if (typeof row.kind !== 'string' || row.kind in Object.prototype) throw Error('Invalid operation');
+        row.children = [left, right].filter(Boolean).map(
+          (child) =>
+            expand(child, depth + 1) || {
+              id: 'slot-' + row.id + '-' + (child === left ? 0 : 1),
+              kind: 'slot',
+              children: [],
+            },
+        );
         return row;
       }
-      value.root = readNode(value.root, 0);
-    } else {
-      const rows = [],
-        items = new Map();
-      for (const [id, payload] of map) {
-        if (id.startsWith('row:')) rows.push(JSON.parse(payload));
-        if (id.startsWith('item:')) {
-          const child = JSON.parse(payload);
-          if (!items.has(child[2])) items.set(child[2], []);
-          items.get(child[2]).push(child);
-        }
+      value.root = expand(value.root) || { id: 'slot0', kind: 'slot', children: [] };
+      delete value.nodes;
+    }
+    if (k === 'noer') {
+      if (!Array.isArray(value.collections) || value.collections.some((c) => !Array.isArray(c.fields)))
+        throw Error('Invalid collection');
+      const ids = new Set(value.collections.map((c) => c.id));
+      function clean(f) {
+        if (f.ref && !ids.has(f.ref)) f.ref = '';
+        f.children?.forEach(clean);
       }
-      const order = (a, b) => a[0] - b[0] || (a[1].id < b[1].id ? -1 : 1);
-      value[k === 'noer' ? 'collections' : 'tables'] = rows.sort(order).map(([, row]) => {
-        row[k === 'noer' ? 'fields' : 'attrs'] = (items.get(row.id) || [])
-          .sort(order)
-          .map(([, item]) => item);
-        return row;
-      });
+      value.collections.forEach((c) => c.fields?.forEach(clean));
     }
     return value;
   }
   function writeTool(k, prev, next) {
-    const map = channels.get(k),
-      old = splitTool(k, prev),
-      entries = splitTool(k, next);
-    doc.transact(() => {
-      for (const [key, val] of entries)
-        if (old.get(key) !== val || (!map.has('meta') && key === 'meta')) map.set(key, val);
-      for (const key of old.keys()) if (!entries.has(key)) map.delete(key);
-    }, 'tool');
+    const map = channels.get(k);
+    doc.transact(() => patch(map, flatten(k, prev), flatten(k, next)), 'tool');
     return toolValue(k);
   }
   for (const k of ['translater', 'noer', 'ra']) {
     const map = doc.getMap('workspace-' + k);
     channels.set(k, map);
-    if (host) writeTool(k, null, ui.initial(k));
-    map.observe((_, tx) => {
+    if (host)
+      writeTool(
+        k,
+        null,
+        ui.initial(k) ||
+          (k === 'ra'
+            ? { version: 1, name: 'Untitled expression', root: { id: 'slot0', kind: 'slot', children: [] } }
+            : k === 'noer'
+              ? { version: 1, name: 'Untitled', collections: [] }
+              : { tables: [] }),
+      );
+    histories.set(k, new Y.UndoManager(map, { trackedOrigins: new Set(['tool']) }));
+    map.observeDeep((_, tx) => {
       if (tx.origin === 'tool' || !ready || stopped) return;
       try {
         ui.receive(k, toolValue(k));
-      } catch (e) {
+      } catch {
         ui.fail();
       }
     });
@@ -199,7 +354,7 @@ window.startCollab = async function (ui, invite) {
     seq = 0,
     leader = null;
   const decoder = new TextDecoder();
-  const topic = 'deepdb/v5/' + room + '/';
+  const topic = 'deepdb/v6/' + room + '/';
   const address = topic + me;
   const link = new URL('./', location.protocol === 'file:' ? 'https://deepdbweb.vercel.app/' : location.href);
   link.hash = '/tools/er?join=' + room + '.' + secret;
@@ -212,19 +367,34 @@ window.startCollab = async function (ui, invite) {
     vaultTimer,
     vaultDirty = false,
     saving = false;
-  async function shareView() {
+  async function shareView(all = false) {
     if (!relay?.connected) throw Error('Relay offline');
     const code = random();
     const key = await crypto.subtle.importKey('raw', enc.encode(code), 'AES-GCM', false, ['encrypt']);
-    viewerKeys.set(code, key);
+    viewerKeys.set(code, { key, all });
     const url = new URL('assets/watch.html', link);
     url.hash = code;
     return url.href;
   }
   async function publishView() {
     if (!viewerKeys.size || stopped || !relay?.connected) return;
-    const body = enc.encode(ui.preview());
-    for (const [code, key] of viewerKeys) {
+    const svg = ui.preview();
+    let preview;
+    for (const [code, { key, all }] of viewerKeys) {
+      const body = enc.encode(
+        all
+          ? (preview ??= JSON.stringify({
+              svg,
+              translater: toolValue('translater'),
+              noer: toolValue('noer'),
+              ra: toolValue('ra'),
+            }))
+          : svg,
+      );
+      if (body.length > 8000000) {
+        ui.networkError?.();
+        return;
+      }
       const topic = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(code)))).join(
         '-',
       );
@@ -238,12 +408,20 @@ window.startCollab = async function (ui, invite) {
   }
   // Optional private-server backup. Only the room capability can decrypt it.
   const vaultToken = sessionStorage.getItem('ddb:vault');
-  const vaultPath = '/api/projects/room_' + room;
+  const vaultPath = '/api/projects/room_v6_' + room;
+  let vaultVersion = host ? '*' : null;
   async function persist() {
-    if (!vaultToken || !ready || !vaultDirty || saving || leader !== me || stopped) return;
+    if (!vaultToken || pending || !ready || !vaultDirty || saving || leader !== me || stopped) return;
     saving = true;
     vaultDirty = false;
     try {
+      if (!vaultVersion) {
+        await recover();
+        if (!vaultVersion || pending || stopped) {
+          vaultDirty = true;
+          return;
+        }
+      }
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const cipher = new Uint8Array(
         await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, Y.encodeStateAsUpdate(doc)),
@@ -253,11 +431,17 @@ window.startCollab = async function (ui, invite) {
         bin += String.fromCharCode(...cipher.slice(i, i + 16000));
       const res = await fetch(vaultPath, {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + vaultToken, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: 'Bearer ' + vaultToken,
+          'Content-Type': 'application/json',
+          [vaultVersion === '*' ? 'If-None-Match' : 'If-Match']: vaultVersion,
+        },
         redirect: 'error',
         body: JSON.stringify({ iv: Array.from(iv), data: btoa(bin) }),
       });
+      if (res.status === 412) vaultVersion = null;
       if (!res.ok) throw Error('HTTP ' + res.status);
+      vaultVersion = res.headers.get('etag');
       ui.vault(true);
     } catch {
       vaultDirty = true;
@@ -267,20 +451,30 @@ window.startCollab = async function (ui, invite) {
     }
   }
   async function recover() {
-    if (!vaultToken || ready || stopped) return;
+    if (!vaultToken || stopped) return;
     try {
       const res = await fetch(vaultPath, {
         headers: { Authorization: 'Bearer ' + vaultToken },
         redirect: 'error',
       });
-      if (!res.ok) return;
+      if (res.status === 404) {
+        vaultVersion = '*';
+        return;
+      }
+      if (!res.ok) {
+        ui.vault(false);
+        return;
+      }
       const data = await res.json();
       const bytes = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: new Uint8Array(data.iv) },
         key,
         Uint8Array.from(atob(data.data), (c) => c.charCodeAt(0)),
       );
-      if (!ready && !stopped) Y.applyUpdate(doc, new Uint8Array(bytes), 'vault');
+      if (!stopped) {
+        Y.applyUpdate(doc, new Uint8Array(bytes), 'vault');
+        vaultVersion = res.headers.get('etag') || '*';
+      }
     } catch {
       ui.vault(false);
     }
@@ -299,6 +493,16 @@ window.startCollab = async function (ui, invite) {
     departed.add(id);
     setTimeout(() => forget(id), 250);
   }
+  // Include deletions: equal state vectors alone cannot confirm a delete.
+  let stamp, announceTimer;
+  function revision() {
+    if (stamp !== undefined) return stamp;
+    const vectors = [...Y.decodeStateVector(Y.encodeStateVector(doc))].sort(([a], [b]) => a - b);
+    const deleted = [...Y.createDeleteSetFromStructStore(doc.store).clients].sort(([a], [b]) => a - b);
+    let hash = 2166136261;
+    for (const c of JSON.stringify([vectors, deleted])) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
+    return (stamp = hash >>> 0);
+  }
   function status() {
     if (stopped) return;
     let oldest = rank,
@@ -310,7 +514,15 @@ window.startCollab = async function (ui, invite) {
       }
     }
     leader = nominee && (nominee === me || members.has(nominee)) ? nominee : chosen;
-    ui.status(ready, members.size, direct.size, !!relay?.connected, leader === me);
+    ui.status(
+      ready,
+      members.size,
+      direct.size,
+      !!relay?.connected,
+      leader === me,
+      turns.size,
+      !!pending || !!batchTimer || [...members.values()].some((m) => m.stamp !== revision()),
+    );
   }
   let typing = false;
   function update(isTyping = false) {
@@ -320,7 +532,9 @@ window.startCollab = async function (ui, invite) {
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
+    const removed = base.entities?.length > next.entities?.length;
     base = next;
+    if (removed && !pending) pending = setTimeout(render, 16);
   }
   function render() {
     clearTimeout(pending);
@@ -334,17 +548,39 @@ window.startCollab = async function (ui, invite) {
     rendering = true;
     try {
       const first = !ready;
-      ui.set(read(model), first);
+      const value = read(model);
+      if (!Array.isArray(value.entities) || !Array.isArray(value.relationships)) throw Error('Invalid model');
+      const ids = new Map(value.entities.map((e) => [e.id, e]));
+      for (const r of value.relationships || [])
+        if (r.participants) r.participants = r.participants.filter((p) => !p.entityId || ids.has(p.entityId));
+      for (const e of ids.values())
+        if (e.fks)
+          e.fks = e.fks.filter(
+            (f) =>
+              !f.refEntityId ||
+              (ids.has(f.refEntityId) &&
+                (!f.refAttrId || ids.get(f.refEntityId).attributes.some((a) => a.id === f.refAttrId))),
+          );
+      for (const i of value.isas || []) {
+        if (!ids.has(i.parentId)) i.parentId = null;
+        i.childIds = i.childIds.filter((id) => ids.has(id));
+      }
+      ui.set(value, first);
       base = ui.get();
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
-        rank = ++highestRank;
+        // A checkpoint can open before discovery on a slow network. Its owner
+        // must never outrank the live room simply because no reply arrived yet.
+        rank = highestRank ? ++highestRank : (highestRank = 1000000);
         ready = true;
+        queueMicrotask(mergeCache);
         announce();
       }
+      if (dirty && !localTimer) save();
       status();
     } catch (e) {
-      console.warn('Invalid remote model', e);
+      dirty = vaultDirty = false;
+      console.warn('Invalid remote model');
       ui.fail();
     } finally {
       rendering = false;
@@ -353,7 +589,43 @@ window.startCollab = async function (ui, invite) {
 
   // The fragment secret never goes to the broker. Bind ciphertext to both
   // endpoints and the room. Periodic state vectors repair missed packets.
+  const turns = new Set(),
+    retries = new Map(),
+    leases = new Map();
+  let held = '',
+    pulse,
+    leaseSeq = 0;
+  function lease(id) {
+    if (id && (Array.isArray(id) ? id.some(occupied) : occupied(id))) return false;
+    clearInterval(pulse);
+    held = id;
+    const publish = () => broadcast(pack(12, enc.encode(JSON.stringify([held, ++leaseSeq]))));
+    publish();
+    if (id) pulse = setInterval(publish, 750);
+    return true;
+  }
+  function occupied(id) {
+    for (const [owner, v] of leases)
+      if (
+        v.until > Date.now() &&
+        v.ids.includes(id) &&
+        (!(Array.isArray(held) ? held.includes(id) : held === id) || owner < me)
+      )
+        return true;
+    return false;
+  }
   async function send(to, bytes) {
+    try {
+      if (bytes.length <= 4096) return await transmit(to, bytes);
+      for (const frame of await frames(bytes)) {
+        if (stopped) return;
+        await transmit(to, frame);
+      }
+    } catch {
+      if (!stopped) ui.networkError?.();
+    }
+  }
+  async function transmit(to, bytes) {
     const conn = direct.get(to);
     if (!conn?.open && !relay?.connected) return;
     const target = topic + to + '/' + me;
@@ -368,6 +640,13 @@ window.startCollab = async function (ui, invite) {
     packet.set(new Uint8Array(cipher), 12);
     if (conn?.open) {
       try {
+        const channel = conn.dataChannel;
+        if (channel?.bufferedAmount > 262144) {
+          if (bytes[0] === 6) return;
+          for (let i = 0; i < 100 && channel.bufferedAmount > 131072; i++)
+            await new Promise((resolve) => setTimeout(resolve, 12));
+          if (channel.bufferedAmount > 524288) throw Error('Congestion');
+        }
         conn.send(packet);
         return;
       } catch {
@@ -381,12 +660,60 @@ window.startCollab = async function (ui, invite) {
   function broadcast(bytes, except) {
     for (const id of peers.keys()) if (id !== except) send(id, bytes);
   }
+  let batch = [],
+    batchTimer,
+    localTimer,
+    dirty = false,
+    writing = false;
+  async function save() {
+    if (!ready || !dirty || writing) return;
+    dirty = false;
+    writing = true;
+    try {
+      await checkpoint(room, key, Y.encodeStateAsUpdate(doc));
+    } catch {
+      ui.networkError?.();
+    } finally {
+      writing = false;
+      if (dirty) save();
+    }
+  }
+  function flush() {
+    clearTimeout(batchTimer);
+    batchTimer = null;
+    if (!batch.length) return;
+    const bytes = pack(EDIT, batch.length === 1 ? batch[0] : Y.mergeUpdates(batch));
+    batch = [];
+    if (peers.size >= 4 && relay?.connected) {
+      send('room', bytes);
+      for (const id of direct.keys()) send(id, bytes);
+    } else broadcast(bytes);
+  }
   doc.on('update', (bytes, origin) => {
     if (stopped) return;
+    stamp = undefined;
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => {
+      announce();
+      status();
+    }, 300);
     vaultDirty = true;
     clearTimeout(vaultTimer);
     vaultTimer = setTimeout(persist, 650);
-    broadcast(pack(EDIT, bytes), origin);
+    dirty = true;
+    clearTimeout(localTimer);
+    localTimer = setTimeout(() => {
+      localTimer = null;
+      save();
+    }, 400);
+    if (valid(origin) && direct.size && relay?.connected) {
+      for (const id of peers.keys())
+        if (id !== origin && direct.has(id) !== direct.has(origin)) send(id, pack(EDIT, bytes));
+    }
+    if (!valid(origin) && origin !== 'vault' && origin !== 'disk') {
+      batch.push(bytes);
+      batchTimer ??= setTimeout(flush, 8);
+    }
     const refreshER = erChanged;
     erChanged = false;
     if (origin !== 'local' && refreshER && !pending)
@@ -406,6 +733,7 @@ window.startCollab = async function (ui, invite) {
           serial,
           id === me ? nick() : names.get(id),
           id === me ? document.body.dataset.route : members.get(id)?.tool,
+          id === me ? revision() : members.get(id)?.stamp,
         ]),
       ),
     );
@@ -417,6 +745,9 @@ window.startCollab = async function (ui, invite) {
   }
   function forget(id) {
     ui.cursor(id, null);
+    leases.delete(id);
+    turns.delete(id);
+    retries.delete(id);
     names.delete(id);
     latency.delete(id);
     if (nominee === id) nominee = null;
@@ -427,9 +758,29 @@ window.startCollab = async function (ui, invite) {
     status();
   }
   function receive(id, packet) {
+    if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
       body = packet.subarray(1);
+    if (kind === 12) {
+      if (body.length > 12000 || !members.has(id)) return;
+      const [target, serial] = JSON.parse(decoder.decode(body));
+      const ids = Array.isArray(target) ? target : [target];
+      if (
+        ids.length <= 256 &&
+        ids.every((t) => typeof t === 'string' && /^[\w.:-]{0,160}$/.test(t)) &&
+        Number.isSafeInteger(serial) &&
+        serial > (leases.get(id)?.serial || 0)
+      ) {
+        leases.set(id, { ids, serial, until: Date.now() + 2400 });
+        if (held && (Array.isArray(held) ? held.some(occupied) : occupied(held))) {
+          ui.yieldDrag?.(held);
+          lease('');
+        }
+      }
+      return;
+    }
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(kind) || (kind >= 4 && body.length > 2048)) return;
     if (kind === 9 || kind === 10) {
       if (id !== leader) return;
       const target = decoder.decode(body);
@@ -444,6 +795,7 @@ window.startCollab = async function (ui, invite) {
       return;
     }
     if (kind === 6) {
+      if (!members.has(id)) return;
       const p = JSON.parse(decoder.decode(body)),
         v = p.view;
       if (!v || ![p.x, p.y, v.x, v.y, v.s].every(Number.isFinite) || v.s < 0.1 || v.s > 5) return;
@@ -452,7 +804,8 @@ window.startCollab = async function (ui, invite) {
         y: p.y,
         view: { x: v.x, y: v.y, s: v.s },
         name: names.get(id) || id.slice(0, 5),
-        selected: p.selected,
+        tool: ['noer', 'translater', 'ra'].includes(p.tool) ? p.tool : 'er',
+        selected: typeof p.selected === 'string' ? p.selected.slice(0, 160) : '',
         editing: !!p.editing,
       });
       return;
@@ -462,26 +815,29 @@ window.startCollab = async function (ui, invite) {
       return;
     }
     if (kind === 8) {
-      latency.set(id, Date.now() - Number(decoder.decode(body)));
+      const ms = Date.now() - Number(decoder.decode(body));
+      if (Number.isFinite(ms) && ms >= 0 && ms < 120000) latency.set(id, ms);
       return;
     }
     if (kind === LEAVE) {
       const leaving = decoder.decode(body);
-      if (!valid(leaving) || departed.has(leaving)) return;
+      if (leaving !== id || !valid(leaving) || departed.has(leaving)) return;
       departed.add(leaving);
       forget(leaving);
-      broadcast(packet, id);
+
       return;
     }
     const first = !peers.has(id);
     peers.set(id, Date.now());
     if (kind === PRESENT) {
-      const [who, order, serial, name, tool] = JSON.parse(decoder.decode(body));
+      const [who, order, serial, name, tool, remoteStamp] = JSON.parse(decoder.decode(body));
       if (
         !valid(who) ||
         departed.has(who) ||
         !Number.isSafeInteger(order) ||
         order < 1 ||
+        order > 10000000 ||
+        (!members.has(who) && members.size >= 64) ||
         !Number.isSafeInteger(serial) ||
         serial <= (members.get(who)?.serial || 0)
       )
@@ -491,20 +847,22 @@ window.startCollab = async function (ui, invite) {
       const fresh = !members.has(who);
       members.set(who, {
         rank: order,
+        stamp: Number.isSafeInteger(remoteStamp) ? remoteStamp : null,
         serial,
         seen: Date.now(),
         tool: ['er', 'ra', 'noer', 'translater'].includes(tool) ? tool : null,
       });
       // Forward presence once across mixed WebRTC/relay networks.
       for (const other of peers.keys()) {
-        if (other !== id && other !== who && (direct.has(id) || direct.has(other))) send(other, packet);
+        if (other !== id && other !== who && (!relay?.connected || direct.has(id) !== direct.has(other)))
+          send(other, packet);
       }
       if (fresh) {
-        hello(who);
+        if (ready && remoteStamp !== revision()) hello(who);
         dial(who);
       }
     } else if (kind === HELLO) {
-      if (ready) {
+      if (ready && !(body.length === 1 && relay?.connected && leader !== me && members.size >= 3)) {
         if (first || body.length === 1) send(id, presence(me, rank, ++seq));
         const delta = Y.encodeStateAsUpdate(doc, body);
         if (delta.length > 2 || first) {
@@ -517,7 +875,7 @@ window.startCollab = async function (ui, invite) {
           send(id, pack(SYNC, data));
         }
       }
-      if (first) hello(id);
+      if (first && !ready) hello(id);
     } else if (kind === SYNC || kind === EDIT) {
       if (!ready && kind === EDIT) {
         hello(id);
@@ -526,6 +884,7 @@ window.startCollab = async function (ui, invite) {
       if (kind === SYNC) {
         const header = new DataView(body.buffer, body.byteOffset);
         const order = header.getUint32(0);
+        if (!order || order > 10000000 || header.getUint32(4) > 10000000 || body.length < 42) return;
         highestRank = Math.max(highestRank, header.getUint32(4));
         if (!members.has(id)) members.set(id, { rank: order, serial: 0, seen: Date.now() });
         const choice = decoder.decode(body.subarray(8, 40));
@@ -538,8 +897,39 @@ window.startCollab = async function (ui, invite) {
   function attach(conn, id) {
     conn.on('open', () => {
       dialing.delete(id);
+      if (!peers.has(id) && peers.size >= 64) return;
       if (stopped || departed.has(id) || direct.has(id)) return conn.close();
       direct.set(id, conn);
+      retries.delete(id);
+      const pc = conn.peerConnection;
+      if (pc) {
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+            try {
+              pc.restartIce();
+            } catch {}
+            setTimeout(() => {
+              if (direct.get(id) === conn && ['disconnected', 'failed'].includes(pc.iceConnectionState)) {
+                conn.close();
+                dialing.delete(id);
+                dial(id);
+              }
+            }, 3500);
+          }
+        });
+        pc.getStats()
+          .then((stats) => {
+            stats.forEach((r) => {
+              if (
+                r.type === 'candidate-pair' &&
+                r.nominated &&
+                [r.localCandidateId, r.remoteCandidateId].some((c) => stats.get(c)?.candidateType === 'relay')
+              )
+                turns.add(id);
+            });
+          })
+          .catch(() => {});
+      }
       if (ready) send(id, presence(me, rank, ++seq));
       for (const [other, m] of members) {
         if (other !== id) send(id, presence(other, m.rank, m.serial));
@@ -551,7 +941,10 @@ window.startCollab = async function (ui, invite) {
       if (direct.get(id) === conn) decode(address + '/' + id, new Uint8Array(data));
     });
     const close = () => {
-      if (direct.get(id) === conn) direct.delete(id);
+      if (direct.get(id) === conn) {
+        direct.delete(id);
+        turns.delete(id);
+      }
       status();
     };
     conn.on('close', close);
@@ -559,7 +952,7 @@ window.startCollab = async function (ui, invite) {
   }
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(room + secret)));
   const prefix =
-    'ddb4-' + Array.from(hash.slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join('') + '-';
+    'ddb6-' + Array.from(hash.slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join('') + '-';
   function dial(id, bootstrap = false) {
     if (
       stopped ||
@@ -567,11 +960,13 @@ window.startCollab = async function (ui, invite) {
       !valid(id) ||
       direct.has(id) ||
       departed.has(id) ||
-      (!bootstrap && me > id) ||
+      (!bootstrap && (me > id || (relay?.connected && members.size > 5 && direct.size >= 4))) ||
       Date.now() < dialing.get(id)
     )
       return;
-    dialing.set(id, Date.now() + 10000);
+    const attempt = retries.get(id) || 0;
+    retries.set(id, attempt + 1);
+    dialing.set(id, Date.now() + Math.min(45000, 4500 * 2 ** attempt) + Math.random() * 800);
     attach(peer.connect(prefix + id, { reliable: true }), id);
   }
   // A well-known PeerJS address only redirects newcomers. Reclaim it after
@@ -579,7 +974,7 @@ window.startCollab = async function (ui, invite) {
   function discover() {
     if (!peer?.open || stopped) return;
     if (ready && !directory && (leader === me || !direct.size)) {
-      const alias = (directory = new Peer(prefix + 'entry', { secure: true }));
+      const alias = (directory = new Peer(prefix + 'entry', net.peer));
       alias.on('connection', (conn) => {
         conn.on('error', () => {});
         conn.on('open', () => conn.send(me));
@@ -598,16 +993,18 @@ window.startCollab = async function (ui, invite) {
         if (valid(id)) dial(id, true);
         conn.close();
       });
-      conn.on('error', () => {});
+      conn.on('error', () => {
+        if (lookup === conn) lookup = null;
+      });
       setTimeout(() => {
         conn.close();
         if (lookup === conn) lookup = null;
-      }, 2500);
+      }, 4200);
     }
   }
-  if (window.Peer && window.RTCPeerConnection) {
+  function startPeer() {
     try {
-      peer = new Peer(prefix + me, { secure: true });
+      peer = new Peer(prefix + me, net.peer);
       peer.on('open', discover);
       peer.on('error', () => {});
       peer.on('connection', (conn) => {
@@ -619,14 +1016,28 @@ window.startCollab = async function (ui, invite) {
       peer = null;
     }
   }
-  relay = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', {
+  if (window.Peer && window.RTCPeerConnection) startPeer();
+  relay = mqtt.connect(net.relay, {
     reconnectPeriod: 2500,
     connectTimeout: 7000,
     queueQoSZero: false,
-    keepalive: 25,
+    keepalive: 10,
   });
+  let brokerSeen = Date.now();
+  function offline() {
+    // A suspended WebSocket can still report OPEN while all writes are lost.
+    relay.stream?.destroy();
+    status();
+  }
   relay.on('error', () => {});
+  relay.on('offline', status);
+  relay.on('close', status);
+  relay.on('reconnect', () => {
+    relay.options.reconnectPeriod = Math.min(30000, relay.options.reconnectPeriod * 2 + Math.random() * 500);
+  });
   relay.on('connect', () => {
+    brokerSeen = Date.now();
+    if (relay.options) relay.options.reconnectPeriod = 1500;
     relay.subscribe([address + '/+', topic + 'room/+'], () => {
       announce();
       hello('room');
@@ -636,6 +1047,7 @@ window.startCollab = async function (ui, invite) {
   relay.on('message', decode);
   async function decode(path, data) {
     const id = path.split('/').pop();
+    if (id === me && path === topic + 'room/' + me) brokerSeen = Date.now();
     if (!valid(id) || data.length > 8000100) return;
     try {
       const bytes = await crypto.subtle.decrypt(
@@ -643,12 +1055,33 @@ window.startCollab = async function (ui, invite) {
         key,
         data.subarray(12),
       );
-      receive(id, new Uint8Array(bytes));
+      const packet = await incoming.add(id, new Uint8Array(bytes));
+      if (packet) receive(id, packet);
     } catch {
       /* Ignore unauthenticated public broker traffic. */
     }
   }
+  // Rotate short-lived relay credentials for new WebRTC connections.
+  const refreshIce =
+    window.deepDBNetwork?.credentials &&
+    setInterval(
+      async () => {
+        const fresh = await network();
+        if (stopped || fresh.peer.config.iceServers.length < 2) return;
+        net.peer.config.iceServers = fresh.peer.config.iceServers;
+        for (const c of direct.values()) {
+          try {
+            const pc = c.peerConnection;
+            pc.setConfiguration({ ...pc.getConfiguration(), iceServers: net.peer.config.iceServers });
+          } catch {}
+        }
+      },
+      45 * 60 * 1000,
+    );
+  let ticks = 0;
   function tick() {
+    incoming.prune();
+    ticks++;
     if (stopped) return;
     const cutoff = Date.now() - 10500;
     for (const [id, m] of members) {
@@ -659,12 +1092,23 @@ window.startCollab = async function (ui, invite) {
       if (last < cutoff) {
         peers.delete(id);
         direct.get(id)?.close();
-      } else hello(id);
+      } else {
+        if (!ready || members.get(id)?.stamp !== revision() || ticks % 24 === 0) hello(id);
+        if (ticks % 4 === 0) send(id, pack(7, enc.encode(String(Date.now()))));
+      }
+    }
+    if (relay?.connected && Date.now() - brokerSeen > 15000 && relay.stream) {
+      brokerSeen = Date.now();
+      relay.stream.destroy();
     }
     if (!ready) hello('room');
     announce();
     persist();
-    if (peer?.disconnected && !peer.destroyed) peer.reconnect();
+    if (peer?.disconnected && !peer.destroyed)
+      try {
+        peer.reconnect();
+      } catch {}
+    if (peer?.destroyed && window.Peer) startPeer();
     status();
     discover();
   }
@@ -672,15 +1116,49 @@ window.startCollab = async function (ui, invite) {
   snapshotTimer = setInterval(() => publishView().catch(() => {}), 1150);
   if (vaultToken) {
     vaultDirty = ready;
-    setTimeout(recover, 3000);
+    if (!host) setTimeout(recover, 3000);
   }
 
-  window.addEventListener('online', tick);
+  if (host) {
+    dirty = true;
+    save();
+  } else
+    checkpoint(room, key)
+      .then((data) => {
+        if (!data || stopped) return;
+        cached = data;
+        if (ready) mergeCache();
+        else cacheTimer = setTimeout(mergeCache, 4800);
+      })
+      .catch(() => ui.networkError?.());
+  function resume() {
+    dialing.clear();
+    retries.clear();
+    for (const c of direct.values())
+      try {
+        c.peerConnection?.restartIce();
+      } catch {}
+    if (!relay.connected) {
+      if (relay.options) relay.options.reconnectPeriod = 1000;
+      relay.reconnect?.();
+    }
+    tick();
+    for (const id of peers.keys()) hello(id);
+  }
+  window.addEventListener('pagehide', save);
+  window.addEventListener('offline', offline);
+  window.addEventListener('online', resume);
   window.addEventListener('pageshow', tick);
   status();
   return {
+    lease,
+    occupied,
     link: link.href,
     announce,
+    history: (k) => histories.get(k),
+    applied(k) {
+      toolValue(k, true);
+    },
     toolEdit(k, prev, next) {
       if (ready && !stopped) return writeTool(k, prev, next);
     },
@@ -709,6 +1187,7 @@ window.startCollab = async function (ui, invite) {
         leader: id === leader,
         ms: latency.get(id),
         direct: direct.has(id),
+        turn: turns.has(id),
       }));
     },
     ping() {
@@ -716,13 +1195,22 @@ window.startCollab = async function (ui, invite) {
     },
     stop() {
       if (stopped) return;
+      flush();
+      save();
       persist();
       stopped = true;
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();
       clearInterval(snapshotTimer);
+      clearInterval(refreshIce);
       clearTimeout(vaultTimer);
-      window.removeEventListener('online', tick);
+      window.removeEventListener('online', resume);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('pagehide', save);
+      clearInterval(pulse);
+      clearTimeout(localTimer);
+      clearTimeout(cacheTimer);
+      clearTimeout(announceTimer);
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);
       clearTimeout(pending);

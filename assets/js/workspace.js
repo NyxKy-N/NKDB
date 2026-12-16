@@ -235,7 +235,9 @@
     for (const k of ['dark', 'compact', 'contrast', 'grid', 'focus', 'dual'])
       document.documentElement.classList.toggle('ws-' + k, !!p[k]);
     document.documentElement.style.setProperty('--ws-font', (p.font || 14) + 'px');
-    document.documentElement.style.setProperty('--ws-bg', p.bg || 'var(--surface-2)');
+    const custom=!p.dark&&!p.contrast&&/^#[a-f0-9]{6}$/i.test(p.bg)&&!['#f8f6f0','#fafafc'].includes(p.bg);
+    document.documentElement.style.setProperty('--ws-bg',custom?p.bg:'var(--canvas)');
+    DDB_BOOT.theme(p);
   }
   function palette() {
     const d = document.createElement('dialog');

@@ -174,7 +174,7 @@
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.4</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>2.3.5</small></a>' +
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(
@@ -2092,7 +2092,7 @@
             '<input id="font" type="range" min="12" max="21" value="' +
               (p.font || 14) +
               '"><input type="color" id="bg" value="' +
-              esc(p.bg || '#f8f6f0') +
+              esc(p.bg || '#fafafc') +
               '">',
             button('focus', t('Focus · Esc', 'Focus · Esc', '专注 · Esc')),
             button('full', t('Fullscreen', 'Schermo intero', '全屏')),
@@ -2158,7 +2158,11 @@
         return;
       }
       if (e.target.dataset.pref) p[e.target.dataset.pref] = e.target.checked;
-      p.bg = v('bg');
+      if(e.target.dataset.pref==='dark'){
+        p.auto=false;
+        main.querySelector('[data-pref=auto]').checked=false;
+      }
+      if(e.target.id==='bg')p.bg=v('bg');
       p.font = +v('font');
       set('nickname', v('nickname'));
       set('prefs', p);

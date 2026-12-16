@@ -236,6 +236,7 @@
     /* 草稿：刷新后保留当前编辑内容 */
     function saveDraft() {
       DDB.room.change('noer');
+      if(DDB.room.active)updateToolbar();
       if(DDB.room.guest){clearTimeout(draftTimer);return;}
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
@@ -277,12 +278,12 @@
         saveDraft();
       }, 500);
     }
-    function undo() {
+    function undo() { const shared=DDB.room.history('noer');if(shared){shared.undo();updateToolbar();return;}
       pushNow();
       if (history.undo()) { normalizeSel(); refresh(); }
       else ui.toast('没有可撤销的操作');
     }
-    function redo() {
+    function redo() { const shared=DDB.room.history('noer');if(shared){shared.redo();updateToolbar();return;}
       if (history.redo()) { normalizeSel(); refresh(); }
       else ui.toast('没有可重做的操作');
     }
@@ -509,8 +510,8 @@
       }
     }
     function updateToolbar() {
-      root.querySelectorAll('[data-act="undo"]').forEach(function (b) { b.disabled = !history.canUndo(); b.style.opacity = history.canUndo() ? '' : '.45'; });
-      root.querySelectorAll('[data-act="redo"]').forEach(function (b) { b.disabled = !history.canRedo(); b.style.opacity = history.canRedo() ? '' : '.45'; });
+      root.querySelectorAll('[data-act="undo"]').forEach(function (b) { b.disabled = !(DDB.room.history('noer')||history).canUndo(); b.style.opacity = (DDB.room.history('noer')||history).canUndo() ? '' : '.45'; });
+      root.querySelectorAll('[data-act="redo"]').forEach(function (b) { b.disabled = !(DDB.room.history('noer')||history).canRedo(); b.style.opacity = (DDB.room.history('noer')||history).canRedo() ? '' : '.45'; });
       root.querySelectorAll('[data-act="ref-mode"]').forEach(function (b) { b.classList.toggle('btn--primary', state.refMode); });
       root.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab') === state.tab); });
       ['insp', 'checks'].forEach(function (t) {
@@ -1153,6 +1154,7 @@
         const cid = node.getAttribute('data-col');
         const c = getCol(cid);
         if (!c) return;
+        if(!DDB.room.lease(cid))return ui.toast(WS.t('In use','In uso','其他成员正在拖动'));
         drag = { cid: cid, sx: e.clientX, sy: e.clientY, ox: c.x, oy: c.y, moved: false };
         return;
       }
@@ -1183,6 +1185,7 @@
     }
     function onPointerUp() {
       if (drag) {
+        DDB.room.lease('');
         if (drag.moved) { pushNow(); renderNodes(); renderEdges(); }
         drag = null;
       }
@@ -1256,10 +1259,16 @@
       clearTimeout(draftTimer); clearTimeout(histTimer);
       dirty=false;state.refMode=false;state.refFrom=null;
       state.model = normalize(value || emptyModel());
-      state.sel=null; history.reset(); refresh();
+      normalizeSel(); history.reset(); refresh();
     }
     DDB.room.attach('noer',{
       root,
+      cancelDrag(id){
+        if(drag?.cid!==id)return;
+        Object.assign(getCol(id),{x:drag.ox,y:drag.oy});drag=null;renderNodes();renderEdges();
+      },
+      view:()=>({...state.view}),
+      follow:v=>{Object.assign(state.view,v);applyView()},
       read:()=>structuredClone(state.model),
       snapshot:()=>structuredClone({model:state.model,view:state.view}),
       write:applyShared,

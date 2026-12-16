@@ -2,6 +2,7 @@
 
 import os
 import time
+
 from playwright.sync_api import sync_playwright
 
 w = sync_playwright().start()
@@ -10,7 +11,7 @@ url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
 
 
 def page(n, link, relay=False):
-    p = b.new_page(viewport=dict(width=1480, height=900))
+    p = b.new_page(viewport={"width": 1480, "height": 900})
     p.set_default_timeout(16000)
     p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
     p.on("pageerror", lambda e: print(n, "ERR", e))
@@ -39,6 +40,16 @@ def page(n, link, relay=False):
                 body="window.Peer=null;", content_type="application/javascript"
             ),
         )
+    if os.getenv("DDB_TEST_PORT") and (os.getenv("CHANNEL") == "relay" or n != "A"):
+        port = int(os.environ["DDB_TEST_PORT"])
+        p.add_init_script(
+            """window.WebSocket=class extends WebSocket {
+          constructor(url,...args){
+            super(String(url).includes('hivemq')?'ws://127.0.0.1:TEST_PORT':url,...args);
+            if(String(url).includes('hivemq'))window.testSocket=this
+          }
+        }""".replace("TEST_PORT", str(port))
+        )
     p.goto(link, wait_until="domcontentloaded")
     return p
 
@@ -55,7 +66,7 @@ def wait(p, n):
     p.wait_for_function(
         'n=>document.querySelectorAll("[data-edit-name]").length===n', arg=n
     )
-    print(names(p), p.locator("[data-act=live]").get_attribute("title"))
+    print(len(names(p)), p.locator("[data-act=live]").get_attribute("title"))
 
 
 h = page("H", url)
@@ -83,12 +94,12 @@ for p in [a, c, h]:
     p.wait_for_function(
         '()=>["Shared0","Shared1"].every(s=>[...document.querySelectorAll("[data-edit-name]")].some(e=>e.textContent===s))'
     )
-    print("merged", names(p))
+    print("merged", len(names(p)))
 act(c, "undo")
 h.wait_for_function(
     '()=>![...document.querySelectorAll("[data-edit-name]")].some(e=>e.textContent==="Shared1")'
 )
-print("undo", names(h))
+print("undo", len(names(h)))
 assert len(names(h)) == 4 and "Shared0" in names(h) and "Shared1" not in names(h)
 assert a.evaluate('typeof Peer !== "undefined"')
 assert c.evaluate("window.Peer===null")

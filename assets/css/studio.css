@@ -324,23 +324,11 @@
 .ws-compact .btn {
   padding: 5px 8px !important;
 }
-.ws-contrast body {
-  filter: contrast(1.25);
-}
-.ws-dark {
-  background: #16191e;
-  filter: invert(0.91) hue-rotate(180deg);
-}
-.ws-dark img,
-.ws-dark video,
-.ws-dark canvas {
-  filter: invert(1) hue-rotate(180deg);
-}
 #erCanvas {
   background-color: var(--ws-bg) !important;
 }
 .ws-grid #erCanvas {
-  background-image: radial-gradient(#676f8b65 1px, transparent 1px) !important;
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px) !important;
   background-size: 16px 16px !important;
 }
 @media (max-width: 850px) {
@@ -559,7 +547,7 @@
 .ws-shell .ws-code textarea {
   position: relative;
   color: transparent;
-  caret-color: #191928;
+  caret-color: var(--ink);
   background: transparent;
 }
 .ws-shell .ws-code pre {
@@ -575,7 +563,7 @@
 }
 #wsTimer {
   font: 600 13px monospace;
-  color: #85350e;
+  color: var(--amber);
   padding: 4px 8px;
 }
 .ws-exam [data-act='send-translater'],
@@ -592,7 +580,7 @@
   }
 }
 .edges .e-line.ws-hover {
-  stroke: #3e38e6 !important;
+  stroke: var(--accent) !important;
   stroke-width: 3px !important;
 }
 .ws-exam [data-tr='translate'] {
@@ -619,12 +607,12 @@
 .ws-shell .ws-code textarea#code {
   background: transparent !important;
   color: transparent !important;
-  caret-color: #18233b;
+  caret-color: var(--ink);
   resize: vertical;
 }
 .ws-shell .ws-code pre.ws-syntax {
   background: var(--surface-2) !important;
-  color: #18233b !important;
+  color: var(--ink) !important;
   overflow: hidden;
 }
 .ws-shell .ws-code pre b {

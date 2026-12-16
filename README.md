@@ -4,7 +4,7 @@
 
 A **pure-static** database-design teaching site, modelled on the tool set of [designerdb.io](https://designerdb.io/#tools):
 ER modelling, NoSQL document modelling, relational-algebra expressions and an ER → relational-schema translator.
-The interface is available in **English, 中文 and Italiano**, on a single warm paper-cream theme.
+The interface is available in **English, 中文 and Italiano**, with light, dark and high-contrast palettes.
 
 No installation, no server: **double-click `index.html`** and it runs offline.
 Drafts and SQLite data stay in browser storage by default. Joining a room, sharing previews or using private backups sends data over the network.
@@ -15,12 +15,12 @@ Drafts and SQLite data stay in browser storage by default. Joining a room, shari
 
 The landing page is an editorial, **Alt Shift–inspired** experience built from scratch with deepDB's own content:
 
-- **Hero**: a cream → coral → violet scroll gradient, a full-bleed `DEEP.DB` wordmark set in Anton, a floating reel that cycles through the four tool previews, and a live grain layer.
+- **Hero**: a full-bleed `DEEP.DB` wordmark set in Anton, a floating reel that cycles through the four tool previews.
 - **Workflow marquee**: two counter-scrolling display bands ("SKETCH IT. · CHECK IT. · SHIP IT.") plus a live browser clock.
 - **Tools, pinned**: a four-step scroll story (`designER → translatER → noER → designQT`), each with its own preview window and a link into the tool.
 - **Statement**: halftone dot-matrix typography ("MODELS DRIFT. SCHEMAS ALIGN. DEEP.DB MAKES THEM TALK.") with floating UI objects, followed by a capabilities table.
 - **Built on / exports to**: a display-type marquee of the formats the tools speak (PostgreSQL, MySQL, SQLite, JSON Schema, MongoDB, Mongoose…).
-- **Tools stack + footer**: a dimmed giant word stack that brightens as you scroll, then a cream → lavender → magenta footer with live X/Y coordinates, `HELLO@ DEEPDB.APP`, floating keycaps and every link in one place.
+- **Tools stack + footer**: a dimmed giant word stack that brightens as you scroll, then a matching footer with live X/Y coordinates, `HELLO@ DEEPDB.APP`, floating keycaps and every link in one place.
 
 Interactions: scroll-scrubbed gradients, pinned sections, marquee bands, halftone reveals, pointer parallax, live clock and cursor coordinates. All copy stays in the three supported languages (tool names and code samples stay as-is), and every animation respects `prefers-reduced-motion`.
 
@@ -37,7 +37,7 @@ The Alt Shift–inspired language is applied to **every page**, not just the lan
 - **Buttons & controls** — every button is a pill with a translucent, backdrop-blurred surface; primary actions use the electric blue accent, destructive actions red; inputs, selects and segmented controls follow the same glass treatment.
 - **Panels, cards, tables, canvas** — translucent frosted panels with hairline borders and generous radii; the ER/RA/noER canvases sit inside an inset rounded frame.
 - **Menus, modals & toasts** — node menus, chip menus, the settings modal and toasts all use heavy gaussian blur (`backdrop-filter`) over the page.
-- **Typography** — Space Grotesk for UI, SF Mono for labels and counters (small uppercase, wide tracking), Anton reserved for display type. The tokens paint one warm paper palette: cream surfaces, near-black ink, and a single accent colour.
+- **Typography** — Space Grotesk for UI, SF Mono for labels and counters (small uppercase, wide tracking), Anton reserved for display type. The semantic palette lives in assets/css/theme.css.
 - **About page** (`index.html#/about`) — editorial hero with an `ABOUT` display title, cards for **the author (NyxKy)** and **the helper (Deepseek)** with avatars and links, followed by a project fact table (what it is, tools, stack, inspiration, source, licence).
 
 All new interface strings are translated into Chinese and Italian; the English build has no CJK leaks. Layouts are verified at 1440 / 1024 / 390 px with no horizontal overflow.
@@ -59,7 +59,7 @@ All new interface strings are translated into Chinese and Italian; the English b
 | designQT basic | `index.html#/tools/ra` |
 
 The language defaults to **English**; open the header **Menu** pill → **Settings** → Language.
-Design: one warm light theme, plus seven accent colours that retint buttons, links, canvas edges and highlights.
+Choose a theme and one of seven accent colours that retint buttons, links, canvas edges and highlights.
 
 ---
 
@@ -180,40 +180,40 @@ another computer"* message, the file carries the "downloaded from the internet" 
 - Local drafts live in your browser; use **Export / Download** to keep a copy.
 
 
-### Multiplayer ER editing (v2.3.4)
+### Multiplayer editing in the source build
 
-Click **P2P** in any of the four editors and copy the invitation. Anyone with the link can edit all four diagrams, so share it only with trusted people. Use v2.3.4 on all participants and create a new invitation for sessions from older versions.
+Click **P2P** in any of the four editors and copy the invitation. Anyone with the link can edit all four diagrams, so share it only with trusted people. All editors need the same protocol. Finish sessions on v2.3.4, export the project, then start a new room in this build. See [hosting, recovery and testing](docs/collaboration-v6.md).
 
 **★** marks the current host. Choose **P2P → Leave room** to leave without interrupting the other editors. The earliest remaining synchronized editor takes over automatically. An abrupt disconnect normally takes about 11–14 seconds to detect. If two people join simultaneously their session IDs break the tie. Reopen the original invitation or click **P2P** after leaving to rejoin and load the current shared model. A returning participant does not preempt the new host.
 
-By default the room exists while at least one synced editor stays online. Guest drafts are separate. Save or export a copy before leaving, especially if you are the last editor. The public site keeps no permanent server copy. All participants need a reachable network path to another editor. Network partitions can temporarily produce different hosts. Reconnected editors exchange state vectors and merge changes through Yjs. Simultaneous changes to a single field converge on one value. designER undo affects your own edits. noER and designQT reset local undo history after applying a remote model.
+Each editor keeps a separate local draft. IndexedDB stores an encrypted recovery checkpoint for the room. Keep your invitation private and export a copy before leaving. A new device needs another participant or a private backup. Network partitions can temporarily produce different hosts. Reconnected editors exchange state vectors and merge changes through Yjs. Text edits merge by character. Simultaneous changes to a single scalar converge on one value. Each tool has session-local undo and redo.
 
 The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a public WebSocket relay (HiveMQ, port 8884) start in parallel. Updates use AES-GCM on both paths. Services may observe connection metadata. Sharing requires at least one reachable path and a secure context. Public services have no availability guarantee. Local editing needs no network.
 
 ### Docker (Linux amd64)
 
-Download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.4/deepDB-2.3.4-docker-linux-amd64.tar.gz), then run
+For these changes build the current source with `docker compose up --build -d`. For v2.3.5, download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.5/deepDB-2.3.5-docker-linux-amd64.tar.gz), then run
 
 ```sh
-docker load -i deepDB-2.3.4-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.4
+docker load -i deepDB-2.3.5-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.5
 ```
 
-Open http://localhost:8080/ or build from source with `docker build -t deepdb:2.3.4 .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
+Open http://localhost:8080/ or build from source with `docker build -t deepdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
 
 Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm run build`. With Python Playwright and Chromium installed, run `TEST_URL=http://localhost:8080/ python tools/collab/test_sync.py` from the repository root. This test uses the external signaling and relay services with temporary sample data.
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## Studio in 2.3.4
+## Studio in 2.3.5
 
 Open Projects to create workspaces, search, restore snapshots and export .deepdb files. Browser storage has quotas and clearing site data can remove all local projects. Export important work regularly. Run SQLite in the SQL lab, explore relational algebra and normal forms, try document pipelines or print a report. Use HTTPS or localhost for offline caching and collaboration.
 
-Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. SQL Lab, reports and other workspace pages stay local. Concurrent edits to the same record or tree structure can supersede each other. The viewer link shows only the designER preview while its publisher is connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
+Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. SQL Lab, reports and other workspace pages stay local. Conflicting replacements of the same tree slot can supersede each other. Choose either a designER preview or a read-only summary of all four tools while the publisher stays connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
 
 For optional shared storage on a trusted Docker instance, set DEEPDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.4
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.5
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Manual project backups are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 

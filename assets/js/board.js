@@ -48,6 +48,7 @@ window.boardTools = function ({
   minimap.width = 320;
   minimap.height = 200;
   canvas.append(minimap);
+  window.addEventListener('ddb-theme', () => requestAnimationFrame(paint));
   const marks = document.createElement('div');
   marks.className = 'board-marks';
   marks.dataset.i18nSkip = '';
@@ -561,6 +562,7 @@ window.boardTools = function ({
           : state.model.relationships.flatMap((r) => r.participants).find((p) => p.id === card.dataset.pid);
         if (a) {
           stop(e);
+          if (!live.lease(a.id)) return DDB.ui.toast(t('In use', 'In uso', '其他成员正在拖动'));
           const bend = e.shiftKey && card;
           move = {
             a,
@@ -612,6 +614,14 @@ window.boardTools = function ({
         }
         if (ids.size > 1) {
           stop(e);
+          if (
+            !live.lease(
+              selected()
+                .filter((n) => !locked(n.id))
+                .map((n) => n.id),
+            )
+          )
+            return DDB.ui.toast(t('In use', 'In uso', '其他成员正在拖动'));
           batch = {
             start: point(e),
             nodes: selected()
@@ -629,7 +639,7 @@ window.boardTools = function ({
   );
   let last = 0;
   window.addEventListener('pointermove', (e) => {
-    if (!root.isConnected) return;
+    if (!root.isConnected || document.body.dataset.route !== 'er') return;
     const p = point(e);
     if (live.active && Date.now() - last > 85) {
       last = Date.now();
@@ -659,7 +669,11 @@ window.boardTools = function ({
         n.x = Math.round(x + p.x - batch.start.x);
         n.y = Math.round(y + p.y - batch.start.y);
       }
-      refresh({ keepInspector: true });
+      for (const { n } of batch.nodes) {
+        const el = world.querySelector('[data-node="' + CSS.escape(n.id) + '"]');
+        if (el) el.style.transform = 'translate(' + n.x + 'px,' + n.y + 'px)';
+      }
+      edges();
     }
     if (move?.pan) {
       state.view.x = move.x + e.clientX - move.sx;
@@ -674,7 +688,10 @@ window.boardTools = function ({
   function up() {
     dragBox?.el.remove();
     dragBox = null;
-    if (batch || (move && !move.pan)) changed();
+    if (batch || (move && !move.pan)) {
+      live.lease('');
+      changed();
+    }
     batch = move = null;
   }
   window.addEventListener('pointerup', up);
@@ -733,7 +750,7 @@ window.boardTools = function ({
     for (const [key, c] of remote) {
       const el = document.createElement('span');
       el.textContent = '➤ ' + c.name + (c.editing ? ' ✎' : '');
-      el.style.background = 'hsl(' + (parseInt(key.slice(0, 5), 16) % 360) + ' 62% 39%)';
+      el.style.background = peerColor(key);
       el.style.left = c.x + 'px';
       el.style.top = c.y + 'px';
       cursors.append(el);
@@ -757,6 +774,22 @@ window.boardTools = function ({
     follow: (id) => {
       follow = follow === id ? null : id;
       paint();
+    },
+    yieldDrag(id) {
+      if (batch && Array.isArray(id)) {
+        for (const { n, x, y } of batch.nodes) Object.assign(n, { x, y });
+        batch = null;
+        refresh();
+        return true;
+      }
+      if (move?.a?.id === id) {
+        move.a[move.bend ? 'bendX' : 'labelX'] = move.x;
+        move.a[move.bend ? 'bendY' : 'labelY'] = move.y;
+        move = null;
+        edges();
+        return true;
+      }
+      return false;
     },
     busy: () => batch || move || dragBox,
   };

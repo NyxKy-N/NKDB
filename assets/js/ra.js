@@ -193,6 +193,7 @@
     function isEmptyModel(m) { return !m || !m.root || m.root.kind === 'slot'; }
     function saveDraft() {
       DDB.room.change('ra');
+      if(DDB.room.active)updateToolbar();
       if(DDB.room.guest){clearTimeout(draftTimer);return;}
       clearTimeout(draftTimer);
       draftTimer = setTimeout(function () {
@@ -298,8 +299,8 @@
       clearTimeout(histTimer);
       histTimer = setTimeout(function () { history.push(); saveDraft(); }, 500);
     }
-    function undo() { if (history.undo()) { state.sel = null; refresh(); } }
-    function redo() { if (history.redo()) { state.sel = null; refresh(); } }
+    function undo() { const shared=DDB.room.history('ra');if(shared){shared.undo();updateToolbar();return;} if (history.undo()) { state.sel = null; refresh(); } }
+    function redo() { const shared=DDB.room.history('ra');if(shared){shared.redo();updateToolbar();return;} if (history.redo()) { state.sel = null; refresh(); } }
 
     /* ---------- 视图 ---------- */
     function applyView() {
@@ -675,8 +676,8 @@
     function updateToolbar() {
       const u = root.querySelector('[data-act="undo"]');
       const r = root.querySelector('[data-act="redo"]');
-      if (u) { u.disabled = !history.canUndo(); u.style.opacity = u.disabled ? '.5' : ''; }
-      if (r) { r.disabled = !history.canRedo(); r.style.opacity = r.disabled ? '.5' : ''; }
+      if (u) { u.disabled = !(DDB.room.history('ra')||history).canUndo(); u.style.opacity = u.disabled ? '.5' : ''; }
+      if (r) { r.disabled = !(DDB.room.history('ra')||history).canRedo(); r.style.opacity = r.disabled ? '.5' : ''; }
       root.querySelectorAll('[data-tab]').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === state.tab);
       });
@@ -1002,6 +1003,7 @@
       const nodeEl = util.closest(e.target, '.ra-node');
       if (nodeEl) {
         const id = nodeEl.getAttribute('data-node');
+        if(!DDB.room.lease(id))return ui.toast(WS.t('In use','In uso','其他成员正在拖动'));
         nodeDrag = { id: id, sx: e.clientX, sy: e.clientY, moved: false, items: subtreeOf(id) };
         nodeEl.classList.add('dragging');
         e.preventDefault();
@@ -1042,6 +1044,7 @@
     }
     function onPointerUp(e) {
       if (nodeDrag) {
+        DDB.room.lease('');
         const moved = nodeDrag.moved;
         const el = nodesEl.querySelector('.ra-node.dragging');
         if (el) el.classList.remove('dragging');
@@ -1092,11 +1095,22 @@
       clearTimeout(draftTimer); clearTimeout(histTimer);
 
       state.model = normalize(value || emptyModel());
-      state.sel=null; history.reset(); refresh();
+      if(state.sel&&!findNode(state.model.root,state.sel))state.sel=null; history.reset(); refresh();
     }
     DDB.room.attach('ra',{
       root,
-      read:()=>structuredClone(state.model),
+      cancelDrag(id){
+        if(nodeDrag?.id!==id)return;
+        nodeDrag.items.forEach(it=>Object.assign(it.n,{ox:it.ox,oy:it.oy}));
+        nodeDrag=null;refresh();
+      },
+      view:()=>({...state.view}),
+      follow:v=>{Object.assign(state.view,v);applyView()},
+      read(){
+        const model=structuredClone(state.model);
+        everyNode(model.root,n=>{delete n.x;delete n.y;delete n.bx;delete n.by});
+        return model;
+      },
       snapshot:()=>structuredClone({model:state.model,view:state.view}),
       write:applyShared,
       restore(saved){state.view=saved.view;applyShared(saved.model);applyView()},

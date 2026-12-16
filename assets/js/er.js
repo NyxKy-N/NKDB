@@ -429,13 +429,28 @@
 
     /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
     let draftTimer = null;
-    let personal = null, board;
+    let personal = null, board, composing=false;
+    root.addEventListener('compositionstart',()=>composing=true);
+    root.addEventListener('compositionend',()=>composing=false);
     const live = DDB.liveShare(root.querySelector('[data-act=live]'), {
       get: () => util.clone(state.model),
       cursor:(id,p)=>board?.cursor(id,p),
       follow:id=>board?.follow(id),
       preview:()=>buildStandaloneSvg().svg,
-      busy: () => drag || attrDrag || board?.busy() || root.querySelector('[contenteditable=true]'),
+      yieldDrag(id){
+        if(board?.yieldDrag(id))return;
+        if(drag?.id===id){
+          const n=getNode(drag.ntype,id);
+          if(n)Object.assign(n,{x:drag.ox,y:drag.oy});
+          drag=null;
+        }else if(attrDrag?.attrId===id){
+          Object.assign(findAttrModel(id),attrDrag.original);
+          attrDrag=null;
+        }else return;
+        renderNodes();drawEdges();
+        ui.toast(WS.t('Moving elsewhere','Spostamento in corso','其他成员正在拖动'));
+      },
+      busy: () => composing || drag || attrDrag || board?.busy() || root.querySelector('[contenteditable=true]'),
       toolbar: updateToolbar,
       lock() { root.inert = true; },
       set(model, first) {
@@ -445,12 +460,23 @@
           state.selected = state.selectedAttr = null;
           root.inert = false;
         }
-        const typing = document.activeElement?.matches('#erTabInsp input[type=text]');
+        const input=document.activeElement;
+        const typing=input?.matches('#erTabInsp input[type=text]');
+        const binding=typing&&input.dataset.bind;
+        const pos=typing&&input.selectionStart;
         clearTimeout(histTimer);
         dirty = false;
         state.model = next;
         history.reset();
-        refresh({keepInspector: typing});
+        refresh();
+        if(binding){
+          const field=Array.from(root.querySelectorAll('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
+          if(field){
+            field.focus({preventScroll:true});
+            const at=Math.max(0,pos+field.value.length-input.value.length);
+            field.setSelectionRange(at,at);
+          }
+        }
         if (first) fitView();
       },
       restore() {
@@ -3246,7 +3272,7 @@
         '.isa-box{fill:#fbfcff;stroke:#d6deee;stroke-width:1;}' +
         '.isa-txt{font-size:10.5px;font-weight:700;fill:#3c4356;}' +
         '</style>');
-      if(!board.config.transparent)parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#f7f5ef"/>');
+      if(!board.config.transparent)parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#fafafc"/>');
       parts.push('<g>' + edgesEl.innerHTML + '</g>');
       state.model.entities.forEach(function (ent) {
         const g = geo[ent.id];
@@ -3370,7 +3396,7 @@
         canvas.width = Math.round(out.width * scale);
         canvas.height = Math.round(out.height * scale);
         const ctx2 = canvas.getContext('2d');
-        ctx2.fillStyle = '#f7f5ef';
+        ctx2.fillStyle = '#fafafc';
         if(!board.config.transparent)ctx2.fillRect(0, 0, canvas.width, canvas.height);
         ctx2.scale(scale, scale);
         ctx2.drawImage(img, 0, 0);
@@ -3498,8 +3524,10 @@
         const ownKind = attrEl.getAttribute('data-owner-kind');
         const ownId = attrEl.getAttribute('data-owner-id');
         const anchor = ownerCentre(ownKind, ownId);
+        if(!live.lease(attrId))return ui.toast(WS.t('In use','In uso','其他成员正在拖动'));
+        const original={x:a.x,y:a.y,ox:a.ox,oy:a.oy};
         a.ox = anchor.x; a.oy = anchor.y;
-        attrDrag = {
+        attrDrag = {original,
           el: attrEl, attrId: attrId, sx: e.clientX, sy: e.clientY,
           ox: cx, oy: cy, ax: anchor.x, ay: anchor.y, moved: false,
           hw: hs.hw, hh: hs.hh,
@@ -3517,6 +3545,7 @@
       const id = nodeEl.dataset.node;
       const n = getNode(nodeEl.dataset.ntype, id);
       if (!n) return;
+      if(!live.lease(id))return ui.toast(WS.t('In use','In uso','其他成员正在拖动'));
       drag = {
         el: nodeEl, ntype: nodeEl.dataset.ntype, id: id,
         sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, moved: false
@@ -3562,6 +3591,7 @@
       }
     }
     function pointerUp(e) {
+      if(drag||attrDrag)live.lease('');
       if (attrDrag) {
         const d = attrDrag;
         attrDrag = null;
@@ -3617,9 +3647,20 @@
         else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
         ev.stopPropagation();
       };
+      const stream=e=>{
+        if(e.isComposing)return;
+        if(!live.active||finished)return;
+        const v=span.textContent.trim();
+        if(v){apply(v);live.update(true)}
+      };
+      span.addEventListener('input',stream);
       const finish = function (commit) {
         if (finished) return;
         finished = true;
+        span.removeEventListener('input',stream);
+        if(live.active&&(!commit||!span.textContent.trim()||span.textContent.trim()===old)){
+          apply(old);live.update(true);
+        }
         document.removeEventListener('pointerdown', outside, true);
         span.removeEventListener('keydown', onRenameKey);
         span.removeAttribute('contenteditable');

@@ -13,14 +13,14 @@
     { id: 'green', hex: '#2f8f57', ink: '#ffffff' },
     { id: 'cyan', hex: '#1d8b9b', ink: '#ffffff' },
     { id: 'blue', hex: '#1b18ff', ink: '#ffffff' },
-    { id: 'purple', hex: '#7a3edb', ink: '#ffffff' }
+    { id: 'purple', hex: '#7042d9', ink: '#ffffff' }
   ];
   const accentOf = function (id) {
     for (let i = 0; i < ACCENTS.length; i++) if (ACCENTS[i].id === id) return ACCENTS[i];
-    return ACCENTS[5];
+    return ACCENTS[6];
   };
   function readAccent() {
-    try { return accentOf(localStorage.getItem(ACCENT_KEY)).id; } catch (err) { return 'blue'; }
+    try { return accentOf(localStorage.getItem(ACCENT_KEY)).id; } catch (err) { return 'purple'; }
   }
   function faviconFor() {
     /* white tile, black N&K — the same mark as the desktop app icon */
@@ -33,11 +33,11 @@
     const a = accentOf(id);
     const el = document.documentElement;
     el.setAttribute('data-accent', a.id);
-    el.style.setProperty('--accent', a.hex);
-    el.style.setProperty('--accent-ink', a.ink);
+    el.style.setProperty('--preferred', a.hex);
+    el.style.setProperty('--preferred-ink', a.ink);
     try { localStorage.setItem(ACCENT_KEY, a.id); } catch (err) { }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', a.hex);
+    if(originEvent)window.dispatchEvent(new Event('ddb-theme'));
     let icon = document.querySelector('link[rel="icon"]');
     if (!icon) {
       icon = document.createElement('link');
@@ -51,7 +51,22 @@
 
   init();
 
+  function theme(p) {
+    const root=document.documentElement;
+    const dark=p.auto?matchMedia('(prefers-color-scheme: dark)').matches:!!p.dark;
+    root.classList.add('theme-switching');
+    requestAnimationFrame(()=>requestAnimationFrame(()=>root.classList.remove('theme-switching')));
+    root.dataset.theme=dark?'dark':'light';
+    root.classList.toggle('ws-dark',dark);
+    root.classList.toggle('ws-contrast',!!p.contrast);
+    root.style.colorScheme=root.dataset.theme;
+    const bg=p.contrast?(dark?'#000000':'#ffffff'):(dark?'#16171e':'#f7f8fa');
+    root.style.backgroundColor=bg;
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content',bg);
+    window.dispatchEvent(new Event('ddb-theme'));
+  }
   function init() {
+    try{theme(JSON.parse(localStorage.getItem('deepdb:2:prefs'))||{})}catch{theme({})}
     applyAccent(readAccent());
     let motion = 'on';
     try { motion = localStorage.getItem('designerdb:v1:motion') === 'off' ? 'off' : 'on'; } catch (err) { }
@@ -59,6 +74,7 @@
   }
 
   window.DDB_BOOT = {
+    theme,
     ACCENT_KEY,
     LANG_KEY: 'designerdb:v1:lang',
     ACCENTS,

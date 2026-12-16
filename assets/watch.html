@@ -1,7 +1,24 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>deepDB · Viewer</title>
-<style>body{margin:0;color:#29255c;background:#f6f6f9;font:16px system-ui}header{padding:16px}img{width:100%;height:calc(100vh - 60px);object-fit:contain}</style>
-<header>deepDB · 👁 <span>…</span></header><img alt="">
+<script src="js/boot.js"></script>
+<script src="js/network.js"></script>
+<link rel="stylesheet" href="css/theme.css">
+<style>
+body{margin:0;font:15px system-ui}
+header,nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header{padding:14px;background:var(--panel);border-bottom:1px solid var(--border)}
+button{cursor:pointer;background:var(--surface-2);color:var(--ink);border:1px solid var(--border);padding:8px 12px;border-radius:8px}
+[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+img{width:100%;height:calc(100dvh - 100px);object-fit:contain}
+pre{margin:24px auto;max-width:860px;background:var(--panel);padding:20px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<body>
+<header><strong>deepDB</strong> <span>…</span><nav></nav></header>
+<img alt=""><pre hidden></pre>
 <script src="js/sync.min.js"></script>
 <script>
 (async()=>{
@@ -9,15 +26,50 @@
  if(!/^[a-f0-9]{32}$/.test(token))return;
  const key=await crypto.subtle.importKey('raw',enc.encode(token),'AES-GCM',false,['decrypt']);
  const topic='deepdb/watch/'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(token)))).join('-');
- const client=deepMQTT.connect('wss://broker.hivemq.com:8884/mqtt');
- let timer;
+ const client=deepMQTT.connect(window.deepDBNetwork.relay||'wss://broker.hivemq.com:8884/mqtt');
+ const pre=document.querySelector('pre'),nav=document.querySelector('nav');
+ const lang=localStorage.getItem('designerdb:v1:lang')||navigator.language;
+ const t=(en,it,zh)=>lang.startsWith('zh')?zh:lang.startsWith('it')?it:en;
+ let timer,data,selected=0,sequence=0;
+ function render(){
+   const lines=[];
+   function row(n,depth=0){
+     if(!n||depth>50||lines.length>50000)return;
+     const fields=[n.name,n.kind,n.type,n.cols,n.pred,n.cond,n.groupBy,n.aggs,n.map,n.pk?'PK':'',n.fk?'FK':''];
+     lines.push('  '.repeat(depth)+fields.filter(Boolean).join(' · '));
+     for(const child of n.attrs||n.fields||n.children||[])row(child,depth+1);
+   }
+   if(selected===1)for(const item of data.translater.tables)row(item);
+   if(selected===2)for(const item of data.noer.collections)row(item);
+   if(selected===3)row(data.ra.root);
+   img.hidden=!!selected;
+   pre.hidden=!selected;
+   pre.textContent=lines.join('\n')||t('Empty','Vuoto','暂无内容');
+   Array.from(nav.children).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===selected)));
+ }
  client.on('connect',()=>client.subscribe(topic));
  client.on('message',async(_,msg)=>{
+  const seq=++sequence;
   try{
-   const svg=await crypto.subtle.decrypt({name:'AES-GCM',iv:msg.subarray(0,12)},key,msg.subarray(12));
-   URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
-   label.textContent='● LIVE';clearTimeout(timer);timer=setTimeout(()=>{label.textContent='○ Offline';img.removeAttribute('src')},5500);
+   if(msg.length>8000028||msg.length<28)return;
+   const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:msg.subarray(0,12)},key,msg.subarray(12));
+   if(seq!==sequence)return;
+   const text=new TextDecoder().decode(plain);
+   data=text.startsWith('{')?JSON.parse(text):{svg:text};
+   if(data.ra&&!nav.childElementCount)['designER','translatER','noER','designQT'].forEach((name,index)=>{
+     const btn=document.createElement('button');btn.textContent=name;btn.onclick=()=>{selected=index;render()};nav.append(btn);
+   });
+   URL.revokeObjectURL(img.src);
+   img.src=URL.createObjectURL(new Blob([data.svg],{type:'image/svg+xml'}));
+   render();
+   label.textContent=t('● Read only','● Sola lettura','● 只读');
+   clearTimeout(timer);
+   timer=setTimeout(()=>{
+     label.textContent=t('Offline','Offline','离线');URL.revokeObjectURL(img.src);
+     img.removeAttribute('src');pre.textContent='';nav.replaceChildren();data=null;
+   },5500);
   }catch{}
  });
 })();
 </script>
+</body></html>

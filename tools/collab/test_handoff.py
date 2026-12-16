@@ -1,7 +1,7 @@
 """Run with Playwright installed and a local deepDB server at TEST_URL."""
 
 import os
-import time
+
 from playwright.sync_api import sync_playwright
 
 w = sync_playwright().start()
@@ -10,7 +10,7 @@ url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
 
 
 def page(n, link, relay=False):
-    p = b.new_page(viewport=dict(width=1480, height=900))
+    p = b.new_page(viewport={"width": 1480, "height": 900})
     p.set_default_timeout(16000)
     p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
     p.on("pageerror", lambda e: print(n, "ERR", e))
@@ -39,6 +39,16 @@ def page(n, link, relay=False):
                 body="window.Peer=null;", content_type="application/javascript"
             ),
         )
+    if os.getenv("DDB_TEST_PORT") and (os.getenv("CHANNEL") == "relay" or n != "A"):
+        port = int(os.environ["DDB_TEST_PORT"])
+        p.add_init_script(
+            """window.WebSocket=class extends WebSocket {
+          constructor(url,...args){
+            super(String(url).includes('hivemq')?'ws://127.0.0.1:TEST_PORT':url,...args);
+            if(String(url).includes('hivemq'))window.testSocket=this
+          }
+        }""".replace("TEST_PORT", str(port))
+        )
     p.goto(link, wait_until="domcontentloaded")
     return p
 
@@ -55,7 +65,7 @@ def wait(p, n):
     p.wait_for_function(
         'n=>document.querySelectorAll("[data-edit-name]").length===n', arg=n
     )
-    print(names(p), p.locator("[data-act=live]").get_attribute("title"))
+    print(len(names(p)), p.locator("[data-act=live]").get_attribute("title"))
 
 
 def role(p, value):
@@ -92,7 +102,13 @@ wait(c, 2)
 act(c, "add-entity")
 wait(a, 3)
 print("Host transferred and edits synced")
-act(h, "live")
+if os.getenv("SLOW_RETURN"):
+    h.context.set_offline(True)
+    act(h, "live")
+    h.wait_for_selector("[data-edit-name]")
+    h.context.set_offline(False)
+else:
+    act(h, "live")
 wait(h, 3)
 role(h, False)
 assert names(h) == names(c) == names(a)

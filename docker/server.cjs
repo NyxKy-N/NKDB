@@ -2,7 +2,7 @@
 const { createServer } = require('node:http');
 const fs = require('node:fs/promises');
 const { join, resolve, extname } = require('node:path');
-const { timingSafeEqual, randomUUID, createHash } = require('node:crypto');
+const { timingSafeEqual, randomUUID, createHash, createHmac } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
 const root = resolve(process.env.WEB_ROOT || '/srv/deepdb'),
   data = resolve(process.env.DATA_ROOT || '/data');
@@ -20,6 +20,18 @@ const mime = {
   '.txt': 'text/plain',
 };
 const cache = new Map();
+const roomWrites = new Map();
+async function serialized(req, res, id) {
+  if (!id.startsWith('room_') || req.method !== 'POST') return api(req, res, id);
+  const previous = roomWrites.get(id) || Promise.resolve();
+  const task = previous.catch(() => {}).then(() => api(req, res, id));
+  roomWrites.set(id, task);
+  try {
+    await task;
+  } finally {
+    if (roomWrites.get(id) === task) roomWrites.delete(id);
+  }
+}
 async function api(req, res, id) {
   res.setHeader('Cache-Control', 'no-store');
   if (!token) {
@@ -32,6 +44,26 @@ async function api(req, res, id) {
     res.writeHead(401).end();
     return;
   }
+  if (id === null) {
+    const secret = process.env.TURN_SECRET,
+      host = process.env.TURN_HOST;
+    if (req.method !== 'GET' || !secret || secret.length < 32 || !host || !/^[a-z0-9.-]+$/i.test(host))
+      return res.writeHead(503).end();
+    const username = Math.floor(Date.now() / 1000) + 3600 + ':' + randomUUID();
+    const credential = createHmac('sha1', secret).update(username).digest('base64');
+    res.setHeader('Content-Type', 'application/json');
+    return res.end(
+      JSON.stringify({
+        username,
+        credential,
+        urls: [
+          'turn:' + host + ':3478?transport=udp',
+          'turn:' + host + ':3478?transport=tcp',
+          'turns:' + host + ':443?transport=tcp',
+        ],
+      }),
+    );
+  }
   const dir = join(data, id);
   if (req.method === 'GET') {
     const files = (await fs.readdir(dir))
@@ -43,6 +75,7 @@ async function api(req, res, id) {
       return;
     }
     res.setHeader('Content-Type', 'application/json');
+    res.setHeader('ETag', '"' + files[0] + '"');
     res.end(await fs.readFile(join(dir, files[0])));
     return;
   }
@@ -73,7 +106,20 @@ async function api(req, res, id) {
     return;
   }
   await fs.mkdir(dir, { recursive: true });
-  const path = join(dir, Date.now() + '-' + randomUUID());
+  const current = (await fs.readdir(dir))
+    .filter((n) => n.endsWith('.json'))
+    .sort()
+    .at(-1);
+  if (
+    id.startsWith('room_') &&
+    ((req.headers['if-none-match'] === '*' && current) ||
+      (req.headers['if-match'] && req.headers['if-match'] !== '"' + current + '"'))
+  )
+    return res.writeHead(412).end();
+  const ts = Math.max(Date.now(), (parseInt(current, 10) || 0) + 1);
+  const name = ts + '-' + randomUUID();
+  const path = join(dir, name);
+  res.setHeader('ETag', '"' + name + '.json"');
   await fs.writeFile(path + '.tmp', body, { mode: 0o600 });
   await fs.rename(path + '.tmp', path + '.json');
   const files = (await fs.readdir(dir))
@@ -88,8 +134,9 @@ createServer(async (req, res) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    if (path === '/api/turn') return await api(req, res, null);
     const match = path.match(/^\/api\/projects\/([\w-]{1,120})$/);
-    if (match) return await api(req, res, match[1]);
+    if (match) return await serialized(req, res, match[1]);
     if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
     if (!/^\/(index\.html|sw\.js|webmanifest\.json|assets\/[\w./-]+)?$/.test(path) || path.includes('..'))
       return res.writeHead(404).end();

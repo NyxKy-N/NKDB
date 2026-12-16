@@ -19,6 +19,8 @@ with sync_playwright() as pw:
         p.locator('.room-switch a[href="#/tools/' + k + '"]').click()
         p.wait_for_selector("body[data-route=" + k + "] .room-switch:visible")
         p.wait_for_timeout(300)
+        assert p.locator(".room-switch:visible a").count() == 4
+        assert p.locator(".dd-nav-pill .ddq-tool:visible").count() == 0
 
     h = tab(base + "#/tools/er")
     h.locator("[data-act=add-entity]").first.click()
@@ -78,5 +80,7 @@ with sync_playwright() as pw:
     late.locator("[data-room]").click()
     late.locator(".collab-panel button").nth(1).click()
     assert late.locator(".ra-node").count() <= 1
+    late.wait_for_selector(".room-switch:visible", state="hidden")
+    assert late.locator(".dd-nav-pill .ddq-tool").count() == 4
     assert not errors, errors
     print("PASS")

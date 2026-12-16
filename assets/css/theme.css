@@ -1,0 +1,358 @@
+/* Resolve colors before first paint. Keep exported documents on their print palette. */
+html[data-theme] {
+  color-scheme: light;
+  --surface: #f7f8fa;
+  --panel: #fff;
+  --surface-2: #f0f1f5;
+  --canvas: #fafafc;
+  --ink: #1d1d27;
+  --ink-2: #404352;
+  --muted: #606473;
+  --border: #dfe1e8;
+  --border-strong: #bec1ce;
+  --grid-dot: #dcdde7;
+  --ok: #147955;
+  --amber: #995707;
+  --danger: #bd3243;
+  --brand-hover: #5d32c5;
+  --brand-selected: #eee9fc;
+  --accent: var(--preferred, #7042d9);
+  --accent-ink: var(--preferred-ink, #fff);
+  --primary: var(--accent);
+  --primary-dark: var(--brand-hover);
+  --primary-soft: var(--brand-selected);
+  --accent-soft: var(--brand-selected);
+  --accent-dark: var(--primary-dark);
+  --panel-solid: var(--panel);
+  --ed-panel-solid: var(--panel);
+  --ed-panel: var(--panel);
+  --ed-bg: var(--surface);
+  --ed-fg: var(--ink);
+  --ed-fg-2: var(--ink-2);
+  --ed-line: var(--border);
+  --ed-accent: var(--accent);
+  --teal: var(--ok);
+  --teal-soft: var(--ok-soft);
+  --ok-soft: color-mix(in srgb, var(--ok) 13%, var(--panel));
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, var(--panel));
+  --amber-soft: color-mix(in srgb, var(--amber) 12%, var(--panel));
+  --edge: color-mix(in srgb, var(--accent) 34%, var(--muted));
+  --edge-soft: color-mix(in srgb, var(--edge) 80%, var(--canvas));
+  --edge-strong: color-mix(in srgb, var(--accent) 30%, var(--ink));
+  --shadow-sm: 0 1px 3px #15142a09;
+  background: var(--surface);
+  color: var(--ink);
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --surface: #16171e;
+  --panel: #21222d;
+  --surface-2: #2c2e3b;
+  --canvas: #191a23;
+  --ink: #f3f2fc;
+  --ink-2: #d5d7e5;
+  --muted: #b3b6c8;
+  --border: #3b3d4d;
+  --border-strong: #66697b;
+  --grid-dot: #363848;
+  --ok: #61dbad;
+  --amber: #ffc26f;
+  --danger: #ff8f9b;
+  --accent: #bda4ff;
+  --accent-ink: #1e123b;
+  --brand-hover: #d3c3ff;
+  --brand-selected: #393054;
+}
+html[data-theme][data-accent]:not([data-accent='purple']):not(.ws-contrast) {
+  --brand-selected: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  --brand-hover: color-mix(in srgb, var(--accent) 80%, var(--ink));
+}
+html[data-theme='dark'][data-accent]:not([data-accent='purple']):not(.ws-contrast) {
+  --accent: color-mix(in srgb, var(--preferred) 49%, white);
+}
+html[data-theme].ws-contrast {
+  --surface: #fff;
+  --panel: #fff;
+  --surface-2: #efedf7;
+  --canvas: #fff;
+  --grid-dot: #c9c7d2;
+  --ink: #090911;
+  --ink-2: #11121c;
+  --muted: #323344;
+  --border: #515261;
+  --border-strong: #191928;
+  --ok: #00522e;
+  --amber: #753900;
+  --danger: #98001c;
+  --accent: #4315a8;
+  --accent-ink: #fff;
+  --brand-hover: #310680;
+  --brand-selected: #e6dcff;
+  --edge-soft: var(--ink-2);
+  --edge: var(--ink);
+}
+html[data-theme='dark'].ws-contrast {
+  --surface: #000;
+  --panel: #080812;
+  --surface-2: #191927;
+  --canvas: #000;
+  --grid-dot: #45455d;
+  --ink: #fff;
+  --ink-2: #fafaff;
+  --muted: #ddddeb;
+  --border: #afafbd;
+  --border-strong: #fff;
+  --ok: #7effc9;
+  --amber: #ffdb70;
+  --danger: #ff9eae;
+  --accent: #dccbff;
+  --accent-ink: #10002d;
+  --brand-hover: #f2ecff;
+  --brand-selected: #422575;
+}
+html[data-theme] body:not([data-route="home"]) {
+  background-color: var(--surface) !important;
+  color: var(--ink);
+}
+html[data-theme]
+  body
+  :is(
+    .app-header,
+    .tool-bar,
+    .tool-left,
+    .tool-right,
+    .tr-pane,
+    .tr-src,
+    .tr-pane-head,
+    .tr-table,
+    .tr-editor-pane,
+    .tr-output,
+    .settings-panel,
+    .modal,
+    .dd-menu-panel,
+    .dd-file-pop,
+    .dd-nav-pill,
+    .ws-map,
+    .canvas-tools,
+    .zoom-chip,
+    .canvas-legend,
+    .collab-panel,
+    .ws-dialog,
+    .er-menu,
+    .noer-node,
+    .ra-node
+  ) {
+  color: var(--ink) !important;
+  background-color: var(--panel) !important;
+  border-color: var(--border) !important;
+}
+html[data-theme] body :is(.tool, .tool-canvas, .tr-body, .ws-shell) {
+  background: var(--surface) !important;
+}
+html[data-theme] body .tool .tool-canvas .canvas,
+html[data-theme] body #erCanvas {
+  background-color: var(--ws-bg, var(--canvas)) !important;
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.15px) !important;
+}
+html[data-theme]
+  body
+  :is(.tool-left, .tool-right, .tool-bar, .modal, .settings-panel, .dd-nav-pill)
+  .btn:not(.btn--primary, .btn--danger, .active),
+html[data-theme] body #wsGo,
+.room-switch button {
+  color: var(--ink) !important;
+  background: var(--surface-2) !important;
+  border-color: var(--border) !important;
+}
+html[data-theme]
+  body
+  :is(input:not([type='color'], [type='checkbox'], [type='radio'], [type='range']), textarea, select):not(
+    #code
+  ) {
+  background-color: var(--panel) !important;
+  color: var(--ink) !important;
+  caret-color: var(--ink);
+  border-color: var(--border-strong) !important;
+}
+html[data-theme]
+  body
+  :is(
+    .btn--primary,
+    .ws-shell button.primary,
+    .ws-shell button:hover,
+    .tabbar .tab.active,
+    .room-switch a[aria-current]
+  ) {
+  color: var(--accent-ink) !important;
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme] body :is(.btn--primary, .ws-shell button.primary):hover {
+  background: var(--brand-hover) !important;
+}
+html[data-theme] body :is(.btn:not(.btn--primary, .btn--danger), #wsGo, .room-switch button):hover {
+  background: var(--accent-soft) !important;
+  color: var(--primary-dark) !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme] :focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+html[data-theme] body :is(.er-entity, .er-attr-name, .er-attr-card, .ra-node, .noer-node, .er-rel-name) {
+  color: var(--ink) !important;
+}
+html[data-theme] body :is(.er-entity, .noer-node, .ra-node):is(.selected, .ws-selected, .dragging) {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent) !important;
+}
+html[data-theme] body .edges text {
+  fill: var(--ink) !important;
+}
+html[data-theme] body .edges .e-card rect {
+  fill: var(--panel) !important;
+  stroke: var(--border-strong) !important;
+}
+html[data-theme] body .er-attr-node:not(.is-key, .is-partial, .selected) {
+  background: var(--panel) !important;
+}
+html[data-theme] body .er-attr-node:is(.is-key, .is-partial) {
+  background: var(--ink) !important;
+  border-color: var(--ink) !important;
+}
+.peer-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: white;
+  margin-right: 6px;
+}
+.peer-pointer {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  color: white;
+  padding: 3px 8px;
+  border-radius: 2px 9px 9px 9px;
+  font: 600 12px system-ui;
+}
+.hide-peers :is(.board-cursors, .peer-pointer) {
+  display: none !important;
+}
+.room-switch:not([hidden]) {
+  flex-wrap: wrap;
+}
+.room-switch button {
+  padding: 5px 9px;
+  border: 1px solid;
+  border-radius: 7px;
+  cursor: pointer;
+  font: 500 12px system-ui;
+}
+@media (min-width: 1120px) {
+  .in-room [data-sync]:not([data-sync=''])::after {
+    content: attr(data-sync);
+    font-size: 11px;
+    color: var(--muted);
+    margin-left: 5px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html * {
+    transition: none !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+html[data-theme] body .app-header .dd-nav-pill,
+html[data-theme] body .app-header .dd-menu-panel {
+  background: var(--panel) !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+html[data-theme] body .app-header :is(.dd-menu-btn, .ddq, .dd-lang button[aria-pressed='false']) {
+  color: var(--ink) !important;
+}
+html[data-theme] body .app-header .dd-lang {
+  background: var(--surface-2) !important;
+}
+html[data-theme] body .app-header .dd-lang button[aria-pressed='true'] {
+  background: var(--ink) !important;
+  color: var(--panel) !important;
+}
+html[data-theme] body .tool .tool-canvas :is(.canvas-legend, .zoom-chip, .side-toggle) {
+  background: var(--panel) !important;
+  color: var(--ink-2) !important;
+}
+html[data-theme] body .tool .tool-canvas .canvas-legend * {
+  color: inherit !important;
+}
+html[data-theme] body .tool .tabbar .tab:not(.active) {
+  color: var(--ink-2) !important;
+}
+html[data-theme] body .tool .tabbar .tab.active {
+  background: var(--accent) !important;
+  color: var(--accent-ink) !important;
+}
+html[data-theme] body .tool .er-add-btn {
+  color: var(--ink-2) !important;
+}
+html[data-theme]
+  body
+  .tool
+  :is(.ra-card, .noer-card, .ra-slot, .tr-table-head, .tr-src-block, .tr-out, .tr-editor) {
+  background: var(--panel) !important;
+  color: var(--ink) !important;
+  border-color: var(--border-strong) !important;
+}
+@media print {
+  html[data-theme] body #paperBody,
+  html[data-theme] body #paperBody * {
+    --panel: white;
+    --surface: white;
+    --ink: #111;
+    --ink-2: #333;
+    --muted: #444;
+    --accent: #50279c;
+    background: white !important;
+    color: #111 !important;
+    color-scheme: light;
+  }
+}
+
+html[data-theme] ::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+html[data-theme] .tool .ra-root-empty {
+  background: var(--panel) !important;
+  color: var(--ink) !important;
+  border-color: var(--border-strong) !important;
+  box-shadow: var(--shadow-sm);
+}
+html[data-theme] .tr-out-tab.active {
+  background: var(--accent-soft);
+  color: var(--primary-dark);
+}
+html[data-theme] input::placeholder,
+html[data-theme] textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+html[data-theme] .tool .canvas-legend {
+  text-shadow: none !important;
+}
+
+/* The room switcher already provides these destinations during collaboration. */
+body:is([data-route="er"], [data-route="translater"], [data-route="noer"], [data-route="ra"]):has(.room-switch:not([hidden])) .dd-nav-pill .ddq-tool {
+  display: none !important;
+}
+body[data-route="home"] .althome { --accent: #1b18ff; }

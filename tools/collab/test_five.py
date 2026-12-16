@@ -1,7 +1,7 @@
 """Run with Playwright installed and a local deepDB server at TEST_URL."""
 
 import os
-import time
+
 from playwright.sync_api import sync_playwright
 
 w = sync_playwright().start()
@@ -10,7 +10,7 @@ url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
 
 
 def page(n, link, relay=False):
-    p = b.new_page(viewport=dict(width=1480, height=900))
+    p = b.new_page(viewport={"width": 1480, "height": 900})
     p.set_default_timeout(16000)
     p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
     p.on("pageerror", lambda e: print(n, "ERR", e))
@@ -79,13 +79,13 @@ act(h, "add-entity")
 act(h, "live")
 link = h.locator(".collab-panel input").input_value()
 h.wait_for_function(
-    '''() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")''',
+    """() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")""",
     timeout=60000,
 )
 h.locator(".collab-panel summary").click()
 h.get_by_role("button", name="Read-only link").click()
 h.wait_for_function(
-    '''() => document.querySelector(".collab-panel input").value.includes("watch.html")'''
+    """() => document.querySelector(".collab-panel input").value.includes("watch.html")"""
 )
 watch = h.locator(".collab-panel input").input_value()
 assert "watch.html" in watch
@@ -94,6 +94,19 @@ viewer.goto(watch)
 viewer.wait_for_function(
     '()=>document.querySelector("img").naturalWidth>0', timeout=14000
 )
+assert viewer.locator("nav button").count() == 0
+h.get_by_role("button", name="Preview all four tools").click()
+h.wait_for_function(
+    "old=>document.querySelector('.collab-panel input').value!==old", arg=watch
+)
+viewer.close()
+viewer = b.new_page()
+viewer.goto(h.locator(".collab-panel input").input_value())
+viewer.wait_for_selector("nav button")
+for i in [1, 2, 3]:
+    viewer.locator("nav button").nth(i).click()
+    assert viewer.locator("pre").is_visible()
+assert viewer.locator("input,textarea,[contenteditable]").count() == 0
 print("viewer OK")
 h.locator(".collab-panel button").last.click()
 ps = [h]
@@ -119,7 +132,7 @@ assert h.locator("[data-act=live]").get_attribute("data-vault") == "Backup ✓"
 for p in ps:
     p.close()
 viewer.close()
-q = b.new_page(viewport=dict(width=1480, height=900))
+q = b.new_page(viewport={"width": 1480, "height": 900})
 q.on("dialog", lambda d: d.accept())
 q.goto(url)
 q.evaluate(

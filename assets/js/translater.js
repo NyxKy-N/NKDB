@@ -300,7 +300,7 @@
     function renderSrc() {
       nameEl.textContent = state.model ? (state.model.name || '—') : '—';
       if (!state.model) {
-        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>Open an ER model from File or start with a table on the right.</span></div>';
+        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>' + WS.t('Open an ER model from File or add a table.', 'Apri un modello ER dal menu File o aggiungi una tabella.', '从文件菜单打开 ER 模型，或直接新建一张表。') + '</span></div>';
         return;
       }
       var html = '';
@@ -349,7 +349,7 @@
     }
     function renderTables() {
       if (!state.tables.length) {
-        tablesEl.innerHTML = '<div class="tr-empty tr-empty-editor"><b>No tables yet</b><span>Press + Table, then type an entity name (case-insensitive) — brackets are added for you.</span></div>';
+        tablesEl.innerHTML = '<div class="tr-empty tr-empty-editor"><b>No tables yet</b><span>' + WS.t('Add a table and enter its name.', 'Aggiungi una tabella e inserisci il nome.', '添加表后输入表名。') + '</span></div>';
         requestAnimationFrame(pkLines); return;
       }
       tablesEl.innerHTML = state.tables.map(function (t, i) {
@@ -530,7 +530,7 @@
       if (!state.model || !state.model.entities || !state.model.entities.length) { ui.toast('Load an ER model first', 'warn'); return; }
       var built;
       try { built = ERSCHEMA.build(state.model); } catch (e) { ui.toast('Translate failed', 'err'); return; }
-      const previousTables=state.tables.filter(t=>t.name&&t.attrs.length);
+      const previousTables=state.tables.filter(t=>t.name||t.attrs.length);
       const generated = (built.tables || []).map(function (t) {
         var tb = { id: uid('t'), name: String(t.name || '').toUpperCase(), attrs: [], _uniqueGroups: (t.uniqueGroups || []).slice() };
         (t.columns || []).forEach(function (c) {
@@ -712,6 +712,10 @@
     }
 
     function loadModel(m) {
+      if(DDB.room.active){
+        ui.toast(WS.t('Shared source follows designER','La sorgente segue designER','协作时源模型跟随 designER'),'warn');
+        return;
+      }
       state.model = norm(m);
       state.tables = [];
       addTable('');
@@ -734,6 +738,7 @@
         b.addEventListener('click', function () {
           var rec = store.load(KIND, b.getAttribute('data-open'));
           if (!rec) { ui.toast('Could not read the model', 'err'); return; }
+          if(DDB.room.active)return loadModel(rec.model);
           loadModel(rec.model);
           ui.toast('Loaded: ' + b.getAttribute('data-open'), 'ok');
           var c = m.querySelector('.icon-btn'); if (c) c.click();
@@ -750,8 +755,8 @@
         var model = norm(data && data.model ? data.model : data);
         if (!model || (!model.entities.length && !model.relationships.length)) { ui.toast('This JSON does not contain an ER model', 'err'); return; }
         model.name = model.name || f.name.replace(/\.json$/i, '');
-        if(DDB.room.active){state.model=norm(model);renderSrc();return;}
-      loadModel(model);
+        if(DDB.room.active)return ui.toast(WS.t('Shared source follows designER','La sorgente segue designER','协作时源模型跟随 designER'),'warn');
+        loadModel(model);
         ui.toast('Imported: ' + model.name, 'ok');
       } catch (e) { ui.toast('Could not parse the JSON', 'err'); }
     }
@@ -773,8 +778,9 @@
       var act = btn.getAttribute('data-tr');
       var modelName = state.model ? state.model.name : '';
       var prefix = safeFileBase(modelName);
+      if (act==='new'&&DDB.room.active&&!confirm(WS.t('Clear shared tables?','Eliminare le tabelle condivise?','清空共享表结构？')))return;
       if (act === 'new') { state.tables = []; clear(); renderTables(); renderOut(); ui.toast('New empty schema', 'ok'); }
-      else if (act === 'sample') { loadModel(sampleModel()); ui.toast('Sample ER model loaded', 'ok'); }
+      else if (act === 'sample') { if(DDB.room.active)return loadModel(sampleModel());loadModel(sampleModel()); ui.toast('Sample ER model loaded', 'ok'); }
       else if (act === 'translate') { if (!isSqlUnlocked()) return; translateAll(); }
       else if (act === 'add-table') {
         addTable(''); renderTables(); renderOut();
@@ -811,6 +817,7 @@
     function consumeHandoff(model) {
       if (!model) return;
       window.DDB_TR_HANDOFF = null;
+      if(DDB.room.active)return;
       loadModel(model);
       ui.toast('Loaded model from designER', 'ok');
     }

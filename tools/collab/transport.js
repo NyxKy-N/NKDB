@@ -1,0 +1,150 @@
+// Room keys are never stored. Each checkpoint is useful only with the invite.
+export async function checkpoint(room, key, bytes) {
+  if (!globalThis.indexedDB) return;
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open('deepdb-rooms-v6', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('snapshots');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const params = { name: 'AES-GCM', additionalData: new TextEncoder().encode(room) };
+  try {
+    if (bytes) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = await crypto.subtle.encrypt({ ...params, iv }, key, bytes);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('snapshots', 'readwrite');
+        const store = tx.objectStore('snapshots');
+        store.put({ iv, data, time: Date.now() }, room);
+        store.openCursor().onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) return;
+          if (Date.now() - cursor.value.time > 30 * 86400000) cursor.delete();
+          cursor.continue();
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+    } else {
+      const item = await new Promise((resolve, reject) => {
+        const req = db.transaction('snapshots').objectStore('snapshots').get(room);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      if (item && Date.now() - item.time < 30 * 86400000)
+        return new Uint8Array(await crypto.subtle.decrypt({ ...params, iv: item.iv }, key, item.data));
+    }
+  } finally {
+    db.close();
+  }
+}
+
+const limit = 8000000,
+  size = 12000;
+async function gzip(bytes, Stream) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new Stream('gzip'));
+  const chunks = [];
+  let total = 0;
+  for await (const part of stream) {
+    total += part.length;
+    if (total > limit) throw Error('Payload too large');
+    chunks.push(part);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+export async function frames(bytes) {
+  if (bytes.length > limit) throw Error('Payload too large');
+  if (bytes.length <= 4096) return [bytes];
+  let compressed = false;
+  if (globalThis.CompressionStream) {
+    const data = await gzip(bytes, CompressionStream);
+    if (data.length < bytes.length) {
+      compressed = true;
+      bytes = data;
+    }
+  }
+  const id = crypto.getRandomValues(new Uint32Array(1))[0],
+    out = [];
+  for (let i = 0; i < bytes.length; i += size) {
+    const part = bytes.subarray(i, i + size);
+    const frame = new Uint8Array(14 + part.length);
+    const h = new DataView(frame.buffer);
+    frame[0] = 11;
+    frame[1] = +compressed;
+    h.setUint32(2, id);
+    h.setUint32(6, bytes.length);
+    h.setUint32(10, i);
+    frame.set(part, 14);
+    out.push(frame);
+  }
+  return out;
+}
+export function assembly() {
+  const pool = new Map();
+  function prune() {
+    for (const [key, v] of pool) if (v.until < Date.now()) pool.delete(key);
+  }
+  return {
+    prune,
+    async add(sender, frame) {
+      if (frame[0] !== 11) return frame;
+      const h = new DataView(frame.buffer, frame.byteOffset, frame.length);
+      const key = sender + ':' + h.getUint32(2),
+        n = h.getUint32(6),
+        offset = h.getUint32(10);
+      if (n > limit || offset >= n || offset % size || frame.length !== 14 + Math.min(size, n - offset))
+        return;
+      if (!pool.has(key)) {
+        prune();
+        if (pool.size >= 32 || [...pool.values()].reduce((a, v) => a + v.data.length, n) > 32000000) return;
+        pool.set(key, {
+          data: new Uint8Array(n),
+          until: Date.now() + 30000,
+          seen: new Set(),
+          gzip: frame[1],
+        });
+      }
+      const v = pool.get(key);
+      if (v.data.length !== n || v.seen.has(offset) || v.gzip !== frame[1]) return;
+      v.seen.add(offset);
+      v.data.set(frame.subarray(14), offset);
+      if (v.seen.size !== Math.ceil(n / size)) return;
+      pool.delete(key);
+      return v.gzip ? gzip(v.data, DecompressionStream) : v.data;
+    },
+  };
+}
+
+export async function network() {
+  const cfg = window.deepDBNetwork || {};
+  const peer = { secure: true };
+  if (cfg.signal?.host)
+    Object.assign(peer, {
+      host: cfg.signal.host,
+      port: cfg.signal.port || 443,
+      path: cfg.signal.path || '/',
+    });
+  const iceServers = [
+    { urls: cfg.stun || ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  ];
+  if (cfg.credentials)
+    try {
+      const url = new URL(cfg.credentials, location.href);
+      if (url.origin !== location.origin || url.protocol !== 'https:') throw Error();
+      const token = sessionStorage.getItem('ddb:vault');
+      const headers = token && url.pathname === '/api/turn' ? { Authorization: 'Bearer ' + token } : {};
+      const res = await fetch(url, {
+        headers,
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(2500),
+      });
+      const { urls, username, credential } = await res.json();
+      if (res.ok && Array.isArray(urls) && urls.every((u) => /^turns?:/.test(u)) && username && credential)
+        iceServers.push({ urls, username, credential });
+    } catch {
+      /* Direct and encrypted relay remain available. */
+    }
+  peer.config = { iceServers, iceCandidatePoolSize: 2 };
+  return { peer, relay: /^wss:\/\//.test(cfg.relay) ? cfg.relay : 'wss://broker.hivemq.com:8884/mqtt' };
+}
