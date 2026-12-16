@@ -1,0 +1,52 @@
+"""Run against the isolated Clean web directory or a packaged desktop instance."""
+
+import os
+
+from playwright.sync_api import sync_playwright
+
+url = os.environ["TEST_URL"]
+with sync_playwright() as pw:
+    b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+    p = b.new_page(service_workers="block", viewport={"width": 1500, "height": 950})
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on("dialog", lambda d: d.accept())
+    p.set_default_timeout(8000)
+    p.add_init_script("""sessionStorage.setItem('designerdb:v1:devsql','1');
+        document.addEventListener('DOMContentLoaded',()=>document.documentElement.setAttribute('data-sql-unlock','1'))""")
+    p.goto(url + "#/about")
+    p.locator("img.about-avatar").first.evaluate("el=>{for(let i=0;i<6;i++)el.click()}")
+    assert p.evaluate("!('sqlUnlocked' in DDB) && !('setSqlUnlocked' in DDB)")
+    for k in ("er", "translater", "noer", "ra", "report", "projects"):
+        p.evaluate("k=>location.hash='#/tools/'+k", k)
+        p.wait_for_selector("body[data-route=" + k + "]")
+        p.wait_for_timeout(500)
+        assert not errors, errors
+        assert (
+            p.locator(
+                "[data-sql-feature],[data-tr=translate],[data-tr=download-sql],[data-act=sample],[data-tr=sample],[data-act=gen],[data-tab=expr],[data-tab=schema],.ra-expr,#trOutSql"
+            ).count()
+            == 0
+        )
+        assert p.evaluate("typeof ERSCHEMA.build==='undefined'")
+        if k == "er":
+            p.locator("[data-act=add-entity]").first.click()
+            p.locator("[data-act=add-attr-sel]").first.click()
+            p.locator("[data-tab=checks]").first.click()
+            assert p.evaluate("Array.isArray(ERSCHEMA.checks(WS.get('er').model))")
+        if k == "translater":
+            p.locator("[data-table-name]").first.fill("COURSE")
+            p.locator("[data-tr=done]").click()
+            assert p.locator(".tr-exports [data-tr]").count() == 2
+        if k == "noer":
+            p.locator("[data-act=add-col]").first.click()
+            p.wait_for_selector(".noer-node")
+        if k == "ra":
+            p.locator(".ra-ops [data-kind=relation]").first.click()
+            p.wait_for_selector(".ra-node")
+        if k == "report":
+            p.wait_for_selector("#paperBody")
+            assert "CREATE TABLE" not in p.locator("#paperBody").inner_text()
+        assert not errors, errors
+        print(k, "OK")
+    b.close()
