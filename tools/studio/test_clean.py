@@ -1,4 +1,4 @@
-"""Run against the isolated Clean web directory or a packaged desktop instance."""
+"""Run against the isolated Exam web directory or a packaged desktop instance."""
 
 import os
 
@@ -28,15 +28,15 @@ with sync_playwright() as pw:
             ).count()
             == 0
         )
-        assert p.evaluate("typeof ERSCHEMA.build==='undefined'")
+        assert p.evaluate("typeof window.ERSCHEMA==='undefined'")
         if k == "er":
             p.locator("[data-act=add-entity]").first.click()
             p.locator("[data-act=add-attr-sel]").first.click()
-            p.locator("[data-tab=checks]").first.click()
-            assert p.evaluate("Array.isArray(ERSCHEMA.checks(WS.get('er').model))")
+            assert not p.locator("[data-tab=checks]").count()
+            p.wait_for_function("WS.get('er')?.model.entities.length>0")
         if k == "translater":
             p.locator("[data-table-name]").first.fill("COURSE")
-            p.locator("[data-tr=done]").click()
+            assert not p.locator("[data-tr=done]").count()
             assert p.locator(".tr-exports [data-tr]").count() == 2
         if k == "noer":
             p.locator("[data-act=add-col]").first.click()

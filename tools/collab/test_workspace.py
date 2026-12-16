@@ -9,9 +9,16 @@ with sync_playwright() as pw:
     def tab(link):
         p = b.new_page(viewport=dict(width=1480, height=900), service_workers="block")
         p.set_default_timeout(60000)
-        p.on("dialog", lambda d: (print(d.message[:48]), d.accept()))
+        p.on("dialog", lambda d: d.accept())
         p.on("pageerror", lambda e: (errors.append(str(e)), print("ERR", str(e)[:160])))
         p.on("console", lambda m: print(m.text[:100]) if m.type == "warning" else None)
+        if os.getenv("NKDB_LOOPBACK_PORT"):
+            port = int(os.environ["NKDB_LOOPBACK_PORT"])
+            p.add_init_script(
+                "window.RTCPeerConnection=undefined;window.WebSocket=class extends WebSocket{constructor(url,...args){super('ws://127.0.0.1:PORT',...args)}}".replace(
+                    "PORT", str(port)
+                )
+            )
         p.goto(link)
         return p
 
@@ -31,6 +38,22 @@ with sync_playwright() as pw:
     for p in (a, c, d):
         p.wait_for_selector("[data-edit-name]")
     print("4 joined")
+    h.evaluate("window.prompt=()=> 'first-comment'")
+    h.locator("[data-board=tools]").click()
+    h.get_by_text("Add note", exact=True).click(timeout=5000)
+    a.locator(".ws-note").first.wait_for(timeout=10000)
+    a.locator(".ws-note").first.click()
+    a.locator(".nk-discussion textarea").fill("test-reply")
+    a.locator(".nk-discussion button", has_text="Reply").click()
+    a.locator(".nk-discussion button", has_text="Close").click()
+    h.wait_for_timeout(1200)
+    h.locator(".ws-note").first.click()
+    h.locator(".nk-discussion").get_by_text("test-reply", exact=True).wait_for(
+        timeout=9000
+    )
+    h.locator(".nk-discussion button", has_text="Close").click()
+    h.evaluate("delete window.prompt")
+    print("comment and reply OK")
     go(a, "translater")
     go(c, "noer")
     go(d, "ra")

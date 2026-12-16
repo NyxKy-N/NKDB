@@ -1,0 +1,7 @@
+{
+  "edition": "exam",
+  "port": 17972,
+  "checks": false,
+  "automaticUpdates": false,
+  "appId": "app.nkdb.exam"
+}

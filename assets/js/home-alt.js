@@ -1,4 +1,4 @@
-/* deepDB · Alt Shift-style homepage (home-alt.js)
+/* NKDB · Alt Shift-style homepage (home-alt.js)
    Static markup + scroll/pointer driven interactions. Mounted by app.js on #/ . */
 (function () {
   'use strict';
@@ -114,7 +114,7 @@
       return '<a class="ah-service" href="' + w[2] + '"><span class="ah-service-word">' + w[0] + '</span><span class="ah-service-sub">' + w[1] + '</span></a>';
     }).join('');
 
-    var keys = ['D', 'D', 'B'].map(function (c, i) {
+    var keys = ['N', 'K', 'D', 'B'].map(function (c, i) {
       return '<span class="ah-key" data-k="' + i + '"><span>' + c + '</span></span>';
     }).join('');
 
@@ -124,7 +124,7 @@
         '<div class="ah-nav-left">' +
           '<a class="ah-pill" href="#/tools/er"><span>Open designER</span><i class="ah-arrow">↗</i></a>' +
         '</div>' +
-        '<a class="ah-mark" href="#/" aria-label="deepDB home"><span>DB</span></a>' +
+        '<a class="ah-mark" href="#/" aria-label="NKDB home"><span>DB</span></a>' +
         '<div class="ah-nav-right">' +
           '<div class="ah-menu-wrap">' +
             '<a class="ah-menu-link" href="#/about"><span>About</span><i>↗</i></a>' +
@@ -138,7 +138,7 @@
         '<div class="ah-hero-sticky">' +
           '<div class="ah-hero-bg"></div><div class="ah-grain" aria-hidden="true"></div>' +
           '<div class="ah-hero-orbit" aria-hidden="true"><i></i><i></i><i></i></div>' +
-          '<h1 class="ah-word" data-i18n-skip>DEEP<span class="ah-word-dot">.</span>DB</h1>' +
+          '<h1 class="ah-word" data-i18n-skip>NK<span class="ah-word-dot">.</span><span class="ah-word-db">DB</span></h1>' +
           '<div class="ah-hero-meta">' +
             '<span class="ah-tiny">RELATIONAL · DOCUMENT · ALGEBRA</span>' +
             '<span class="ah-tiny">EST. 2026 — IN THE BROWSER</span>' +
@@ -193,7 +193,7 @@
           '<div class="ah-halftone" aria-hidden="true">' +
             '<span data-line="0"><i class="ah-hw">MODELS</i> <i class="ah-hw">DRIFT.</i></span>' +
             '<span data-line="1"><i class="ah-hw">SCHEMAS</i> <i class="ah-hw">ALIGN.</i></span>' +
-            '<span data-line="2"><i class="ah-hw">DEEP.DB</i> <i class="ah-hw">MAKES</i></span>' +
+            '<span data-line="2"><i class="ah-hw">NKDB</i> <i class="ah-hw">MAKES</i></span>' +
             '<span data-line="3"><i class="ah-hw">THEM</i> <i class="ah-hw">TALK.</i></span>' +
           '</div>' +
           '<div class="ah-objs" aria-hidden="true">' +
@@ -236,7 +236,7 @@
           '<div><h4>MORE</h4><a href="#/about">ABOUT</a><a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener">GITHUB</a><a href="README.md" target="_blank" rel="noopener">README</a></div>' +
           '<div><h4>CONTACT</h4><a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener">GITHUB / NYXKY-N</a><a href="#/" data-alt-settings>SETTINGS</a><a href="https://www.deepseek.com" target="_blank" rel="noopener">HELPER · DEEPSEEK</a></div>' +
         '</div>' +
-        '<div class="ah-copy"><span>© 2026 DEEPDB®</span><span class="ah-copy-r">MODELS DESIGNED DIFFERENTLY</span></div>' +
+        '<div class="ah-copy"><span>© 2026 NKDB®</span><span class="ah-copy-r">MODELS DESIGNED DIFFERENTLY</span></div>' +
       '</footer>' +
     '</div>';
   }
@@ -406,7 +406,7 @@
       var io2 = null, drag = null;
       var W = 0, H = 0, floorY = 0, wallL = 0, wallR = 0;
       var G = 2600, REST = 0.34, WALLS = 0.42;
-      var ANGLES = [-9, 3, -4];
+      var ANGLES = [-9, 3, -4, 6];
       var RADIUS_FACTOR = 0.70711;
       var MAX_SPIN = 420;
 
@@ -438,7 +438,7 @@
 
       function makeBody(el, i) {
         var w = el.offsetWidth || 100;
-        var b = { el: el, size: w, r: radiusOf(w), ang: ANGLES[i % ANGLES.length], av: [-26, 22, -18][i % 3], x: 0, y: 0, vx: 0, vy: 0, drag: false, sleep: 0 };
+        var b = { el: el, size: w, r: radiusOf(w), ang: ANGLES[i % ANGLES.length], av: [-26, 22, -18, 19][i % 4], x: 0, y: 0, vx: 0, vy: 0, drag: false, sleep: 0 };
         byEl.push({ el: el, b: b });
         bodies.push(b);
         return b;

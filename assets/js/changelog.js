@@ -1,10 +1,27 @@
 (() => {
-  const {categories, releases} = window.deepDBHistory;
+  let pending;
+  window.mountChangelog = async view => {
+    const host = document.createElement('section');
+    host.className='release-page';
+    view.replaceChildren(host);
+    try {
+      if(location.protocol==='file:'){
+        pending ||= WS.load('assets/data/offline-history.js').then(()=>window.NKOfflineHistory);
+      }
+      pending ||= fetch('assets/data/changelog.json').then(r=>{if(!r.ok) throw Error();return r.json()});
+      const data = await pending;
+      if(host.isConnected) showHistory(view,data);
+    } catch {
+      pending=null;
+      host.textContent=WS.t('History unavailable. Reload to retry.', 'Cronologia non disponibile. Ricarica la pagina.', '无法加载历史，请刷新重试。');
+    }
+  };
+  function showHistory(view,{categories,releases}) {
   const {esc} = DDB.util;
   const fold = value => value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   const search = releases.map(r => fold([r.version, r.date, r.title, ...r.changes.map(c=>c.text),
     ...Object.values(r.translations).flatMap(x=>[x.title,...x.changes])].join(' ')));
-  window.mountChangelog = view => {
+  {
     const t = WS.t;
     const latest = releases[0].version;
     const requested = location.hash.split('/')[2];
@@ -38,6 +55,7 @@
         return `<details data-version="${v}" ${open.has(v)?'open':''}>
           <summary><span class="release-meta"><strong>v${v}</strong>
           ${v===latest?'<em>'+t('Latest','Ultima','最新')+'</em>':''}
+          ${v===DEEPDB_VERSION?'<em>'+t('Installed','Installata','已安装')+'</em>':''}
           <time datetime="${r.date}">${date.format(new Date(r.date))}</time></span>
           <span class="release-title">${esc(local.title)}</span></summary>
           <ul>${changes}</ul>
@@ -49,8 +67,8 @@
     function render() {
       const label = t('Changelog','Cronologia versioni','更新日志');
       const searchLabel = t('Version, keyword or year','Versione, parola o anno','版本号、关键词或年份');
-      document.title = label+' · deepDB';
-      root.innerHTML = `<a href="#/about">${t('About deepDB','Informazioni su deepDB','关于 deepDB')}</a>
+      document.title = label+' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
+      root.innerHTML = `<a href="#/about">${t('About NKDB','Informazioni su NKDB','关于 NKDB')}</a>
         <h1>${label}</h1>
         <div class="release-filters">
         <input type="search" aria-label="${searchLabel}" placeholder="${searchLabel}">
@@ -97,4 +115,5 @@
     if (selected) list.querySelector('summary').focus({preventScroll:true});
     else if (requested) count.textContent=t('Version not found','Versione non trovata','版本不存在');
   };
+  }
 })();

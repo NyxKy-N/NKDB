@@ -1,24 +1,24 @@
-# deepDB · Database Design Toolkit
+# NKDB · Database Design Toolkit
 
-> Author: **NyxKy** · Mascot & helper: **Deepseek 🐋** · Web: <https://deepdbweb.vercel.app/#/>
+> Author: **NyxKy** · AI helpers: **DeepSeek, GPT and Gemini** · Web: <https://deepdbweb.vercel.app/#/>
 
 A **pure-static** database-design teaching site, modelled on the tool set of [designerdb.io](https://designerdb.io/#tools):
 ER modelling, NoSQL document modelling, relational-algebra expressions and an ER → relational-schema translator.
 The interface is available in **English, 中文 and Italiano**, with light, dark and high-contrast palettes.
 
 No installation, no server: **double-click `index.html`** and it runs offline.
-Drafts and SQLite data stay in browser storage by default. Joining a room, sharing previews or using private backups sends data over the network.
+Drafts and history stay in browser storage by default. Joining a room, sharing previews or using private backups sends data over the network.
 
 ---
 
 ## Home
 
-The landing page is an editorial, **Alt Shift–inspired** experience built from scratch with deepDB's own content:
+The landing page is an editorial, **Alt Shift–inspired** experience built from scratch with NKDB's own content:
 
-- **Hero**: a full-bleed `DEEP.DB` wordmark set in Anton, a floating reel that cycles through the four tool previews.
+- **Hero**: a full-bleed `NK.DB` wordmark set in Anton, a floating reel that cycles through the four tool previews.
 - **Workflow marquee**: two counter-scrolling display bands ("SKETCH IT. · CHECK IT. · SHIP IT.") plus a live browser clock.
 - **Tools, pinned**: a four-step scroll story (`designER → translatER → noER → designQT`), each with its own preview window and a link into the tool.
-- **Statement**: halftone dot-matrix typography ("MODELS DRIFT. SCHEMAS ALIGN. DEEP.DB MAKES THEM TALK.") with floating UI objects, followed by a capabilities table.
+- **Statement**: halftone dot-matrix typography ("MODELS DRIFT. SCHEMAS ALIGN. NK.DB MAKES THEM TALK.") with floating UI objects, followed by a capabilities table.
 - **Built on / exports to**: a display-type marquee of the formats the tools speak (PostgreSQL, MySQL, SQLite, JSON Schema, MongoDB, Mongoose…).
 - **Tools stack + footer**: a dimmed giant word stack that brightens as you scroll, then a matching footer with live X/Y coordinates, `HELLO@ DEEPDB.APP`, floating keycaps and every link in one place.
 
@@ -145,7 +145,7 @@ Exported / saved file names use English defaults (`untitled-er-model.json`, `.no
 ## Project structure
 
 ```
-deepDB/
+NKDB/
 ├─ index.html               single entry page
 ├─ README.md
 └─ assets/
@@ -192,28 +192,34 @@ The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a
 
 ### Docker (Linux amd64)
 
-For these changes build the current source with `docker compose up --build -d`. For v2.3.6, download [the compressed image](https://github.com/NyxKy-N/deepDB/releases/download/v2.3.6/deepDB-2.3.6-docker-linux-amd64.tar.gz), then run
+Build from source with `docker compose up --build -d`. To import a local Linux AMD64 build, run the commands below. Keep the existing Compose project name and volume when upgrading. See [migration and rollback](docs/migration.md).
 
 ```sh
-docker load -i deepDB-2.3.6-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 deepdb:2.3.6
+docker load -i NKDB-3.0.0-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 nkdb:3.0.0
 ```
 
-Open http://localhost:8080/ or build from source with `docker build -t deepdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
+Open http://localhost:8080/ or build from source with `docker build -t nkdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
 
 Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm run build`. With Python Playwright and Chromium installed, run `TEST_URL=http://localhost:8080/ python tools/collab/test_sync.py` from the repository root. This test uses the external signaling and relay services with temporary sample data.
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## Workspace in 2.3.6
+## NKDB 3.0.0
 
-Projects and Report share the workspace. Open Settings for display options, identity and shortcuts. Previous project data is retained. New releases support Windows x64 (Standard and Clean) and Docker Linux amd64.
+[Download NKDB 3.0.0](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.0). Windows builds target x64 Setup only. Standard and Exam use separate profiles. Export before switching. The Exam edition is a teaching editor, not a locked-down browser.
+
+Open **Projects** to import an existing project or upload a new copy to a trusted HTTPS WebDAV server with CORS enabled. Use **Settings → Storage and recovery** for a checked backup of the current project. Keep the optional password separately. Passwords cannot be recovered. Backups and WebDAV exports are different operations. WebDAV uploads contain plain project JSON.
+
+## Workspace
+
+Projects and Report share the workspace. Open Settings for display options, identity and shortcuts. Previous project data is retained. New releases support Windows x64 (Standard and Exam) and Docker Linux amd64.
 
 Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. Reports and other workspace pages stay local. Conflicting replacements of the same tree slot can supersede each other. Choose either a designER preview or a read-only summary of all four tools while the publisher stays connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
 
-For optional shared storage on a trusted Docker instance, set DEEPDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
+For optional shared storage on a trusted Docker instance, set NKDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e DEEPDB_TOKEN deepdb:2.3.6
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e NKDB_TOKEN nkdb:3.0.0
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Manual project backups are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 

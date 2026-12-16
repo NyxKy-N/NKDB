@@ -5,14 +5,14 @@ from datetime import date
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-src = (root / "assets/data/changelog.js").read_text(encoding="utf8").strip()
-history = json.loads(src.removeprefix("window.deepDBHistory = ").removesuffix(";"))
+src = (root / "assets/data/changelog.json").read_text(encoding="utf8").strip()
+history = json.loads(src)
 rows = history["releases"]
 cats = history["categories"]
 langs = ["en", "it", "zh"]
 seen = set()
 previous = None
-md = ["# deepDB · Changelog", "", "GitHub Releases · UTC", ""]
+md = ["# NKDB · Changelog", "", "GitHub Releases · UTC", ""]
 
 
 def require(value, label):
@@ -52,13 +52,23 @@ for r in rows:
             body = text(c["text"] if not i else local["changes"][j])
             md.append(f"- **{label}** · {body}")
         md.append("")
-version = rows[0]["version"]
+latest = rows[0]["version"]
+version = json.loads((root / "desktop/package.json").read_text(encoding="utf8"))[
+    "version"
+]
 require(
-    json.loads((root / "desktop/package.json").read_text(encoding="utf8"))["version"]
+    tuple(map(int, version.split("."))) >= tuple(map(int, latest.split("."))),
+    "Build predates history",
+)
+require(
+    json.loads((root / "desktop/package-lock.json").read_text(encoding="utf8"))[
+        "version"
+    ]
     == version,
     "Desktop version mismatch",
 )
 for file, content in [
+    ("assets/data/offline-history.js", "window.NKOfflineHistory = " + src + ";\n"),
     ("CHANGELOG.md", "\n".join(md)),
     ("assets/js/version.js", f"self.DEEPDB_VERSION = '{version}';\n"),
 ]:
@@ -66,4 +76,4 @@ for file, content in [
     if "--write" in sys.argv:
         p.write_text(content, encoding="utf8")
     require(p.read_text(encoding="utf8") == content, "Regenerate " + file)
-print(len(rows), "releases, latest", version)
+print(len(rows), "releases, latest", latest, "build", version)

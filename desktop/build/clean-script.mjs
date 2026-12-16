@@ -3,13 +3,13 @@ import { parse } from 'acorn';
 // Only edit the isolated packaging copy. Reject changed source anchors so a
 // future refactor cannot silently reintroduce a feature into this edition.
 const parseJS = source => parse(source, { ecmaVersion: 'latest' });
-const actions = new Set(['sample', 'gen', 'copy-expr', 'export-expr', 'copy-schema', 'export-sql']);
+const actions = new Set(['locate-check','sample', 'gen', 'copy-expr', 'export-expr', 'copy-schema', 'export-sql']);
 const excluded = {
-  er: ['sampleModel', 'renderSchema', 'rebuildOutputs', 'schemaGroupKey', 'schemaGroupByFk', 'schemaTextOf', 'schemaSqlOf'],
+  er: ['cardHint','renderChecks','sampleModel', 'renderSchema', 'rebuildOutputs', 'schemaGroupKey', 'schemaGroupByFk', 'schemaTextOf', 'schemaSqlOf'],
   'er-schema': ['build', 'identifierRelsNote'],
-  noer: ['sampleModel'],
-  ra: ['sampleModel', 'renderExpr', 'exprOf', 'exportExpr', 'copyExpr'],
-  translater: ['sampleModel', 'translateAll', 'ddlType', 'ddlOf', 'isSqlUnlocked'],
+  noer: ['checks','renderChecks','sampleModel'],
+  ra: ['schemaNames','schemaOf','checks','renderChecks','sampleModel', 'renderExpr', 'exprOf', 'exportExpr', 'copyExpr'],
+  translater: ['validate','renderDone','sampleModel', 'translateAll', 'ddlType', 'ddlOf', 'isSqlUnlocked'],
   studio: ['ddl'],
 };
 
@@ -47,6 +47,7 @@ export function cleanScript(file, source) {
       .replace('，或先点「示例」', '');
   }
   if (file === 'live') {
+    omit("      const done = root.querySelector('[data-tr=done]');","      const sourcePane =");
     s = s.replace("['download-sql', 'SQL'],", '');
   }
   if (file === 'studio') {
@@ -70,6 +71,28 @@ export function cleanScript(file, source) {
       .replace("(state.outMode === 'sql' ? 'SQL DDL copied' : 'Schema copied')", "'Schema copied'");
   }
 
+  if(file==='app') s=s.replaceAll("'assets/js/er-schema.js',",'');
+  if(file==='studio') omit("            '<h2>' +\n            '02' +","          : '') +","            ''\n");
+  if(file==='er') {
+    omit('    if (typeof ERSCHEMA', '  function convertItemsModel', "    return '';\n  }\n");
+    omit("        (isFull ? '<div class=\"kv\"><span class=\"k\">检查", "\n");
+    s=s.replace(", '#erTabChecks'",'').replace("name === 'checks' ? panels[1] : panels[0]","panels[0]");
+  }
+  if(file==='noer') omit("      const pInsp = $('#noerTabInsp')", '    function updateToolbar()', "      $('#noerTabInsp').classList.remove('hidden');\n    }\n");
+  if(file==='ra') {
+    s=s.replaceAll(", checks: '#raTabChecks'",'');
+    omit("        if (name === 'checks') renderChecks();","        setTab(name);");
+  }
+  if(file==='translater') {
+    omit("      else if (act === 'done')","\n");
+    s=s.replace(", doneEl = $('#trDone')",'').replace("doneEl.innerHTML = '';",'');
+  }
+  if(file==='ra') s=s.replaceAll('const names = schemaNames(n);','const names = null;');
+  // Source annotations delimit standard-only inspector content.
+  while(s.includes('/* standard:start */')) {
+    omit('/* standard:start */','/* standard:end */');
+    s=s.replace('/* standard:end */','');
+  }
   const remove = new Set(excluded[file]);
   const cuts = [];
   function walk(node) {
@@ -78,7 +101,7 @@ export function cleanScript(file, source) {
         node.type === 'SwitchCase' && actions.has(node.test?.value) ||
         node.type === 'ExpressionStatement' && node.expression.type === 'CallExpression' &&
         (node.expression.arguments[0]?.value === 'ddb:sql-unlock' ||
-         ['renderExpr', 'renderSchema', 'rebuildOutputs'].includes(node.expression.callee.name))) {
+         ['renderChecks','renderExpr', 'renderSchema', 'rebuildOutputs'].includes(node.expression.callee.name))) {
       cuts.push([node.start, node.end]);
       return;
     }
@@ -87,9 +110,9 @@ export function cleanScript(file, source) {
   walk(parseJS(s));
   if (remove.size) throw Error(file + ': missing declarations ' + [...remove]);
   for (const [a,b] of cuts.reverse()) s = s.slice(0,a) + s.slice(b);
-  s = s.replace(/^\s*'[^\n]*(?:data-sql-feature|data-(?:act|tr)="(?:gen|sample)"|data-tab="(?:expr|schema)"|id="(?:erTabSchema|raTabExpr)")[^\n]*',\s*$/gm, '');
+  s = s.replace(/^\s*'[^\n]*(?:data-sql-feature|data-(?:act|tr)="(?:gen|sample)"|data-tr="done"|id="trDone"|data-tab="(?:checks|expr|schema)"|id="(?:er|noer|ra)TabChecks"|id="(?:erTabSchema|raTabExpr)")[^\n]*',\s*$/gm, '');
   parseJS(s);
-  const leftover = s.match(/Translate & SQL DDL|download-sql|sqlUnlocked|devsql|wireAuthorEasterEgg|data-author-avatar|sql-unlock|data-sql-feature|sampleModel|translateAll|ddlOf|exprOf|ERSCHEMA\.build|schemaSqlOf|renderSchema|renderExpr|outSqlEl|data-tr="translate"|data-act="(?:gen|sample)"/i);
+  const leftover = s.match(/cardHint|schemaNames|schemaOf|renderChecks|ERSCHEMA\.checks|data-tab="checks"|Translate & SQL DDL|download-sql|sqlUnlocked|devsql|wireAuthorEasterEgg|data-author-avatar|sql-unlock|data-sql-feature|sampleModel|translateAll|ddlOf|exprOf|ERSCHEMA\.build|schemaSqlOf|renderSchema|renderExpr|outSqlEl|data-tr="translate"|data-act="(?:gen|sample)"/i);
   if (leftover) throw Error(file + ': unexpected ' + leftover[0]);
   return s;
 }

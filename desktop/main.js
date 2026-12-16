@@ -1,7 +1,7 @@
 'use strict';
 
 /*
- * deepDB desktop shell: serves the bundled static site over a loopback HTTP
+ * NKDB desktop shell: serves the bundled static site over a loopback HTTP
  * connection (stable origin, so localStorage models survive restarts) and
  * opens it in a frameless-ish Chromium window.
  */
@@ -12,9 +12,9 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const APP_TITLE = 'deepDB — database design studio';
+const APP_TITLE = 'NKDB — database design studio';
 /* DEEP_DB_UPDATE_URL points the updater at a generic feed (used for local tests). */
-const UPDATE_URL = process.env.DEEP_DB_UPDATE_URL || '';
+const UPDATE_URL = process.env.NKDB_UPDATE_URL || process.env.DEEP_DB_UPDATE_URL || '';
 const BASE_PORT = 17872;
 const PORT_TRIES = 20;
 
@@ -120,7 +120,7 @@ function createWindow(port) {
     minHeight: 640,
     title: APP_TITLE,
     frame: false,
-    backgroundColor: '#f1efe7',
+    backgroundColor: '#f7f8fa',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -204,7 +204,7 @@ if (!gotLock) {
     startServer().then(function (port) {
       createWindow(port);
     }).catch(function (err) {
-      console.error('[deepDB] failed to start local server:', err);
+      console.error('[NKDB] failed to start local server:', err);
       app.quit();
     });
   });

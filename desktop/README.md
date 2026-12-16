@@ -1,20 +1,22 @@
-# deepDB Desktop (Windows)
+# NKDB Desktop (Windows)
 
 A thin Electron shell around the static deepDB site: an installed application that runs
 the whole toolset offline — no browser setup, no source code download.
 
 ## Download
 
-Grab `deepDB-<version>-windows-x64-setup.exe` from the [Releases page](https://github.com/NyxKy-N/deepDB/releases).
-Run the x64 installer. Export projects before changing editions. Standard and Clean use separate profiles.
+Grab `NKDB-<version>-windows-x64-setup.exe` from the [Releases page](https://github.com/NyxKy-N/deepDB/releases).
+Run the x64 installer. Export projects before changing editions. Standard and Exam use separate profiles.
 
 ## Build from source
 
 ```bash
 cd desktop
-npm install
+npm ci
 npm run build:exe
-# -> dist/deepDB-<version>-windows-x64-setup.exe
+npm run build:exam
+node build/verify.mjs
+# -> dist/standard-win-<version>/NKDB-<version>-windows-x64-setup.exe
 ```
 
 `npm run prepare:web` copies the repository root `index.html` and `assets/` into

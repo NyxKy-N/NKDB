@@ -1,8 +1,8 @@
 {
-  "name": "deepdb-desktop",
-  "productName": "deepDB",
-  "version": "2.3.7",
-  "description": "deepDB — database design teaching tools, packaged as a standalone Windows app.",
+  "name": "nkdb-desktop",
+  "productName": "NKDB",
+  "version": "3.0.0",
+  "description": "NKDB — database design teaching tools, packaged as a standalone Windows app.",
   "main": "main.js",
   "author": "NyxKy",
   "license": "UNLICENSED",
@@ -11,7 +11,7 @@
     "prepare:web": "node build/prepare.mjs",
     "start": "node build/prepare.mjs && electron .",
     "build:exe": "node build/prepare.mjs && electron-builder --win --publish never",
-    "build:clean": "node build/clean.mjs"
+    "build:exam": "node build/exam.mjs"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
@@ -22,11 +22,11 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "appId": "app.deepdb.desktop",
-    "productName": "deepDB",
+    "appId": "app.nkdb.desktop",
+    "productName": "NKDB",
     "copyright": "Copyright © 2026 NyxKy",
     "directories": {
-      "output": "dist",
+      "output": "dist/standard-win-${version}",
       "buildResources": "build"
     },
     "files": [
@@ -45,14 +45,14 @@
         }
       ],
       "icon": "build/icon.png",
-      "artifactName": "deepDB-${version}-windows-${arch}.${ext}"
+      "artifactName": "NKDB-${version}-windows-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "deepDB",
-      "artifactName": "deepDB-${version}-windows-${arch}-setup.${ext}"
+      "shortcutName": "NKDB",
+      "artifactName": "NKDB-${version}-windows-${arch}-setup.${ext}"
     },
     "publish": [
       {

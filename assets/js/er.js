@@ -110,11 +110,6 @@
       var e = entBy[eid];
       if (!e) return;
       e.weak = true;
-      /* The source .er marks the weak side but often omits the partial key.
-         Treat its own leaf attributes as partial key so the import validates. */
-      if (!e.attributes.some(function (a) { return a.key; })) {
-        e.attributes.forEach(function (a) { if (!(a.children && a.children.length)) a.key = true; });
-      }
     });
     /* Generalization / GeneralizationChild -> isas */
     var genList = items.filter(function (it) { return it && it.__type === 'Generalization'; });
@@ -170,7 +165,7 @@
       version: 1,
       name: model.name || 'Untitled ER model',
       locked:(model.locked||[]).map(l=>({id:l.id})),
-      annotations:(model.annotations||[]).map(a=>({id:a.id,name:String(a.name),target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
+      annotations:(model.annotations||[]).map(a=>({id:a.id,name:String(a.name),author:String(a.author||''),at:numOrNull(a.at)||0,parentId:a.parentId||'',target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
       entities: (model.entities || []).map(function (e) {
         return {
           id: e.id || uid('ent'), type: 'entity', name: e.name || 'Entity',
@@ -213,22 +208,8 @@
         };
       })
     };
-    normalized.entities.forEach(normalizeOwnerKeys);
-    normalized.relationships.forEach(normalizeOwnerKeys);
     return normalized;
   }
-  function normalizeOwnerKeys(owner) {
-    if (!owner || !owner.attributes) return;
-    owner.attributes.forEach(function (a) {
-      if (a.children && a.children.length) a.key = false;
-      (a.children || []).forEach(function (c) {
-        if (!c.key) return;
-        const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
-        if (!other) c.key = false;
-      });
-    });
-  }
-
   function sampleModel() {
     return normalize({
       name: '选课系统 (University)',
@@ -495,12 +476,27 @@
     function saveDraft() {
       live.update();
       if (live.undo) updateToolbar();
-      clearTimeout(draftTimer);
+      clearTimeout(draftTimer);draftTimer=null;
       if (live.guest) return;
-      draftTimer = setTimeout(function () {
+      draftTimer = setTimeout(writeDraft, 200);
+    }
+    function writeDraft() {
+      draftTimer=null;
+      if(live.guest)return;
         if (!DDB.draft) return;
         DDB.draft.save('er', { model: state.model, view: state.view });
-      }, 200);
+    }
+    function flushDraft(){
+      if(!root.isConnected||live.guest||(!draftTimer&&!(dirty)) )return;
+      clearTimeout(draftTimer);draftTimer=null;
+      writeDraft();
+    }
+    window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('hashchange',flushDraft,true);
+    function releaseDraftListeners(){
+      window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('hashchange',flushDraft,true);
+
     }
     function loadDraft() {
       const d = DDB.draft && DDB.draft.load('er');
@@ -876,7 +872,7 @@
             '</div>';
         }).join('') + '</div>';
       } else {
-        body += '<div class="hint">还没有外键。添加后可标记为外部标识（PK），在画布中显示外键标识符号。</div>';
+/* standard:start */        body += '<div class="hint">还没有外键。添加后可标记为外部标识（PK），在画布中显示外键标识符号。</div>';/* standard:end */
       }
       if (cands.length) {
         body += '<div class="fk-add">' +
@@ -889,8 +885,9 @@
           '<button class="btn btn--sm" data-act="add-fk" data-entity-id="' + ent.id + '">＋ 添加外键</button>' +
           '</div>';
       } else {
-        body += '<div class="hint">先让该实体参与关系，另一端实体的主键才能作为外键。</div>';
+/* standard:start */        body += '<div class="hint">先让该实体参与关系，另一端实体的主键才能作为外键。</div>';/* standard:end */
       }
+      if(!body)return '';
       return '<div class="insp-section"><div class="insp-title">外键 Foreign key <span class="hint">' + list.length + '</span></div>' +
         body + '</div>';
     }
@@ -901,9 +898,7 @@
           const target = getEntity(f.refEntityId);
           const ref = findAttrById(target, f.refAttrId);
           const rel = f.relId ? getRel(f.relId) : null;
-          const hasSelf = rel && rel.participants.some(function (p) { return p.entityId === ent.id; });
-          const hasTarget = rel && target && rel.participants.some(function (p) { return p.entityId === target.id; });
-          return !!(target && ref && ref.key && rel && hasSelf && hasTarget);
+          return !!(target && ref && (!f.relId || rel));
         });
       });
     }
@@ -1939,8 +1934,8 @@
           '<label class="field"><span>类型</span><select ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'type' }) + '>' + typeOptions(child.type) + '</select></label>' +
           cardinalityField(child) +
           '<div class="hint">属于属性「' + esc(a.name) + '」 · 实体 ' + esc(owner.name) + '</div>' +
-          '<label class="check"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'key' }) + (child.key ? ' checked' : '') + (otherKey ? '' : ' disabled') + '> 作为复合主键的一部分</label>' +
-          '<div class="hint">' + (otherKey ? '和其它主键属性一起组成复合键。' : '先在实体里设置一个主键属性，子属性才能加入复合键。') + '</div>' +
+          '<label class="check"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'key' }) + (child.key ? ' checked' : '') /* standard:start */ + (otherKey ? '' : ' disabled') /* standard:end */ + '> 作为复合主键的一部分</label>' +
+/* standard:start */          '<div class="hint">' + (otherKey ? '和其它主键属性一起组成复合键。' : '先在实体里设置一个主键属性，子属性才能加入复合键。') + '</div>' +/* standard:end */
           '<div class="insp-actions"><button class="btn btn--sm btn--danger" data-act="del-child" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '" data-child-id="' + child.id + '">删除子属性</button></div>' +
           '</div>';
       }
@@ -1952,7 +1947,7 @@
         rows = '<div class="insp-title" style="margin-top:14px">子属性</div><div class="attr-children">' + a.children.map(function (c) {
           return '<div class="attr-child-row">' +
             '<input type="text" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: c.id, f: 'name' }) + ' value="' + esc(c.name) + '" placeholder="子属性">' +
-            '<label class="check check--mini" title="' + (otherKey ? '作为复合主键的一部分' : '需要同一所有者下另有主键') + '"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: c.id, f: 'key' }) + (c.key ? ' checked' : '') + (otherKey ? '' : ' disabled') + '> PK</label>' +
+            '<label class="check check--mini" title="' + 'PK' + '"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: c.id, f: 'key' }) + (c.key ? ' checked' : '') /* standard:start */ + (otherKey ? '' : ' disabled') /* standard:end */ + '> PK</label>' +
             '<button class="icon-x" title="编辑子属性" data-act="sel-child" data-nk="' + rootKind + '" data-nid="' + rootId + '" data-attr-id="' + a.id + '" data-child-id="' + c.id + '">›</button>' +
             '<button class="icon-x" title="删除子属性" data-act="del-child" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '" data-child-id="' + c.id + '">✕</button>' +
             '</div>';
@@ -1966,26 +1961,14 @@
         '<div class="hint" style="margin-bottom:8px">属于 ' + esc(ownerLabel) + '</div>' +
         cardinalityField(a) +
         (comp
-          ? '<div class="hint">有子属性的属性不能作主键；主键可由子属性组成。</div>'
+          ? '' /* standard:start */ + '<div class="hint">有子属性的属性不能作主键；主键可由子属性组成。</div>' /* standard:end */
           : '<label class="check"><input type="checkbox" ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'key' }) + (a.key ? ' checked' : '') + '> ' + (isWeakOwner ? '部分键（弱实体标识）' : '主键 / 标识属性') + '</label>') +
-        '<div class="hint">单主键为黑球；多主键为白球并连成复合键。</div>' +
+/* standard:start */        '<div class="hint">单主键为黑球；多主键为白球并连成复合键。</div>' +/* standard:end */
         rows +
         '<div class="insp-actions" style="margin-top:10px">' +
         '<button class="btn btn--sm" data-act="add-child" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '">＋ 添加子属性</button>' +
         '<button class="btn btn--sm btn--danger" data-act="del-attr" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '">删除属性</button>' +
         '</div></div>';
-    }
-
-    function normalizeKeys(owner) {
-      if (!owner || !owner.attributes) return;
-      owner.attributes.forEach(function (a) {
-        if (a.children && a.children.length) a.key = false;
-        (a.children || []).forEach(function (c) {
-          if (!c.key) return;
-          const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
-          if (!other) c.key = false;
-        });
-      });
     }
 
     function inspEmpty() {
@@ -2074,7 +2057,7 @@
           '<div class="insp-title">实体 <span class="badge">' + (ent.weak ? '弱实体' : '强实体') + '</span></div>' +
           '<label class="field"><span>名称</span><input type="text" ' + b({ t: 'entity', id: ent.id, f: 'name' }) + ' value="' + esc(ent.name) + '"></label>' +
           '<label class="check"><input type="checkbox" ' + b({ t: 'entity', id: ent.id, f: 'weak' }) + (ent.weak ? ' checked' : '') + '> 弱实体（由所有者实体标识）</label>' +
-          '<div class="hint">' + (ent.weak ? '弱实体主键 = 所有者实体主键 + 部分键。' : '强实体至少需要一个主键属性。') + '</div>' +
+/* standard:start */          '<div class="hint">' + (ent.weak ? '弱实体主键 = 所有者实体主键 + 部分键。' : '强实体至少需要一个主键属性。') + '</div>' +/* standard:end */
           '</div>';
         const entAttrSel = state.selectedAttr && ent.attributes.some(function (x) {
           return x.id === state.selectedAttr || (x.children || []).some(function (c) { return c.id === state.selectedAttr; });
@@ -2157,7 +2140,7 @@
           (state.linking === 'part' ? '正在链接…点击实体' : '链接实体（添加参与端）') + '</button>' +
           '<button class="btn btn--sm" data-act="add-part" data-rel-id="' + rel.id + '">＋ 添加参与端</button>' +
           '</div>' +
-          '<div class="hint">参与端 (min,max)：N 表示多；min=1 为完全参与（双线）。</div>' +
+/* standard:start */          '<div class="hint">参与端 (min,max)：N 表示多；min=1 为完全参与（双线）。</div>' +/* standard:end */
           '</div>';
         }
         if (relAttrSel) {
@@ -2165,7 +2148,7 @@
         } else {
           html += '<div class="insp-section"><div class="insp-title">关系属性 <span class="hint">' + rel.attributes.length + '</span></div>' +
             attrListHTML(rel.attributes, 'rel', rel.id, false, 'relationship', rel.id) +
-            (rel.participants.length === 2 ? '<div class="hint">两端的最大基数决定重构方式：<br>' + cardHint(rel) + '</div>' : '') +
+/* standard:start */            (rel.participants.length === 2 ? '<div class="hint">两端的最大基数决定重构方式：<br>' + cardHint(rel) + '</div>' : '') +/* standard:end */
             '</div>';
         }
         if (focusAttr) { html += '</div>'; box.innerHTML = html; box.scrollTop = 0; return; }
@@ -2688,7 +2671,7 @@
       const owner = ownerKind === 'entity' ? getEntity(ownerId) : getRel(ownerId);
       if (!owner) return;
       owner.attributes = owner.attributes.filter(function (a) { return a.id !== attrId; });
-      normalizeKeys(owner);
+
       state.selectedAttr = null;
       dirty = true;
       pushNow();
@@ -3370,7 +3353,7 @@
           '</g>');
       });
       for(const note of state.model.annotations||[]){
-        if(note.resolved)continue;
+        if(note.resolved||note.parentId)continue;
         const n=allNodes().find(it=>it.node.id===note.target)?.node;
         const x=(n?.x||0)+note.x,y=(n?.y||0)+note.y;
         parts.push('<text x="'+x+'" y="'+y+'" font-size="12">'+esc(note.name)+'</text>');
@@ -3729,12 +3712,12 @@
         const a = owner.attributes.find(function (x) { return x.id === spec.attrId; });
         if (!a) return;
         if (spec.f === 'key') {
-          if (value && a.children && a.children.length) {
+/* standard:start */          if (value && a.children && a.children.length) {
             if (typeof ui !== 'undefined') ui.toast('有子属性的属性不能作为主键', 'warn');
             return;
           }
-          a.key = !!value;
-          normalizeKeys(owner);
+/* standard:end */          a.key = !!value;
+
         } else if (spec.f === 'multi' || spec.f === 'composite') a[spec.f] = !!value;
         else if (spec.f === 'type') a.type = String(value);
         else a.name = String(value);
@@ -3746,13 +3729,13 @@
         const c = a.children.find(function (x) { return x.id === spec.childId; });
         if (!c) return;
         if (spec.f === 'key') {
-          const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
+/* standard:start */          const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
           if (value && !other) {
             if (typeof ui !== 'undefined') ui.toast('先给这个实体设一个主键，再给子属性设主键', 'warn');
             return;
           }
-          c.key = !!value;
-          normalizeKeys(owner);
+/* standard:end */          c.key = !!value;
+
         } else if (spec.f === 'type') c.type = String(value);
         else c.name = String(value);
       } else if (spec.t === 'part') {
@@ -4025,7 +4008,6 @@
       if (!a) return;
       preserveOffsets('attr', a.id, a.children);
       a.children.push({ id: uid('c'), nocard: true, min: 1, multi: false, name: util.uniqueName('child' + live.suffix, a.children.map(function (c) { return c.name; })), type: 'AUTO' });
-      if (a.key) { a.key = false; ui.toast('属性有了子属性，已取消它的主键标记', 'warn'); }
       a.composite = true; // 属性上再加属性 → 自动复合
       state.selectedAttr = a.id;
       dirty = true; pushNow(); refresh();
@@ -4037,7 +4019,7 @@
       const a = owner.attributes.find(function (x) { return x.id === attrId; });
       if (!a) return;
       a.children = a.children.filter(function (c) { return c.id !== childId; });
-      normalizeKeys(owner);
+
       a.composite = a.children.length > 0;
       state.selectedAttr = a.id;
       dirty = true; pushNow(); refresh();
@@ -4175,7 +4157,7 @@
     const captureReport=()=>{
       if(!root.isConnected||live.guest||!state.model.entities.length)return;
       if(location.hash!=='#/tools/report'&&location.hash!=='#/tools/projects')return;
-      clearTimeout(draftTimer);
+      clearTimeout(draftTimer);draftTimer=null;
       DDB.draft.save('er',{model:state.model,view:state.view});
       WS.reportSvg={signature:JSON.stringify(state.model),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(buildStandaloneSvg().svg)};
     };
@@ -4244,6 +4226,7 @@
       };
     })();
     return function unmount() {
+      releaseDraftListeners();
       window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);
       live.stop();
@@ -4258,7 +4241,7 @@
       window.removeEventListener('pointerup', pointerUp);
       window.removeEventListener('pointercancel', pointerUp);
       clearTimeout(histTimer);
-      clearTimeout(draftTimer);
+      clearTimeout(draftTimer);draftTimer=null;
       clearTimeout(schemaTimer);
       root.innerHTML = '';
     };

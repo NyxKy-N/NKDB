@@ -5,8 +5,10 @@ const { join, resolve, extname } = require('node:path');
 const { timingSafeEqual, randomUUID, createHash, createHmac } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
 const root = resolve(process.env.WEB_ROOT || '/srv/deepdb'),
-  data = resolve(process.env.DATA_ROOT || '/data');
-const token = process.env.DEEPDB_TOKEN;
+  data = resolve(process.env.NKDB_DATA_ROOT || process.env.DATA_ROOT || '/data');
+if (process.env.NKDB_DATA_ROOT && process.env.DATA_ROOT && data !== resolve(process.env.DATA_ROOT))
+  throw Error('Conflicting data roots. Verify the mounted volume before continuing.');
+const token = process.env.NKDB_TOKEN || process.env.DEEPDB_TOKEN;
 if (token && token.length < 24) throw Error('Use a token with at least 24 characters');
 const mime = {
   '.html': 'text/html',

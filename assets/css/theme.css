@@ -355,4 +355,4 @@ html[data-theme] .tool .canvas-legend {
 body:is([data-route="er"], [data-route="translater"], [data-route="noer"], [data-route="ra"]):has(.room-switch:not([hidden])) .dd-nav-pill .ddq-tool {
   display: none !important;
 }
-body[data-route="home"] .althome { --accent: #1b18ff; }
+body[data-route="home"] .althome { --accent: var(--ah-purple); }

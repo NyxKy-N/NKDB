@@ -20,7 +20,7 @@ def check(b, name):
         "document.querySelectorAll('.helper-list img').length===3 && [...document.querySelectorAll('.helper-list img')].every(i=>i.naturalWidth)"
     )
     assert not p.evaluate(
-        "performance.getEntriesByType('resource').some(r=>r.name.endsWith('data/changelog.js'))"
+        "performance.getEntriesByType('resource').some(r=>r.name.endsWith('data/changelog.json'))"
     )
     assert p.locator(".info-page a[target=_blank]:not([rel~=noopener])").count() == 0
     p.locator('a[href="#/changelog"]').first.click()
@@ -50,18 +50,21 @@ def check(b, name):
     while p.locator(".more-releases").is_visible():
         p.locator(".more-releases").click()
     assert p.locator(".release-list details").count() == p.evaluate(
-        "deepDBHistory.releases.length"
+        "fetch('assets/data/changelog.json').then(r=>r.json()).then(d=>d.releases.length)"
     )
     p.locator(".release-filters input").fill("does-not-exist")
     assert not p.locator(".release-list details").count()
     p.locator(".to-latest").click()
     for w, h in [
+        (360, 800),
         (390, 844),
         (768, 1024),
         (1024, 768),
         (1366, 768),
+        (1440, 900),
         (1920, 1080),
         (2560, 1440),
+        (3840, 2160),
     ]:
         p.set_viewport_size({"width": w, "height": h})
         for route, selector in [

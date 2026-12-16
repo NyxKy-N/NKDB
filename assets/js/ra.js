@@ -194,12 +194,27 @@
     function saveDraft() {
       DDB.room.change('ra');
       if(DDB.room.active)updateToolbar();
-      if(DDB.room.guest){clearTimeout(draftTimer);return;}
-      clearTimeout(draftTimer);
-      draftTimer = setTimeout(function () {
+      if(DDB.room.guest){clearTimeout(draftTimer);draftTimer=null;return;}
+      clearTimeout(draftTimer);draftTimer=null;
+      draftTimer = setTimeout(writeDraft, 200);
+    }
+    function writeDraft() {
+      draftTimer=null;
+      if(DDB.room.guest)return;
         if (isEmptyModel(state.model)) { DDB.draft.clear('ra'); return; }
         DDB.draft.save('ra', { model: state.model, view: state.view });
-      }, 200);
+    }
+    function flushDraft(){
+      if(!root.isConnected||DDB.room.guest||(!draftTimer&&!(histTimer!==null)) )return;
+      clearTimeout(draftTimer);draftTimer=null;
+      writeDraft();
+    }
+    window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('hashchange',flushDraft,true);
+    function releaseDraftListeners(){
+      window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('hashchange',flushDraft,true);
+
     }
     function loadDraft() {
       const d = DDB.draft.load('ra');
@@ -293,17 +308,19 @@
     const edgesEl = $('#raEdges');
 
     /* ---------- 历史 ---------- */
-    function pushNow() { clearTimeout(histTimer); history.push(); updateToolbar(); saveDraft(); }
+    function pushNow() { clearTimeout(histTimer);histTimer=null; history.push(); updateToolbar(); saveDraft(); }
     function schedulePush() {
       DDB.room.change('ra');
-      clearTimeout(histTimer);
-      histTimer = setTimeout(function () { history.push(); saveDraft(); }, 500);
+      clearTimeout(histTimer);histTimer=null;
+      histTimer = setTimeout(function () { histTimer=null;history.push(); saveDraft(); }, 500);
     }
     function undo() { const shared=DDB.room.history('ra');if(shared){shared.undo();updateToolbar();return;} if (history.undo()) { state.sel = null; refresh(); } }
     function redo() { const shared=DDB.room.history('ra');if(shared){shared.redo();updateToolbar();return;} if (history.redo()) { state.sel = null; refresh(); } }
 
     /* ---------- 视图 ---------- */
+    const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
     function applyView() {
+      updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px, ' + state.view.y + 'px) scale(' + state.view.s + ')';
       worldEl.style.transformOrigin = '0 0';
       const z = $('#raZoom');
@@ -1092,7 +1109,7 @@
     if (restored) setTimeout(fitView, 60);
 
     function applyShared(value) {
-      clearTimeout(draftTimer); clearTimeout(histTimer);
+      clearTimeout(draftTimer);draftTimer=null; clearTimeout(histTimer);histTimer=null;
 
       state.model = normalize(value || emptyModel());
       if(state.sel&&!findNode(state.model.root,state.sel))state.sel=null; history.reset(); refresh();
@@ -1127,6 +1144,7 @@
         return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
       }
       function down(e) {
+        if(e.target.closest('.nk-map'))return;
         if (e.pointerType === 'mouse') return;
         pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pts.size !== 2) return;
@@ -1179,9 +1197,10 @@
       };
     })();
     return function unmount() {
+      releaseDraftListeners();
       if (removePinch) removePinch();
-      clearTimeout(histTimer);
-      clearTimeout(draftTimer);
+      clearTimeout(histTimer);histTimer=null;
+      clearTimeout(draftTimer);draftTimer=null;
       if (!isEmptyModel(state.model)) DDB.draft.save('ra', { model: state.model, view: state.view });
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointermove', onPointerMove);

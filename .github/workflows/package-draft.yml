@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        edition: [standard, clean, docker]
-    runs-on: ${{ (matrix.edition == 'standard' || matrix.edition == 'clean') && 'windows-latest' || 'ubuntu-latest' }}
+        edition: [standard, exam, docker]
+    runs-on: ${{ (matrix.edition == 'standard' || matrix.edition == 'exam') && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,19 +33,20 @@ jobs:
           npm ci --no-audit --no-fund
           mkdir ../out
           v=$(node -p "require('./package.json').version")
-          if [ "$EDITION" = clean ]; then
-            npm run build:clean
-            dir="dist/clean-win-$v"
+          if [ "$EDITION" = exam ]; then
+            npm run build:exam
+            dir="dist/exam-win-$v"
           else
             npm run prepare:web
             npx electron-builder --win --publish never
-            dir=dist
-            cp dist/latest.yml "dist/deepDB-$v-windows-x64-setup.exe.blockmap" ../out/
-            node -e "const fs=require('fs'),hash=require('crypto').createHash('sha512').update(fs.readFileSync('dist/deepDB-$v-windows-x64-setup.exe')).digest('base64');if(!fs.readFileSync('dist/latest.yml','utf8').includes(hash))throw Error('update digest')"
+            dir="dist/standard-win-$v"
+            cp "$dir/latest.yml" "$dir/NKDB-$v-windows-x64-setup.exe.blockmap" ../out/
+            node -e "const fs=require('fs'),hash=require('crypto').createHash('sha512').update(fs.readFileSync('$dir/NKDB-$v-windows-x64-setup.exe')).digest('base64');if(!fs.readFileSync('$dir/latest.yml','utf8').includes(hash))throw Error('update digest')"
           fi
-          node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='clean'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"
-          prefix=deepDB
-          if [ "$EDITION" = clean ]; then prefix=deepDB-Clean; fi
+          node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='exam'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"
+          node build/verify.mjs "$EDITION"
+          prefix=NKDB
+          if [ "$EDITION" = exam ]; then prefix=NKDB-Exam; fi
           setup="$prefix-$v-windows-x64-setup.exe"
           test "$(find "$dir" -maxdepth 1 -iname '*.exe' -printf '%f')" = "$setup"
           cp "$dir/$setup" ../out/
@@ -54,11 +55,11 @@ jobs:
         run: |
           mkdir out
           v=$(node -p "require('./desktop/package.json').version")
-          docker build -t "deepdb:$v" .
-          docker run -d --name smoke -p 127.0.0.1:8080:8080 "deepdb:$v"
+          docker build -t "nkdb:$v" .
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 "nkdb:$v"
           curl --retry 6 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8080/assets/img/shots/designer.png -o /tmp/designer.png
           cmp /tmp/designer.png assets/img/shots/designer.png
-          docker save "deepdb:$v" | gzip > "out/deepDB-$v-docker-linux-amd64.tar.gz"
+          docker save "nkdb:$v" | gzip > "out/NKDB-$v-docker-linux-amd64.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.edition }}
@@ -84,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           v=${RELEASE_TAG#v}
-          files=("out/deepDB-$v-windows-x64-setup.exe" "out/deepDB-Clean-$v-windows-x64-setup.exe" "out/deepDB-$v-windows-x64-setup.exe.blockmap" "out/latest.yml" "out/deepDB-$v-docker-linux-amd64.tar.gz")
+          files=("out/NKDB-$v-windows-x64-setup.exe" "out/NKDB-Exam-$v-windows-x64-setup.exe" "out/NKDB-$v-windows-x64-setup.exe.blockmap" "out/latest.yml" "out/NKDB-$v-docker-linux-amd64.tar.gz")
           diff <(printf '%s\n' "${files[@]}" | sort) <(find out -mindepth 1 | sort)
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           draft=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.draft and .tag_name==\"$RELEASE_TAG\") | .id")

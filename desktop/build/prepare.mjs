@@ -14,6 +14,11 @@ const APP_DIR = path.resolve(HERE, '..');
 const SITE_DIR = path.resolve(APP_DIR, '..');
 const WEB_DIR = path.join(APP_DIR, 'web');
 
+const features=JSON.parse(fs.readFileSync(path.join(HERE,'features.standard.json')));
+const pkg=JSON.parse(fs.readFileSync(path.join(APP_DIR,'package.json')));
+if(features.appId!==pkg.build.appId || !features.checks || !features.automaticUpdates ||
+   JSON.stringify(pkg.build.win.target)!==JSON.stringify([{target:'nsis',arch:['x64']}]))
+  throw Error('Unsupported edition or Windows targets');
 const ENTRIES = ['index.html', 'assets', 'webmanifest.json', 'sw.js', 'README.md'];
 
 fs.rmSync(WEB_DIR, { recursive: true, force: true });

@@ -1,0 +1,7 @@
+{
+  "edition": "standard",
+  "port": 17872,
+  "checks": true,
+  "automaticUpdates": true,
+  "appId": "app.nkdb.desktop"
+}

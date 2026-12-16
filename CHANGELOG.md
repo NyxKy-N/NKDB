@@ -1,6 +1,26 @@
-# deepDB · Changelog
+# NKDB · Changelog
 
 GitHub Releases · UTC
+
+## [v3.0.0](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.0) · 2026-12-16
+
+### EN · NKDB, project recovery and canvas navigation
+
+- **New features** · Create a checked backup in Settings with an optional password. Projects can also upload a plain JSON copy to a trusted HTTPS WebDAV server.
+- **UI & UX** · The NK.DB homepage uses purple accents. Use the minimap to navigate large diagrams.
+- **Compatibility** · Export existing projects before upgrading. Windows x64 Standard and Exam use separate profiles. Docker users can keep the existing data volume.
+
+### IT · NKDB, recupero dei progetti e navigazione sulla tela
+
+- **Novità** · Crea un backup verificato nelle impostazioni con una password facoltativa. Da Progetti puoi caricare una copia JSON in chiaro su un server WebDAV HTTPS fidato.
+- **Interfaccia e usabilità** · La pagina iniziale NK.DB usa il viola. Usa la minimappa per navigare nei diagrammi estesi.
+- **Compatibilità** · Esporta i progetti prima di aggiornare. Standard ed Exam per Windows x64 usano profili separati. Con Docker puoi mantenere il volume dei dati esistente.
+
+### ZH · NKDB、项目恢复与画布导航
+
+- **新增功能** · 在设置中创建经过校验的备份，可选密码保护。项目页也可向可信的 HTTPS WebDAV 服务器上传明文 JSON 副本。
+- **界面与交互** · 首页改用 NK.DB 字标和紫色强调色。可通过缩略图在大型模型中定位。
+- **兼容性** · 升级前请先导出项目。Windows x64 标准版与考试版使用独立配置。Docker 可沿用原有数据卷。
 
 ## [v2.3.7](https://github.com/NyxKy-N/deepDB/releases/tag/v2.3.7) · 2026-12-16
 

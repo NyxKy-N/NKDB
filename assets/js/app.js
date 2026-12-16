@@ -15,7 +15,7 @@
 
 
 const ROUTES = {
-    '': { key: 'home', nav: 'home', title: 'deepDB · Database design teaching tools', scripts: ['assets/js/home-alt.js'] },
+    '': { key: 'home', nav: 'home', title: 'NKDB · Database design teaching tools', scripts: ['assets/js/home-alt.js'] },
     'tools/er': { key: 'er', nav: 'er', title: 'designER · Relational design', scripts: ['assets/js/er-schema.js', 'assets/js/er.js'] },
     'tools/noer': { key: 'noer', nav: 'noer', title: 'noER · Document database design', scripts: ['assets/js/noer.js'] },
     'tools/ra': { key: 'ra', nav: 'ra', title: 'designQT basic · Relational algebra', scripts: ['assets/js/ra.js'] },
@@ -23,10 +23,10 @@ const ROUTES = {
   };
 
   Object.entries(WS.modules).forEach(([key,label]) => {
-    ROUTES['tools/'+key] = { key, nav:key, title:label()+' · deepDB', scripts:['assets/js/er-schema.js','assets/js/studio.js'] };
+    ROUTES['tools/'+key] = { key, nav:key, title:label()+' · NKDB', scripts:['assets/js/er-schema.js','assets/js/recovery.js','assets/js/studio.js'] };
   });
-  ROUTES.changelog = {key:'changelog', nav:'', title:'Changelog · deepDB', scripts:['assets/data/changelog.js','assets/js/changelog.js']};
-  ROUTES['about'] = { key: 'about', nav: '', title: 'About · deepDB' };
+  ROUTES.changelog = {key:'changelog', nav:'', title:'Changelog · NKDB', scripts:['assets/js/changelog.js']};
+  ROUTES['about'] = { key: 'about', nav: '', title: 'About · NKDB' };
 
   /* ---------------- 界面（单一浅色主题） ---------------- */
   /* ---------------- 强调色（实现见 boot.js） ---------------- */
@@ -217,7 +217,7 @@ const ROUTES = {
       }
     });
     wireDesktopUpdate(m);
-    loadScript('assets/js/studio.js').then(() => {
+    Promise.all([loadScript('assets/js/recovery.js'),loadScript('assets/js/studio.js')]).then(() => {
       if (m.isConnected) WS.mountPreferences(m.querySelector('.workspace-prefs'));
     }).catch(err => DDB.ui.toast(err.message, 'err'));
   }
@@ -273,7 +273,7 @@ const ROUTES = {
   function routeReady(route) {
     if (route.key === 'home') return !!window.DDB_HOMEALT;
     if (route.key === 'about') return true;
-    if (route.key === 'changelog') return !!(window.deepDBHistory && window.mountChangelog);
+    if (route.key === 'changelog') return !!(window.mountChangelog);
     return !!(DDB.tools && DDB.tools[route.key]);
   }
 
@@ -301,11 +301,11 @@ const ROUTES = {
       ['Gemini', 'Google', 'gemini.png', 'https://gemini.google.com/'],
     ];
     const title = t('About','Informazioni','关于');
-    document.title = title + ' · deepDB';
+    document.title = title + ' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
     view.innerHTML = `
       <div class="aboutpage info-page" data-i18n-skip>
         <section class="about-hero">
-          <div class="about-label">deepDB / v${DEEPDB_VERSION}</div>
+          <div class="about-label">${window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB'} / v${DEEPDB_VERSION}</div>
           <h1 class="about-title">${title}</h1>
           <p class="about-lead">${t('Draw ER diagrams, write relational schemas, model documents and explore relational algebra. Work locally or invite others to edit together.', 'Disegna diagrammi ER, scrivi schemi relazionali, modella documenti ed esplora l’algebra relazionale. Lavora in locale o invita altre persone a collaborare.', '用四个编辑器绘制 ER 图、编写关系模式、设计文档模型、探索关系代数。可以本地工作，也可以邀请他人一起编辑。')}</p>
           <div class="about-actions"><a href="#/changelog">${t('Changelog','Cronologia versioni','更新日志')}</a>
@@ -317,7 +317,7 @@ const ROUTES = {
               <img class="about-avatar" data-author-avatar src="assets/img/avatar.jpg" alt="NyxKy">
               <div><div class="about-label">${t('Author','Autore','作者')}</div><h2>NyxKy</h2></div>
             </div>
-            <p>${t('Designs and develops deepDB, from the modelling tools to the interface.','Progetta e sviluppa deepDB, dagli strumenti di modellazione all’interfaccia.','负责 deepDB 的设计与开发，包括建模工具和界面。')}</p>
+            <p>${t('Designs and develops NKDB, from the modelling tools to the interface.','Progetta e sviluppa NKDB, dagli strumenti di modellazione all’interfaccia.','负责 NKDB 的设计与开发，包括建模工具和界面。')}</p>
             <div class="about-links">${link('https://github.com/NyxKy-N',t('GitHub profile','Profilo GitHub','GitHub 主页'))}</div>
           </article>
           <article class="about-card">
@@ -329,7 +329,8 @@ const ROUTES = {
         <div class="about-table">
           <div class="about-row"><b>${t('Project','Progetto','项目')}</b><span>${link(repo,'GitHub')} · ${link(repo+'/issues',t('Report an issue','Segnala un problema','反馈问题'))} · ${link('https://deepdbweb.vercel.app/#/',t('Website','Sito web','项目网站'))}</span></div>
           <div class="about-row"><b>${t('Inspiration','Ispirazione','设计灵感')}</b><span>${link('https://designerdb.io/#tools','designerdb.io')} · ${link('https://altshift.agency/','Alt Shift')}</span></div>
-          <div class="about-row"><b>© 2026 NyxKy</b><span>deepDB · HTML, CSS, JavaScript · Anton, Space Grotesk, Instrument Serif</span></div>
+          <div class="about-row"><b>${t('Storage','Archiviazione','存储')}</b><span>${t('Drafts stay in this profile. Back up before switching devices or editions.','Le bozze restano nel profilo. Fai un backup prima di cambiare dispositivo o edizione.','草稿保存在当前配置中。切换设备或版本前请先备份。')} · ${link(repo+'#readme',t('Guide and Docker','Guida e Docker','使用指南与 Docker'))} · Ctrl+K</span></div>
+          <div class="about-row"><b>© 2026 NyxKy</b><span>NKDB · HTML, CSS, JavaScript · Anton, Space Grotesk, Instrument Serif</span></div>
         </div>
       </div>`;
     window.scrollTo(0,0);
@@ -830,7 +831,7 @@ const ROUTES = {
         decorateTool(box);
         DDB.room.decorate(route.key,box);
       } catch (err) {
-        console.error('[deepDB] mount ' + route.key + ' failed', err);
+        console.error('[NKDB] mount ' + route.key + ' failed', err);
         box.innerHTML = '<div class="home"><div class="err-note">工具初始化失败：' + util.esc(String(err && err.message || err)) + '</div></div>';
       }
     } else {
@@ -860,7 +861,7 @@ const ROUTES = {
       ensureRoute(route).then(() => { if (ticket === revision) renderNow(); }, function (err) {
         if (ticket !== revision) return;
         for (const src of route.scripts || []) delete SCRIPT_CACHE[src];
-        console.error('[deepDB] route load failed', err);
+        console.error('[NKDB] route load failed', err);
         view.innerHTML = '<div class="home"><div class="err-note">' + WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。') + '</div></div>';
       });
       return;
@@ -874,7 +875,7 @@ const ROUTES = {
     document.body.setAttribute('data-route', route.key);
     document.body.classList.add('dd-ed');
     if (menuDrawer) closeMenuDrawer(true);
-    document.title = route.title;
+    document.title = route.title + (window.NKDB_EDITION==='exam' ? ' · '+WS.t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版') : '');
     setActiveNav(route);
     while (view.firstChild) view.removeChild(view.firstChild);
     if (route.key === 'home') showHome();
@@ -997,9 +998,9 @@ const ROUTES = {
 
 
   const PAGE_DESC = {
-    zh: 'deepDB 数据库设计工具集：ER 图、关系模式、JSON Schema 与关系代数，纯静态、离线可用。',
-    en: 'deepDB — database design tools in the browser. ER diagrams, logical schemas, JSON Schema and relational algebra, offline.',
-    it: 'deepDB — strumenti di progettazione di database nel browser. Diagrammi ER, schemi logici, JSON Schema e algebra relazionale, offline.'
+    zh: 'NKDB 数据库设计工具集：ER 图、关系模式、JSON Schema 与关系代数，纯静态、离线可用。',
+    en: 'NKDB — database design tools in the browser. ER diagrams, logical schemas, JSON Schema and relational algebra, offline.',
+    it: 'NKDB — strumenti di progettazione di database nel browser. Diagrammi ER, schemi logici, JSON Schema e algebra relazionale, offline.'
   };
   function syncMeta() {
     const lang = (window.DDB_I18N && window.DDB_I18N.lang) || 'zh';

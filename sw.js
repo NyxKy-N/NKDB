@@ -1,24 +1,25 @@
 importScripts('./assets/js/version.js');
-const NAME = 'deepdb-' + self.DEEPDB_VERSION + '-v7';
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v7';
 const shell = [
   './',
   './index.html',
+  './README.md',
   './webmanifest.json',
-  './assets/img/deepdb.svg',
-  './assets/data/changelog.js',
+  './assets/img/nkdb.svg',
+  './assets/data/changelog.json',
   './assets/css/info.css',
   ...['avatar.jpg','chatgpt.svg','deepseek-icon.png','gemini.png'].map(s=>'./assets/img/'+s),
   ...['designer','translater','designqt','noer'].map(s=>'./assets/img/shots/'+s+'.png'),
   ...['theme', 'studio', 'style', 'editorial-ui', 'home-alt'].map((s) => './assets/css/' + s + '.css'),
   ...[
     'version', 'changelog', 'workspace',
-    'studio',
+    'studio','recovery',
     'app',
     'boot',
     'network',
     'peerjs.min',
     'sync.min',
-    'board',
+    'minimap', 'board',
     'core',
     'live',
     'er',
@@ -39,7 +40,7 @@ self.addEventListener('activate', (e) =>
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k.startsWith('deepdb-') && k !== NAME).map((k) => caches.delete(k))),
+        Promise.all(keys.filter((k) => k.startsWith('nkdb-') && k !== NAME).map((k) => caches.delete(k))),
       ).then(() => self.clients.claim()),
   ),
 );

@@ -1,4 +1,4 @@
-window.deepDBHistory = {
+window.NKOfflineHistory = {
   "categories": {
     "new": [
       "New features",
@@ -52,6 +52,43 @@ window.deepDBHistory = {
     ]
   },
   "releases": [
+    {
+      "version": "3.0.0",
+      "date": "2026-12-16",
+      "title": "NKDB, project recovery and canvas navigation",
+      "changes": [
+        {
+          "category": "new",
+          "text": "Create a checked backup in Settings with an optional password. Projects can also upload a plain JSON copy to a trusted HTTPS WebDAV server."
+        },
+        {
+          "category": "ui",
+          "text": "The NK.DB homepage uses purple accents. Use the minimap to navigate large diagrams."
+        },
+        {
+          "category": "compatibility",
+          "text": "Export existing projects before upgrading. Windows x64 Standard and Exam use separate profiles. Docker users can keep the existing data volume."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "NKDB, recupero dei progetti e navigazione sulla tela",
+          "changes": [
+            "Crea un backup verificato nelle impostazioni con una password facoltativa. Da Progetti puoi caricare una copia JSON in chiaro su un server WebDAV HTTPS fidato.",
+            "La pagina iniziale NK.DB usa il viola. Usa la minimappa per navigare nei diagrammi estesi.",
+            "Esporta i progetti prima di aggiornare. Standard ed Exam per Windows x64 usano profili separati. Con Docker puoi mantenere il volume dei dati esistente."
+          ]
+        },
+        "zh": {
+          "title": "NKDB、项目恢复与画布导航",
+          "changes": [
+            "在设置中创建经过校验的备份，可选密码保护。项目页也可向可信的 HTTPS WebDAV 服务器上传明文 JSON 副本。",
+            "首页改用 NK.DB 字标和紫色强调色。可通过缩略图在大型模型中定位。",
+            "升级前请先导出项目。Windows x64 标准版与考试版使用独立配置。Docker 可沿用原有数据卷。"
+          ]
+        }
+      }
+    },
     {
       "version": "2.3.7",
       "date": "2026-12-16",

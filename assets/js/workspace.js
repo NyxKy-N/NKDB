@@ -21,7 +21,7 @@
     json('projects', [
       { id: 'local', name: t('My workspace', 'Il mio spazio', '我的工作区'), updated: Date.now() },
     ]);
-  const current = () => list().find((p) => p.id === id) || { id, name: 'deepDB' };
+  const current = () => list().find((p) => p.id === id) || { id, name: 'NKDB' };
   function meta(data, pid = id) {
     const all = list(),
       i = all.findIndex((p) => p.id === pid);
@@ -278,6 +278,7 @@
       );
     } catch (e) {
       written.forEach((k) => localStorage.removeItem(k));
+      await Promise.allSettled([file(pid+'/history',null),file(pid+'/db',null)]);
       throw e;
     }
     if (route) open(pid, route);
@@ -382,6 +383,7 @@
     t,
     id,
     list,
+    kinds:Object.freeze([...kinds]),
     readProject,
     meta,
     current,

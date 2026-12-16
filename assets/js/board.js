@@ -43,12 +43,8 @@ window.boardTools = function ({
   status.className = 'board-status';
   status.dataset.i18nSkip = '';
   canvas.append(status);
-  const minimap = document.createElement('canvas');
-  minimap.className = 'ws-map';
-  minimap.width = 320;
-  minimap.height = 200;
-  canvas.append(minimap);
-  window.addEventListener('ddb-theme', () => requestAnimationFrame(paint));
+  config.map ??= true;
+  const updateMap = window.nkMap(canvas,world,state,applyView,fitView,'er',()=>config.map);
   const marks = document.createElement('div');
   marks.className = 'board-marks';
   marks.dataset.i18nSkip = '';
@@ -90,42 +86,10 @@ window.boardTools = function ({
       el.classList.toggle('ws-selected', ids.has(el.dataset.node));
       el.classList.toggle('ws-locked', locked(el.dataset.node));
     });
-    minimap.hidden = !config.map || !nodes.length;
-    if (!minimap.hidden) {
-      const ctx = minimap.getContext('2d'),
-        x = Math.min(...nodes.map((n) => n.x)) - 70,
-        y = Math.min(...nodes.map((n) => n.y)) - 70;
-      const scale = Math.min(
-        320 / (Math.max(...nodes.map((n) => n.x)) - x + 260),
-        200 / (Math.max(...nodes.map((n) => n.y)) - y + 160),
-      );
-      const theme = getComputedStyle(document.documentElement);
-      const entityColor = theme.getPropertyValue('--accent').trim();
-      const relationColor = theme.getPropertyValue('--amber').trim();
-      ctx.clearRect(0, 0, 320, 200);
-      for (const n of nodes) {
-        ctx.fillStyle = n.participants ? relationColor : entityColor;
-        ctx.fillRect((n.x - x) * scale, (n.y - y) * scale, 150 * scale, 70 * scale);
-      }
-      ctx.strokeStyle = theme.getPropertyValue('--ink').trim();
-      ctx.lineWidth = 3;
-      ctx.strokeRect(
-        (-v.x / v.s - x) * scale,
-        (-v.y / v.s - y) * scale,
-        (box.width * scale) / v.s,
-        (box.height * scale) / v.s,
-      );
-      minimap.onclick = (e) => {
-        const r = minimap.getBoundingClientRect();
-        jump(
-          x + ((e.clientX - r.left) * 320) / r.width / scale,
-          y + ((e.clientY - r.top) * 200) / r.height / scale,
-        );
-      };
-    }
+    updateMap();
     marks.replaceChildren();
     for (const item of state.model.annotations || []) {
-      if (item.resolved) continue;
+      if (item.resolved || item.parentId) continue;
       const target = nodes.find((x) => x.id === item.target);
       const el = document.createElement('button');
       el.className = 'ws-note' + (item.region ? ' region' : '');
@@ -151,19 +115,7 @@ window.boardTools = function ({
         };
         el.onpointerup = () => {
           el.onpointermove = null;
-          if (!moved) {
-            const msg = prompt(
-              t(
-                'Reply or edit · empty resolves',
-                'Modifica · svuota per risolvere',
-                '编辑或追加回复，清空即解决',
-              ),
-              item.name,
-            );
-            if (msg === null) return;
-            item.name = msg;
-            item.resolved = !msg;
-          }
+          if (!moved) return discussion(item.id);
           changed();
         };
       };
@@ -246,6 +198,56 @@ window.boardTools = function ({
     nodes.forEach((n, i) => (n[axis] = Math.round(min + i * d)));
     changed();
   }
+  function discussion(id) {
+    const d=document.createElement('dialog');
+    d.className='ws-dialog nk-discussion';d.dataset.i18nSkip='';
+    const current=()=>state.model.annotations||[];
+    const get=()=>current().find(n=>n.id===id);
+    function control(text,fn){
+      const b=document.createElement('button');b.type='button';b.className='btn btn--sm';b.textContent=text;b.onclick=fn;d.append(b);
+    }
+    function draw(){
+      d.replaceChildren();
+      control(t('Close','Chiudi','关闭'),()=>d.close());
+      if(!id){
+        for(const n of current().filter(n=>!n.parentId)){
+          const title=(n.resolved?'✓ ':'')+n.name;
+          const line=document.createElement('p');d.append(line);
+          control(title,()=>{id=n.id;draw()});
+        }
+        return;
+      }
+      const root=get();if(!root){d.close();return}
+      for(const row of [root,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]){
+        const h=document.createElement('small'),p=document.createElement('p');
+        h.textContent=[row.author,row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ');
+        p.textContent=row.name;d.append(h,p);
+      }
+      const input=document.createElement('textarea');
+      input.placeholder=t('Reply · @name','Rispondi · @nome','回复 · @昵称');
+      input.maxLength=4000;input.setAttribute('aria-label',input.placeholder);
+      d.append(input);
+      control(t('Reply','Rispondi','回复'),()=>{
+        const parent=get();if(!parent||!input.value.trim())return;
+        parent.resolved=false;
+        current().push({id:uid('reply'),parentId:id,name:input.value.trim(),author:WS.json('nickname',''),at:Date.now(),x:0,y:0,target:'',color:'',region:false,resolved:false});
+        changed();draw();
+      });
+      control(t('Edit','Modifica','编辑'),()=>{
+        const n=get();if(!n)return;
+        const text=prompt(t('Note','Nota','便签'),n.name);
+        if(text?.trim()){n.name=text.trim();changed();draw()}
+      });
+      control(root.resolved?t('Reopen','Riapri','重新打开'):t('Resolve','Risolvi','解决'),()=>{
+        const n=get();if(!n)return;n.resolved=!n.resolved;changed();draw();
+      });
+      control(t('Locate','Localizza','定位'),()=>{
+        const n=get();if(!n)return;const target=list().find(x=>x.id===n.target);
+        jump((target?.x||0)+n.x,(target?.y||0)+n.y);d.close();
+      });
+    }
+    document.body.append(d);d.onclose=()=>d.remove();draw();d.showModal();
+  }
   function note(region = false) {
     const text = prompt(t('Note / comment', 'Nota / commento', '便签 / 评论'));
     if (!text) return;
@@ -253,7 +255,7 @@ window.boardTools = function ({
       p = center();
     (state.model.annotations ||= []).push({
       id: uid('note'),
-      name: (WS.json('nickname', '') || '') + ' ' + text,
+      name:text, author:WS.json('nickname',''), at:Date.now(),
       target: n?.id || '',
       x: n ? 185 : p.x,
       y: n ? -44 : p.y,
@@ -389,6 +391,7 @@ window.boardTools = function ({
     );
     make('h3', actions, t('Annotations', 'Annotazioni', '标注'));
     const notes = row();
+    if(state.model.annotations?.length)btn(t('Comments','Commenti','评论列表'),()=>discussion(),notes);
     btn(t('Add note', 'Aggiungi nota', '添加便签'), () => note(), notes);
     btn(t('Mark an area', 'Delimita area', '标记区域'), () => note(true), notes);
     const color = document.createElement('input');
@@ -547,10 +550,7 @@ window.boardTools = function ({
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.target === minimap) {
-        e.stopPropagation();
-        return;
-      }
+      if (e.target.closest('.nk-map')) return;
       if (e.button !== 0 || e.target.closest('[contenteditable],.ws-note')) return;
       follow = null;
       const n = e.target.closest('[data-node]'),

@@ -119,7 +119,7 @@
     function draw() {
       root.dataset.i18nSkip = '';
       root.innerHTML =
-        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">deepDB <small>' + DEEPDB_VERSION + '</small></a>' +
+        '<div class="ws-shell"><aside><a class="ws-logo" href="#/tools/projects">NKDB <small>' + DEEPDB_VERSION + '</small></a>' +
         Object.entries(modules)
           .filter(([key]) => !blocked(key))
           .map(
@@ -215,23 +215,29 @@
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
     const history = (await file(id + '/history')) || [];
     const active = current();
-    const invalidProject = () => t('Invalid deepDB project file.', 'File di progetto deepDB non valido.', '无效的 deepDB 项目文件。');
+    const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
     const validate = o => {
       if (o?.format !== 'deepDB/2' || typeof o.name !== 'string' || !o.name.trim() ||
           !o.data || typeof o.data !== 'object' || Array.isArray(o.data)) throw Error(invalidProject());
     };
     const importOne = async (f) => {
+      if(f.size>64*1024*1024)throw Error(invalidProject());
       const text = await f.text();
       let o;
       try { o = JSON.parse(text); } catch { throw Error(invalidProject()); }
+      if(o?.format==='nkdb/backup-1'){
+        await NKStorage.restore(await NKStorage.unpack(o));draw();return;
+      }
+      if(o?.format==='nkdb/locked-1')throw Error(t('Use Settings · Storage and recovery to enter the password.','Inserisci la password in Impostazioni · Archiviazione e ripristino.','请在设置的存储与恢复中输入密码。'));
       if (o?.format === 'deepDB/batch' && Array.isArray(o.projects)) {
         o.projects.forEach(validate);
-        for (const x of o.projects) await create(x.name, x, null);
+        for (const [i,x] of o.projects.entries())await NKStorage.migrate(x,i);
         draw();
         return;
       }
       validate(o);
-      await create(o.name, o);
+      const pid=await NKStorage.migrate(o,0);
+      open(pid);
     };
     main.innerHTML =
       row(
@@ -301,9 +307,9 @@
           (p) =>
             !!p.deleted === (mode === 'trash') &&
             (mode !== '★' || p.star) &&
-            [p.name, p.folder].join(' ').toLowerCase().includes(v('query').toLowerCase()),
+            [p.name, p.folder,p.tags,p.description].join(' ').toLowerCase().includes(v('query').toLowerCase()),
         )
-        .sort((x, y) => (mode === 'A–Z' ? x.name.localeCompare(y.name) : y.updated - x.updated));
+        .sort((x, y) => Number(!!y.pinned)-Number(!!x.pinned)||(mode === 'A–Z' ? x.name.localeCompare(y.name) : y.updated - x.updated));
       $('.ws-cards').innerHTML =
         items
           .map((p) => {
@@ -321,8 +327,8 @@
               ' · ' +
               new Date(p.updated).toLocaleDateString() +
               '</small><h2>' +
-              esc(p.name) +
-              '</h2>' +
+              (p.pinned?'● ':'')+esc(p.name) +
+              '</h2>' + (p.tags?'<small>'+esc(p.tags)+'</small>':'')+(p.description?'<p>'+esc(p.description)+'</p>':'')+
               row(
                 p.deleted
                   ? b('trash', t('Restore', 'Ripristina', '恢复'))
@@ -331,6 +337,8 @@
                   t('Manage', 'Gestisci', '管理'),
                   row(
                     b('tab', t('New tab', 'Nuova scheda', '新标签页')),
+                    b('pin',p.pinned?t('Unpin','Rimuovi fissaggio','取消置顶'):t('Pin','Fissa','置顶')),
+                    b('details',t('Tags and description','Tag e descrizione','标签与描述')),
                     b('star', p.star ? '★' : '☆'),
                     b('rename', t('Edit', 'Modifica', '编辑')),
                     b('duplicate', t('Duplicate', 'Duplica', '复制')),
@@ -343,6 +351,7 @@
           })
           .join('') || '<p>—</p>';
     };
+    NKStorage.cloud(main);
     $('#sort').onchange = $('#query').oninput = render;
     render();
     main.ondragover = (e) => e.preventDefault();
@@ -377,6 +386,13 @@
       resume: () => go('er'),
       new: () => create(prompt(t('Project name', 'Nome progetto', '项目名'))),
       open: (pid) => (pid === id ? go('er') : open(pid)),
+      pin:pid=>{meta({pinned:!find(pid).pinned},pid);render()},
+      details:pid=>{
+        const item=find(pid),tags=prompt(t('Tags','Tag','标签'),item.tags||'');
+        if(tags===null)return;
+        const description=prompt(t('Description','Descrizione','描述'),item.description||'');
+        if(description!==null){meta({tags,description},pid);render()}
+      },
       star: (pid) => {
         meta({ star: !find(pid).star }, pid);
         render();
@@ -399,7 +415,7 @@
         window.open(url.href, '_blank', 'noopener');
       },
       batch: async () =>
-        dl('workspace.deepdb', {
+        dl('workspace.nkdb', {
           format: 'deepDB/batch',
           projects: await Promise.all(
             list()
@@ -408,8 +424,8 @@
           ),
         }),
       duplicate: async (pid) => create(find(pid).name + ' (2)', await WS.readProject(pid)),
-      import: () => pick('.deepdb', importOne),
-      export: async () => dl(active.name + '.deepdb', await pack()),
+      import: () => pick('.nkdb,.deepdb,.json', importOne),
+      export: async () => dl(active.name + '.nkdb', await pack()),
       snap: async () => {
         const name = prompt(t('Version name', 'Nome versione', '版本名'));
         if (name) {
@@ -417,7 +433,10 @@
           draw();
         }
       },
-      restore: (i) => create(active.name + ' · ' + history[i].label, history[i].obj),
+      restore: async (i) => {
+        await snapshot(t('Before recovery','Prima del ripristino','恢复前'));
+        return create(active.name + ' · ' + history[i].label, history[i].obj);
+      },
       diff: (i) => ($('#diff').innerHTML = pre(diff(history[i].obj.data, data()).slice(0, 30000))),
     });
   };
@@ -718,6 +737,7 @@
           .join(''),
       ),
     );
+    NKStorage.settings(main);
     main.oninput = (e) => {
       if (e.target.dataset.shortcut) {
         const choice = e.target.value.toLowerCase();

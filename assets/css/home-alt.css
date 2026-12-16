@@ -32,7 +32,8 @@ body[data-route="home"] #view { min-height: 100vh; }
   --ah-bg: #0c0c0a;
   --ah-ink: #f4f3ee;
   --ah-mut: #8f8f8a;
-  --ah-blue: #3d43ff;
+  --ah-purple: #7042d9;
+  --ah-purple-light: #bd9aff;
   --ah-line: rgba(255, 255, 255, 0.14);
   --ah-cjk-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", sans-serif;
   --ah-cjk-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
@@ -48,7 +49,7 @@ body[data-route="home"] #view { min-height: 100vh; }
   overflow-x: clip;
 }
 .althome * { box-sizing: border-box; }
-.althome ::selection { background: var(--ah-blue); color: #fff; }
+.althome ::selection { background: var(--ah-purple); color: #fff; }
 
 .ah-tiny,
 .ah-sec-label,
@@ -189,7 +190,7 @@ body[data-route="home"] #view { min-height: 100vh; }
   transition: opacity 0.3s linear;
   text-wrap: nowrap;
 }
-.ah-word-dot { color: var(--ah-blue); }
+.ah-word-dot, .ah-word-db { color: var(--ah-purple); }
 .ah-hero-meta {
   position: absolute;
   left: 2.4vw;
@@ -326,7 +327,7 @@ body[data-route="home"] #view { min-height: 100vh; }
   will-change: transform;
 }
 .ah-mq-in span { display: inline-block; }
-.ah-mq-in .ah-star { font-style: normal; color: var(--ah-blue); font-size: 0.36em; transform: translateY(-0.2em); }
+.ah-mq-in .ah-star { font-style: normal; color: var(--ah-purple); font-size: 0.36em; transform: translateY(-0.2em); }
 .ah-mq-2 .ah-mq-in {
   color: transparent;
   -webkit-text-stroke: 1px rgba(244, 243, 238, 0.42);
@@ -416,8 +417,8 @@ body[data-route="home"] #view { min-height: 100vh; }
   font-size: 10.5px;
   letter-spacing: 0.24em;
   text-transform: uppercase;
-  color: #9fa4ff;
-  border-bottom: 1px solid rgba(61, 67, 255, 0.6);
+  color: var(--ah-purple-light);
+  border-bottom: 1px solid rgba(189, 154, 255, 0.6);
   padding-bottom: 6px;
 }
 .ah-slide-open i { font-style: normal; }
@@ -461,7 +462,7 @@ body[data-route="home"] #view { min-height: 100vh; }
 }
 .ah-work-foot i { font-style: normal; opacity: 0.5; }
 .ah-work-foot b { display: block; width: 150px; height: 2px; margin-left: 10px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
-.ah-work-foot b i { display: block; height: 100%; width: 100%; background: var(--ah-blue); transform-origin: left; transform: scaleX(0.25); }
+.ah-work-foot b i { display: block; height: 100%; width: 100%; background: var(--ah-purple); transform-origin: left; transform: scaleX(0.25); }
 
 /* ---------------- statement + capabilities ---------------- */
 .ah-statement { position: relative; background: var(--ah-bg); }
@@ -565,7 +566,7 @@ body[data-route="home"] #view { min-height: 100vh; }
   animation: ahMq 38s linear infinite;
 }
 .ah-tech-in span { display: inline-block; }
-.ah-tech-in i { font-style: normal; color: var(--ah-blue); font-size: 0.42em; opacity: 0.75; }
+.ah-tech-in i { font-style: normal; color: var(--ah-purple); font-size: 0.42em; opacity: 0.75; }
 
 /* ---------------- services ---------------- */
 .ah-services { position: relative; height: 160vh; background: var(--ah-bg); }
@@ -602,7 +603,7 @@ body[data-route="home"] #view { min-height: 100vh; }
   color: var(--ah-ink);
   transition: color 0.35s ease;
 }
-.ah-service:hover .ah-service-word { color: #aab0ff; }
+.ah-service:hover .ah-service-word { color: var(--ah-purple-light); }
 .ah-service-sub {
   font-family: var(--ah-mono);
   font-size: 10px;
@@ -870,6 +871,7 @@ body.dd-menu-open { overflow: hidden; }
   z-index: 3;
 }
 .ah-keys .ah-key {
+  max-width: calc(7.5vw - 10px);
   position: absolute;
   left: 0;
   top: 0;
@@ -940,9 +942,9 @@ body.dd-menu-open { overflow: hidden; }
 
 /* honesty — the giant footer greeting is now a real, clickable destination */
 .ah-hello-mail { display: block; text-decoration: none; }
-.ah-hello-mail:hover { color: var(--ah-blue); }
+.ah-hello-mail:hover { color: var(--ah-purple); }
 .ah-hello-sub a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 6px; }
-.ah-hello-sub a:hover { color: var(--ah-blue); }
+.ah-hello-sub a:hover { color: var(--ah-purple); }
 
 /* harden — CJK: real serif instead of synthesized italics in Chinese */
 html[lang="zh-CN"] .althome .ah-tagline em,

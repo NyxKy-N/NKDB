@@ -176,10 +176,10 @@
       '        <div class="panel-title">集合列表 <span class="hint" id="noerCount"></span></div>',
       '        <div class="outline-list" id="noerOutline"></div>',
       '      </div>',
-      '      <div class="panel-body">',
+/* standard:start */      '      <div class="panel-body">',
       '        <div class="panel-title">文档模型要点</div>',
       '        <div class="hint">每个集合自带 _id<br>嵌套 = 内嵌 object<br>一对多放在「多」侧<br>unique 字段自动建索引</div>',
-      '      </div>',
+      '      </div>',/* standard:end */
       '    </aside>',
       '    <div class="tool-canvas">',
       '      <div class="canvas" id="noerCanvas">',
@@ -237,11 +237,26 @@
     function saveDraft() {
       DDB.room.change('noer');
       if(DDB.room.active)updateToolbar();
-      if(DDB.room.guest){clearTimeout(draftTimer);return;}
-      clearTimeout(draftTimer);
-      draftTimer = setTimeout(function () {
+      if(DDB.room.guest){clearTimeout(draftTimer);draftTimer=null;return;}
+      clearTimeout(draftTimer);draftTimer=null;
+      draftTimer = setTimeout(writeDraft, 200);
+    }
+    function writeDraft() {
+      draftTimer=null;
+      if(DDB.room.guest)return;
         DDB.draft.save('noer', { model: state.model, view: state.view });
-      }, 200);
+    }
+    function flushDraft(){
+      if(!root.isConnected||DDB.room.guest||(!draftTimer&&!(dirty)) )return;
+      clearTimeout(draftTimer);draftTimer=null;
+      writeDraft();
+    }
+    window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('hashchange',flushDraft,true);
+    function releaseDraftListeners(){
+      window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('hashchange',flushDraft,true);
+
     }
     function loadDraft() {
       const d = DDB.draft.load('noer');
@@ -329,7 +344,9 @@
     }
 
     /* ---------------- 视图 ---------------- */
+    const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
     function applyView() {
+      updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       const z = $('#noerZoom');
       if (z) z.textContent = Math.round(state.view.s * 100) + '%';
@@ -726,7 +743,7 @@
       const p = viewCenterWorld();
       const taken = state.model.collections.map(function (c) { return c.name; });
       const col = newCollection(util.uniqueName(name || 'collection', taken), p.x, p.y);
-      col.fields.push({ id: util.uid('fld'), name: '_id', type: 'objectId', required: true, unique: true, key: true });
+/* standard:start */      col.fields.push({ id: util.uid('fld'), name: '_id', type: 'objectId', required: true, unique: true, key: true });/* standard:end */
       state.model.collections.push(col);
       state.sel = { cid: col.id, fid: null, chid: null };
       dirty = true;
@@ -1123,7 +1140,7 @@
         title: '创建引用字段',
         label: '在「' + src.name + '」中新增引用「' + tgt.name + '」的字段名',
         value: util.lowerFirst(tgt.name) + 'Ref',
-        hint: 'ref 字段存放目标集合的 _id。'
+/* standard:start */        hint: 'ref 字段存放目标集合的 _id。'/* standard:end */
       }).then(function (name) {
         if (!name) return;
         const f = newField(name, 'ref');
@@ -1256,7 +1273,7 @@
     boot();
 
     function applyShared(value) {
-      clearTimeout(draftTimer); clearTimeout(histTimer);
+      clearTimeout(draftTimer);draftTimer=null; clearTimeout(histTimer);
       dirty=false;state.refMode=false;state.refFrom=null;
       state.model = normalize(value || emptyModel());
       normalizeSel(); history.reset(); refresh();
@@ -1286,6 +1303,7 @@
         return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
       }
       function down(e) {
+        if(e.target.closest('.nk-map'))return;
         if (e.pointerType === 'mouse') return;
         pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pts.size !== 2) return;
@@ -1338,9 +1356,10 @@
       };
     })();
     return function unmount() {
+      releaseDraftListeners();
       if (removePinch) removePinch();
       clearTimeout(histTimer);
-      clearTimeout(draftTimer);
+      clearTimeout(draftTimer);draftTimer=null;
       if (state.model.collections.length) {
         DDB.draft.save('noer', { model: state.model, view: state.view });
       }
