@@ -11,11 +11,32 @@
       }
     };
   const set = (k, v) => localStorage.setItem(key + k, JSON.stringify(v));
+  async function purge(pid){
+    const expired=()=>list().some(p=>p.id===pid && p.deleted && p.deletedAt && Date.now()-p.deletedAt>=30*86400000);
+    if(pid===id||!expired())throw Error('Protected project');
+    const d=await db();
+    await new Promise((ok,no)=>{
+      const tx=d.transaction('files','readwrite');
+      tx.oncomplete=ok;
+      tx.onabort=()=>no(tx.error||Error('Project changed'));
+      if(!expired())return tx.abort();
+      for(const k of ['db','history','dav-v2'])tx.objectStore('files').delete(pid+'/'+k);
+      const keys=kinds.map(k=>original(k)+(pid==='local'?'':':'+pid));
+      const prev=keys.map(k=>localStorage.getItem(k));
+      const projects=list();
+      tx.onabort=()=>{
+        keys.forEach((k,i)=>{if(prev[i]!=null)localStorage.setItem(k,prev[i]);});
+        set('projects',projects);no(tx.error);
+      };
+      set('projects',projects.filter(p=>p.id!==pid));
+      keys.forEach(k=>localStorage.removeItem(k));
+      localStorage.removeItem(key+'dav-active-'+pid);
+    });
+  }
   const requested = new URLSearchParams(location.search).get('project');
-  const id =
-    (requested && json('projects', []).some((p) => p.id === requested) && requested) ||
-    sessionStorage.getItem(key + 'project') ||
-    json('current', 'local');
+  const available=json('projects',[{id:'local'}]).filter(p=>!p.deleted);
+  const id=[requested,sessionStorage.getItem(key+'project'),json('current','local')]
+    .find(candidate=>available.some(p=>p.id===candidate)) || available[0]?.id || 'local';
   sessionStorage.setItem(key + 'project', id);
   const list = () =>
     json('projects', [
@@ -482,6 +503,12 @@
       const x = coord(n.x)+85, y = coord(n.y)+32;
       points.set(id,{x,y,color});
       left=Math.min(left,x); top=Math.min(top,y); right=Math.max(right,x); bottom=Math.max(bottom,y);
+      if(old && next && (old.x!==next.x || old.y!==next.y)){
+        const ox=coord(old.x)+85,oy=coord(old.y)+32;
+        left=Math.min(left,ox);top=Math.min(top,oy);right=Math.max(right,ox);bottom=Math.max(bottom,oy);
+        lines.push('<circle cx="'+ox+'" cy="'+oy+'" r="7" stroke="'+color+'" fill="none"/><line x1="'+ox+'" y1="'+oy+'" x2="'+x+'" y2="'+y+'" stroke="'+color+'" stroke-dasharray="6 4" stroke-width="2"/>');
+        entries.push('<li>'+t('Moved','Spostato','移动')+' · '+esc(n.name)+' ('+(ox-85)+', '+(oy-32)+') → ('+(x-85)+', '+(y-32)+')</li>');
+      }
       const label = mark+' '+String(n.name || id);
       const shape = n.participants ? '<polygon points="-98,0 0,-42 98,0 0,42"/>' : '<rect x="-89" y="-30" width="178" height="60" rx="9"/>';
       shapes.push('<g transform="translate('+x+' '+y+')" stroke="'+color+'" stroke-width="3" fill="var(--panel,#fff)"><title>'+esc(label)+'</title>'+shape+
@@ -657,7 +684,7 @@
     beginModel(k, model) { initialModels.set(k, content({model})); },
     t,
     id,
-    list, tabs,
+    list, tabs, purge,
     kinds:Object.freeze([...kinds]),
     readProject,
     meta,

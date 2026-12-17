@@ -36,6 +36,7 @@ let server = null;
 let win = null;
 
 function configureUpdater() {
+  autoUpdater.disableDifferentialDownload = true;
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
   if (UPDATE_URL) autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_URL });

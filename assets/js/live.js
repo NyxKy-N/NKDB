@@ -553,9 +553,12 @@ window.DDB.liveShare = function (button, editor) {
       const saved = storage.failed ? t('本机保存失败', 'Local save failed', 'Salvataggio locale fallito')
         : storage.pending || !storage.savedAt ? t('等待保存', 'Saving…', 'Salvataggio…')
         : t('本机已保存', 'Saved locally', 'Salvato in locale') + ' ' + new Date(storage.savedAt).toLocaleTimeString();
-      diagnostic.textContent = [button.title, saved, button.dataset.vault].filter(Boolean).join(' · ');
+      const members=active.roster();
+      const high=members.filter(m=>Number.isFinite(m.ms)&&m.ms>300).length;
+      const lag=high?t('高延迟成员','High latency','Latenza elevata')+' (>300 ms) · '+high:'';
+      diagnostic.textContent = [button.title, saved, lag, button.dataset.vault].filter(Boolean).join(' · ');
       roster.replaceChildren();
-      for (const member of active.roster()) {
+      for (const member of members) {
         const b = document.createElement('button');
         b.className = 'btn btn--sm';
         b.textContent =

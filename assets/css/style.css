@@ -1371,3 +1371,9 @@ body:has(.tool-body:not(.rb-collapsed)) #toastHost { right: calc(356px + 18px) !
 .collab-panel p{line-height:1.55;margin:12px 0}
 .collab-panel input{width:100%;padding:10px;border:1px solid #dfe3ed;border-radius:6px}
 .collab-panel div{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+
+@media (pointer:coarse), (max-width:760px) {
+  body:not([data-route="home"]) .zoom-chip button { min-width:44px;min-height:44px; }
+  body:not([data-route="home"]) .lang-switch button { min-width:34px;min-height:40px; }
+  #cloud-state {max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+}

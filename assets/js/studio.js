@@ -281,7 +281,8 @@
           t('Trash', 'Cestino', '回收站') +
           '</option></select>',
       ) +
-      '<div class="ws-cards"></div>' +
+      button('showtrash',t('Trash','Cestino','回收站')) +
+      '<div id="trash-info"></div><div class="ws-cards"></div>' +
       fold(
         t('Private server', 'Server privato', '私人服务器'),
         '<p>' +
@@ -302,6 +303,8 @@
     const render = () => {
       versions.clear();
       const mode = v('sort');
+      $('#trash-info').textContent=mode==='trash'?t('Restore any time. Permanent deletion is available after 30 days. Cloud files are kept.','Ripristino sempre disponibile. Eliminazione definitiva dopo 30 giorni. I file cloud restano intatti.','随时可恢复，满 30 天后可手动彻底删除。云端文件不会删除。'):'';
+      $('#sort option[value="trash"]').textContent=t('Trash','Cestino','回收站')+' ('+list().filter(p=>p.deleted).length+')';
       const items = list()
         .filter(
           (p) =>
@@ -333,7 +336,7 @@
                 p.deleted
                   ? b('trash', t('Restore', 'Ripristina', '恢复'))
                   : b('open', t('Open', 'Apri', '打开')) + b('report', modules.report()),
-                fold(
+                p.deleted ? (p.deletedAt ? new Date(p.deletedAt).toLocaleDateString()+(Date.now()-p.deletedAt>=30*86400000 && p.id!==id ? b('purge',t('Delete forever','Elimina definitivamente','永久删除')):''):'') : fold(
                   t('Manage', 'Gestisci', '管理'),
                   row(
                     b('tab', t('New tab', 'Nuova scheda', '新标签页')),
@@ -425,8 +428,20 @@
         meta({ star: !find(pid).star }, pid);
         render();
       },
-      trash: (pid) => {
-        meta({ deleted: !find(pid).deleted }, pid);
+      showtrash: ()=>{$('#sort').value='trash';$('#query').value='';render();},
+      purge: async pid=>{
+        if(confirm(t('Delete this project and all its local versions forever?','Eliminare il progetto e tutte le versioni locali?','永久删除此项目及所有本地版本？')+' '+find(pid).name)){
+          await WS.purge(pid);render();
+        }
+      },
+      trash: async (pid) => {
+        const deleted=!find(pid).deleted;
+        if(deleted){
+          WS.set('dav-active-'+pid,false);
+          await WS.file(pid+'/dav-v2',null);
+        }
+        meta({deleted,deletedAt:deleted?Date.now():null},pid);
+        if(!deleted)$('#sort').value='recent';
         render();
       },
       rename: async (pid) => {

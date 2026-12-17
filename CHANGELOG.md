@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.4](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.4) · 2026-12-17
+
+### EN · Cloud merge and project recovery
+
+- **New features** · WebDAV merges independent changes against a common version. Inspect pending edits and sync status from the toolbar.
+- **Improvements** · Review movement in ER comparisons. Restore trashed projects or remove them permanently after 30 days. Windows downloads full installers.
+
+### IT · Sincronizzazione e recupero
+
+- **Novità** · WebDAV unisce le modifiche indipendenti rispetto alla versione comune. Controlla stato e modifiche in attesa dalla barra.
+- **Miglioramenti** · Confronta gli spostamenti ER. Ripristina i progetti o eliminali definitivamente dopo 30 giorni. Windows scarica il pacchetto completo.
+
+### ZH · 云端合并与项目恢复
+
+- **新增功能** · WebDAV 根据共同版本合并独立修改，在工具栏查看待上传修改和同步状态。
+- **功能改进** · 版本比较显示 ER 节点移动。回收站支持恢复，满 30 天可永久删除。Windows 更新使用完整安装包。
+
 ## [v3.0.3](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.3) · 2026-12-17
 
 ### EN · Two-way cloud sync, macOS and shared history

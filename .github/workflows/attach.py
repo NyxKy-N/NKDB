@@ -15,7 +15,7 @@ assert json.loads(Path('desktop/package.json').read_text())['version']==version
 prefix='NKDB-'+version
 names=[prefix+'-windows-x64-setup.exe','NKDB-Exam-'+version+'-windows-x64-setup.exe',
        prefix+'-docker-linux-amd64.tar.gz',prefix+'-macOS-Universal.zip',
-       prefix+'-windows-x64-setup.exe.blockmap','latest.yml']
+       'latest.yml']
 assert set(p.name for p in Path("out").iterdir())==set(names)
 def api(path,method="GET",*args):
     raw=subprocess.check_output(['gh','api','-X',method,'repos/'+repo+'/releases'+path,*args])

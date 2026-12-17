@@ -1318,7 +1318,7 @@
       const geo = preGeo || computeGeo();
       const pos = layoutAttrs(geo);
       board?.paint();
-      edgesEl.innerHTML = '';
+      const batch = document.createDocumentFragment();
       overlayEl.innerHTML = '';
       const attrStems = {};
       const relStems = {};
@@ -1329,7 +1329,7 @@
         const p2 = edgePoint(ap, parentShape, ap);
         const ln = svgLine(p1.x, p1.y, p2.x, p2.y, cls || 'attr');
         ln.setAttribute('stroke-linecap', 'round');
-        edgesEl.appendChild(ln);
+        batch.appendChild(ln);
         attrStems[attrId] = { p1: p1, p2: p2 };
       }
       // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
@@ -1377,7 +1377,7 @@
           d+=' L'+pt(h-6)+' Q'+pt(h,11)+' '+pt(h+6);last=h;
         }
         path.setAttribute('d',d+' L'+pt(len));path.setAttribute('fill','none');path.setAttribute('class','e-line '+(total?'total':''));
-        edgesEl.appendChild(path);
+        batch.appendChild(path);
       }
       function drawRelationLink(pa, pb, double, curveOffset,participant,relId) {
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
@@ -1417,7 +1417,7 @@
         }
         const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
         const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
-        edgesEl.appendChild(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, double ? 'total' : ''));
+        batch.appendChild(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, double ? 'total' : ''));
         const t = 0.5, mt = 0.5;
         const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
         const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
@@ -1439,10 +1439,10 @@
           const curveOffset = totalOcc > 1 ? (idxOcc - (totalOcc - 1) / 2) * 56 : 0;
           const pa = edgePoint(a, b, a);
           const pb = edgePoint(b, a, b);
-          const before=edgesEl.childElementCount;
+          const before=batch.childElementCount;
           const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
-          for(let i=before;i<edgesEl.childElementCount;i++){
-            const edge=edgesEl.children[i];edge.dataset.from=rel.id;edge.dataset.to=p.entityId;
+          for(let i=before;i<batch.childElementCount;i++){
+            const edge=batch.children[i];edge.dataset.from=rel.id;edge.dataset.to=p.entityId;
           }
           addCardLabel(lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
           const stemKey = rel.id + ':' + p.entityId;
@@ -1578,7 +1578,7 @@
           hit.setAttribute('data-keys', JSON.stringify(allKeyNames));
           hit.setAttribute('data-composite', isComposite ? '1' : '0');
           hit.setAttribute('title', allKeyNames.join(' + '));
-          edgesEl.appendChild(hit);
+          batch.appendChild(hit);
         };
         const addCross = function (pt) {
           const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -1586,7 +1586,7 @@
           dot.setAttribute('cy', pt.y.toFixed(1));
           dot.setAttribute('r', 2.6);
           dot.setAttribute('class', 'e-keycross');
-          edgesEl.appendChild(dot);
+          batch.appendChild(dot);
         };
         const addMainDot = function (pt, isComposite) {
           const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -1594,7 +1594,7 @@
           dot.setAttribute('cy', pt.y.toFixed(1));
           dot.setAttribute('r', 5.2);
           dot.setAttribute('class', 'e-keydot');
-          edgesEl.appendChild(dot);
+          batch.appendChild(dot);
           addHit(pt.x, pt.y, isComposite);
         };
 
@@ -1632,7 +1632,7 @@
             ' Q' + Q.x.toFixed(1) + ',' + Q.y.toFixed(1) + ' ' + E.x.toFixed(1) + ',' + E.y.toFixed(1));
           bar.setAttribute('class', 'e-line keychain');
           bar.setAttribute('fill', 'none');
-          edgesEl.appendChild(bar);
+          batch.appendChild(bar);
           addCross(P);
           addMainDot(S, false);
           return;
@@ -1749,7 +1749,7 @@
         arc.setAttribute('d', dParts.join(' '));
         arc.setAttribute('class', 'e-line keychain');
         arc.setAttribute('fill', 'none');
-        edgesEl.appendChild(arc);
+        batch.appendChild(arc);
         seq.forEach(function (item) { addCross(item.p); });
         addMainDot(dotPt, true);
       }
@@ -1777,7 +1777,7 @@
           (ax + ux * TD - px * TW) + ',' + (ay + uy * TD - py * TW)
         ].join(' '));
         tri.setAttribute('class', 'e-isa-tri');
-        edgesEl.appendChild(tri);
+        batch.appendChild(tri);
         const projs = kids.map(function (k) {
           const halfAlong = vertical ? (k.h || 64) / 2 : (k.w || 160) / 2;
           const along = (k.x - ax) * ux + (k.y - ay) * uy;
@@ -1795,7 +1795,7 @@
           busDist = util.clamp(Math.round((TD + minNear) * 0.48), TD + 18, 128);
         }
         const bx = ax + ux * busDist, by = ay + uy * busDist;
-        edgesEl.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'isa'));
+        batch.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'isa'));
         if (projs.length) {
           const forwardDrops = [];
           const sideDrops = [];
@@ -1825,7 +1825,7 @@
           const trimMin = (minDrop && tMin < 0) ? minDrop.r : 0;
           const trimMax = (maxDrop && tMax > 0) ? maxDrop.r : 0;
           if ((tMax - trimMax) - (tMin + trimMin) > 0.5) {
-            edgesEl.appendChild(svgLine(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa'));
+            batch.appendChild(svgLine(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa'));
           }
           forwardDrops.forEach(function (d) {
             const jx = bx + px * d.t, jy = by + py * d.t;
@@ -1839,9 +1839,9 @@
                 ' L' + d.x.toFixed(1) + ',' + d.y.toFixed(1));
               path.setAttribute('class', 'e-line isa');
               path.setAttribute('fill', 'none');
-              edgesEl.appendChild(path);
+              batch.appendChild(path);
             } else {
-              edgesEl.appendChild(svgLine(jx, jy, d.x, d.y, 'isa'));
+              batch.appendChild(svgLine(jx, jy, d.x, d.y, 'isa'));
             }
           });
           sideDrops.forEach(function (d) {
@@ -1856,7 +1856,7 @@
               ' L' + d.tx.toFixed(1) + ',' + d.ty.toFixed(1));
             path.setAttribute('class', 'e-line isa');
             path.setAttribute('fill', 'none');
-            edgesEl.appendChild(path);
+            batch.appendChild(path);
           });
         }
         // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
@@ -1873,6 +1873,7 @@
         lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
         overlayEl.appendChild(lab);
       });
+      edgesEl.replaceChildren(batch);
     }
     function isaConstraint(isa) {
       return (isa.totality || 't') + ',' + (isa.exclusivity || 'e');

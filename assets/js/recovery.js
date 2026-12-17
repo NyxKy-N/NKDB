@@ -155,16 +155,61 @@
     const status=document.querySelector('[data-sync-state]');
     if(status) status.textContent=message;
     if(binding)binding.message=message;
+    paintStatus();
     const tools=document.querySelector('[data-conflict]');
     if(tools)tools.hidden=!binding?.blocked;
     if(warn)DDB.ui.toast(message,'warn',6500);
   }
+  function paintStatus(){
+    let badge=document.getElementById('cloud-state');
+    const link=document.querySelector('#wsGo');
+    if(!binding||!link||!document.body.dataset.route||document.body.dataset.route==='home'){badge?.remove();return;}
+    if(!badge){
+      badge=document.createElement('button');
+      badge.id='cloud-state';badge.className='btn';
+      link.after(badge);
+      badge.onclick=()=>{
+        const dlg=document.createElement('dialog');
+        dlg.className='ws-dialog';
+        const info=document.createElement('p');
+        info.setAttribute('role','status');
+        dlg.append(info);
+        const refresh=()=>{
+          if(!binding)return dlg.close();
+          info.textContent=[WS.current().name,binding.name,binding.message,
+            t('Last success','Ultimo successo','上次成功同步')+' · '+(binding.last?new Date(binding.last).toLocaleString():'—'),
+            binding.pending?t('Local edits pending','Modifiche locali in attesa','有待上传的本地修改'):''].filter(Boolean).join(' · ');
+        };
+        function action(title,fn){
+          const el=document.createElement('button');el.className='btn';el.textContent=title;
+          el.onclick=fn;dlg.append(el);
+        }
+        action(t('Sync now','Sincronizza ora','立即同步'),()=>{binding.blocked=false;sync();});
+        action(t('Cloud settings','Impostazioni cloud','云端设置'),()=>{
+          dlg.close();location.hash='#/tools/projects';
+          let n=0;const timer=setInterval(()=>{
+            const node=document.querySelector('[data-sync-state]')?.closest('details');
+            if(node){node.open=true;node.scrollIntoView({block:'center'});}
+            if(node||++n>40)clearInterval(timer);
+          },100);
+        });
+        action(t('Close','Chiudi','关闭'),()=>dlg.close());
+        document.body.append(dlg);dlg.showModal();refresh();
+        const tick=setInterval(refresh,500);
+        dlg.onclose=()=>{clearInterval(tick);dlg.remove();};
+      };
+    }
+    badge.title=binding.message||'WebDAV';
+    badge.textContent='☁ '+(!navigator.onLine?t('Offline','Offline','离线'):binding.blocked?t('Paused','In pausa','暂停'):binding.busy?t('Syncing','Sincronizzo','同步中'):binding.failures?t('Retry','Riprova','重试'):binding.pending?t('Pending','In attesa','待上传'):t('Cloud','Cloud','云端'));
+  }
+  addEventListener('offline',paintStatus);
+  new MutationObserver(paintStatus).observe(document.body,{attributes:true,attributeFilter:['data-route']});
   function detach(){
     generation++;
     clearTimeout(timer);
     clearTimeout(refreshTimer);
     binding?.ctl?.abort();
-    binding=null;
+    binding=null;paintStatus();
   }
   async function stopSync(){
     detach();
@@ -198,7 +243,7 @@
       const auth=new TextDecoder().decode(await crypto.subtle.decrypt(
         {name:'AES-GCM',iv:row.iv,additionalData:context(row.url)},row.key,row.cipher));
       if(token!==generation)return;
-      binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,mode:row.mode};
+      binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode};
       schedule(300);
     } catch {showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
   }
@@ -217,14 +262,59 @@
     return crypto.subtle?digest(raw):raw;
   }
   const problem=status=>Object.assign(Error(),{status});
-  async function saveTag(job,tag,base){
+
+  // Collections merge by stable identity. Ambiguous order, edits versus
+  // deletion and competing scalar changes require a human decision.
+  function mergeProject(base,local,remote){
+    const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+    const object=x=>x && typeof x==='object' && !Array.isArray(x);
+    function merge(b,l,r,depth=0){
+      if(depth>60)throw problem(412);
+      if(same(l,r)||same(b,r))return l;
+      if(same(b,l))return r;
+      if([b,l,r].every(object)){
+        const result={};
+        for(const k of new Set([...Object.keys(l),...Object.keys(r)])){
+          if(['__proto__','constructor','prototype'].includes(k))throw problem(412);
+          const val=merge(Object.hasOwn(b,k)?b[k]:undefined,Object.hasOwn(l,k)?l[k]:undefined,Object.hasOwn(r,k)?r[k]:undefined,depth+1);
+          if(val!==undefined)result[k]=val;
+        }
+        return result;
+      }
+      if([b,l,r].every(Array.isArray)){
+        const [B,L,R]=[b,l,r].map(rows=>{
+          if(rows.some(x=>!object(x)||typeof x.id!=='string'||!x.id))throw problem(412);
+          const map=new Map(rows.map(x=>[x.id,x]));
+          if(map.size!==rows.length)throw problem(412);
+          return map;
+        });
+        for(const side of [L,R]){
+          if(!same([...side.keys()].filter(k=>B.has(k)),[...B.keys()].filter(k=>side.has(k))))throw problem(412);
+        }
+        return [...new Set([...L.keys(),...R.keys()])].map(k=>merge(B.get(k),L.get(k),R.get(k),depth+1)).filter(Boolean);
+      }
+      throw problem(412);
+    }
+    const data=merge(base.data,local.data,remote.data);
+    const database=merge(base.database||'',local.database||'',remote.database||'');
+    const er=data.er?.model;
+    if(er){
+      const ids=new Set(er.entities.map(x=>x.id));
+      for(const rel of er.relationships)for(const edge of rel.participants||[])if(!ids.has(edge.entityId))throw problem(412);
+    }
+    WS.check(data);
+    return {...local,data,database};
+  }
+  async function saveTag(job,tag,base,source){
+    const ancestor={data:source.data,database:source.database||''};
+    const last=Date.now();
     if(!strong(tag))throw problem(428);
     if(crypto.subtle){
       const row=await WS.file(slot);
       if(row?.uid!==job.uid || job!==binding)return;
-      await WS.file(slot,{...row,tag,base,mode:'normal'});
+      await WS.file(slot,{...row,tag,base,ancestor,last,mode:'normal'});
     }
-    Object.assign(job,{tag,base,mode:'normal',failures:0});
+    Object.assign(job,{tag,base,ancestor,last,mode:'normal',failures:0});
     showSync(label());
   }
   async function call(job,method,headers,body){
@@ -237,7 +327,8 @@
     const job=binding;
     if(!job||job.busy||job.blocked)return;
     if(!navigator.onLine){showSync(t('Offline · saved locally','Offline · salvato in locale','离线 · 已保存到本机'));return;}
-    job.busy=true;
+    if(WS.current().deleted)return stopSync();
+    job.busy=true;paintStatus();
     job.ctl=new AbortController();
     const timeout=setTimeout(()=>job.ctl.abort(),45000);
     try {
@@ -246,23 +337,34 @@
         if(crypto.subtle){
           const row=await WS.file(slot);
           if(row?.uid!==job.uid)return detach();
-          Object.assign(job,{tag:row.tag,base:row.base,mode:row.mode});
+          Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode});
         }
-        job.flushing=true;
+        job.pending=false;job.flushing=true;
         dispatchEvent(new Event('nkdb:flush'));
         job.flushing=false;
         const snapshot=await pack(), local=await fingerprint(snapshot);
         if(job!==binding)return;
+        let concurrent=false;
         if(job.mode==='push'||(job.mode==='normal' && local!==job.base)){
           const body=JSON.stringify(snapshot);
           if(bytes(body).length>67108864)throw problem(413);
+          try {
           const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':job.tag},body);
-          if(job===binding)await saveTag(job,res.headers.get('etag'),local);
+          if(job===binding)await saveTag(job,res.headers.get('etag'),local,snapshot);
+          return;
+          } catch(e){
+            if(e.status!==412||job.mode!=='normal'||!job.ancestor)throw e;
+            concurrent=true;
+          }
+        }
+        const res=await call(job,'GET',concurrent?{}:job.mode==='pull'?{'If-Match':job.tag}:{'If-None-Match':job.tag});
+        if(job!==binding)return;
+        if(res.status===304 && concurrent)throw problem(412);
+        if(res.status===304){
+          if(!job.ancestor)await saveTag(job,job.tag,local,snapshot);
+          else {job.failures=0;showSync(label());}
           return;
         }
-        const res=await call(job,'GET',job.mode==='pull'?{'If-Match':job.tag}:{'If-None-Match':job.tag});
-        if(job!==binding)return;
-        if(res.status===304){job.failures=0;showSync(label());return;}
         const tag=res.headers.get('etag');
         if(!strong(tag))throw problem(428);
         if(Number(res.headers.get('content-length'))>67108864)throw problem(413);
@@ -274,25 +376,34 @@
           if((size+=value.length)>67108864){await reader.cancel();throw problem(413);}
           chunks.push(value);
         }
-        const remote=JSON.parse(await new Blob(chunks).text());
+        let remote=JSON.parse(await new Blob(chunks).text());
         if(remote?.format!=='deepDB/2'||!remote.data||Array.isArray(remote.data)||typeof remote.data!=='object'||
           (remote.data.er && (!Array.isArray(remote.data.er.model?.entities)||!Array.isArray(remote.data.er.model?.relationships))))throw problem(422);
         WS.check(remote.data);
+        const incoming=remote;
+        if(concurrent)remote=mergeProject(job.ancestor,snapshot,remote);
         const next=await fingerprint(remote);
         if(job!==binding)return;
         if(next!==local){
           if(DDB.room.active || DDB.room.guest || document.querySelector('[contenteditable=true]:focus,textarea:focus,input:focus') || document.hidden){
             showSync(t('Cloud update waiting for idle editor','Aggiornamento in attesa','等待结束编辑或协作后再更新'));return;
           }
-          if(local!==job.base)throw problem(412);
+          if(!concurrent && local!==job.base)throw problem(412);
           await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding);
-          try { await saveTag(job,tag,next); }
-          finally {
+        }
+        try {
+          await saveTag(job,tag,await fingerprint(incoming),incoming);
+          if(concurrent && next!==job.base){
+            job.pending=true;
+            showSync(t('Merged · upload pending','Unito · invio in attesa','已合并 · 等待上传'));
+          }
+        } finally {
+          if(next!==local){
             channel?.postMessage('changed');
             if(document.body.dataset.route==='projects') document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
             else if(document.body.dataset.route!=='home')location.reload();
           }
-        }else await saveTag(job,tag,next);
+        }
       });
     } catch(err){
       if(job!==binding)return;
@@ -305,8 +416,9 @@
       }
     } finally {
       clearTimeout(timeout);
-      job.busy=false;
+      job.busy=false;paintStatus();
       if(job===binding&&!job.blocked){
+        if(job.pending&&!job.failures)schedule(250);
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):20000);
       }
@@ -314,7 +426,7 @@
   }
   window.addEventListener('online',()=>schedule(50));
   window.addEventListener('focus',()=>schedule(500));
-  window.addEventListener('nkdb:changed',()=>{if(!binding?.flushing)schedule();});
+  window.addEventListener('nkdb:changed',()=>{if(binding&&!binding.flushing){binding.pending=true;paintStatus();schedule();}});
   resume();
   function cloud(main){
     const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
@@ -476,6 +588,36 @@
       binding.blocked=false;await sync();return binding?.message;
     });
     button(t('Stop sync','Ferma sincronizzazione','停止同步'),stopSync);
+    const access=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent=t('Access on this device','Accessi su questo dispositivo','此设备的授权');
+    const rows=document.createElement('div');
+    access.append(summary,rows);box.after(access);
+    access.ontoggle=()=>{
+      if(!access.open)return;
+      rows.textContent=t('For other devices, revoke their individual app passwords in WebDAV account settings.','Per altri dispositivi revoca le password dedicate nelle impostazioni WebDAV.','其他设备请在云服务账号设置中撤销对应的独立应用密码。');
+      for(const project of list().filter(p=>WS.json('dav-active-'+p.id,false))){
+        const btn=document.createElement('button');
+        btn.className='btn';
+        btn.textContent=t('Disconnect','Disconnetti','断开授权')+' · '+project.name;
+        btn.onclick=async()=>{
+          if(!confirm(btn.textContent+'?'))return;
+          try{
+            if(project.id===WS.id)await stopSync();
+            else{
+              const k=project.id+'/dav-v2';
+              WS.set('dav-active-'+project.id,false);
+              const bus=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+k):null;
+              bus?.postMessage('stop');bus?.close();
+              const remove=()=>WS.file(k,null);
+              await (navigator.locks?navigator.locks.request('nkdb-'+k,remove):remove());
+            }
+            btn.remove();
+          }catch{DDB.ui.toast(t('Could not disconnect','Disconnessione fallita','断开失败'),'err');}
+        };
+        rows.append(btn);
+      }
+    };
     body.append(remote);
   }
   window.NKStorage={cloud,settings,encode,unpack,restore,migrate};

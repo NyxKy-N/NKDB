@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, for example v3.0.3
+        description: Release tag, for example v3.0.4
         required: true
         type: string
       refresh:
@@ -49,7 +49,7 @@ jobs:
             npm run prepare:web
             npx electron-builder --win --publish never
             dir="dist/standard-win-$v"
-            cp "$dir/latest.yml" "$dir/NKDB-$v-windows-x64-setup.exe.blockmap" ../out/
+            cp "$dir/latest.yml" ../out/
             node -e "const fs=require('fs'),hash=require('crypto').createHash('sha512').update(fs.readFileSync('$dir/NKDB-$v-windows-x64-setup.exe')).digest('base64');if(!fs.readFileSync('$dir/latest.yml','utf8').includes(hash))throw Error('update digest')"
           fi
           node -e "const a=require('@electron/asar'),p='$dir/win-unpacked/resources/app.asar',f=k=>a.extractFile(p,require('path').normalize(k)),c=process.env.EDITION==='exam'; if(f('main.js').includes('autoUpdater')===c||f('web/assets/js/core.js').includes('devsql')===c) throw Error('edition'); for(const k of require('fs').readdirSync('../assets/img/shots'))if(!f('web/assets/img/shots/'+k).equals(require('fs').readFileSync('../assets/img/shots/'+k)))throw Error(k)"

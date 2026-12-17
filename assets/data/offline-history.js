@@ -53,6 +53,37 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.4",
+      "date": "2026-12-17",
+      "title": "Cloud merge and project recovery",
+      "changes": [
+        {
+          "category": "new",
+          "text": "WebDAV merges independent changes against a common version. Inspect pending edits and sync status from the toolbar."
+        },
+        {
+          "category": "improvement",
+          "text": "Review movement in ER comparisons. Restore trashed projects or remove them permanently after 30 days. Windows downloads full installers."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Sincronizzazione e recupero",
+          "changes": [
+            "WebDAV unisce le modifiche indipendenti rispetto alla versione comune. Controlla stato e modifiche in attesa dalla barra.",
+            "Confronta gli spostamenti ER. Ripristina i progetti o eliminali definitivamente dopo 30 giorni. Windows scarica il pacchetto completo."
+          ]
+        },
+        "zh": {
+          "title": "云端合并与项目恢复",
+          "changes": [
+            "WebDAV 根据共同版本合并独立修改，在工具栏查看待上传修改和同步状态。",
+            "版本比较显示 ER 节点移动。回收站支持恢复，满 30 天可永久删除。Windows 更新使用完整安装包。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.3",
       "date": "2026-12-17",
       "title": "Two-way cloud sync, macOS and shared history",

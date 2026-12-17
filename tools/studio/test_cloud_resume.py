@@ -42,16 +42,32 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     panel.get_by_text('Connect and list',exact=True).click()
     panel.get_by_text('Start from cloud · demo.nkdb',exact=True).click()
     p.wait_for_function("WS.get('notes')?.text==='remote'")
-    p.wait_for_function("WS.file(WS.id+'/dav-v2').then(x=>x.mode==='normal' && x.key.extractable===false && !x.auth)")
+    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.mode==='normal' && x.key.extractable===false && !x.auth)")
     ctx.close()
     etag='"b"'
     remote['data']['notes']['text']='after restart'
     ctx,p=launch()
     p.wait_for_function("WS.get('notes')?.text==='after restart'")
-    p.wait_for_function("WS.file(WS.id+'/dav-v2').then(x=>x.tag===String.fromCharCode(34)+'b'+String.fromCharCode(34))")
+    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.tag===String.fromCharCode(34)+'b'+String.fromCharCode(34))")
     p.evaluate("WS.save('notes',{text:'from browser'})")
     p.wait_for_timeout(2200)
     assert puts==['"b"'] and remote['data']['notes']['text']=='from browser'
+    p.reload()
+    p.wait_for_selector('.nk-section')
+    p.locator('.nk-section summary').first.click()
+    p.wait_for_timeout(600)
+    p.locator('#cloud-state').click()
+    p.locator('dialog[open]').get_by_text('Close',exact=True).click()
+    etag='"parallel"'
+    remote['data']['notes']['author']='peer'
+    p.evaluate("WS.save('notes',{text:'independent'})")
+    p.wait_for_function("WS.get('notes')?.author==='peer'")
+    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.ancestor.data.notes.text==='independent')")
+    for _ in range(80):
+        if puts[-1]=='"parallel"':break
+        p.wait_for_timeout(100)
+    assert puts[-1]=='"parallel"'
+    assert remote['data']['notes']=={'text':'independent','author':'peer'}, remote['data']['notes']
     p.reload()
     p.wait_for_selector('.nk-section')
     p.locator('.nk-section summary').first.click()
@@ -67,7 +83,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     panel=p.locator('.nk-section').first
     if not panel.evaluate("el=>el.open"):panel.locator('summary').click()
     p.get_by_text('Stop sync',exact=True).click()
-    p.wait_for_function("WS.file(WS.id+'/dav-v2').then(x=>!x)")
+    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>!x)")
     assert p.evaluate("!JSON.stringify(localStorage).includes('SYNTHETIC_ONLY')")
     ctx.close()
     print('PASS initial pull, Chrome process restart, encrypted binding, remote pull, upload and revocation')
