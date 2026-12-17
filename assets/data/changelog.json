@@ -53,6 +53,43 @@
   },
   "releases": [
     {
+      "version": "3.0.2",
+      "date": "2026-12-17",
+      "title": "Project history and save notifications",
+      "changes": [
+        {
+          "category": "improvement",
+          "text": "Compare manual saves on each project card and restore in place with a recovery point."
+        },
+        {
+          "category": "collaboration",
+          "text": "Set your name when creating a room. Participants receive a local save notification with the initiator’s name."
+        },
+        {
+          "category": "new",
+          "text": "WebDAV accepts HTTP after a cleartext warning. Prefer HTTPS. Replace cloud files with strong ETag checks."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Cronologia progetti e notifiche di salvataggio",
+          "changes": [
+            "Confronta i salvataggi dalla scheda del progetto e ripristina sul posto con un punto di recupero.",
+            "Scegli il nome alla creazione della stanza. Ogni partecipante riceve una notifica locale con il nome di chi ha avviato il salvataggio.",
+            "WebDAV accetta HTTP dopo un avviso sulla trasmissione in chiaro. Preferisci HTTPS. Sostituisci file cloud con controllo ETag forte."
+          ]
+        },
+        "zh": {
+          "title": "项目历史与保存提示",
+          "changes": [
+            "展开项目卡片可对比手动保存记录，原位恢复前保留恢复点。",
+            "创建房间时可设置昵称。成员收到包含发起人昵称的本机保存提示。",
+            "WebDAV 支持确认明文风险后使用 HTTP，推荐 HTTPS。替换云端文件时校验强 ETag。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.1",
       "date": "2026-12-17",
       "title": "ER reports and shared saves",

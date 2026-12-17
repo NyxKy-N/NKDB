@@ -1,7 +1,7 @@
 services:
   deepdb:
     build: .
-    image: nkdb:3.0.1
+    image: nkdb:3.0.2
     environment:
       NKDB_STORAGE_DRIVER: ${NKDB_STORAGE_DRIVER:-}
       WEBDAV_URL: ${WEBDAV_URL:-}

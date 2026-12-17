@@ -30,4 +30,24 @@ with sync_playwright() as pw:
         == 8
     )
     print("PASS stale save, stale deletion, recovery, concurrent snapshots")
+    assert a.evaluate("""async()=>{
+      const count=WS.list().length;
+      const obj={format:'deepDB/2',data:{er:{model:{name:'older'}}},database:'AQI='};
+      await WS.file(WS.id+'/db',new Uint8Array([9]));
+      const original=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(k,v){
+        if(k==='deepdb:2:projects')throw Error('quota');
+        return original.call(this,k,v);
+      };
+      let rejected=false;
+      try{await WS.replaceVersion(WS.id,obj)}catch{rejected=true}
+      finally{Storage.prototype.setItem=original}
+      if(!rejected || WS.get('er').model.name!=='A' || (await WS.file(WS.id+'/db'))[0]!==9)return false;
+      await WS.replaceVersion(WS.id,obj);
+      const backup=(await WS.pack()).history[0];
+      if(!backup.recovery || backup.obj.data.er.model.name!=='A' || (await WS.file(WS.id+'/db'))[0]!==1)return false;
+      await WS.replaceVersion(WS.id,backup.obj);
+      return WS.get('er').model.name==='A' && (await WS.file(WS.id+'/db'))[0]===9 && WS.list().length===count;
+    }""")
+    print("PASS restore rollback on quota, database recovery, unchanged project count")
     b.close()

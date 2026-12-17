@@ -102,7 +102,80 @@
       history: (await file(id + '/history')) || [],
     };
   }
-  async function snapshot(label) {
+  function retain(history) {
+    // Keep a recovery slot even with many explicit saves.
+    while (history.length > 30) {
+      let i = history.length - 1;
+      while (i > 0 && (history[i].recovery || (history[i].manual ?? history[i].label !== 'Auto'))) i--;
+      if (!i && history[0].manual === false && !history[0].recovery) return history.slice(1);
+      history.splice(i || history.length - 1, 1);
+    }
+    return history;
+  }
+  async function manualSave(label) {
+    try { await snapshot(label, true); }
+    catch {
+      DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
+    }
+  }
+  async function replaceVersion(pid, obj) {
+    if (DDB.room?.active || DDB.room?.guest) throw Error(t('Leave the room before restoring.', 'Esci dalla stanza prima del ripristino.', '恢复前请先退出协作。'));
+    if (!list().some(p => p.id === pid && !p.deleted) || obj?.format !== 'deepDB/2' ||
+        !obj.data || Array.isArray(obj.data) || typeof obj.data !== 'object' ||
+        Object.entries(obj.data).some(([k,v]) => !kinds.includes(k) || !v || typeof v !== 'object'))
+      throw Error(t('Invalid version','Versione non valida','无效版本'));
+    check(obj);
+    flush();
+    if (failed.size) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
+    const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;
+    const d = await db();
+    const prefix = pid === 'local' ? '' : ':' + pid;
+    const keys = kinds.map(k => original(k) + prefix);
+    const at = Date.now();
+    const next = kinds.map(k => obj.data[k] ? JSON.stringify({kind:k,data:obj.data[k],savedAt:at}) : null);
+    const put = (k,v) => v == null ? localStorage.removeItem(k) : localStorage.setItem(k,v);
+    await new Promise((resolve,reject) => {
+      const tx = d.transaction('files','readwrite'), store = tx.objectStore('files');
+      const history = store.get(pid + '/history'), database = store.get(pid + '/db');
+      const writes = [];
+      let error;
+      database.onsuccess = () => {
+        try {
+          const old = keys.map(k => localStorage.getItem(k));
+          const data = {};
+          old.forEach((v,i) => { if (v) data[kinds[i]] = JSON.parse(v).data; });
+          const project = list().find(p => p.id === pid && !p.deleted);
+          const before = {format:'deepDB/2', name:project.name, data, created:new Date().toISOString(),
+            database:database.result ? base64(database.result) : ''};
+          const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
+            author:json('nickname','Local'), obj:before};
+          store.put(retain([rollback,...(history.result || [])]),pid + '/history');
+          if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
+          keys.forEach((k,i) => {
+            if (old[i] === next[i]) return;
+            put(k,next[i]);
+            writes.push([k,old[i],next[i]]);
+          });
+          const previous = localStorage.getItem(key+'projects');
+          meta({updated:at, preview:obj.data.er?.model?.entities?.slice(0,8).map(e => e.name) || []},pid);
+          writes.push([key+'projects',previous,localStorage.getItem(key+'projects')]);
+        } catch(e) { error=e; tx.abort(); }
+      };
+      tx.onabort = () => {
+        try {
+          for (const [k,v,written] of writes.reverse()) if (localStorage.getItem(k) === written) put(k,v);
+        } finally { reject(error || tx.error); }
+      };
+      tx.oncomplete = resolve;
+    });
+    if (pid === id) {
+      clearTimeout(timer);
+      changed = false;
+      unconfirmed.clear();
+      baseline.clear();
+    }
+  }
+  async function snapshot(label, manual = !!label) {
     if (label) flush();
     const pending = label ? new Map(unconfirmed) : null;
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
@@ -111,9 +184,10 @@
       timer = setTimeout(() => snapshot().catch(() => {}),60020 - (Date.now() - snapshot.last));
       return;
     }
+    const savedData = data();
     const bytes = await file(id + '/db');
     const obj = { format:'deepDB/2', name:current().name, created:new Date().toISOString(),
-      data:data(), database:bytes ? base64(bytes) : '' };
+      data:savedData, database:bytes ? base64(bytes) : '' };
     // A single read/write transaction serializes concurrent snapshot inserts.
     const d = await db();
     await new Promise((resolve,reject) => {
@@ -124,8 +198,8 @@
       read.onsuccess = () => {
         const history = read.result || [];
         if (!label && history.length && Date.now() - history[0].at < 60000) return;
-        history.unshift({at:Date.now(),label:label || 'Auto',author:json('nickname','Local'),obj});
-        store.put(history.slice(0,30),key);
+        history.unshift({at:Date.now(),manual,label:label || 'Auto',author:json('nickname','Local'),obj});
+        store.put(retain(history),key);
       };
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
@@ -213,10 +287,12 @@
     if (ok) {
       // The save dialog can rename the model after the last debounced draft.
       const draft = DDB.room?.guest ? null : readDraft(k);
-      if (draft && content(draft) !== content({model:args[1]}))
-        DDB.draft.save(k, {...draft, model:args[1]});
+      if (!DDB.room?.guest && (!draft || content(draft) !== content({model:args[1]}))) {
+        if (!DDB.draft.save(k, {...draft, model:args[1]})) return false;
+      }
       if (!DDB.room?.guest) unconfirmed.delete(k);
-      if (DDB.room?.active) DDB.room.saveTogether();
+      if (DDB.room?.active) DDB.room.saveTogether(args[0]);
+      else manualSave(args[0]);
     }
     return ok;
   };
@@ -278,7 +354,7 @@
     flush();
     if (unconfirmed.size || failed.size) {
       try {
-        await snapshot(t('Before switching projects', 'Prima di cambiare progetto', '切换项目前'));
+        await snapshot(t('Before switching projects', 'Prima di cambiare progetto', '切换项目前'), false);
         if (unconfirmed.size || failed.size) return;
       } catch {
         DDB.ui.toast(t('Save failed. Export before switching.', 'Salvataggio fallito. Esporta prima di cambiare progetto.', '保存失败，请先导出再切换项目。'), 'err');
@@ -448,14 +524,14 @@
     data,
     get,
     save: (k, v) => DDB.draft.save(k, v),
-    snapshot,
+    snapshot, manualSave, replaceVersion,
     async saveForUpdate() {
       flush();
       const room = DDB.room;
       if (room.active) await room.checkpoint();
       // Guests must never replace their personal workspace with shared data.
       if (!room.guest) {
-        await snapshot(t('Before site update', 'Prima dell’aggiornamento', '网站更新前'));
+        await snapshot(t('Before site update', 'Prima dell’aggiornamento', '网站更新前'), false);
         if (unconfirmed.size || failed.size) throw Error('New edits while saving');
       } else if (!room.active) throw Error('Still joining');
     },

@@ -94,9 +94,9 @@
   const pages = {};
   const tips = {
     projects: [
-      'Choose a project to continue or restore an earlier version as a copy.',
-      'Apri un progetto o ripristina una versione precedente come copia.',
-      '打开项目继续编辑，或把历史版本恢复为副本。',
+      'Expand a project’s history to compare or restore a saved version.',
+      'Apri la cronologia del progetto per confrontare o ripristinare una versione.',
+      '展开项目的保存历史，可对比或恢复之前的版本。',
     ],
     report: [
       'Preview the project and use Print to save a PDF.',
@@ -232,7 +232,7 @@
   }
   const pickER = () => pick('.er,.json,.nkdb,.deepdb', file => reportFrom(file));
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
-    const history = (await file(id + '/history')) || [];
+    const versions = new Map();
     const active = current();
     const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
     const validate = o => {
@@ -278,32 +278,6 @@
           '</option></select>',
       ) +
       '<div class="ws-cards"></div>' +
-      card(
-        t('Version history', 'Cronologia', '历史版本'),
-        '<p>' +
-          t(
-            'Last 30 versions. Restore creates a copy.',
-            'Ultime 30 versioni. Il ripristino crea una copia.',
-            '保留最近 30 版，恢复时创建副本。',
-          ) +
-          '</p>' +
-          history
-            .map(({ label, at, author }, i) =>
-              row(
-                '<b>' +
-                  esc(label) +
-                  '</b><small>' +
-                  esc(author) +
-                  ' · ' +
-                  new Date(at).toLocaleString() +
-                  '</small>',
-                button('diff:' + i, t('Compare', 'Confronta', '对比')),
-                button('restore:' + i, t('Restore copy', 'Ripristina copia', '恢复副本')),
-              ),
-            )
-            .join('') +
-          '<div id="diff"></div>',
-      ) +
       fold(
         t('Private server', 'Server privato', '私人服务器'),
         '<p>' +
@@ -322,6 +296,7 @@
           ),
       );
     const render = () => {
+      versions.clear();
       const mode = v('sort');
       const items = list()
         .filter(
@@ -367,11 +342,38 @@
                   ),
                 ),
               ) +
+              (p.deleted ? '' : '<details class="ws-versions" data-project="' + esc(p.id) + '"><summary>' +
+                t('Save history','Cronologia salvataggi','保存历史') + '</summary><div></div></details>') +
               '</article>'
             );
           })
           .join('') || '<p>—</p>';
     };
+    main.addEventListener('toggle', async e => {
+      const box = e.target;
+      if (!box.matches('.ws-versions')) return;
+      const pid = box.dataset.project, body = box.lastElementChild;
+      if (!box.open) { versions.delete(pid); body.replaceChildren(); return; }
+      body.textContent = '…';
+      try {
+        const history = await file(pid + '/history') || [];
+        if (!box.open || !box.isConnected) return;
+        versions.set(pid, {history,body});
+        const manual = [], automatic = [];
+        history.forEach(({label, at, author, manual:saved, recovery}, i) => {
+          const key = i + ':' + pid;
+          const target = recovery || (saved ?? (label !== 'Auto')) ? manual : automatic;
+          target.push('<section><b>' + esc(label) + '</b><small>' + esc(author) + ' · ' +
+            esc(new Date(at).toLocaleString()) + '</small>' + row(
+              button('diff:' + key,t('Compare','Confronta','对比')),
+              button('restore:' + key,t('Restore','Ripristina','恢复'))) +
+              '<div data-diff="' + i + '"></div></section>');
+        });
+        body.innerHTML = '<strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
+          (manual.join('') || '<p>' + t('No saves yet','Nessun salvataggio','暂无手动版本') + '</p>') +
+          (automatic.length ? fold(t('Automatic','Automatici','自动保存'),automatic.join('')) : '');
+      } catch(err) { body.textContent = '—'; fail(err); }
+    }, true);
     NKStorage.cloud(main);
     $('#sort').onchange = $('#query').oninput = render;
     render();
@@ -453,16 +455,34 @@
         const label = t('Version name', 'Nome versione', '版本名');
         const name = window.deepdbDesktop ? await DDB.ui.prompt({ title:label, label, value:new Date().toLocaleString() }) : prompt(label);
         if (name) {
-          await snapshot(name);
-          if (DDB.room.active) await DDB.room.saveTogether();
-          draw();
+          if (DDB.room.active) await DDB.room.saveTogether(name);
+          else {
+            await snapshot(name);
+            toast(t('Version saved','Versione salvata','已保存版本'));
+          }
+          await draw();
         }
       },
-      restore: async (i) => {
-        await snapshot(t('Before recovery','Prima del ripristino','恢复前'));
-        return create(active.name + ' · ' + history[i].label, history[i].obj);
+      restore: async (i,pid) => {
+        const {obj,label} = versions.get(pid).history[i];
+        if (!confirm(t('Replace this project? A recovery point will be kept.',
+          'Sostituire il progetto? Verrà conservato un punto di ripristino.',
+          '替换此项目？系统会先保留恢复点。') + '\n' + find(pid).name + ' · ' + label)) return;
+        await WS.replaceVersion(pid,obj);
+        if (pid === id) return open(pid);
+        toast(t('Project restored','Progetto ripristinato','项目已恢复'));
+        draw();
       },
-      diff: (i) => ($('#diff').innerHTML = pre(diff(history[i].obj.data, data()).slice(0, 30000))),
+      diff: async (i,pid) => {
+        const {history,body} = versions.get(pid);
+        const box = body.querySelector('[data-diff="' + i + '"]');
+        if (box.childElementCount) return box.replaceChildren();
+        const old = history[i].obj, now = await WS.readProject(pid);
+        const changes = diff(old.data,now.data);
+        box.innerHTML = '<small>' + t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目') +
+          '</small>' + pre(changes.slice(0,30000) + (changes.length > 30000 ? '…' : '') +
+            ((old.database || '') !== now.database ? '\n' + t('Database changed','Database modificato','数据库有变更') : ''));
+      },
     });
   };
   function ddl(model) {

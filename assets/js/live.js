@@ -396,11 +396,14 @@ window.DDB.room = (() => {
     end,
     decorate,
     route,
-    async saveTogether() {
+    async saveTogether(label) {
       if (!session) return;
       try {
         for (const k of editors.keys()) change(k);
-        const { saved, total } = await session.saveTogether();
+        const result = session.saveTogether();
+        const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
+        const { saved, total } = await result;
+        await history;
         const count = saved + '/' + total;
         DDB.ui.toast(WS.t('Confirmed saves: ', 'Salvataggi confermati: ', '已确认保存：') + count,
           saved === total ? 'ok' : 'warn');
@@ -798,6 +801,14 @@ window.DDB.liveShare = function (button, editor) {
           vault(ok) {
             button.dataset.vault = ok ? 'Backup ✓' : 'Backup ×';
           },
+          saved(name, ok) {
+            if (token !== generation) return;
+            DDB.ui.toast(name + ' · ' + (ok
+              ? t('全员保存 · 本机已保存', 'Shared save · Saved locally', 'Salva per tutti · Salvato in locale')
+              : t('本机保存未确认，请重试', 'Local save unconfirmed. Retry.', 'Salvataggio locale non confermato. Riprova.')),
+              ok ? 'ok' : 'err', 5000);
+            if (ok && !guest) WS.manualSave(WS.t('Shared save','Salva per tutti','全员保存') + ' · ' + name);
+          },
           status(ready, count, direct, relay, isHost, turns, syncing) {
             if (token !== generation) return;
             if (ready) {
@@ -876,7 +887,7 @@ window.DDB.liveShare = function (button, editor) {
       fail();
     }
   }
-  function toggle() {
+  async function toggle() {
     if (active) return show();
     if (joining) return stop();
     if (previous) {
@@ -899,16 +910,19 @@ window.DDB.liveShare = function (button, editor) {
         return;
       }
     }
-    if (
-      confirm(
-        t(
-          '共享当前项目的 designER、translatER、noER 和 designQT 内容？使用 WebRTC 和加密公共中继。',
-          'Allow anyone with the link to edit designER, translatER, noER and designQT via WebRTC and an encrypted public relay?',
-          'Consentire a chi ha il link di modificare designER, translatER, noER e designQT tramite WebRTC e relay pubblico cifrato?',
-        ),
-      )
-    )
-      start();
+    const question = t(
+      '创建房间后，持链接者可编辑四个工具。使用 WebRTC 和加密公共中继。请输入显示名称，留空使用默认名称。',
+      'Anyone with the link can edit all four tools via WebRTC and an encrypted public relay. Enter your display name or leave blank for the default.',
+      'Chi ha il link può modificare i quattro strumenti tramite WebRTC e relay pubblico cifrato. Inserisci il nome visibile o lascia vuoto per il nome predefinito.'
+    );
+    const value = WS.json('nickname', '');
+    const name = window.deepdbDesktop
+      ? await DDB.ui.prompt({ title:t('创建房间','Create room','Crea stanza'),
+          label:t('显示名称','Display name','Nome visibile'), hint:question, value:value || 'Host' })
+      : prompt(question, value);
+    if (name == null || active || joining) return;
+    try { WS.set('nickname', name.trim().slice(0, 28)); } catch {}
+    start();
   }
   async function join(resume) {
     const next = invitation();

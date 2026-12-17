@@ -51,7 +51,7 @@
     if(data.history!==undefined&&(!Array.isArray(data.history)||data.history.length>30))throw Error();
     const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),data,null);
     const copy=await WS.readProject(id);
-    if(await digest(JSON.stringify([copy.data,copy.database,copy.history]))!==await digest(JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)]))||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
+    if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
     return id;
   }
   function section(main,title){
@@ -70,7 +70,9 @@
         e.stopPropagation();btn.disabled=true;status.textContent='…';
         try{status.textContent=await fn()||t('Completed','Completato','已完成')}
         catch(err){
-          status.textContent=err.name==='QuotaExceededError'?t('Storage full. Export a copy.','Spazio esaurito. Esporta una copia.','存储空间不足，请导出副本。'):
+          status.textContent=err.cancelled?t('Cancelled','Annullato','已取消'):
+            err.status===412?t('HTTP 412 · File changed. Reload the list.', 'HTTP 412 · File modificato. Ricarica la lista.', 'HTTP 412 · 文件已变更，请刷新列表。'):
+            err.name==='QuotaExceededError'?t('Storage full. Export a copy.','Spazio esaurito. Esporta una copia.','存储空间不足，请导出副本。'):
             t('Operation failed. Check the file, password and permissions.','Operazione non riuscita. Controlla file, password e permessi.','操作失败，请检查文件、密码和访问权限。')+(err.status?' HTTP '+err.status:'');
         }finally{btn.disabled=false}
       };
@@ -142,7 +144,14 @@
   }
   function cloud(main){
     const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
-    const hint=document.createElement('p');hint.textContent=t('Nextcloud, ownCloud or WebDAV. Use HTTPS with CORS. Credentials stay in this panel.','Nextcloud, ownCloud o WebDAV. Usa HTTPS con CORS. Le credenziali restano nel pannello.','支持 Nextcloud、ownCloud 和 WebDAV。需要 HTTPS 和跨域授权，凭据仅在面板内使用。');body.append(hint);
+    const hint=document.createElement('p');
+    hint.textContent=t(
+      'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP. Credentials stay in this panel.',
+      'Nextcloud, ownCloud o WebDAV. HTTPS consigliato. HTTP solo su reti fidate. Abilita CORS tra origini diverse. Le pagine HTTPS possono bloccare HTTP. Le credenziali restano nel pannello.',
+      '支持 Nextcloud、ownCloud 和 WebDAV。推荐 HTTPS，HTTP 仅限可信网络。跨域需允许 CORS，HTTPS 页面可能阻止 HTTP。凭据仅在面板内使用。');
+    body.append(hint);
+    const unique = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');
+    let approved = '';
     const chooser=document.createElement('select');body.append(chooser);
     const name=field(t('Display name','Nome visualizzato','显示名称')),url=field('WebDAV URL','url'),folder=field(t('Folder','Cartella','文件夹')),user=field(t('Username','Utente','用户名')),pw=field(t('App password','Password per app','应用密码'),'password');
     const remote=document.createElement('div');
@@ -154,13 +163,13 @@
     chooser.onchange=()=>{
       const x=profiles.find(i=>i.id===chooser.value);
       name.value=x?.name||'';url.value=x?.url||'';folder.value=x?.folder||'';
-      user.value=pw.value='';remote.replaceChildren();
+      approved=user.value=pw.value='';remote.replaceChildren();
     };
-    url.oninput=()=>{pw.value='';remote.replaceChildren()};
-    box.ontoggle=()=>{if(!box.open){pw.value=user.value='';remote.replaceChildren()}};
+    url.oninput=()=>{approved=pw.value='';remote.replaceChildren()};
+    box.ontoggle=()=>{if(!box.open){approved=pw.value=user.value='';remote.replaceChildren()}};
     function base(){
       const u=new URL(url.value);
-      if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error();
+      if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error();
       return u.href.replace(/\/*$/,'/')+folder.value.split('/').filter(Boolean).map(part=>{
         if(part==='.'||part==='..')throw Error();
         return encodeURIComponent(part)+'/';
@@ -168,11 +177,19 @@
     }
     async function request(method,path='',data,etag){
       if(!user.value||!pw.value)throw Error();
+      const target = new URL(base()+path);
+      if (target.protocol === 'http:' && approved !== target.origin) {
+        if (!confirm(t('HTTP sends the app password and project without encryption. Continue only on a trusted network.',
+          'HTTP trasmette password per app e progetto in chiaro. Continua solo su una rete fidata.',
+          'HTTP 会明文发送应用密码和项目。仅在可信网络继续。') + '\n' + target.origin))
+          throw Object.assign(Error(), {cancelled:true});
+        approved = target.origin;
+      }
       const headers={Authorization:'Basic '+b64(bytes(user.value+':'+pw.value))};
       if(etag)headers['If-Match']=etag;
       if(method==='PROPFIND')headers.Depth='1';
-      if(method==='PUT'){headers['If-None-Match']='*';headers['Content-Type']='application/json'}
-      const res=await fetch(base()+path,{method,headers,body:data,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
+      if(method==='PUT'){if(!etag)headers['If-None-Match']='*';headers['Content-Type']='application/json'}
+      const res=await fetch(target,{method,headers,body:data,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
       if(!res.ok)throw Object.assign(Error(),{status:res.status});
       return res;
     }
@@ -195,13 +212,23 @@
           main.closest('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
           return t('Copy restored','Copia ripristinata','已恢复副本');
         },remote);
+        const etag=value('getetag').trim();
+        if (/^"[^"]*"$/.test(etag) && /\.nkdb$/i.test(file)) {
+          button(t('Replace','Sostituisci','替换') + ' · ' + file, async()=>{
+            if (!confirm(t('Replace this cloud file with the current project?', 'Sostituire il file cloud con il progetto corrente?', '用当前项目替换云端文件？') + '\n' + file)) return;
+            const data=await pack();
+            if(base()!==start)throw Error();
+            await request('PUT',encodeURIComponent(file),JSON.stringify(data),etag);
+            return browse();
+          },remote);
+        }
       }
       return t('Select a file to restore a copy.','Seleziona un file per ripristinarne una copia.','选择文件可恢复为本地副本。');
     }
     button(t('Connect and list','Connetti ed elenca','连接并浏览'),browse);
     button(t('Save connection','Salva connessione','保存连接'),async()=>{
       base();if(!name.value.trim())throw Error();
-      const id=chooser.value||crypto.randomUUID();
+      const id=chooser.value||unique();
       profiles=profiles.filter(x=>x.id!==id).concat({id,name:name.value,url:url.value,folder:folder.value});
       WS.set('davProfiles',profiles);refresh();chooser.value=id;
     });
@@ -211,7 +238,7 @@
     button(t('Create folder','Crea cartella','创建文件夹'),async()=>{if(!folder.value.trim())throw Error();await request('MKCOL')});
     button(t('Upload new copy','Carica una copia','上传新副本'),async()=>{
       const data=await pack();
-      await request('PUT',encodeURIComponent(data.name+'-'+crypto.randomUUID()+'.nkdb'),JSON.stringify(data));
+      await request('PUT',encodeURIComponent(data.name+'-'+unique()+'.nkdb'),JSON.stringify(data));
       return browse();
     });
     body.append(remote);

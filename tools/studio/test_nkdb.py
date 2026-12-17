@@ -64,7 +64,7 @@ with sync_playwright() as pw:
     ):
         panel.locator("input").nth(i).fill(value)
     panel.get_by_text("Connect and list", exact=True).click()
-    panel.get_by_text("test.nkdb", exact=False).first.click()
+    panel.get_by_text("test.nkdb ·", exact=False).first.click()
     panel.locator("[role=status]").get_by_text("412", exact=False).wait_for()
     panel.get_by_text("Upload new copy", exact=True).click()
     p.wait_for_timeout(500)
@@ -72,7 +72,19 @@ with sync_playwright() as pw:
         requests
     )
     assert p.evaluate("!JSON.stringify(localStorage).includes('SYNTHETIC_ONLY')")
-    print("PASS mocked DAV conditional requests")
+    p.route("http://dav.invalid/**", server)
+    panel.locator("input").nth(1).fill("http://dav.invalid/path/")
+    panel.locator("input").nth(4).fill("SYNTHETIC_ONLY")
+    count = len(requests)
+    p.once("dialog", lambda d: d.dismiss())
+    panel.get_by_text("Connect and list", exact=True).click()
+    assert len(requests) == count
+    p.on("dialog", lambda d: d.accept())
+    panel.get_by_text("Connect and list", exact=True).click()
+    panel.get_by_text("Replace · test.nkdb", exact=True).click()
+    panel.locator("[role=status]").get_by_text("412", exact=False).wait_for()
+    assert ("PUT", None, '"v1"') in requests
+    print("PASS mocked HTTP consent, HTTPS and DAV conditional requests")
     for key, sel in [
         ("er", "[data-act=add-entity]"),
         ("noer", "[data-act=add-col]"),

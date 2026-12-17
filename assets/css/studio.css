@@ -1281,3 +1281,10 @@ body:is([data-route=er],[data-route=noer],[data-route=ra]) .tool-canvas{containe
   #paperBody tr, #paperBody svg, #paperBody img { break-inside:avoid; }
   #paperBody .ws-table { overflow:visible; }
 }
+
+.ws-versions { margin-top:14px; border-top:1px solid var(--line); padding-top:10px; }
+.ws-versions summary { cursor:pointer; font-weight:600; }
+.ws-versions > div { max-height: min(52vh,470px); overflow:auto; margin-top:10px; }
+.ws-versions section { padding:10px 0; border-top:1px solid var(--line); }
+.ws-versions small { display:block; margin:4px 0; }
+.ws-shell .ws-versions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; }

@@ -9,7 +9,7 @@ with sync_playwright() as pw:
     def tab(link):
         p = b.new_page(viewport=dict(width=1480, height=900), service_workers="block")
         p.set_default_timeout(60000)
-        p.on("dialog", lambda d: d.accept("Ari") if d.type == "prompt" else d.accept())
+        p.on("dialog", lambda d: d.accept("Ari" if "?join=" in p.url else "HostQA") if d.type == "prompt" else d.accept())
         p.on("pageerror", lambda e: (errors.append(str(e)), print("ERR", str(e)[:160])))
         p.on("console", lambda m: print(m.text[:100]) if m.type == "warning" else None)
         if os.getenv("NKDB_LOOPBACK_PORT"):
@@ -37,6 +37,7 @@ with sync_playwright() as pw:
     a, c, d = [tab(link) for _ in range(3)]
     for p in (a, c, d):
         p.wait_for_selector("[data-edit-name]")
+    assert h.evaluate("WS.json('nickname')") == "HostQA"
     print("4 joined")
     assert a.evaluate("WS.json('nickname','')") == "Ari"
     a.locator(".er-entity").first.click()
@@ -93,7 +94,9 @@ with sync_playwright() as pw:
       } finally { DDB.room.saveTogether = save; }
     }''') == {"saved": 4, "total": 4}
     assert a.evaluate("WS.get('er').model.name") == "Personal"
-    print("PASS four encrypted save acknowledgements")
+    for peer in (h, c, d):
+        peer.locator(".toast").filter(has_text="Ari ·").first.wait_for(timeout=3000)
+    print("PASS four encrypted save acknowledgements and peer notifications")
     go(a, "translater")
     go(c, "noer")
     go(d, "ra")

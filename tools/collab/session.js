@@ -849,7 +849,10 @@ window.startCollab = async function (ui, invite) {
     inboundSaves.get(id).done = true;
     dirty = true;
     save().then(ok => {
-      if (ok && !stopped && !doc.store.pendingStructs && !doc.store.pendingDs) reply(16);
+      if (stopped) return;
+      const committed = ok && !doc.store.pendingStructs && !doc.store.pendingDs;
+      if (committed) reply(16);
+      ui.saved?.(names.get(id) || id.slice(0, 5), committed);
     });
   }
   function receive(id, packet) {

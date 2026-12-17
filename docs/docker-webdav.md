@@ -1,6 +1,6 @@
 # Docker Private Server with Nextcloud
 
-Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.1-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.1 .`.
+Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.2-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.2 .`.
 
 ## Example deployment
 
@@ -9,7 +9,7 @@ Create an untracked Compose file outside the repository. Set NKDB_TOKEN to a ran
 ```yaml
 services:
   nkdb:
-    image: nkdb:3.0.1
+    image: nkdb:3.0.2
     ports:
       - "127.0.0.1:8080:8080"
     environment:

@@ -2,6 +2,26 @@
 
 GitHub Releases · UTC
 
+## [v3.0.2](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.2) · 2026-12-17
+
+### EN · Project history and save notifications
+
+- **Improvements** · Compare manual saves on each project card and restore in place with a recovery point.
+- **Collaboration** · Set your name when creating a room. Participants receive a local save notification with the initiator’s name.
+- **New features** · WebDAV accepts HTTP after a cleartext warning. Prefer HTTPS. Replace cloud files with strong ETag checks.
+
+### IT · Cronologia progetti e notifiche di salvataggio
+
+- **Miglioramenti** · Confronta i salvataggi dalla scheda del progetto e ripristina sul posto con un punto di recupero.
+- **Collaborazione** · Scegli il nome alla creazione della stanza. Ogni partecipante riceve una notifica locale con il nome di chi ha avviato il salvataggio.
+- **Novità** · WebDAV accetta HTTP dopo un avviso sulla trasmissione in chiaro. Preferisci HTTPS. Sostituisci file cloud con controllo ETag forte.
+
+### ZH · 项目历史与保存提示
+
+- **功能改进** · 展开项目卡片可对比手动保存记录，原位恢复前保留恢复点。
+- **多人协作** · 创建房间时可设置昵称。成员收到包含发起人昵称的本机保存提示。
+- **新增功能** · WebDAV 支持确认明文风险后使用 HTTP，推荐 HTTPS。替换云端文件时校验强 ETag。
+
 ## [v3.0.1](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.1) · 2026-12-17
 
 ### EN · ER reports and shared saves
