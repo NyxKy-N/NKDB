@@ -5,7 +5,7 @@ const folder=path.resolve(process.argv[2]),dir='NKDB-'+v+'-macOS',zip=dir+'-Univ
 const min=process.env.MAC_MIN||'13.0';
 const release='https://github.com/NyxKy-N/NKDB/releases/tag/v'+v;
 const pad=i=>String(i).padStart(2,'0');
-const logo='<img width="66" src="../assets/img/nkdb-192.png">';
+const logo='<img width="66" src="../../assets/img/nkdb-512.png">';
 const styles=`
 *{box-sizing:border-box} @page{size:A4;margin:0}
 body{margin:0;color:#21212d;background:white;font:17px/1.56 Arial,"Noto Sans SC",sans-serif}
@@ -51,7 +51,7 @@ const row=items=>'<div class="path">'+items.map(x=>'<span>'+x+'</span>').join('<
       const src=path.resolve('dist/'+lang+'.html');
       fs.writeFileSync(src,html.replaceAll('{v}',v).replaceAll('{min}',min).replaceAll('{zip}',zip).replaceAll('{dir}',dir));
       await p.goto(require('node:url').pathToFileURL(src).href);
-      await p.evaluate(async()=>{ await document.fonts.ready; });
+      await p.evaluate(async()=>{ await document.fonts.ready;await document.images[0].decode(); });
       const fit=await p.evaluate(()=>Array.from(document.querySelectorAll('section'),s=>s.lastChild.offsetTop-(s.lastChild.previousSibling.offsetTop+s.lastChild.previousSibling.offsetHeight)));
       console.log(lang,fit);
       if(Math.min(...fit)<8)throw Error('Guide overflow');

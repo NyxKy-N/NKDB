@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --ignore-scripts
           npm install --prefix dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
           python3 -m pip install dmgbuild pymupdf
       - name: Universal apps, native verification, guides and disk image

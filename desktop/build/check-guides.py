@@ -9,7 +9,7 @@ files={unicodedata.normalize("NFC",p.name):p for p in folder.iterdir()}
 assert set(files)==set(names+['NKDB.app','NKDB Exam.app',f'NKDB-{v}.dmg']),files.keys()
 for name,phrase in zip(names,['First launch','首次启动','Primo avvio']):
     with pymupdf.open(files[name]) as doc:
-        assert len(doc)==7
+        assert len(doc)==7 and doc[0].get_images()
         assert phrase in doc[3].get_text()
         fonts=set()
         for page in doc:
