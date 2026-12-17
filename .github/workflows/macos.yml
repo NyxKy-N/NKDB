@@ -1,0 +1,48 @@
+name: macOS Universal
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      source:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          npm ci --no-audit --no-fund
+          npm install --prefix dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5
+          python3 -m pip install dmgbuild pymupdf
+      - name: Universal apps, native verification, guides and disk image
+        env:
+          SMOKE_ONLY: ${{ inputs.smoke }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: bash build/mac.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.smoke }}
+        with:
+          name: package-mac
+          path: out/*-macOS-Universal.zip
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

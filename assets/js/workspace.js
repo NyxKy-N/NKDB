@@ -651,6 +651,19 @@
     palette, compareER, install, header,
     check,
   };
+  if(window.deepdbDesktop?.platform==='darwin') addEventListener('nkdb:menu',async e=>{
+    try {
+      if(e.detail==='projects') location.hash='#/tools/projects';
+      if(e.detail==='save'){
+        if(DDB.room.active)await DDB.room.saveTogether();
+        else {await snapshot(new Date().toLocaleString()); DDB.ui.toast(t('Saved','Salvato','已保存'),'ok');}
+      }
+      if(e.detail==='export'){
+        flush();
+        DDB.io.download(current().name+'.nkdb',JSON.stringify(await pack()),'application/json');
+      }
+    } catch(err){ DDB.ui.toast(err.message,'err'); }
+  });
   const words = [
     ['Entity', 'Entità', '实体'],
     ['Relationship', 'Associazione', '联系'],
