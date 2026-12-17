@@ -142,77 +142,178 @@
     diagnostics.button(t('Copy diagnostics','Copia diagnostica','复制诊断信息'),()=>navigator.clipboard.writeText(pre.textContent));
     const link=document.createElement('a');link.textContent='GitHub Issues';link.href='https://github.com/NyxKy-N/deepDB/issues';link.target='_blank';link.rel='noopener noreferrer';diagnostics.body.append(link);
   }
-  // A binding belongs to this project and tab. Never persist its credentials.
-  let binding, cloudTimer;
+  // Bind credentials to this origin, project and destination. The key stays in IndexedDB.
+  const slot = WS.id+'/dav-v2', enabled='dav-active-'+WS.id;
   const strong = tag => /^"[^"]*"$/.test(tag || '');
-  function showSync(message, warn=false) {
+  const lock=fn=>navigator.locks ? navigator.locks.request('nkdb-'+slot,fn) : fn();
+  const context=url=>bytes(JSON.stringify([slot,url]));
+  const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+slot):null;
+  let binding, timer, refreshTimer, generation=0;
+  const conflict=t('Cloud conflict. Changes paused. Compare both copies.', 'Conflitto cloud. Confronta le due copie.', '云端冲突，已暂停同步，请核对本机和云端副本。');
+  const label=()=>t('Synced','Sincronizzato','已同步')+' · '+binding.name+' · '+new Date().toLocaleTimeString();
+  function showSync(message,warn=false){
     const status=document.querySelector('[data-sync-state]');
     if(status) status.textContent=message;
-    if(binding) binding.message=message;
-    if(warn) DDB.ui.toast(message,'warn',6500);
+    if(binding)binding.message=message;
+    if(warn)DDB.ui.toast(message,'warn',6500);
   }
-  function stopSync(){
-    clearTimeout(cloudTimer);
-    binding?.controller?.abort();
+  function detach(){
+    generation++;
+    clearTimeout(timer);
+    clearTimeout(refreshTimer);
+    binding?.ctl?.abort();
     binding=null;
-    showSync(t('Auto-sync off','Sincronizzazione disattivata','自动同步已关闭'));
   }
-  function schedule(wait=1500){
-    if(!binding || binding.blocked) return;
-    binding.dirty=true;
-    clearTimeout(cloudTimer);
-    showSync(navigator.onLine ? t('Upload pending','Invio in attesa','等待上传') :
-      t('Offline · saved locally','Offline · salvato in locale','离线 · 已保存到本机'));
-    cloudTimer=setTimeout(upload,wait);
+  async function stopSync(){
+    detach();
+    WS.set(enabled,false);
+    await lock(()=>WS.file(slot,null));
+    channel?.postMessage('stop');
+    showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'));
   }
-  async function upload(){
-    const job=binding;
-    if(!job || job.blocked || job.busy || !job.dirty || !navigator.onLine) return;
-    job.busy=true;
-    job.dirty=false;
+  async function bind(job){
+    detach();
+    if(crypto.subtle){
+      const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:context(job.url)},key,bytes(job.auth));
+      const {auth,...info}=job;
+      await lock(()=>WS.file(slot,{key,iv,cipher,...info}));
+      WS.set(enabled,true);
+      channel?.postMessage('reset');
+    }
+    binding=job;
+    schedule(0);
+  }
+  async function resume(){
+    detach();
+    if(!WS.json(enabled,false))return;
+    const token=generation;
     try {
-      const body=JSON.stringify(await pack());
+      const row=await WS.file(slot);
+      if(!row||token!==generation)return;
+      const auth=new TextDecoder().decode(await crypto.subtle.decrypt(
+        {name:'AES-GCM',iv:row.iv,additionalData:context(row.url)},row.key,row.cipher));
+      if(token!==generation)return;
+      binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,mode:row.mode};
+      schedule(300);
+    } catch {showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
+  }
+  if(channel) channel.onmessage=e=>{if(e.data==='stop')detach();else if(e.data==='reset')resume();};
+  function schedule(ms=1500){
+    if(!binding||binding.blocked)return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>sync(),ms);
+  }
+  function fingerprint(obj){
+    const raw=JSON.stringify([WS.kinds.map(k=>obj.data[k]??null),obj.database||'']);
+    return crypto.subtle?digest(raw):raw;
+  }
+  const problem=status=>Object.assign(Error(),{status});
+  async function saveTag(job,tag,base){
+    if(!strong(tag))throw problem(428);
+    if(crypto.subtle){
+      const row=await WS.file(slot);
+      if(row?.uid!==job.uid || job!==binding)return;
+      await WS.file(slot,{...row,tag,base,mode:'normal'});
+    }
+    Object.assign(job,{tag,base,mode:'normal',failures:0});
+    showSync(label());
+  }
+  async function call(job,method,headers,body){
+    const response=await fetch(job.url,{method,headers:{Authorization:job.auth,...headers},body,
+      credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.ctl.signal});
+    if(!response.ok && response.status!==304)throw problem(response.status);
+    return response;
+  }
+  async function sync(){
+    const job=binding;
+    if(!job||job.busy||job.blocked)return;
+    if(!navigator.onLine){showSync(t('Offline · saved locally','Offline · salvato in locale','离线 · 已保存到本机'));return;}
+    job.busy=true;
+    job.ctl=new AbortController();
+    const timeout=setTimeout(()=>job.ctl.abort(),45000);
+    try {
+      await lock(async()=>{
+        if(job!==binding)return;
+        if(crypto.subtle){
+          const row=await WS.file(slot);
+          if(row?.uid!==job.uid)return detach();
+          Object.assign(job,{tag:row.tag,base:row.base,mode:row.mode});
+        }
+        job.flushing=true;
+        dispatchEvent(new Event('nkdb:flush'));
+        job.flushing=false;
+        const snapshot=await pack(), local=await fingerprint(snapshot);
+        if(job!==binding)return;
+        if(job.mode==='push'||(job.mode==='normal' && local!==job.base)){
+          const body=JSON.stringify(snapshot);
+          if(bytes(body).length>67108864)throw problem(413);
+          const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':job.tag},body);
+          if(job===binding)await saveTag(job,res.headers.get('etag'),local);
+          return;
+        }
+        const res=await call(job,'GET',job.mode==='pull'?{'If-Match':job.tag}:{'If-None-Match':job.tag});
+        if(job!==binding)return;
+        if(res.status===304){job.failures=0;showSync(label());return;}
+        const tag=res.headers.get('etag');
+        if(!strong(tag))throw problem(428);
+        if(Number(res.headers.get('content-length'))>67108864)throw problem(413);
+        const chunks=[], reader=res.body.getReader();
+        let size=0;
+        for(;;){
+          const {value,done}=await reader.read();
+          if(done)break;
+          if((size+=value.length)>67108864){await reader.cancel();throw problem(413);}
+          chunks.push(value);
+        }
+        const remote=JSON.parse(await new Blob(chunks).text());
+        if(remote?.format!=='deepDB/2'||!remote.data||Array.isArray(remote.data)||typeof remote.data!=='object'||
+          (remote.data.er && (!Array.isArray(remote.data.er.model?.entities)||!Array.isArray(remote.data.er.model?.relationships))))throw problem(422);
+        WS.check(remote.data);
+        const next=await fingerprint(remote);
+        if(job!==binding)return;
+        if(next!==local){
+          if(DDB.room.active || DDB.room.guest || document.querySelector('[contenteditable=true]:focus,textarea:focus,input:focus') || document.hidden){
+            showSync(t('Cloud update waiting for idle editor','Aggiornamento in attesa','等待结束编辑或协作后再更新'));return;
+          }
+          if(local!==job.base)throw problem(412);
+          await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding);
+          await saveTag(job,tag,next);
+          channel?.postMessage('changed');
+          if(document.body.dataset.route==='projects') document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
+          else if(document.body.dataset.route!=='home')location.reload();
+        }else await saveTag(job,tag,next);
+      });
+    } catch(err){
       if(job!==binding)return;
-      if(bytes(body).length>67108864)throw Object.assign(Error(),{status:413});
-      job.controller=new AbortController();
-      const timer=setTimeout(()=>job.controller.abort(),30000);
-      let res;
-      try {
-        res=await fetch(job.url,{method:'PUT',body,headers:{Authorization:job.auth,'Content-Type':'application/json','If-Match':job.tag},
-          credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.controller.signal});
-      } finally { clearTimeout(timer); }
-      if(job!==binding)return;
-      if(!res.ok)throw Object.assign(Error(),{status:res.status});
-      const tag=res.headers.get('etag');
-      if(!strong(tag))throw Object.assign(Error(),{status:428});
-      job.tag=tag;
-      job.failures=0;
-      showSync(t('Synced','Sincronizzato','已同步')+' · '+job.name+' · '+new Date().toLocaleTimeString());
-    } catch(err) {
-      if(job!==binding)return;
-      if(err.status>=400 && err.status<500 && err.status!==429){
+      if(err.status>=400 && err.status<500 && err.status!==429 || err instanceof SyntaxError){
         job.blocked=true;
-        showSync(err.status===412 ? t('Cloud conflict. Upload paused. Compare the remote copy first.',
-          'Conflitto cloud. Invio sospeso. Confronta la copia remota.','云端文件已变更，上传暂停。请先核对远程副本。') :
-          t('Sync paused. Check permissions, size and exposed ETag.','Sincronizzazione sospesa. Verifica permessi, dimensione ed ETag esposto.','同步暂停，请检查权限、大小和 ETag 响应头。'),true);
+        showSync(err.status===412 ? conflict : t('Sync paused. Check credentials, project format and ETag.','Sincronizzazione sospesa. Verifica credenziali, formato ed ETag.','同步暂停，请检查授权、项目格式和 ETag。'),true);
       }else{
-        job.dirty=true;
-        if(!job.failures++) showSync(t('Upload failed. Retrying…','Invio non riuscito. Nuovo tentativo…','上传失败，正在重试…'),true);
+        job.failures=(job.failures||0)+1;
+        showSync(t('Retrying sync…','Nuovo tentativo…','同步失败，正在重试…'),job.failures===1);
       }
     } finally {
+      clearTimeout(timeout);
       job.busy=false;
-      if(binding===job && job.dirty) schedule(Math.min(60000,1500*2**job.failures));
+      if(job===binding&&!job.blocked){
+        clearTimeout(refreshTimer);
+        refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):20000);
+      }
     }
   }
-  window.addEventListener('online',()=>{if(binding?.dirty)schedule(50)});
-  window.addEventListener('nkdb:changed',()=>schedule());
+  window.addEventListener('online',()=>schedule(50));
+  window.addEventListener('focus',()=>schedule(500));
+  window.addEventListener('nkdb:changed',()=>{if(!binding?.flushing)schedule();});
+  resume();
   function cloud(main){
     const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
     const hint=document.createElement('p');
     hint.textContent=t(
-      'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP. Credentials stay in memory for this tab.',
-      'Nextcloud, ownCloud o WebDAV. HTTPS consigliato. HTTP solo su reti fidate. Abilita CORS tra origini diverse. Le pagine HTTPS possono bloccare HTTP. Credenziali solo in memoria per questa scheda.',
-      '支持 Nextcloud、ownCloud 和 WebDAV。推荐 HTTPS，HTTP 仅限可信网络。跨域需允许 CORS，HTTPS 页面可能阻止 HTTP。凭据仅保留在本标签页内存中。');
+      'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP.',
+      'Nextcloud, ownCloud o WebDAV. HTTPS consigliato. HTTP solo su reti fidate. Abilita CORS tra origini diverse. Le pagine HTTPS possono bloccare HTTP.',
+      '支持 Nextcloud、ownCloud 和 WebDAV。推荐 HTTPS，HTTP 仅限可信网络。跨域需允许 CORS，HTTPS 页面可能阻止 HTTP。');
     body.append(hint);
     const unique = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');
     let approved = '';
@@ -278,15 +379,26 @@
         },remote);
         const etag=value('getetag').trim();
         if (/^"[^"]*"$/.test(etag) && /\.nkdb$/i.test(file)) {
-          button(t('Auto-sync','Sincronizza','自动同步')+' · '+file,async()=>{
+          async function attach(mode){
             if(base()!==start || !user.value || !pw.value || (start.startsWith('http:') && approved!==new URL(start).origin)) throw Error();
-            if(!confirm(t('Replace this cloud file with the current project and upload edits automatically until this tab reloads? Credentials remain in memory.',
-              'Sostituire il file cloud con il progetto attuale e inviare le modifiche fino al ricaricamento? Credenziali in memoria.',
-              '用当前项目替换云端文件，并自动上传后续修改，直到刷新或关闭标签页？凭据将保留在内存中。')+'\n'+WS.current().name+' → '+start+file))return;
-            stopSync();
-            binding={url:start+encodeURIComponent(file),tag:etag,name:file,auth:'Basic '+b64(bytes(user.value+':'+pw.value)),failures:0};
-            schedule(0);
-          },remote);
+            const keep=crypto.subtle ? t('Remember encrypted access on this device until Stop sync. Use only a private profile.',
+              'Accesso cifrato su questo dispositivo fino a Ferma sincronizzazione. Usa un profilo privato.',
+              '授权会加密保存在此设备，直到停止同步。请仅在私人浏览器中使用。') :
+              t('Session only. Use HTTPS or localhost to remember access.','Solo sessione. Usa HTTPS o localhost per ricordare l’accesso.','当前仅限本次会话，使用 HTTPS 或 localhost 可记住授权。');
+            const action=mode==='push'?t('Replace the cloud file with this project, then sync both ways?',
+              'Sostituire il file cloud con questo progetto e sincronizzare in entrambe le direzioni?',
+              '先用本机项目替换云端文件，再双向同步？'):
+              t('Restore the cloud file over this project, then sync both ways?',
+              'Ripristinare il file cloud sul progetto locale e sincronizzare in entrambe le direzioni?',
+              '先用云端文件替换本机项目，再双向同步？');
+            if(!confirm(action+'\n'+WS.current().name+' · '+start+file+'\n'+keep))return;
+            const auth='Basic '+b64(bytes(user.value+':'+pw.value));
+            dispatchEvent(new Event('nkdb:flush'));
+            const initial=await fingerprint(await pack());
+            await bind({url:start+encodeURIComponent(file),tag:etag,name:file,auth,mode,uid:unique(),base:initial});
+          }
+          button(t('Auto-sync','Sincronizza','自动同步')+' · '+file,()=>attach('push'),remote);
+          button(t('Start from cloud','Parti dal cloud','从云端开始')+' · '+file,()=>attach('pull'),remote);
           button(t('Replace','Sostituisci','替换') + ' · ' + file, async()=>{
             if (!confirm(t('Replace this cloud file with the current project?', 'Sostituire il file cloud con il progetto corrente?', '用当前项目替换云端文件？') + '\n' + file)) return;
             const data=await pack();
@@ -306,7 +418,7 @@
       WS.set('davProfiles',profiles);refresh();chooser.value=id;
     });
     button(t('Disconnect','Disconnetti','断开连接'),async()=>{
-      stopSync();
+      await stopSync();
       profiles=profiles.filter(x=>x.id!==chooser.value);WS.set('davProfiles',profiles);refresh();chooser.onchange();
     });
     button(t('Create folder','Crea cartella','创建文件夹'),async()=>{if(!folder.value.trim())throw Error();await request('MKCOL')});
@@ -318,8 +430,12 @@
     const state=document.createElement('p');
     state.dataset.syncState='';
     state.setAttribute('role','status');
-    state.textContent=binding?.message || t('List files to enable automatic uploads for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用自动上传。');
+    state.textContent=binding?.message || t('List files to enable two-way sync for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用双向同步。');
     body.append(state);
+    button(t('Sync now','Sincronizza ora','立即同步'),async()=>{
+      if(!binding)throw Error();
+      binding.blocked=false;await sync();return binding?.message;
+    });
     button(t('Stop sync','Ferma sincronizzazione','停止同步'),stopSync);
     body.append(remote);
   }

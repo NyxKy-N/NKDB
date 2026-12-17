@@ -13,6 +13,7 @@ const version=require('../package.json').version;
       const page=await app.firstWindow();
       page.setDefaultTimeout(12000);
       await page.waitForFunction(()=>window.WS && window.DDB);
+      await page.waitForTimeout(500);
       const info=await app.evaluate(({app,Menu,BrowserWindow})=>({
         dir:app.getPath('userData'),version:app.getVersion(),arch:process.arch,
         menu:Menu.getApplicationMenu().items.map(i=>i.label),

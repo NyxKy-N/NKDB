@@ -118,7 +118,7 @@
       DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
     }
   }
-  async function replaceVersion(pid, obj) {
+  async function replaceVersion(pid, obj, expected, valid) {
     if (DDB.room?.active || DDB.room?.guest) throw Error(t('Leave the room before restoring.', 'Esci dalla stanza prima del ripristino.', '恢复前请先退出协作。'));
     if (!list().some(p => p.id === pid && !p.deleted) || obj?.format !== 'deepDB/2' ||
         !obj.data || Array.isArray(obj.data) || typeof obj.data !== 'object' ||
@@ -147,6 +147,9 @@
           const project = list().find(p => p.id === pid && !p.deleted);
           const before = {format:'deepDB/2', name:project.name, data, created:new Date().toISOString(),
             database:database.result ? base64(database.result) : ''};
+          if(expected && (!valid() || DDB.room.active || DDB.room.guest || failed.size ||
+            before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
+            throw Object.assign(Error('Draft changed'),{status:412});
           const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:json('nickname','Local'), obj:before};
           store.put(retain([rollback,...(history.result || [])]),pid + '/history');

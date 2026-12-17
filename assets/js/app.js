@@ -265,6 +265,7 @@ const ROUTES = {
     }
     return SCRIPT_CACHE[src];
   }
+  if (WS.json('dav-active-'+WS.id,false)) loadScript('assets/js/recovery.js').catch(()=>{});
   function ensureRoute(route) {
     const list = (route && route.scripts) || [];
     // Dynamic classic scripts with async=false execute in insertion order.

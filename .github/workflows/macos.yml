@@ -2,6 +2,9 @@ name: macOS Universal
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        type: choice
+        options: [macos-15, macos-15-intel, macos-latest]
       smoke:
         type: boolean
         default: false
@@ -14,7 +17,7 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -31,7 +34,7 @@ jobs:
           python-version: '3.12'
       - run: |
           npm ci --no-audit --no-fund
-          npm install --prefix dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5
+          npm install --prefix dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
           python3 -m pip install dmgbuild pymupdf
       - name: Universal apps, native verification, guides and disk image
         env:

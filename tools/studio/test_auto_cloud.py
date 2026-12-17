@@ -16,12 +16,14 @@ with sync_playwright() as pw:
     def dav(route):
         req=route.request
         headers={"access-control-allow-origin":base.rstrip("/"),"access-control-allow-headers":"*",
-            "access-control-allow-methods":"PROPFIND, PUT","access-control-expose-headers":"ETag"}
-        headers["access-control-allow-headers"]="authorization, depth, content-type, if-match"
+            "access-control-allow-methods":"PROPFIND, PUT, GET","access-control-expose-headers":"ETag"}
+        headers["access-control-allow-headers"]="authorization, depth, content-type, if-match, if-none-match"
         if req.method=="OPTIONS":
             route.fulfill(status=204,headers=headers)
         elif req.method=="PROPFIND":
             route.fulfill(status=207,headers=headers,body='<d:multistatus xmlns:d="DAV:"><d:response><d:href>/files/demo.nkdb</d:href><d:getetag>"1"</d:getetag></d:response></d:multistatus>')
+        elif req.method=='GET':
+            route.fulfill(status=304,headers=headers)
         else:
             puts.append((req.headers["if-match"],json.loads(req.post_data)))
             headers["ETag"]='"%s"'%(len(puts)+1)

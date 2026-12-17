@@ -42,6 +42,8 @@ verify(){
 verify "$out"
 node build/mac-smoke.cjs "$out"
 if [[ "${SMOKE_ONLY:-}" == true ]]; then exit; fi
+MAC_MIN=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$out/NKDB.app/Contents/Info.plist")
+export MAC_MIN
 node build/manuals.cjs "$out"
 dmgbuild -s build/dmg.py -D "folder=$out" "NKDB $v" "$out/NKDB-$v.dmg"
 mount="$RUNNER_TEMP/nkdb-mount"
