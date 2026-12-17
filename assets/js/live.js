@@ -661,13 +661,13 @@ window.DDB.liveShare = function (button, editor) {
       panel.querySelector('img')?.remove();
       panel.append(img);
     });
-    action(WS.t('Private server', 'Server privato', '私人服务器'), () => {
-      const token = prompt(
+    action(WS.t('Private server', 'Server privato', '私人服务器'), async () => {
+      const token = await WS.ask(
         WS.t(
           'Backup future rooms to this private server. Enter token or clear to disable.',
           'Backup delle prossime stanze. Token o vuoto per disattivare.',
           '将以后加入的房间备份到本站私人服务器。输入令牌，留空关闭。',
-        ),
+        ),'',true,
       );
       if (token === null) return;
       if (token) sessionStorage.setItem('ddb:vault', token);

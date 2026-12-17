@@ -256,9 +256,9 @@ window.boardTools = function ({
         current().push({id:uid('reply'),parentId:id,name:input.value.trim(),author:WS.json('nickname',''),at:Date.now(),x:0,y:0,target:'',color:'',region:false,resolved:false});
         changed();draw();
       });
-      control(t('Edit','Modifica','编辑'),()=>{
+      control(t('Edit','Modifica','编辑'),async()=>{
         const n=get();if(!n)return;
-        const text=prompt(t('Note','Nota','便签'),n.name);
+        const text=await WS.ask(t('Note','Nota','便签'),n.name);
         if(text?.trim()){n.name=text.trim();changed();draw()}
       });
       control(root.resolved?t('Reopen','Riapri','重新打开'):t('Resolve','Risolvi','解决'),()=>{
@@ -271,8 +271,8 @@ window.boardTools = function ({
     }
     document.body.append(d);d.onclose=()=>d.remove();draw();d.showModal();
   }
-  function note(region = false) {
-    const text = prompt(t('Note / comment', 'Nota / commento', '便签 / 评论'));
+  async function note(region = false) {
+    const text = await WS.ask(t('Note / comment', 'Nota / commento', '便签 / 评论'));
     if (!text) return;
     const n = selected()[0],
       p = center();

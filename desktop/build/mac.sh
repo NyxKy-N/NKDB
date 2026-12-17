@@ -32,11 +32,11 @@ verify(){
     plutil -p "$a/Contents/Info.plist" | grep -E 'CFBundleIdentifier|LSMinimumSystemVersion|CFBundleShortVersionString'
     while IFS= read -r -d '' bin; do
       if file "$bin" | grep 'Mach-O' >/dev/null; then
-        lipo -verify_arch x86_64 arm64 "$bin"
+        lipo "$bin" -verify_arch x86_64 arm64
         otool -L "$bin" >/dev/null
       fi
     done < <(find "$a" -type f \( -perm -111 -o -name '*.dylib' \) -print0)
-    lipo -archs "$a/Contents/MacOS/$name"
+    lipo "$a/Contents/MacOS/$name" -archs
   done
 }
 verify "$out"

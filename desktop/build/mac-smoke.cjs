@@ -57,6 +57,9 @@ const version=require('../package.json').version;
       await invoke('Cmd+O');
       await page.locator('.ws-tabs').waitFor();
       await page.waitForFunction(()=>!!window.NKStorage);
+      await page.locator('[data-do="new"]').click();
+      await page.locator('dialog[open] input').waitFor();
+      await page.keyboard.press('Escape');
       assert(await page.evaluate(()=>typeof DDB.room.saveTogether==='function' && typeof NKStorage.cloud==='function'));
     }
     assert.equal(dirs.size,2);

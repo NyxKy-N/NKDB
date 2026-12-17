@@ -412,13 +412,13 @@
       push: () => server(true),
       pull: () => server(false),
       resume: () => go('er'),
-      new: () => create(prompt(t('Project name', 'Nome progetto', '项目名'))),
+      new: async () => create(await WS.ask(t('Project name', 'Nome progetto', '项目名'))),
       open: (pid) => (pid === id ? go('er') : open(pid)),
       pin:pid=>{meta({pinned:!find(pid).pinned},pid);render()},
-      details:pid=>{
-        const item=find(pid),tags=prompt(t('Tags','Tag','标签'),item.tags||'');
+      details:async pid=>{
+        const item=find(pid),tags=await WS.ask(t('Tags','Tag','标签'),item.tags||'');
         if(tags===null)return;
-        const description=prompt(t('Description','Descrizione','描述'),item.description||'');
+        const description=await WS.ask(t('Description','Descrizione','描述'),item.description||'');
         if(description!==null){meta({tags,description},pid);render()}
       },
       star: (pid) => {
@@ -429,11 +429,11 @@
         meta({ deleted: !find(pid).deleted }, pid);
         render();
       },
-      rename: (pid) => {
+      rename: async (pid) => {
         const p = find(pid),
-          name = prompt(t('Name', 'Nome', '名称'), p.name);
+          name = await WS.ask(t('Name', 'Nome', '名称'), p.name);
         if (!name) return;
-        meta({ name, folder: prompt(t('Folder', 'Cartella', '文件夹'), p.folder || '') ?? p.folder }, pid);
+        meta({ name, folder: await WS.ask(t('Folder', 'Cartella', '文件夹'), p.folder || '') ?? p.folder }, pid);
         draw();
       },
       install: WS.install,

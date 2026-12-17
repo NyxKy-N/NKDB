@@ -512,6 +512,35 @@
         'Usa Installa app nel browser. Su iOS usa Condividi → Aggiungi alla schermata Home.',
         '在浏览器菜单中安装应用。iOS 请点分享 → 添加到主屏幕。'));
   }
+  async function ask(label,value='',secret=false){
+    if(!window.deepdbDesktop && !secret)return prompt(label,value);
+    const dialog=document.createElement('dialog');
+    dialog.className='ws-dialog';
+    dialog.dataset.i18nSkip='';
+    const form=document.createElement('form');
+    form.method='dialog';
+    const title=document.createElement('label'),field=document.createElement('input');
+    title.textContent=label;
+    field.autofocus=true;
+    field.value=value;
+    field.type=secret?'password':'text';
+    field.autocomplete=secret?'new-password':'off';
+    title.append(field);
+    form.append(title);
+    for(const [key,text] of [['ok',t('Confirm','Conferma','确认')],['cancel',t('Cancel','Annulla','取消')]]){
+      const b=document.createElement('button');
+      b.value=key;
+      b.textContent=text;
+      form.append(b);
+    }
+    dialog.append(form);
+    document.body.append(dialog);
+    return new Promise(resolve=>{
+      dialog.onclose=()=>{resolve(dialog.returnValue==='ok'?field.value:null);dialog.remove();};
+      dialog.showModal();
+      field.select();
+    });
+  }
   function palette() {
     if (document.querySelector('.ws-dialog[open]')) return;
     const d = document.createElement('dialog');
@@ -651,7 +680,7 @@
     extras,
     load,
     prefs,
-    palette, compareER, install, header,
+    palette, compareER, install, header, ask,
     check,
   };
   if(window.deepdbDesktop?.platform==='darwin') addEventListener('nkdb:menu',async e=>{
