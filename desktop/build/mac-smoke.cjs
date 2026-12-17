@@ -12,7 +12,7 @@ const version=require('../package.json').version;
       app.process().stderr.on('data',d=>console.log(d.toString().slice(0,200)));
       const page=await app.firstWindow();
       page.setDefaultTimeout(12000);
-      await page.waitForFunction(()=>window.WS && window.DDB);
+      await page.waitForFunction(()=>!!window.WS && !!window.DDB);
       await page.waitForTimeout(500);
       const info=await app.evaluate(({app,Menu,BrowserWindow})=>({
         dir:app.getPath('userData'),version:app.getVersion(),arch:process.arch,
@@ -31,14 +31,17 @@ const version=require('../package.json').version;
       await page.evaluate(()=>location.hash='#/tools/er');
       const add=page.locator('[data-act=add-entity]').first;
       await add.waitFor();
+      await page.waitForTimeout(500);
       const count=await page.locator('.er-entity').count();
       await add.click();
       await page.locator('body').evaluate(()=>document.activeElement?.blur());
+      await page.waitForTimeout(450);
       const invoke=async accelerator=>app.evaluate(({Menu},key)=>{
         const item=Menu.getApplicationMenu().items.flatMap(i=>i.submenu?.items||[]).find(i=>i.accelerator===key);
         if(!item) throw Error(key);
         item.click();
       },accelerator);
+      console.log('Checking menu commands',name);
       await invoke('Cmd+Z');
       await page.waitForFunction(n=>document.querySelectorAll('.er-entity').length===n,count);
       await invoke('Cmd+Shift+Z');

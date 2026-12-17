@@ -155,6 +155,8 @@
     const status=document.querySelector('[data-sync-state]');
     if(status) status.textContent=message;
     if(binding)binding.message=message;
+    const tools=document.querySelector('[data-conflict]');
+    if(tools)tools.hidden=!binding?.blocked;
     if(warn)DDB.ui.toast(message,'warn',6500);
   }
   function detach(){
@@ -183,6 +185,7 @@
       channel?.postMessage('reset');
     }
     binding=job;
+    showSync(t('Syncing…','Sincronizzazione…','正在同步…'));
     schedule(0);
   }
   async function resume(){
@@ -199,7 +202,11 @@
       schedule(300);
     } catch {showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
   }
-  if(channel) channel.onmessage=e=>{if(e.data==='stop')detach();else if(e.data==='reset')resume();};
+  if(channel) channel.onmessage=e=>{
+    if(e.data==='stop')detach();
+    else if(e.data==='reset')resume();
+    else if(e.data==='changed')DDB.ui.toast(t('Updated in another tab. Reload before editing.','Aggiornato in un’altra scheda. Ricarica prima di modificare.','其他标签页已更新，请刷新后再编辑。'),'warn');
+  };
   function schedule(ms=1500){
     if(!binding||binding.blocked)return;
     clearTimeout(timer);
@@ -279,10 +286,12 @@
           }
           if(local!==job.base)throw problem(412);
           await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding);
-          await saveTag(job,tag,next);
-          channel?.postMessage('changed');
-          if(document.body.dataset.route==='projects') document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
-          else if(document.body.dataset.route!=='home')location.reload();
+          try { await saveTag(job,tag,next); }
+          finally {
+            channel?.postMessage('changed');
+            if(document.body.dataset.route==='projects') document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
+            else if(document.body.dataset.route!=='home')location.reload();
+          }
         }else await saveTag(job,tag,next);
       });
     } catch(err){
@@ -431,7 +440,37 @@
     state.dataset.syncState='';
     state.setAttribute('role','status');
     state.textContent=binding?.message || t('List files to enable two-way sync for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用双向同步。');
-    body.append(state);
+    const resolve=document.createElement('div');
+    resolve.dataset.conflict='';
+    resolve.hidden=!binding?.blocked;
+    button(t('Review cloud version','Controlla versione cloud','核对云端版本'),async()=>{
+      const job=binding;
+      if(!job || job.busy)throw Error();
+      const res=await fetch(job.url,{headers:{Authorization:job.auth},credentials:'omit',
+        cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
+      const tag=res.headers.get('etag');
+      if(!res.ok || !strong(tag) || Number(res.headers.get('content-length'))>67108864)throw Error();
+      const obj=await res.json();
+      if(job!==binding || obj?.format!=='deepDB/2' || !obj.data)throw Error();
+      WS.check(obj.data);
+      WS.compareER(obj.data.er?.model,WS.data().er?.model,t('Cloud → Local','Cloud → Locale','云端 → 本机'));
+      resolve.querySelector('[data-choices]')?.remove();
+      const choices=document.createElement('div');
+      choices.dataset.choices='';
+      resolve.append(choices);
+      button(t('Download cloud copy','Scarica copia cloud','下载云端副本'),()=>DDB.io.download(job.name,JSON.stringify(obj),'application/json'),choices);
+      for(const [mode,question] of [
+        ['pull',t('Replace local project','Sostituisci progetto locale','替换本机项目')],
+        ['push',t('Replace cloud file','Sostituisci file cloud','替换云端文件')]]){
+        button(question,async()=>{
+          if(binding!==job||!confirm(question+'? '+job.name))return;
+          dispatchEvent(new Event('nkdb:flush'));
+          await bind({url:job.url,tag,name:job.name,auth:job.auth,mode,uid:unique(),base:await fingerprint(await pack())});
+          choices.remove();
+        },choices);
+      }
+    },resolve);
+    body.append(state,resolve);
     button(t('Sync now','Sincronizza ora','立即同步'),async()=>{
       if(!binding)throw Error();
       binding.blocked=false;await sync();return binding?.message;

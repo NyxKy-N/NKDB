@@ -55,11 +55,11 @@
     {
       "version": "3.0.3",
       "date": "2026-12-17",
-      "title": "Visual history, cloud uploads and room recovery",
+      "title": "Two-way cloud sync, macOS and shared history",
       "changes": [
         {
           "category": "new",
-          "text": "Compare ER versions visually. Bind a WebDAV file to upload edits automatically, retry offline changes and pause on conflicts."
+          "text": "Compare ER versions visually. Sync project edits in both directions with WebDAV and pause on conflicts. Secure browser profiles can remember encrypted authorization."
         },
         {
           "category": "collaboration",
@@ -72,25 +72,31 @@
         {
           "category": "ui",
           "text": "Switch project tabs, find ER objects with Ctrl+K and install the app from Projects. New nodes look for free space."
+        },
+        {
+          "category": "new",
+          "text": "One macOS Universal ZIP includes Standard, Exam, a shared DMG and three installation guides. Both apps use ad-hoc signatures without Apple notarization."
         }
       ],
       "translations": {
         "it": {
-          "title": "Cronologia visiva, cloud e ripristino condiviso",
+          "title": "Cloud bidirezionale, macOS e cronologia condivisa",
           "changes": [
-            "Confronta le versioni ER sul diagramma. Collega un file WebDAV per inviare modifiche, riprovare al ritorno online e fermarti in caso di conflitto.",
+            "Confronta le versioni ER sul diagramma. Sincronizza il progetto in entrambe le direzioni con WebDAV. In caso di conflitto la sincronizzazione si ferma. I profili sicuri possono ricordare l’accesso cifrato.",
             "Salva e ripristina insieme i quattro strumenti. Consulta le attività e delega agli amministratori la disconnessione degli editor.",
             "Personalizza titolo e scuola. Esporta la relazione Word con indice, diagramma e numeri di pagina.",
-            "Cambia scheda, cerca elementi ER con Ctrl+K e installa da Progetti. I nuovi nodi cercano spazio libero."
+            "Cambia scheda, cerca elementi ER con Ctrl+K e installa da Progetti. I nuovi nodi cercano spazio libero.",
+            "Un solo ZIP macOS Universal contiene Standard, Exam, un DMG comune e tre guide. Firma ad hoc senza autenticazione notarile Apple."
           ]
         },
         "zh": {
-          "title": "图形对比、云端上传与协作恢复",
+          "title": "双向云同步、macOS 与共享历史",
           "changes": [
-            "在 ER 图上对比版本。绑定 WebDAV 文件后自动上传，断网重连后补传，出现冲突时暂停。",
+            "图形对比 ER 版本。WebDAV 支持双向同步，冲突时暂停，可在安全的浏览器环境中加密保存授权。",
             "共享四工具版本，房主可恢复并回退。查看会话动态，委派管理员断开编辑者。",
             "自定义报告标题和学校信息，导出包含目录、ER 图和页码的 Word 文档。",
-            "支持项目标签切换、Ctrl+K 查找 ER 元素和项目页安装入口。新增节点优先放在空位。"
+            "支持项目标签切换、Ctrl+K 查找 ER 元素和项目页安装入口。新增节点优先放在空位。",
+            "macOS Universal 压缩包含标准版、考试版、共用 DMG 和三语手册。两个应用采用临时签名，未经 Apple 公证。"
           ]
         }
       }

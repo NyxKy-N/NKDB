@@ -56,6 +56,16 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     p.wait_for_selector('.nk-section')
     p.locator('.nk-section summary').first.click()
     p.wait_for_timeout(600)
+    etag='"other-device"'
+    remote['data']['notes']['text']='simultaneous'
+    p.evaluate("WS.save('notes',{text:'ours'})")
+    p.get_by_text('Review cloud version',exact=True).click()
+    p.locator('.ws-compare button').click()
+    p.get_by_text('Replace local project',exact=True).click()
+    p.wait_for_function("WS.get('notes')?.text==='simultaneous'")
+    p.wait_for_function("WS.pack().then(f=>f.history.some(h=>h.recovery && h.obj.data.notes.text==='ours'))")
+    panel=p.locator('.nk-section').first
+    if not panel.evaluate("el=>el.open"):panel.locator('summary').click()
     p.get_by_text('Stop sync',exact=True).click()
     p.wait_for_function("WS.file(WS.id+'/dav-v2').then(x=>!x)")
     assert p.evaluate("!JSON.stringify(localStorage).includes('SYNTHETIC_ONLY')")

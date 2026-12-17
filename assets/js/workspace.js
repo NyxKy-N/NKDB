@@ -118,6 +118,7 @@
       DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
     }
   }
+  let replacing=false;
   async function replaceVersion(pid, obj, expected, valid) {
     if (DDB.room?.active || DDB.room?.guest) throw Error(t('Leave the room before restoring.', 'Esci dalla stanza prima del ripristino.', '恢复前请先退出协作。'));
     if (!list().some(p => p.id === pid && !p.deleted) || obj?.format !== 'deepDB/2' ||
@@ -150,6 +151,8 @@
           if(expected && (!valid() || DDB.room.active || DDB.room.guest || failed.size ||
             before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
             throw Object.assign(Error('Draft changed'),{status:412});
+          // Never let an old editor's pagehide handler re-save its stale model.
+          if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route)) replacing=true;
           const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:json('nickname','Local'), obj:before};
           store.put(retain([rollback,...(history.result || [])]),pid + '/history');
@@ -165,6 +168,7 @@
         } catch(e) { error=e; tx.abort(); }
       };
       tx.onabort = () => {
+        replacing=false;
         try {
           for (const [k,v,written] of writes.reverse()) if (localStorage.getItem(k) === written) put(k,v);
         } finally { reject(error || tx.error); }
@@ -176,6 +180,7 @@
       changed = false;
       unconfirmed.clear();
       baseline.clear();
+      if(!expected)dispatchEvent(new Event('nkdb:changed'));
     }
   }
   async function snapshot(label, manual = !!label) {
@@ -315,6 +320,7 @@
     changed = false;
   const save = DDB.draft.save;
   DDB.draft.save = function (k, v, initial = false) {
+    if(replacing)return false;
     let ok = false;
     try {
       if (conflict(k,v)) return false;

@@ -4,26 +4,29 @@ GitHub Releases · UTC
 
 ## [v3.0.3](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.3) · 2026-12-17
 
-### EN · Visual history, cloud uploads and room recovery
+### EN · Two-way cloud sync, macOS and shared history
 
-- **New features** · Compare ER versions visually. Bind a WebDAV file to upload edits automatically, retry offline changes and pause on conflicts.
+- **New features** · Compare ER versions visually. Sync project edits in both directions with WebDAV and pause on conflicts. Secure browser profiles can remember encrypted authorization.
 - **Collaboration** · Save and restore all four tools together. Review room activity and delegate editor disconnection to admins.
 - **Improvements** · Add a title, school and contents to reports. Export Word documents with diagrams and page numbers.
 - **UI & UX** · Switch project tabs, find ER objects with Ctrl+K and install the app from Projects. New nodes look for free space.
+- **New features** · One macOS Universal ZIP includes Standard, Exam, a shared DMG and three installation guides. Both apps use ad-hoc signatures without Apple notarization.
 
-### IT · Cronologia visiva, cloud e ripristino condiviso
+### IT · Cloud bidirezionale, macOS e cronologia condivisa
 
-- **Novità** · Confronta le versioni ER sul diagramma. Collega un file WebDAV per inviare modifiche, riprovare al ritorno online e fermarti in caso di conflitto.
+- **Novità** · Confronta le versioni ER sul diagramma. Sincronizza il progetto in entrambe le direzioni con WebDAV. In caso di conflitto la sincronizzazione si ferma. I profili sicuri possono ricordare l’accesso cifrato.
 - **Collaborazione** · Salva e ripristina insieme i quattro strumenti. Consulta le attività e delega agli amministratori la disconnessione degli editor.
 - **Miglioramenti** · Personalizza titolo e scuola. Esporta la relazione Word con indice, diagramma e numeri di pagina.
 - **Interfaccia e usabilità** · Cambia scheda, cerca elementi ER con Ctrl+K e installa da Progetti. I nuovi nodi cercano spazio libero.
+- **Novità** · Un solo ZIP macOS Universal contiene Standard, Exam, un DMG comune e tre guide. Firma ad hoc senza autenticazione notarile Apple.
 
-### ZH · 图形对比、云端上传与协作恢复
+### ZH · 双向云同步、macOS 与共享历史
 
-- **新增功能** · 在 ER 图上对比版本。绑定 WebDAV 文件后自动上传，断网重连后补传，出现冲突时暂停。
+- **新增功能** · 图形对比 ER 版本。WebDAV 支持双向同步，冲突时暂停，可在安全的浏览器环境中加密保存授权。
 - **多人协作** · 共享四工具版本，房主可恢复并回退。查看会话动态，委派管理员断开编辑者。
 - **功能改进** · 自定义报告标题和学校信息，导出包含目录、ER 图和页码的 Word 文档。
 - **界面与交互** · 支持项目标签切换、Ctrl+K 查找 ER 元素和项目页安装入口。新增节点优先放在空位。
+- **新增功能** · macOS Universal 压缩包含标准版、考试版、共用 DMG 和三语手册。两个应用采用临时签名，未经 Apple 公证。
 
 ## [v3.0.2](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.2) · 2026-12-17
 

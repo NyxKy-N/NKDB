@@ -207,11 +207,22 @@ Use the same test environment with `tools/collab/test_handoff.py` to test succes
 
 ## NKDB 3.0.3
 
+| Download | Package |
+| --- | --- |
+| [Windows x64 Standard](https://github.com/NyxKy-N/NKDB/releases/download/v3.0.3/NKDB-3.0.3-windows-x64-setup.exe) | Setup |
+| [Windows x64 Exam](https://github.com/NyxKy-N/NKDB/releases/download/v3.0.3/NKDB-Exam-3.0.3-windows-x64-setup.exe) | Setup |
+| [macOS Universal](https://github.com/NyxKy-N/NKDB/releases/download/v3.0.3/NKDB-3.0.3-macOS-Universal.zip) | Intel and Apple Silicon, both editions, one DMG and English, Chinese and Italian PDF guides |
+| [Docker Linux amd64](https://github.com/NyxKy-N/NKDB/releases/download/v3.0.3/NKDB-3.0.3-docker-linux-amd64.tar.gz) | Docker image archive |
+
+macOS 13 or later. Open the ZIP and use the included DMG to drag either or both apps into Applications. Apps are ad-hoc signed, without Developer ID or Apple notarization. Verify your source before following [Apple’s opening instructions](https://support.apple.com/en-us/102445). Update manually by replacing the apps after exporting backups. See the [Mac release process](desktop-mac/README.md).
+
 **Project versions.** Choose ER changes on a saved version to see added, removed and modified nodes. Use the text comparison for field details. Open a second project with Manage / New tab. Use Ctrl+K to search for projects, tools and ER elements.
 
 **Room versions.** Update all members before using shared history. Save for everyone records the four tools in the encrypted room. The history targets ten versions within a 3 MB budget, with a 2.4 MB single-version limit and a transport size guard. Larger rooms still request local checkpoints. Only the current host can initiate a restore in the app. A recovery point is written first. Session activity shows the latest 100 observed changes and can group edits or attribute forwarded changes to the forwarding peer. It is not an audit log. Admins can ask the host to disconnect editors. Roles reset on host changes. Editor links grant full shared editing capability. Use a separate read-only link for observers.
 
-**Cloud.** List a trusted WebDAV folder, upload a copy if needed, then select Auto-sync beside a .nkdb file. Confirming replaces that file with the active local project. Uploads require a strong ETag and CORS access to If-Match and the ETag response header. The app retries pending edits on reconnect in the same tab. On conflict it pauses. Download a separate copy before deciding what to keep. Closing, reloading or switching projects ends automatic uploads and clears credentials. Local drafts remain. No automatic remote downloads.
+**Two-way WebDAV.** In Projects / Add cloud, connect to a trusted server and list files. Select **Auto-sync** to initialize from the local project or **Start from cloud** to initialize from an existing .nkdb file. Back up both before confirming. The first transfer replaces the selected destination. The active project checks for updates about every 20 seconds and on focus or reconnection. Remote changes restore the model and database in place with a local recovery point. Project names, view preferences and local recovery history are managed separately. Incoming replacements wait during collaboration. If both sides changed, transfers pause. Review the cloud copy, download a backup and explicitly choose which copy to keep. This is file-level synchronization.
+
+Use HTTPS on a private browser profile. The app stores the authorization encrypted with a non-exportable Web Crypto key in IndexedDB and reconnects on the same origin and profile. Other scripts with access to this origin may still use the key. Choose **Stop sync** to forget access. Clearing site data, private browsing, a revoked password or a change of origin may require reconnection. Without Web Crypto, access lasts for this tab only. Use strong ETags, allow GET, PUT, PROPFIND and the Authorization, Depth, Content-Type, If-Match and If-None-Match headers in CORS, and expose ETag.
 
 **Reports and offline use.** Add a title and school, then export Word, HTML or print. DOCX includes a static contents list and footer page fields. Browser print pagination depends on print support. Install from Projects or add to the home screen. Load online once over HTTPS or localhost to cache the editor. Network services still need a connection.
 
@@ -229,7 +240,7 @@ Open **Projects** to import an existing project or upload a new copy to a truste
 
 ## Workspace
 
-Projects and Report share the workspace. Open Settings for display options, identity and shortcuts. Previous project data is retained. New releases support Windows x64 (Standard and Exam) and Docker Linux amd64.
+Projects and Report share the workspace. Open Settings for display options, identity and shortcuts. Previous project data is retained. Releases support Windows x64, macOS Universal and Docker Linux amd64.
 
 Live editing includes the designER diagram, translatER tables and columns, noER collections and fields, and the designQT tree. Switch tools in the room bar. The translatER source tracks the shared ER diagram while manual tables remain editable. Reports and other workspace pages stay local. Conflicting replacements of the same tree slot can supersede each other. Choose either a designER preview or a read-only summary of all four tools while the publisher stays connected. Host controls depend on cooperating clients. To exclude old link holders, start a new room and share its invitation privately.
 
