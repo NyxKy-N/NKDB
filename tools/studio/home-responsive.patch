@@ -1,0 +1,260 @@
+diff --git a/assets/css/home-alt.css b/assets/css/home-alt.css
+index abf8cbf..95ff0d3 100644
+--- a/assets/css/home-alt.css
++++ b/assets/css/home-alt.css
+@@ -1131,3 +1131,76 @@ html[lang="zh-CN"] .ah-slide-name { letter-spacing: 0.01em; }
+ .ah-service-sub { color: #8f8f8a; }
+ .ah-footer .ah-copy, .ah-footer .ah-fcols a { color: rgba(18, 18, 14, 0.9); }
+
++
++/* Keep the title, controls and preview in separate bands on short screens. */
++.ah-hero-sticky, .ah-works-sticky, .ah-statement-sticky { height: 100svh; }
++.ah-hero-bg { transition: none; }
++.ah-word { width: max-content; top: max(94px, 12svh); font-size: min(33vw, 33svh, 510px); }
++.ah-hero-meta { top: max(46svh, calc(108px + 29svh)); }
++.ah-dock { top: max(51svh, calc(142px + 29svh)); }
++.ah-reel { width: min(24vw, 39svh, 340px); }
++.ah-prod { top: 24svh; width: min(24vw, 41svh, 360px); }
++.ah-tagline { bottom: 8svh; }
++.ah-slide-copy, .ah-slide-visual { min-width: 0; }
++.ah-slide-window { max-width: 100%; }
++@media (min-width: 861px) and (max-height: 740px) {
++  .ah-prod-note { display: none; }
++  .ah-reel { width: min(22vw, 32svh); bottom: 5svh; }
++  .ah-tagline strong { font-size: min(2vw, 3.5svh); }
++  .ah-tagline em { font-size: min(2.5vw, 4svh); }
++}
++@media (max-width: 860px) {
++  .ah-word { top: max(90px, 14svh); font-size: min(42vw, 29svh); white-space: nowrap; }
++  .ah-hero-meta { top: 43svh; gap: 7px 22px; flex-wrap: wrap; right: 20px; }
++  .ah-dock { top: calc(43svh + 56px); }
++  .ah-tagline { bottom: max(74px, 13svh); }
++  .ah-slide { padding-inline: clamp(16px, 5vw, 36px); }
++  .ah-slide-visual { justify-content: center; }
++  .ah-slide-window { width: min(88vw, 520px, 53svh); }
++  .ah-slide-meta { flex-wrap: wrap; gap: 5px 12px; margin: 14px 0; }
++  .ah-slide-desc { font-size: clamp(13px, 2svh, 16px); margin-bottom: 14px; }
++}
++@media (max-width: 580px) {
++  .ah-word { left: 5vw; right: 5vw; font-size: min(45vw, 28svh); }
++  .ah-dock { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 18px; }
++  .ah-dock-link { min-height: 40px; align-items: center; }
++  .ah-hero-meta { flex-direction: column; }
++  .ah-hero-meta .ah-tiny { font-size: clamp(8px, 2.45vw, 11px); }
++  .ah-scroll { display: none; }
++  .ah-tagline { bottom: 7svh; }
++}
++@media (max-height: 620px) {
++  .ah-word { top: max(72px, 15svh); font-size: min(42vw, 28svh); }
++  .ah-prod, .ah-reel, .ah-scroll { display: none; }
++  .ah-hero-meta { top: max(44svh, calc(86px + 24svh)); }
++  .ah-dock { top: max(55svh, calc(137px + 24svh)); flex-wrap: wrap; }
++  .ah-slide-visual { display: none; }
++  .ah-slide { grid-template-columns: 1fr; }
++  .ah-slide-name { font-size: min(11vw, 12svh); }
++  .ah-slide-meta { margin: 10px 0; }
++  .ah-slide-desc { font-size: 13px; margin: 0 0 10px; }
++}
++@media (orientation: landscape) and (max-height: 520px) {
++  .ah-word { top: max(76px, 21svh); font-size: min(26vw, 38svh); }
++  .ah-hero-meta { display: none; }
++  .ah-dock { top: auto; bottom: 6svh; display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 12px; }
++  .ah-dock-link { min-height: 32px; font-size: 11px; }
++  .ah-tagline { right: 3vw; bottom: 9svh; max-width: 43vw; }
++  .ah-tagline strong { font-size: 14px; }
++  .ah-tagline em { font-size: 16px; }
++  .ah-proof { font-size: 8px; }
++  .ah-work-foot { bottom: 3svh; }
++  .ah-slide-meta { display: none; }
++  .ah-slide-desc { margin-top: 10px; }
++}
++
++@media (max-width: 370px) {
++  .ah-nav { padding-inline: 8px; }
++  .ah-nav-left .ah-pill { padding-inline: 10px; font-size: 11px; gap: 5px; white-space: nowrap; }
++}
++@media (max-height: 520px) and (max-width: 520px) {
++  .ah-hero-meta { display: none; }
++  .ah-dock { top: 54svh; }
++  .ah-tagline { bottom: 3svh; }
++  .ah-proof { display: none; }
++}
+diff --git a/assets/js/home-alt.js b/assets/js/home-alt.js
+index 59d4d5b..fba9753 100644
+--- a/assets/js/home-alt.js
++++ b/assets/js/home-alt.js
+@@ -265,8 +265,10 @@
+
+   function mount(root) {
+     var body = document.body;
+-    var vh = window.innerHeight;
+-    var latestY = window.scrollY;
++    var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
++    function still() { return motion.matches || document.documentElement.dataset.motion === 'off'; }
++    var lastFrame = -1, lastSlide = -1, lastHero, lastStatement;
++    var product = root.querySelector('.ah-prod');
+     var raf = 0;
+     var clockTimer = 0;
+     var io = null;
+@@ -305,27 +307,37 @@
+     function frame(p) {
+       var n = frames.length;
+       var idx = Math.min(n - 1, Math.floor(p * n + 0.15));
++      if (idx === lastFrame) return;
++      lastFrame = idx;
+       for (var i = 0; i < n; i++) frames[i].classList.toggle('on', i === idx);
+       if (reelLabel) reelLabel.textContent = REEL[idx].label;
+     }
+
+     function paint() {
+       raf = 0;
+-      var y = window.scrollY;
+-      var vh2 = window.innerHeight;
+-      if (vh2 !== vh) { vh = vh2; }
+-      /* hero */
+-      var heroH = hero.offsetHeight;
+-      var hp = clamp(y / Math.max(1, heroH - vh));
+-      var stops = STOPS;
+-      if (heroBg) heroBg.style.background = grad(stops, hp * 0.9);
+-      if (word) {
+-        word.style.transform = 'translate3d(0,' + (-hp * 14) + 'vh,0)';
+-        word.style.opacity = String(1 - hp * 0.25);
++      // Read geometry together, before updating any styles.
++      var y = Math.max(0, window.scrollY);
++      var vh = hero.firstElementChild.offsetHeight || window.innerHeight;
++      var hp = clamp(y / Math.max(1, hero.offsetHeight - vh));
++      var wr = works.getBoundingClientRect();
++      var wp = clamp(-wr.top / Math.max(1, wr.height - vh));
++      var sr = statement.getBoundingClientRect();
++      var sp = clamp(-sr.top / Math.max(1, sr.height - vh));
++      var svr = services.getBoundingClientRect();
++      var reduced = still();
++      var travel = reduced ? 0 : hp;
++      if (travel !== lastHero) {
++        lastHero = travel;
++        if (heroBg) heroBg.style.background = grad(STOPS, travel * 0.9);
++        if (word) {
++          word.style.transform = 'translate3d(0,' + (-travel * Math.min(vh * 0.075, 72)) + 'px,0)';
++          word.style.opacity = String(1 - travel * 0.18);
++        }
++        if (product) product.style.translate = '0 ' + (travel * Math.min(vh * 0.04, 36)) + 'px';
++        if (reel) frame(travel);
+       }
+-      if (reel) frame(clamp(y / Math.max(1, heroH * 0.9)));
+       /* the three floating controls shrink away while scrolling, pop back when it stops */
+-      if (lastY !== null && lastY !== y) {
++      if (!reduced && lastY !== null && lastY !== y) {
+         away.forEach(function (el) { if (el) el.classList.add('off'); });
+         clearTimeout(markIdle);
+         markIdle = setTimeout(function () {
+@@ -334,41 +346,40 @@
+       }
+       lastY = y;
+
+-      /* works */
+-      var wr = works.getBoundingClientRect();
+-      var wp = clamp((y - (works.offsetTop - vh * 0.15)) / Math.max(1, works.offsetHeight - vh));
+       var wi = Math.min(3, Math.floor(wp * 4 + 0.0001));
+-      for (var i = 0; i < slides.length; i++) {
+-        var d = i - wi;
+-        slides[i].classList.toggle('on', d === 0);
+-        slides[i].classList.toggle('past', d < 0);
+-        slides[i].style.setProperty('--d', String(d));
++      if (wi !== lastSlide) {
++        lastSlide = wi;
++        slides.forEach(function (slide, i) {
++          slide.inert = i !== wi;
++          slide.classList.toggle('on', i === wi);
++          slide.classList.toggle('past', i < wi);
++          slide.style.setProperty('--d', String(i - wi));
++        });
++        if (workIdxEl) workIdxEl.textContent = '0' + (wi + 1);
+       }
+-      if (workIdxEl) workIdxEl.textContent = '0' + (wi + 1);
+       if (workBar) workBar.style.transform = 'scaleX(' + (0.25 + wp * 0.75) + ')';
+
+-      /* statement */
+-      var sr = statement.getBoundingClientRect();
+-      var stTop = statement.offsetTop;
+-      var sp = clamp((y - stTop) / Math.max(1, statement.offsetHeight - vh));
+-      lines.forEach(function (ln, i) {
+-        var t = clamp((sp - i * 0.09) * 2.6);
+-        ln.style.setProperty('--ha', String(0.35 + t * 0.65));
+-      });
+-      hwords.forEach(function (w, i) {
+-        var step = 0.78 / Math.max(1, hwords.length - 1);
+-        var t = clamp((sp - i * step) / 0.085);
+-        w.style.opacity = String(0.06 + t * 0.94);
+-        w.style.transform = 'translate3d(0,' + (1 - t) * 34 + 'px,0)';
+-      });
+-      objs.forEach(function (o, i) {
+-        var t = clamp(sp * 1.2);
+-        o.style.transform = 'translate3d(0,' + (1 - t) * (60 + i * 20) + 'px,0)';
+-        o.style.opacity = String(0.25 + t * 0.75);
+-      });
++      if (reduced) sp = 1;
++      if (sp !== lastStatement) {
++        lastStatement = sp;
++        lines.forEach(function (ln, i) {
++          var t = clamp((sp - i * 0.09) * 2.6);
++          ln.style.setProperty('--ha', String(0.35 + t * 0.65));
++        });
++        hwords.forEach(function (w, i) {
++          var step = 0.78 / Math.max(1, hwords.length - 1);
++          var t = clamp((sp - i * step) / 0.085);
++          w.style.opacity = String(0.06 + t * 0.94);
++          w.style.transform = 'translate3d(0,' + (1 - t) * 34 + 'px,0)';
++        });
++        objs.forEach(function (o, i) {
++          var t = clamp(sp * 1.2);
++          o.style.transform = 'translate3d(0,' + (1 - t) * (60 + i * 20) + 'px,0)';
++          o.style.opacity = String(0.25 + t * 0.75);
++        });
++      }
+
+       /* services */
+-      var svr = services.getBoundingClientRect();
+       var svp = clamp((vh - svr.top) / (vh + svr.height * 0.4));
+       var si = Math.min(serviceEls.length - 1, Math.floor(svp * serviceEls.length + 0.0001));
+       serviceEls.forEach(function (el, i) {
+@@ -379,13 +390,12 @@
+     }
+
+     function onScroll() {
+-      latestY = window.scrollY;
+       if (!raf) raf = requestAnimationFrame(paint);
+     }
+
+     function pad(n) { return ('00' + n).slice(-3); }
+     function onMove(e) {
+-      if (document.documentElement.getAttribute('data-motion') === 'off') return;
++      if (still()) return;
+       var x = e.clientX, y = e.clientY;
+       if (xEl) xEl.textContent = pad(x);
+       if (yEl) yEl.textContent = pad(y);
+@@ -750,7 +760,7 @@
+       var h = location.hash;
+       if (h && h !== '#' && h !== '#/') return;
+       e.preventDefault();
+-      if (window.scrollY > 1) window.scrollTo({ top: 0, behavior: 'smooth' });
++      if (window.scrollY > 1) window.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' });
+     }
+     if (ahMark) ahMark.addEventListener('click', onMarkClick);
+
+@@ -785,7 +795,7 @@
+     window.addEventListener('pointermove', onMove, { passive: true });
+     tickClock();
+     clockTimer = setInterval(tickClock, 1000);
+-    onScroll();
++    motion.addEventListener('change', onScroll);
+     paint();
+     var keyPhys = setupKeyPhysics();
+
+@@ -797,6 +807,7 @@
+         document.removeEventListener('keydown', onMenuKey);
+       }
+       window.removeEventListener('scroll', onScroll);
++      motion.removeEventListener('change', onScroll);
+       window.removeEventListener('resize', onScroll);
+       window.removeEventListener('pointermove', onMove);
+       clearTimeout(markIdle);

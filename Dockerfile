@@ -1,6 +1,8 @@
 FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 RUN mkdir -p /data && chown node:node /data
-COPY docker/server.cjs /srv/server.cjs
+COPY docker/package*.json /srv/
+RUN cd /srv && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY docker/server.cjs docker/webdav.cjs docker/private-server.cjs /srv/
 COPY index.html sw.js webmanifest.json README.md /srv/deepdb/
 COPY assets /srv/deepdb/assets
 USER node

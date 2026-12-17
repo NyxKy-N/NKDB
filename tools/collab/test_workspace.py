@@ -9,7 +9,7 @@ with sync_playwright() as pw:
     def tab(link):
         p = b.new_page(viewport=dict(width=1480, height=900), service_workers="block")
         p.set_default_timeout(60000)
-        p.on("dialog", lambda d: d.accept())
+        p.on("dialog", lambda d: d.accept("Ari") if d.type == "prompt" else d.accept())
         p.on("pageerror", lambda e: (errors.append(str(e)), print("ERR", str(e)[:160])))
         p.on("console", lambda m: print(m.text[:100]) if m.type == "warning" else None)
         if os.getenv("NKDB_LOOPBACK_PORT"):
@@ -38,6 +38,33 @@ with sync_playwright() as pw:
     for p in (a, c, d):
         p.wait_for_selector("[data-edit-name]")
     print("4 joined")
+    assert a.evaluate("WS.json('nickname','')") == "Ari"
+    a.locator(".er-entity").first.click()
+    a.wait_for_timeout(80)
+    a.mouse.move(640, 450)
+    h.locator(".er-entity.peer-selected").first.wait_for(timeout=5000)
+    assert "Ari" in h.locator(".board-cursors").inner_text()
+    assert h.locator(".board-cursors i").count() == 0
+    a.evaluate("window.originalOpen = IDBFactory.prototype.open; IDBFactory.prototype.open = function(name, ...args) { if(name === 'deepdb-rooms-v6') throw Error('quota'); return originalOpen.call(this,name,...args) }; true")
+    a.locator("[data-act=add-rel]").first.click()
+    a.wait_for_timeout(80)
+    a.mouse.move(650, 460)
+    h.locator(".er-rel.peer-selected polygon").first.wait_for(timeout=5000)
+    assert h.locator(".er-entity.peer-selected").count() == 0
+    assert h.locator(".er-rel.peer-selected polygon").first.evaluate(
+        "el=>getComputedStyle(el).stroke===getComputedStyle(document.querySelector('.board-cursors span')).backgroundColor")
+    await_cache = '''async()=>new Promise((resolve,reject)=>{
+      const r=indexedDB.open('deepdb-rooms-v6');
+      r.onsuccess=()=>{const db=r.result;const q=db.transaction('snapshots').objectStore('snapshots').getAll();
+      q.onsuccess=()=>{resolve(q.result.some(x=>x.data.byteLength && x.iv.length===12));db.close()}};
+      r.onerror=()=>reject(r.error);
+    })'''
+    assert a.evaluate("WS.saveForUpdate().then(()=>false,()=>true)")
+    a.evaluate("IDBFactory.prototype.open = originalOpen; true")
+    a.wait_for_function(await_cache,timeout=5000)
+    a.evaluate("WS.saveForUpdate()")
+    assert not a.evaluate("WS.get('er')?.model?.relationships?.length")
+    print("PASS nickname, entity/diamond outlines, encrypted checkpoint, guest isolation")
     h.evaluate("window.prompt=()=> 'first-comment'")
     h.locator("[data-board=tools]").click()
     h.get_by_text("Add note", exact=True).click(timeout=5000)
@@ -54,6 +81,19 @@ with sync_playwright() as pw:
     h.locator(".nk-discussion button", has_text="Close").click()
     h.evaluate("delete window.prompt")
     print("comment and reply OK")
+    a.wait_for_function("document.querySelector('[data-act=live]').textContent.includes('4')")
+    assert a.evaluate('''async () => {
+      WS.save('er', {model:{name:'Personal', entities:[],relationships:[],isas:[]}});
+      const save = DDB.room.saveTogether;
+      let result;
+      DDB.room.saveTogether = () => (result = save());
+      try {
+        if (!DDB.store.save('er','Shared', {name:'Shared'})) throw Error('named save failed');
+        return await result;
+      } finally { DDB.room.saveTogether = save; }
+    }''') == {"saved": 4, "total": 4}
+    assert a.evaluate("WS.get('er').model.name") == "Personal"
+    print("PASS four encrypted save acknowledgements")
     go(a, "translater")
     go(c, "noer")
     go(d, "ra")

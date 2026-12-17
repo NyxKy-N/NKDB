@@ -6,7 +6,7 @@
  * opens it in a frameless-ish Chromium window.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -134,6 +134,31 @@ function createWindow(port) {
   const origin = 'http://127.0.0.1:' + port;
   win.once('ready-to-show', function () {
     win.show();
+  });
+  let savingOnClose = false, closing = false;
+  win.on('close', () => { closing = true; });
+  win.webContents.on('will-prevent-unload', function (event) {
+    if (savingOnClose) return;
+    const lang = app.getLocale().split('-')[0];
+    if (!closing) {
+      const message = ({zh:'有未保存的编辑，仍要离开页面吗？', it:'Uscire senza salvare le modifiche?'})[lang] || 'Leave this page with unsaved edits?';
+      const buttons = ({zh:['离开','取消'], it:['Esci','Annulla']})[lang] || ['Leave','Cancel'];
+      if (dialog.showMessageBoxSync(win, { type: 'question', message, buttons, defaultId: 1, cancelId: 1 }) === 0)
+        event.preventDefault();
+      return;
+    }
+    closing = false;
+    const [message, ...buttons] = ({
+      zh: ['关闭前保存项目版本？', '保存并关闭', '不保存版本', '取消'],
+      it: ['Salvare una versione prima di chiudere?', 'Salva e chiudi', 'Chiudi senza salvare', 'Annulla']
+    })[lang] || ['Save a project version before closing?', 'Save and close', 'Close without saving', 'Cancel'];
+    const choice = dialog.showMessageBoxSync(win, { type: 'question', message, buttons, defaultId: 0, cancelId: 2 });
+    if (choice === 1) event.preventDefault();
+    if (choice !== 0) return;
+    savingOnClose = true;
+    win.webContents.executeJavaScript("DDB.room.checkpoint().then(() => DDB.room.guest ? undefined : WS.snapshot(new Date().toLocaleString()))")
+      .then(() => { savingOnClose = false; if (!win.isDestroyed()) win.close(); })
+      .catch(error => { savingOnClose = false; dialog.showErrorBox('NKDB', error.message); });
   });
   win.webContents.setWindowOpenHandler(function (details) {
     openExternal(details.url);

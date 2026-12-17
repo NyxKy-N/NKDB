@@ -99,7 +99,9 @@ function patch(map, before, after) {
       continue;
     }
     let list = map.get(field);
-    if (!list && old) continue;
+    // Normalization can materialize optional empty lists absent in older rooms.
+    // Preserve remote deletions of populated lists, but allow a first insertion.
+    if (!list && old && (old.length || !value.length)) continue;
     if (!list) map.set(field, (list = new Y.Map()));
     const key = (item) => (typeof item === 'string' ? item : item.id);
     const prev = new Map((old || []).map((x) => [key(x), x]));
@@ -228,7 +230,9 @@ window.startCollab = async function (ui, invite) {
   }
   const doc = new Y.Doc();
   const model = doc.getMap('er');
-  let base = host ? ui.get() : {};
+  // The host allocates shared list identities before concurrent first inserts.
+  const readEditor = () => ({ annotations: [], locked: [], ...ui.get() });
+  let base = host ? readEditor() : {};
   if (host) patch(model, {}, base);
   // Independent shared records prevent a table edit from replacing a collection or query.
   const channels = new Map();
@@ -527,7 +531,7 @@ window.startCollab = async function (ui, invite) {
   let typing = false;
   function update(isTyping = false) {
     if (!ready || rendering || stopped) return;
-    const next = ui.get();
+    const next = readEditor();
     if (JSON.stringify(base) === JSON.stringify(next)) return;
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
@@ -541,7 +545,7 @@ window.startCollab = async function (ui, invite) {
     pending = null;
     if (stopped) return;
     if (ui.busy()) {
-      pending = setTimeout(render, 70);
+      pending = setTimeout(render, 32);
       return;
     }
     update();
@@ -566,7 +570,7 @@ window.startCollab = async function (ui, invite) {
         i.childIds = i.childIds.filter((id) => ids.has(id));
       }
       ui.set(value, first);
-      base = ui.get();
+      base = readEditor();
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
         // A checkpoint can open before discovery on a slow network. Its owner
@@ -664,18 +668,35 @@ window.startCollab = async function (ui, invite) {
     batchTimer,
     localTimer,
     dirty = false,
-    writing = false;
-  async function save() {
-    if (!ready || !dirty || writing) return;
-    dirty = false;
-    writing = true;
-    try {
-      await checkpoint(room, key, Y.encodeStateAsUpdate(doc));
-    } catch {
-      ui.networkError?.();
-    } finally {
-      writing = false;
-      if (dirty) save();
+    writing = null,
+    savedAt = 0,
+    saveFailed = false;
+  function save() {
+    if (!ready) return Promise.resolve(false);
+    if (writing) return writing;
+    if (!dirty) return Promise.resolve(true);
+    writing = (async () => {
+      try {
+        do {
+          dirty = false;
+          await checkpoint(room, key, Y.encodeStateAsUpdate(doc));
+          savedAt = Date.now();
+          saveFailed = false;
+        } while (dirty);
+        return true;
+      } catch {
+        dirty = true;
+        saveFailed = true;
+        ui.networkError?.();
+        return false;
+      }
+    })().finally(() => { writing = null; });
+    return writing;
+  }
+  function backgroundSave() {
+    if (document.hidden && !stopped) {
+      flush();
+      save();
     }
   }
   function flush() {
@@ -701,18 +722,17 @@ window.startCollab = async function (ui, invite) {
     clearTimeout(vaultTimer);
     vaultTimer = setTimeout(persist, 650);
     dirty = true;
-    clearTimeout(localTimer);
-    localTimer = setTimeout(() => {
+    localTimer ??= setTimeout(() => {
       localTimer = null;
       save();
-    }, 400);
+    }, 300);
     if (valid(origin) && direct.size && relay?.connected) {
       for (const id of peers.keys())
         if (id !== origin && direct.has(id) !== direct.has(origin)) send(id, pack(EDIT, bytes));
     }
     if (!valid(origin) && origin !== 'vault' && origin !== 'disk') {
       batch.push(bytes);
-      batchTimer ??= setTimeout(flush, 8);
+      batchTimer ??= setTimeout(flush, 4);
     }
     const refreshER = erChanged;
     erChanged = false;
@@ -720,7 +740,7 @@ window.startCollab = async function (ui, invite) {
       pending = setTimeout(() => {
         pending = null;
         render();
-      }, 16);
+      }, document.hidden ? 16 : 8);
   });
   const hello = (id) => send(id, pack(HELLO, Y.encodeStateVector(doc)));
   const presence = (id, order, serial) =>
@@ -744,6 +764,7 @@ window.startCollab = async function (ui, invite) {
     for (const id of direct.keys()) send(id, message);
   }
   function forget(id) {
+    inboundSaves.delete(id);
     ui.cursor(id, null);
     leases.delete(id);
     turns.delete(id);
@@ -757,11 +778,86 @@ window.startCollab = async function (ui, invite) {
     direct.delete(id);
     status();
   }
+  // A manual save is a barrier. Peers confirm only after their encrypted
+  // IndexedDB transaction commits. Exchange missing Yjs structs on mismatch.
+  const inboundSaves = new Map();
+  let outgoingSave;
+  function saveTogether() {
+    if (outgoingSave) return outgoingSave.promise;
+    if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
+    update();
+    flush();
+    const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
+    let resolve, reject, timer;
+    const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
+    const job = outgoingSave = { nonce, waiting, promise, local: false, finish };
+    function finish(timeout = false) {
+      if (outgoingSave !== job || !job.local || (!timeout && waiting.size)) return;
+      clearTimeout(timer);
+      outgoingSave = null;
+      resolve({ saved: total - waiting.size, total });
+    }
+    const request = pack(13, enc.encode(nonce + ':' + revision()));
+    for (const id of waiting) send(id, request);
+    dirty = true;
+    save().then(ok => {
+      if (!ok) {
+        outgoingSave = null;
+        reject(Error('Local save failed'));
+        return;
+      }
+      job.local = true;
+      timer = setTimeout(() => finish(true), 6000);
+      finish();
+    });
+    return promise;
+  }
+  function saveMessage(id, kind, body) {
+    if (!ready || !members.has(id) || body.length < 32) return;
+    const nonce = decoder.decode(body.subarray(0, 32));
+    if (!valid(nonce)) return;
+    const payload = body.subarray(32);
+    const reply = (type, bytes = new Uint8Array()) => {
+      const out = new Uint8Array(32 + bytes.length);
+      out.set(body.subarray(0, 32));
+      out.set(bytes, 32);
+      send(id, pack(type, out));
+    };
+    if (kind === 14 || kind === 16) {
+      const job = outgoingSave;
+      if (job?.nonce !== nonce || !job.waiting.has(id)) return;
+      if (kind === 14) {
+        if (payload.length <= 64000) reply(15, Y.encodeStateAsUpdate(doc, payload));
+      } else {
+        job.waiting.delete(id);
+        job.finish();
+      }
+      return;
+    }
+    const previous = inboundSaves.get(id);
+    if (kind === 13) {
+      if (payload.length > 11 || (previous && Date.now() - previous.at < 500)) return;
+      inboundSaves.set(id, { nonce, at: Date.now() });
+      if (decoder.decode(payload) !== ':' + revision()) {
+        reply(14, Y.encodeStateVector(doc));
+        return;
+      }
+    } else {
+      if (previous?.nonce !== nonce || previous.done || Date.now() - previous.at > 6000) return;
+      Y.applyUpdate(doc, payload, id);
+    }
+    inboundSaves.get(id).done = true;
+    dirty = true;
+    save().then(ok => {
+      if (ok && !stopped && !doc.store.pendingStructs && !doc.store.pendingDs) reply(16);
+    });
+  }
   function receive(id, packet) {
     if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
       body = packet.subarray(1);
+    if (kind >= 13 && kind <= 16) return saveMessage(id, kind, body);
     if (kind === 12) {
       if (body.length > 12000 || !members.has(id)) return;
       const [target, serial] = JSON.parse(decoder.decode(body));
@@ -1101,6 +1197,7 @@ window.startCollab = async function (ui, invite) {
       brokerSeen = Date.now();
       relay.stream.destroy();
     }
+    if (saveFailed && dirty && !writing) save();
     if (!ready) hello('room');
     announce();
     persist();
@@ -1146,6 +1243,7 @@ window.startCollab = async function (ui, invite) {
     for (const id of peers.keys()) hello(id);
   }
   window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', backgroundSave);
   window.addEventListener('offline', offline);
   window.addEventListener('online', resume);
   window.addEventListener('pageshow', tick);
@@ -1154,6 +1252,14 @@ window.startCollab = async function (ui, invite) {
     lease,
     occupied,
     link: link.href,
+    saveTogether,
+    get storage() { return { savedAt, pending: !!writing || dirty, failed: saveFailed }; },
+    async checkpoint() {
+      if (!ready || stopped) throw Error('Room unavailable');
+      update();
+      flush();
+      if (!(await save())) throw Error('Room checkpoint failed');
+    },
     announce,
     history: (k) => histories.get(k),
     applied(k) {
@@ -1207,6 +1313,7 @@ window.startCollab = async function (ui, invite) {
       window.removeEventListener('online', resume);
       window.removeEventListener('offline', offline);
       window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', backgroundSave);
       clearInterval(pulse);
       clearTimeout(localTimer);
       clearTimeout(cacheTimer);

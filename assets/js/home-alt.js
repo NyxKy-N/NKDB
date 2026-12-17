@@ -265,8 +265,10 @@
 
   function mount(root) {
     var body = document.body;
-    var vh = window.innerHeight;
-    var latestY = window.scrollY;
+    var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function still() { return motion.matches || document.documentElement.dataset.motion === 'off'; }
+    var lastFrame = -1, lastSlide = -1, lastHero, lastStatement;
+    var product = root.querySelector('.ah-prod');
     var raf = 0;
     var clockTimer = 0;
     var io = null;
@@ -305,27 +307,37 @@
     function frame(p) {
       var n = frames.length;
       var idx = Math.min(n - 1, Math.floor(p * n + 0.15));
+      if (idx === lastFrame) return;
+      lastFrame = idx;
       for (var i = 0; i < n; i++) frames[i].classList.toggle('on', i === idx);
       if (reelLabel) reelLabel.textContent = REEL[idx].label;
     }
 
     function paint() {
       raf = 0;
-      var y = window.scrollY;
-      var vh2 = window.innerHeight;
-      if (vh2 !== vh) { vh = vh2; }
-      /* hero */
-      var heroH = hero.offsetHeight;
-      var hp = clamp(y / Math.max(1, heroH - vh));
-      var stops = STOPS;
-      if (heroBg) heroBg.style.background = grad(stops, hp * 0.9);
-      if (word) {
-        word.style.transform = 'translate3d(0,' + (-hp * 14) + 'vh,0)';
-        word.style.opacity = String(1 - hp * 0.25);
+      // Read geometry together, before updating any styles.
+      var y = Math.max(0, window.scrollY);
+      var vh = hero.firstElementChild.offsetHeight || window.innerHeight;
+      var hp = clamp(y / Math.max(1, hero.offsetHeight - vh));
+      var wr = works.getBoundingClientRect();
+      var wp = clamp(-wr.top / Math.max(1, wr.height - vh));
+      var sr = statement.getBoundingClientRect();
+      var sp = clamp(-sr.top / Math.max(1, sr.height - vh));
+      var svr = services.getBoundingClientRect();
+      var reduced = still();
+      var travel = reduced ? 0 : hp;
+      if (travel !== lastHero) {
+        lastHero = travel;
+        if (heroBg) heroBg.style.background = grad(STOPS, travel * 0.9);
+        if (word) {
+          word.style.transform = 'translate3d(0,' + (-travel * Math.min(vh * 0.075, 72)) + 'px,0)';
+          word.style.opacity = String(1 - travel * 0.18);
+        }
+        if (product) product.style.translate = '0 ' + (travel * Math.min(vh * 0.04, 36)) + 'px';
+        if (reel) frame(travel);
       }
-      if (reel) frame(clamp(y / Math.max(1, heroH * 0.9)));
       /* the three floating controls shrink away while scrolling, pop back when it stops */
-      if (lastY !== null && lastY !== y) {
+      if (!reduced && lastY !== null && lastY !== y) {
         away.forEach(function (el) { if (el) el.classList.add('off'); });
         clearTimeout(markIdle);
         markIdle = setTimeout(function () {
@@ -334,41 +346,40 @@
       }
       lastY = y;
 
-      /* works */
-      var wr = works.getBoundingClientRect();
-      var wp = clamp((y - (works.offsetTop - vh * 0.15)) / Math.max(1, works.offsetHeight - vh));
       var wi = Math.min(3, Math.floor(wp * 4 + 0.0001));
-      for (var i = 0; i < slides.length; i++) {
-        var d = i - wi;
-        slides[i].classList.toggle('on', d === 0);
-        slides[i].classList.toggle('past', d < 0);
-        slides[i].style.setProperty('--d', String(d));
+      if (wi !== lastSlide) {
+        lastSlide = wi;
+        slides.forEach(function (slide, i) {
+          slide.inert = i !== wi;
+          slide.classList.toggle('on', i === wi);
+          slide.classList.toggle('past', i < wi);
+          slide.style.setProperty('--d', String(i - wi));
+        });
+        if (workIdxEl) workIdxEl.textContent = '0' + (wi + 1);
       }
-      if (workIdxEl) workIdxEl.textContent = '0' + (wi + 1);
       if (workBar) workBar.style.transform = 'scaleX(' + (0.25 + wp * 0.75) + ')';
 
-      /* statement */
-      var sr = statement.getBoundingClientRect();
-      var stTop = statement.offsetTop;
-      var sp = clamp((y - stTop) / Math.max(1, statement.offsetHeight - vh));
-      lines.forEach(function (ln, i) {
-        var t = clamp((sp - i * 0.09) * 2.6);
-        ln.style.setProperty('--ha', String(0.35 + t * 0.65));
-      });
-      hwords.forEach(function (w, i) {
-        var step = 0.78 / Math.max(1, hwords.length - 1);
-        var t = clamp((sp - i * step) / 0.085);
-        w.style.opacity = String(0.06 + t * 0.94);
-        w.style.transform = 'translate3d(0,' + (1 - t) * 34 + 'px,0)';
-      });
-      objs.forEach(function (o, i) {
-        var t = clamp(sp * 1.2);
-        o.style.transform = 'translate3d(0,' + (1 - t) * (60 + i * 20) + 'px,0)';
-        o.style.opacity = String(0.25 + t * 0.75);
-      });
+      if (reduced) sp = 1;
+      if (sp !== lastStatement) {
+        lastStatement = sp;
+        lines.forEach(function (ln, i) {
+          var t = clamp((sp - i * 0.09) * 2.6);
+          ln.style.setProperty('--ha', String(0.35 + t * 0.65));
+        });
+        hwords.forEach(function (w, i) {
+          var step = 0.78 / Math.max(1, hwords.length - 1);
+          var t = clamp((sp - i * step) / 0.085);
+          w.style.opacity = String(0.06 + t * 0.94);
+          w.style.transform = 'translate3d(0,' + (1 - t) * 34 + 'px,0)';
+        });
+        objs.forEach(function (o, i) {
+          var t = clamp(sp * 1.2);
+          o.style.transform = 'translate3d(0,' + (1 - t) * (60 + i * 20) + 'px,0)';
+          o.style.opacity = String(0.25 + t * 0.75);
+        });
+      }
 
       /* services */
-      var svr = services.getBoundingClientRect();
       var svp = clamp((vh - svr.top) / (vh + svr.height * 0.4));
       var si = Math.min(serviceEls.length - 1, Math.floor(svp * serviceEls.length + 0.0001));
       serviceEls.forEach(function (el, i) {
@@ -379,13 +390,12 @@
     }
 
     function onScroll() {
-      latestY = window.scrollY;
       if (!raf) raf = requestAnimationFrame(paint);
     }
 
     function pad(n) { return ('00' + n).slice(-3); }
     function onMove(e) {
-      if (document.documentElement.getAttribute('data-motion') === 'off') return;
+      if (still()) return;
       var x = e.clientX, y = e.clientY;
       if (xEl) xEl.textContent = pad(x);
       if (yEl) yEl.textContent = pad(y);
@@ -750,7 +760,7 @@
       var h = location.hash;
       if (h && h !== '#' && h !== '#/') return;
       e.preventDefault();
-      if (window.scrollY > 1) window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.scrollY > 1) window.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' });
     }
     if (ahMark) ahMark.addEventListener('click', onMarkClick);
 
@@ -785,7 +795,7 @@
     window.addEventListener('pointermove', onMove, { passive: true });
     tickClock();
     clockTimer = setInterval(tickClock, 1000);
-    onScroll();
+    motion.addEventListener('change', onScroll);
     paint();
     var keyPhys = setupKeyPhysics();
 
@@ -797,6 +807,7 @@
         document.removeEventListener('keydown', onMenuKey);
       }
       window.removeEventListener('scroll', onScroll);
+      motion.removeEventListener('change', onScroll);
       window.removeEventListener('resize', onScroll);
       window.removeEventListener('pointermove', onMove);
       clearTimeout(markIdle);

@@ -34,7 +34,7 @@ window.DDB.room = (() => {
     if (adapter.composing || adapter.busy() || adapter.until > Date.now()) {
       timers.set(
         k,
-        setTimeout(() => sync(k), 160),
+        setTimeout(() => sync(k), 60),
       );
       return;
     }
@@ -96,16 +96,14 @@ window.DDB.room = (() => {
     following = null;
   const pointers = new Map();
   function pointer(id, p) {
-    pointers.get(id)?.remove();
-    pointers.delete(id);
-    if (
-      !p ||
-      p.tool !== document.body.dataset.route ||
-      document.documentElement.classList.contains('hide-peers')
-    )
+    const old = pointers.get(id);
+    if (old) clearTimeout(old.expiry);
+    const a = p && editors.get(p.tool);
+    if (!a || p.tool !== document.body.dataset.route || document.documentElement.classList.contains('hide-peers')) {
+      old?.remove();
+      pointers.delete(id);
       return;
-    const a = editors.get(p.tool);
-    if (!a) return;
+    }
     const target =
       p.selected &&
       a.root.querySelector(
@@ -122,22 +120,25 @@ window.DDB.room = (() => {
       else if (target) target.scrollIntoView({ block: 'nearest' });
     }
     const rect = (target || a.root).getBoundingClientRect();
-    const el = document.createElement('span');
-    el.className = 'peer-pointer';
-    el.dataset.i18nSkip = '';
-    el.textContent = '➤ ' + p.name + (p.editing ? ' ✎' : '');
-    el.style.background = peerColor(id);
+    const el = old || document.createElement('span');
+    if (!old) {
+      el.className = 'peer-pointer';
+      el.dataset.i18nSkip = '';
+      el.style.background = peerColor(id);
+      document.body.append(el);
+      pointers.set(id, el);
+    }
+    const label = '➤ ' + p.name + (p.editing ? ' ✎' : '');
+    if (el.textContent !== label) el.textContent = label;
     el.style.left = Math.min(innerWidth - 100, rect.left + rect.width * p.x) + 'px';
     el.style.top = Math.min(innerHeight - 32, rect.top + rect.height * p.y) + 'px';
-    document.body.append(el);
-    pointers.set(id, el);
-    setTimeout(() => {
+    el.expiry = setTimeout(() => {
       if (pointers.get(id) === el) pointer(id, null);
     }, 3500);
   }
   function attach(k, a) {
     a.root.addEventListener('pointermove', (e) => {
-      if (!session || Date.now() - lastPointer < 80) return;
+      if (!session || Date.now() - lastPointer < 40) return;
       lastPointer = Date.now();
       const el = e.target.closest('[data-node],.noer-node,[data-table]') || a.root;
       const r = el.getBoundingClientRect();
@@ -158,7 +159,7 @@ window.DDB.room = (() => {
     a.root.addEventListener(
       'input',
       () => {
-        a.until = Date.now() + 650;
+        a.until = Date.now() + 220;
       },
       true,
     );
@@ -395,6 +396,25 @@ window.DDB.room = (() => {
     end,
     decorate,
     route,
+    async saveTogether() {
+      if (!session) return;
+      try {
+        for (const k of editors.keys()) change(k);
+        const { saved, total } = await session.saveTogether();
+        const count = saved + '/' + total;
+        DDB.ui.toast(WS.t('Confirmed saves: ', 'Salvataggi confermati: ', '已确认保存：') + count,
+          saved === total ? 'ok' : 'warn');
+        return { saved, total };
+      } catch {
+        DDB.ui.toast(WS.t('Room save failed', 'Salvataggio stanza fallito', '房间保存失败'), 'err');
+      }
+    },
+    get saveFailed() { return !!session?.storage.failed; },
+    async checkpoint() {
+      if (!session) return;
+      for (const k of editors.keys()) change(k);
+      await session.checkpoint();
+    },
     get guest() {
       return guest;
     },
@@ -514,11 +534,22 @@ window.DDB.liveShare = function (button, editor) {
       previous = invite;
       stop();
     });
+    const saveRoom = action(t('全员保存', 'Save for everyone', 'Salva per tutti'), async () => {
+      saveRoom.disabled = true;
+      const result = await DDB.room.saveTogether();
+      saveRoom.disabled = false;
+      if (result) saveRoom.textContent = t('全员保存', 'Save for everyone', 'Salva per tutti') + ' · ' + result.saved + '/' + result.total;
+    });
+    saveRoom.dataset.roomSave = '';
     const roster = document.createElement('section'),
       diagnostic = document.createElement('p');
     function list() {
       if (!active || !roster.isConnected) return;
-      diagnostic.textContent = button.title + ' · ' + (button.dataset.vault || '');
+      const storage = active.storage;
+      const saved = storage.failed ? t('本机保存失败', 'Local save failed', 'Salvataggio locale fallito')
+        : storage.pending || !storage.savedAt ? t('等待保存', 'Saving…', 'Salvataggio…')
+        : t('本机已保存', 'Saved locally', 'Salvato in locale') + ' ' + new Date(storage.savedAt).toLocaleTimeString();
+      diagnostic.textContent = [button.title, saved, button.dataset.vault].filter(Boolean).join(' · ');
       roster.replaceChildren();
       for (const member of active.roster()) {
         const b = document.createElement('button');
@@ -879,7 +910,7 @@ window.DDB.liveShare = function (button, editor) {
     )
       start();
   }
-  function join(resume) {
+  async function join(resume) {
     const next = invitation();
     if (!next || ((active || joining) && next === invite)) return;
     if (active || joining) stop();
@@ -891,19 +922,23 @@ window.DDB.liveShare = function (button, editor) {
     try {
       owner = sessionStorage.getItem('ddb-owner-' + next.split('.')[0]) === '1';
     } catch {}
-    if (
-      resume === true ||
-      owner ||
-      confirm(
-        t(
-          '加入四个工具的多人编辑？仅打开可信链接。你的个人草稿会保留。',
-          'Join all four shared editors? Only open trusted links. Your local draft is preserved.',
-          'Collaborare nei quattro editor? Apri solo link fidati. La tua bozza sarà conservata.',
-        ),
-      )
-    )
-      start(invite);
-    else stop();
+    if (resume !== true && !owner) {
+      const question = t(
+        '加入四个共享编辑器？仅打开可信链接。输入显示名称，留空使用默认名称。',
+        'Join all four shared editors? Only open trusted links. Enter a display name or leave blank for the default.',
+        'Entrare nei quattro editor condivisi? Apri solo link fidati. Nome visibile (facoltativo):'
+      );
+      const defaultName = WS.json('nickname', '');
+      const nickname = window.deepdbDesktop
+        ? await DDB.ui.prompt({ title: t('加入协作', 'Join room', 'Entra nella stanza'),
+            label: t('显示名称', 'Display name', 'Nome visibile'), hint: question,
+            value: defaultName || 'Guest-' + suffix.slice(1) })
+        : prompt(question, defaultName);
+      if (next !== invite) return;
+      if (nickname === null) return stop();
+      try { WS.set('nickname', nickname.trim().slice(0, 28)); } catch {}
+    }
+    start(invite);
   }
   return {
     toggle,

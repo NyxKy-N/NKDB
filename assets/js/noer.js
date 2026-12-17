@@ -252,9 +252,11 @@
       writeDraft();
     }
     window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('nkdb:flush',flushDraft,true);
     window.addEventListener('hashchange',flushDraft,true);
     function releaseDraftListeners(){
       window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('nkdb:flush',flushDraft,true);
       window.removeEventListener('hashchange',flushDraft,true);
 
     }
@@ -1259,6 +1261,7 @@
       const restored = loadDraft();
       state.model = normalize(state.model);
       if (restored) history.reset();
+      window.WS?.beginModel('noer', state.model);
       refresh();
       applyView();
       if (!state.model.collections.length) {

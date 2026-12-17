@@ -133,6 +133,24 @@
     return model;
   }
   window.DDB_ER_ADAPT = adaptModel;
+  window.DDB_ER_IMPORT = function(raw) {
+    const source = adaptModel(raw?.data?.er || raw);
+    if (!Array.isArray(source?.entities) || !(source.entities.length || source.relationships?.length))
+      throw Error('ER');
+    WS.check(source);
+    const model = normalize(source);
+    const nodes = [...model.entities, ...model.relationships, ...model.isas];
+    if (new Set(nodes.map(n => n.id)).size !== nodes.length) throw Error('Duplicate ID');
+    // Coordinates are optional in interchange JSON. Preserve positioned diagrams.
+    const originals = [...source.entities, ...(source.relationships || [])];
+    nodes.slice(0, originals.length).forEach((node,i) => {
+      if (originals[i].x == null || originals[i].y == null) {
+        node.x = 40 + (i % 4) * 270;
+        node.y = 40 + Math.floor(i / 4) * 190;
+      }
+    });
+    return model;
+  };
 
   function labelStyle(a) {
     return { labelX:numOrNull(a.labelX)||0,labelY:numOrNull(a.labelY)||0,
@@ -492,9 +510,11 @@
       writeDraft();
     }
     window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('nkdb:flush',flushDraft,true);
     window.addEventListener('hashchange',flushDraft,true);
     function releaseDraftListeners(){
       window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('nkdb:flush',flushDraft,true);
       window.removeEventListener('hashchange',flushDraft,true);
 
     }
@@ -1259,7 +1279,7 @@
         }
         t = tb;
       } else if (shape.ntype === 'relationship') {
-        t = 1 / (Math.abs(ux) / ((shape.w || 160) / 2) + Math.abs(uy) / ((shape.h || 92) / 2));
+        t = 1 / (Math.abs(ux) / ((shape.w || 160) * 74 / 160) + Math.abs(uy) / ((shape.h || 92) * 40 / 92));
       } else if (shape.ntype === 'attr') {
         const hw = (shape.w || 18) / 2, hh = (shape.h || 18) / 2;
         t = 1 / (Math.hypot(ux / hw, uy / hh) || 1);
@@ -4147,6 +4167,7 @@
 
     /* ---------- 启动 ---------- */
     if (loadDraft()) history.reset();
+    window.WS?.beginModel('er', state.model);
     if (live.guest) root.inert = true;
     applyView();
     refresh();

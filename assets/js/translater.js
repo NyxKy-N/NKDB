@@ -580,9 +580,9 @@
       return '<span class="' + cls.join(' ') + '"' + tip + '>' + esc(a.name) + tags + '</span>';
     }
 
-    function renderOut(animateSwitch) {
+    function renderOut(animateSwitch, initial) {
       DDB.room.change('translater');
-      if(!DDB.room.guest)DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:isSqlUnlocked()?ddlOf(state.tables,state.model?.name):''});
+      if(!DDB.room.guest)DDB.draft.save('translater', {model:state.model,tables:state.tables,sql:isSqlUnlocked()?ddlOf(state.tables,state.model?.name):''}, initial);
       var modelName = state.model ? state.model.name : '';
       var valid = state.tables.filter(function (t) { return t.name || t.attrs.length; });
       if (!valid.length) {
@@ -834,7 +834,7 @@
       state.tables=previous.tables;
       state.model=previous.model;
     }else addTable('');
-    renderTables(); renderSrc(); renderOut();
+    renderTables(); renderSrc(); renderOut(false, true);
     DDB.room.attach('translater',{
       root,
       read:()=>structuredClone({tables:state.tables}),

@@ -50,14 +50,12 @@
     fields.map((v) => '<th>' + esc(v) + '</th>').join('') +
     '</tr></thead><tbody>' +
     values
-      .slice(0, 500)
       .map((r) => '<tr>' + r.map((v) => '<td>' + esc(v === null ? 'NULL' : v) + '</td>').join('') + '</tr>')
       .join('') +
     '</tbody></table></div><small>' +
     values.length +
     ' ' +
     t('rows', 'righe', '行') +
-    (values.length > 500 ? ' · ' + t('showing first 500', 'prime 500', '显示前 500 行') : '') +
     '</small>';
   const pick = (accept, cb, multiple = false) => {
     const a = document.createElement('input');
@@ -212,6 +210,27 @@
   }
   for (const k of Object.keys(modules))
     DDB.registerTool(k, { title: modules[k](), mount: (r) => mount(r, k) });
+  const erImport = () => '<div class="ws-er-import"><div><strong>' +
+    t('Report from an ER diagram', 'Relazione da un diagramma ER', '用 ER 图生成报告') +
+    '</strong><p>' + t('Choose .er, ER JSON or .nkdb. The report opens in a new project.',
+      'Scegli un file .er, JSON ER o .nkdb. La relazione si apre in un nuovo progetto.',
+      '选择 .er、ER JSON 或 .nkdb 文件，报告将在独立项目中打开。') +
+    '</p></div>' + button('erReport',t('Import ER diagram','Importa diagramma ER','导入 ER 图')) + '</div>';
+  async function reportFrom(file, parsed) {
+    if (file.size > 32 * 1024 * 1024) throw Error(t('Maximum 32 MB','Massimo 32 MB','文件上限为 32 MB'));
+    if (!window.DDB_ER_IMPORT) await load('assets/js/er.js');
+    let model;
+    try {
+      const raw = parsed || JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+      WS.check(raw);
+      model = DDB_ER_IMPORT(raw);
+    } catch {
+      throw Error(t('Select a valid ER model with at least one node.', 'Scegli un modello ER valido con almeno un nodo.', '请选择至少包含一个节点的有效 ER 模型。'));
+    }
+    const name = file.name.replace(/\.[^.]+$/, '') || model.name;
+    return create(name, {data:{er:{model}}}, 'report');
+  }
+  const pickER = () => pick('.er,.json,.nkdb,.deepdb', file => reportFrom(file));
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
     const history = (await file(id + '/history')) || [];
     const active = current();
@@ -235,6 +254,7 @@
         draw();
         return;
       }
+      if (o?.format !== 'deepDB/2' && (o?.model || o?.entities || o?.itemsArray || o?.erDesign)) return reportFrom(f, o);
       validate(o);
       const pid=await NKStorage.migrate(o,0);
       open(pid);
@@ -244,11 +264,12 @@
         button('resume', t('Continue', 'Continua', '继续编辑'), 'primary'),
         button('new', '＋ ' + t('New project', 'Nuovo progetto', '新建项目')),
         button('import', t('Import', 'Importa', '导入')),
-        button('export', t('Export project', 'Esporta progetto', '导出项目')),
-        button('batch', t('Export all', 'Esporta tutto', '全部导出')),
+        fold(t('Export', 'Esporta', '导出'), row(
+          button('export', t('Export project', 'Esporta progetto', '导出项目')),
+          button('batch', t('Export all', 'Esporta tutto', '全部导出')))),
         button('snap', t('Save version', 'Salva versione', '保存版本')),
       ) +
-      row(
+      erImport() + row(
         input('query', '', t('Search name or folder', 'Cerca nome o cartella', '搜索名称或文件夹')),
         '<select id="sort"><option value="recent">' +
           t('Recent', 'Recenti', '最近') +
@@ -332,7 +353,7 @@
               row(
                 p.deleted
                   ? b('trash', t('Restore', 'Ripristina', '恢复'))
-                  : b('open', t('Open', 'Apri', '打开')),
+                  : b('open', t('Open', 'Apri', '打开')) + b('report', modules.report()),
                 fold(
                   t('Manage', 'Gestisci', '管理'),
                   row(
@@ -424,12 +445,16 @@
           ),
         }),
       duplicate: async (pid) => create(find(pid).name + ' (2)', await WS.readProject(pid)),
-      import: () => pick('.nkdb,.deepdb,.json', importOne),
+      erReport: pickER,
+      report: pid => pid === id ? go('report') : open(pid, 'report'),
+      import: () => pick('.er,.nkdb,.deepdb,.json', importOne),
       export: async () => dl(active.name + '.nkdb', await pack()),
       snap: async () => {
-        const name = prompt(t('Version name', 'Nome versione', '版本名'));
+        const label = t('Version name', 'Nome versione', '版本名');
+        const name = window.deepdbDesktop ? await DDB.ui.prompt({ title:label, label, value:new Date().toLocaleString() }) : prompt(label);
         if (name) {
           await snapshot(name);
+          if (DDB.room.active) await DDB.room.saveTogether();
           draw();
         }
       },
@@ -556,10 +581,18 @@
     );
   }
   pages.report = ({ main, $, v, actions: a }) => {
+    a.erReport = pickER;
     const d = get('report') || {},
       m = get('er')?.model;
+    const names = new Map((m?.entities || []).map(e => [e.id,e.name]));
     const rt = (...labels) => labels[Number(v('outlang'))] || t(...labels);
-    main.innerHTML =
+    main.ondragover = event => event.preventDefault();
+    main.ondrop = event => {
+      event.preventDefault();
+      const f = event.dataTransfer.files[0];
+      if (f) reportFrom(f).catch(fail);
+    };
+    main.innerHTML = erImport() +
       row(
         input('student', d.student, t('Student / ID', 'Studente / ID', '姓名 / 学号')),
         '<select id="outlang"><option value="0">EN</option><option value="1">IT</option><option value="2">中文</option></select>',
@@ -574,7 +607,8 @@
       area('requirements', d.requirements || '', 3) +
       '<article id="paperBody"></article>';
     const render = () => {
-      const fields = { student: v('student'), requirements: v('requirements'), language: v('outlang') };
+      const fields = { student: v('student'), requirements: v('requirements'), language: v('outlang'),
+        paper:v('paper'), orientation:v('orientation') };
       const stage = $('#paperBody');
       const schema = DDB.sqlUnlocked() && m && ERSCHEMA.build(m);
       stage.innerHTML =
@@ -585,7 +619,9 @@
         '</p>' +
         pre(fields.requirements) +
         (m
-          ? '<h2>01 / designER</h2>' +
+          ? '<h2>01 / designER</h2><p>' +
+            rt('Entities','Entità','实体') + ' · ' + m.entities.length + ' &nbsp; ' +
+            rt('Relationships','Associazioni','关系') + ' · ' + m.relationships.length + '</p>' +
             (WS.reportSvg && WS.reportSvg.signature === JSON.stringify(m)
               ? '<img alt="designER" style="max-width:100%" src="' + esc(WS.reportSvg.src) + '">'
               : diagram(m)) +
@@ -613,6 +649,10 @@
                   ),
               )
               .join('') +
+            (m.relationships?.length ? '<h2>' + rt('Relationships','Associazioni','关系') + '</h2>' +
+              table([rt('Name','Nome','名称'),rt('Entity','Entità','实体'),rt('Role','Ruolo','角色'),rt('Cardinality','Cardinalità','基数')],
+                m.relationships.flatMap(r => (r.participants.length ? r.participants : [{}]).map(p =>
+                  [r.name, names.get(p.entityId) || '—', p.role || '—', p.min == null ? '—' : '('+p.min+', '+p.max+')']))) : '') +
             (schema
               ? '<h2>02 / ' +
                 rt('Schema', 'Schema', '关系模式') +
@@ -637,10 +677,19 @@
             )
           : '') +
         pre(get('sql')?.code || '');
+      if (!m?.entities?.length && !m?.relationships?.length) {
+        const empty = document.createElement('p');
+        empty.textContent = t('Import an ER diagram or add entities in designER to populate this report.',
+          'Importa un diagramma ER o aggiungi entità in designER per compilare la relazione.',
+          '导入 ER 图或在 designER 中添加实体，即可生成报告。');
+        stage.append(empty);
+      }
       return fields;
     };
     $('#outlang').value =
       d.language || { en: '0', it: '1', zh: '2' }[document.documentElement.lang.slice(0, 2)] || '0';
+    if (d.paper === 'A3') $('#paper').value = d.paper;
+    if (d.orientation === 'landscape') $('#orientation').value = d.orientation;
     main.oninput = () => save('report', render());
     render();
     a.print = () => {
@@ -651,7 +700,8 @@
       style.remove();
     };
     a.word = () =>
-      dl(current().name + '.html', '<!DOCTYPE html><meta charset="utf-8">' + $('#paperBody').innerHTML);
+      dl(current().name + '.html', '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
+        esc(current().name) + '</title><style>body{max-width:960px;margin:4% auto;padding:16px;font:16px/1.5 system-ui;color:#222}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left}pre{white-space:pre-wrap}svg,img{max-width:100%}svg{width:100%}h2,h3{break-after:avoid}tr{break-inside:avoid}</style>' + $('#paperBody').innerHTML);
   };
   WS.mountPreferences = (main) => {
     const v = name => main.querySelector('#' + name).value;

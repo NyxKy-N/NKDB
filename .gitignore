@@ -15,3 +15,4 @@ desktop-mac/_mac-build/
 Thumbs.db
 tools/collab/node_modules/
 tools/studio/node_modules/
+docker/node_modules/

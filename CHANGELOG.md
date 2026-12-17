@@ -2,6 +2,35 @@
 
 GitHub Releases · UTC
 
+## [v3.0.1](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.1) · 2026-12-17
+
+### EN · ER reports and shared saves
+
+- **New features** · Import ER diagrams from Projects or Report into a separate project. Export reports with relationship roles and cardinalities as HTML or print to PDF.
+- **Collaboration** · Set a display name when joining. Save for everyone shows how many online participants confirmed encrypted local storage.
+- **Bug fixes** · Fixed collaborator outlines, relationship endpoints and missing first notes. Reduced edit batching delays.
+- **Improvements** · Get a reminder before leaving modified work. Accept a website update to save first, or defer it.
+- **UI & UX** · Updated responsive layouts, navigation, keyboard focus and the N&K icon.
+- **New features** · Docker Private Server supports optional server-side WebDAV. Export existing projects before changing storage.
+
+### IT · Relazioni ER e salvataggi condivisi
+
+- **Novità** · Importa un diagramma ER da Progetti o Relazione in un nuovo progetto. Esporta la relazione con ruoli e cardinalità in HTML o stampa in PDF.
+- **Collaborazione** · Scegli il nome entrando nella stanza. Salva per tutti mostra quante persone online hanno confermato il salvataggio locale cifrato.
+- **Correzioni** · Corretti i contorni delle selezioni, le estremità delle linee e la sincronizzazione della prima nota. Ridotta la latenza delle modifiche.
+- **Miglioramenti** · Ricevi un avviso prima di uscire con modifiche. Salva e aggiorna il sito oppure rimanda.
+- **Interfaccia e usabilità** · Aggiornati layout adattivi, navigazione, focus da tastiera e icona N&K.
+- **Novità** · Il server privato Docker supporta WebDAV lato server. Esporta i progetti prima di cambiare archivio.
+
+### ZH · ER 报告与协作保存
+
+- **新增功能** · 从项目中心或报告页导入 ER 图，独立生成含角色与基数的报告，支持 HTML 导出和打印为 PDF。
+- **多人协作** · 加入时设置昵称。全员保存会显示已确认写入本机加密快照的在线人数。
+- **问题修复** · 修复协作选框错位、关系连线间隙和首条便签漏同步，缩短编辑等待时间。
+- **功能改进** · 关闭前提醒未手动保存的编辑。网站发现新版本时可先保存再更新，或稍后处理。
+- **界面与交互** · 优化屏幕适配、导航、键盘焦点与 N&K 图标。
+- **新增功能** · Docker 私人服务器可配置服务端 WebDAV，切换存储前请先导出项目。
+
 ## [v3.0.0](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.0) · 2026-12-16
 
 ### EN · NKDB, project recovery and canvas navigation

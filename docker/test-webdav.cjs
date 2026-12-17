@@ -1,0 +1,129 @@
+// Run from the repository with node docker/test-webdav.cjs, or pipe into node in /srv.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { resolve, join } = require('node:path');
+const storage = require('./webdav.cjs');
+const tmp = fs.mkdtempSync(join(require('node:os').tmpdir(), 'dav-'));
+const root = fs.existsSync('deepdb/index.html') ? resolve('deepdb') : resolve('.');
+const token = require('node:crypto').randomUUID();
+const project = '{"format":"deepDB/2","name":"test","data":{}}';
+const davPath = '/remote.php/dav/files/me/NK%20DB/';
+let exists = false, calls = 0, child, davPort;
+const items = new Map();
+const dav = http.createServer(async (req, res) => {
+  calls++;
+  assert.equal(req.headers.authorization, 'Basic ' + Buffer.from('me:app-password').toString('base64'));
+  assert(req.url.startsWith(davPath));
+  const name = req.url.slice(davPath.length);
+  if (req.method === 'MKCOL') {
+    exists = true;
+    return res.writeHead(201).end();
+  }
+  if (!exists) return res.writeHead(409).end();
+  if (req.method === 'PROPFIND') {
+    assert.equal(req.headers.depth, '1');
+    const names = [...items.keys(), 'ignore.txt', 'sub/bad.json', 'test%2Fbad.json'];
+    return res.writeHead(207).end('<d:multistatus xmlns:d="DAV:">' +
+      names.map(n => '<d:response><d:href>' + davPath + n + '</d:href></d:response>').join('') +
+      '<d:response><d:href>' + davPath + 'dir.json</d:href><d:propstat><d:prop><d:resourcetype>' +
+      '<d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>');
+  }
+  if (name === 'redirect.json') return res.writeHead(302, { Location: '/unsafe' }).end();
+  if (name === 'invalid.json') return res.end('<html>login</html>');
+  if (name === 'denied.json') return res.writeHead(401).end('private upstream text');
+  if (req.method === 'GET') return items.has(name)
+    ? res.writeHead(200, { ETag: '"v1"' }).end(items.get(name)) : res.writeHead(404).end();
+  assert.equal(req.method, 'PUT');
+  if ((req.headers['if-none-match'] === '*' && items.has(name)) ||
+      (req.headers['if-match'] && req.headers['if-match'] !== '"v1"')) return res.writeHead(412).end();
+  let body = '';
+  for await (const chunk of req.setEncoding('utf8')) body += chunk;
+  items.set(name, body);
+  res.writeHead(204, { ETag: '"v1"' }).end();
+});
+async function start(driver) {
+  const probe = http.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const port = probe.address().port;
+  probe.close();
+  await once(probe, 'close');
+  child = spawn(process.execPath, [resolve(__dirname, 'server.cjs')], {stdio:'inherit', env:{
+    ...process.env, WEB_ROOT: root, DATA_ROOT: tmp, NKDB_DATA_ROOT: tmp, NKDB_TOKEN: token,
+    BIND:'127.0.0.1', PORT:String(port), NKDB_STORAGE_DRIVER:driver,
+    WEBDAV_URL:'http://127.0.0.1:' + davPort + '/remote.php/dav/files/me',
+    WEBDAV_FOLDER:'/NK DB', WEBDAV_USER:'me', WEBDAV_TOKEN:'app-password',
+  }});
+  const base = 'http://127.0.0.1:' + port;
+  for (let i=0;i<80;i++) {
+    if (await fetch(base).then(r=>r.ok,()=>false)) return base;
+    await new Promise(r=>setTimeout(r,50));
+  }
+  throw Error('Server did not start');
+}
+async function stop() {
+  if (child && child.exitCode === null && !child.signalCode) {
+    child.kill();
+    await once(child, 'exit');
+  }
+}
+async function run() {
+  assert.throws(()=>storage({ WEBDAV_URL:'http://example.test' }));
+  assert.throws(()=>storage({ NKDB_STORAGE_DRIVER:'typo' }));
+  assert.equal(storage({}),null);
+  dav.listen(0,'127.0.0.1');
+  await once(dav,'listening');
+  davPort = dav.address().port;
+  let base = await start('webdav');
+  const request = (id='',method='GET',body,headers={})=>fetch(base+'/api/projects/'+id,{
+    method,body,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...headers}
+  });
+  assert.equal((await fetch(base+'/api/projects/')).status,401);
+  assert.equal((await request('bad','POST','{}')).status,400);
+  assert.equal((await request('bad%2Fpath')).status,404);
+  assert.equal(calls,0);
+  assert.deepEqual(await (await request()).json(),[]);
+  assert.equal((await request('absent')).status,404);
+  assert.equal((await request('sample','POST',project)).status,201);
+  assert.equal(items.get('sample.json'),project);
+  assert.deepEqual(await (await request()).json(),['sample.json']);
+  const result = await request('sample');
+  assert.equal(result.headers.get('etag'),'"v1"');
+  assert.equal(await result.text(),project);
+  assert.equal((await request('sample','PUT',project,{'If-Match':'"old"'})).status,412);
+  assert.equal((await request('sample','PUT',project,{'If-Match':'"v1"'})).status,201);
+  assert.equal((await request('sample','PUT',project,{'If-None-Match':'*'})).status,412);
+  for (const id of ['redirect','invalid','denied']) {
+    const err = await request(id);
+    assert.equal(err.status,502);
+    assert.equal(await err.text(),'');
+  }
+  const js = await (await fetch(base+'/assets/js/studio.js')).text();
+  assert(js.includes('davList') && !js.includes('app-password'));
+  new Function(js);
+  assert.deepEqual(fs.readdirSync(tmp),[]);
+  if (process.argv.includes('--browser')) {
+    console.log(JSON.stringify({base,token}));
+    await once(process.stdin,'data');
+  }
+  dav.close();
+  dav.closeAllConnections();
+  assert.equal((await request('offline','POST',project)).status,502);
+  assert.deepEqual(fs.readdirSync(tmp),[]);
+  await stop();
+  base = await start('local');
+  const before = calls;
+  assert.equal((await request('local','POST',project)).status,201);
+  assert.equal(await (await request('local')).text(),project);
+  assert.equal(await (await fetch(base+'/assets/js/studio.js')).text(),fs.readFileSync(join(root,'assets/js/studio.js'),'utf8'));
+  assert.equal(calls,before);
+  console.log('PASS Docker WebDAV and local storage');
+}
+run().catch(e=>{ console.error(e); process.exitCode=1; }).finally(async()=>{
+  await stop();
+  dav.close();
+  dav.closeAllConnections();
+  fs.rmSync(tmp,{recursive:true,force:true});
+});

@@ -64,7 +64,30 @@ window.boardTools = function ({
       .map((x) => x.node);
   const selected = () => list().filter((n) => (ids.size ? ids.has(n.id) : n.id === state.selected?.id));
   const locked = (id) => !!(state.model.locked || []).find((x) => x.id === id);
+  const labels = new Map(), highlights = new Map();
+  function highlight() {
+    const selected = new Map();
+    for (const [key, peer] of remote) {
+      if (peer.selected) selected.set(peer.selected, peerColor(key));
+    }
+    for (const [id, el] of highlights) {
+      if (!selected.has(id) || !world.contains(el)) {
+        el.classList.remove('peer-selected');
+        el.style.removeProperty('--peer-color');
+        highlights.delete(id);
+      }
+    }
+    for (const [id, color] of selected) {
+      const el = highlights.get(id) || world.querySelector('.er-node[data-node="' + CSS.escape(id) + '"]');
+      if (!el) continue;
+      highlights.set(id, el);
+      el.style.setProperty('--peer-color', color);
+      el.classList.add('peer-selected');
+    }
+  }
   function paint() {
+    if (remote.size) highlight();
+    cursors.style.setProperty('--pointer-scale', 1 / Math.max(0.1, state.view.s));
     const nodes = list(),
       box = rect(),
       v = state.view;
@@ -637,18 +660,32 @@ window.boardTools = function ({
     },
     true,
   );
-  let last = 0;
+  let last = 0, trailing, latest;
+  function sendPointer() {
+    clearTimeout(trailing);
+    trailing = null;
+    if (!live.active || !root.isConnected || document.body.dataset.route !== 'er') return;
+    last = performance.now();
+    live.cursor({
+      ...latest,
+      view: { ...state.view },
+      selected: state.selected?.id || '',
+      editing: !!root.querySelector('[contenteditable=true]'),
+    });
+  }
+  canvas.addEventListener('click', e => {
+    if (!live.active) return;
+    latest = point(e);
+    requestAnimationFrame(sendPointer);
+  });
   window.addEventListener('pointermove', (e) => {
     if (!root.isConnected || document.body.dataset.route !== 'er') return;
     const p = point(e);
-    if (live.active && Date.now() - last > 85) {
-      last = Date.now();
-      live.cursor({
-        ...p,
-        view: { ...state.view },
-        selected: state.selected?.id || '',
-        editing: !!root.querySelector('[contenteditable]'),
-      });
+    if (live.active && canvas.contains(e.target)) {
+      latest = p;
+      const wait = 40 - (performance.now() - last);
+      if (wait <= 0) sendPointer();
+      else trailing ??= setTimeout(sendPointer, wait);
     }
     if (dragBox) {
       const { el, p: s } = dragBox;
@@ -742,25 +779,26 @@ window.boardTools = function ({
       path.classList.toggle('ws-hover', !!id && (path.dataset.from === id || path.dataset.to === id));
   });
   function cursor(id, p) {
+    const previous = remote.get(id);
     if (!p) {
       remote.delete(id);
+      labels.get(id)?.remove();
+      labels.delete(id);
       if (follow === id) follow = null;
-    } else remote.set(id, p);
-    cursors.replaceChildren();
-    for (const [key, c] of remote) {
-      const el = document.createElement('span');
-      el.textContent = '➤ ' + c.name + (c.editing ? ' ✎' : '');
-      el.style.background = peerColor(key);
-      el.style.left = c.x + 'px';
-      el.style.top = c.y + 'px';
-      cursors.append(el);
-      const n = list().find((n) => n.id === c.selected);
-      if (n) {
-        const mark = document.createElement('i');
-        Object.assign(mark.style, { left: n.x + 'px', top: n.y + 'px', borderColor: el.style.background });
-        cursors.append(mark);
+    } else {
+      remote.set(id, p);
+      let el = labels.get(id);
+      if (!el) {
+        el = document.createElement('span');
+        el.style.background = peerColor(id);
+        labels.set(id, el);
+        cursors.append(el);
       }
+      const text = '➤ ' + p.name + (p.editing ? ' ✎' : '');
+      if (el.textContent !== text) el.textContent = text;
+      el.style.transform = 'translate3d(' + p.x + 'px,' + p.y + 'px,0) scale(var(--pointer-scale,1)) translate(5px,7px)';
     }
+    if (previous?.selected !== p?.selected) highlight();
     if (follow === id && p?.view) {
       Object.assign(state.view, p.view);
       applyView();

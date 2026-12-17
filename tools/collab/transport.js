@@ -1,6 +1,6 @@
 // Room keys are never stored. Each checkpoint is useful only with the invite.
 export async function checkpoint(room, key, bytes) {
-  if (!globalThis.indexedDB) return;
+  if (!globalThis.indexedDB) throw Error('Room storage unavailable');
   const db = await new Promise((resolve, reject) => {
     const req = indexedDB.open('deepdb-rooms-v6', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('snapshots');

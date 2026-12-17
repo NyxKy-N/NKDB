@@ -195,8 +195,8 @@ The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a
 Build from source with `docker compose up --build -d`. To import a local Linux AMD64 build, run the commands below. Keep the existing Compose project name and volume when upgrading. See [migration and rollback](docs/migration.md).
 
 ```sh
-docker load -i NKDB-3.0.0-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 nkdb:3.0.0
+docker load -i NKDB-3.0.1-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 nkdb:3.0.1
 ```
 
 Open http://localhost:8080/ or build from source with `docker build -t nkdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
@@ -205,9 +205,13 @@ Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## NKDB 3.0.0
+## NKDB 3.0.1
 
-[Download NKDB 3.0.0](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.0). Windows builds target x64 Setup only. Standard and Exam use separate profiles. Export before switching. The Exam edition is a teaching editor, not a locked-down browser.
+From Projects or Report, choose **Import ER diagram** to open an ER JSON, .er or .nkdb model as a separate project. Use the report language and print controls for PDF output, or export HTML. In an active room, **Save for everyone** requests local encrypted checkpoints and counts acknowledgements from online peers. Keep the invitation to reopen checkpoints on the same device.
+
+Docker also supports [server-side WebDAV](docs/docker-webdav.md) for private networks. The standard local volume remains the default.
+
+[Download NKDB 3.0.1](https://github.com/NyxKy-N/NKDB/releases/tag/v3.0.1). Windows builds target x64 Setup only. Standard and Exam use separate profiles. Export before switching. The Exam edition is a teaching editor, not a locked-down browser.
 
 Open **Projects** to import an existing project or upload a new copy to a trusted HTTPS WebDAV server with CORS enabled. Use **Settings → Storage and recovery** for a checked backup of the current project. Keep the optional password separately. Passwords cannot be recovered. Backups and WebDAV exports are different operations. WebDAV uploads contain plain project JSON.
 
@@ -219,7 +223,7 @@ Live editing includes the designER diagram, translatER tables and columns, noER 
 
 For optional shared storage on a trusted Docker instance, set NKDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e NKDB_TOKEN nkdb:3.0.0
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e NKDB_TOKEN nkdb:3.0.1
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Manual project backups are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 

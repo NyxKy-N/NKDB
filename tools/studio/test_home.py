@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         .replace('ANGLES = [-9, 3, -4]', 'ANGLES = [-9, 3, -4, 6]')
         .replace('[-26, 22, -18][i % 3]', '[-26, 22, -18, 19][i % 4]')
     )
-    assert approved == Path("assets/js/home-alt.js").read_text(encoding="utf8")
+    ref_home.write_bytes(approved.encode("utf8"))
     # Only the approved homepage palette and four-key sizing may differ.
     for filename, substitutions in {
         "home-alt.css": [
@@ -73,7 +73,14 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         for old, new in substitutions:
             assert old in style, old
             style = style.replace(old, new)
-        ref.write_text(style, encoding="utf8")
+        ref.write_bytes(style.encode("utf8"))
+    # Apply only the reviewed responsive and scroll changes to the isolated reference.
+    subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "apply", "--whitespace=nowarn", "-"],
+        input=Path(__file__).with_name("home-responsive.patch").read_bytes().replace(b"\r\n", b"\n"),
+        cwd=tmp, check=True,
+    )
+    assert ref_home.read_text(encoding="utf8") == Path("assets/js/home-alt.js").read_text(encoding="utf8")
     for item in [
         "assets/css/home-alt.css",
         *[
@@ -87,7 +94,6 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             ).read_text(encoding="utf8")
         else:
             assert (Path(tmp) / item).read_bytes() == Path(item).read_bytes()
-    ref_home.write_text(approved, encoding="utf8")
     ref_html = Path(tmp) / "index.html"
     ref_html.write_text(
         ref_html.read_text(encoding="utf8").replace("deep<strong>DB", "NK<strong>DB"),

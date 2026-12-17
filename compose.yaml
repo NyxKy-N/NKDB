@@ -1,8 +1,13 @@
 services:
   deepdb:
     build: .
-    image: nkdb:3.0.0
+    image: nkdb:3.0.1
     environment:
+      NKDB_STORAGE_DRIVER: ${NKDB_STORAGE_DRIVER:-}
+      WEBDAV_URL: ${WEBDAV_URL:-}
+      WEBDAV_USER: ${WEBDAV_USER:-}
+      WEBDAV_TOKEN: ${WEBDAV_TOKEN:-}
+      WEBDAV_FOLDER: ${WEBDAV_FOLDER:-/NKDB}
       TURN_HOST: ${TURN_HOST:-}
       TURN_SECRET: ${TURN_SECRET:-}
       NKDB_TOKEN: ${NKDB_TOKEN:-}

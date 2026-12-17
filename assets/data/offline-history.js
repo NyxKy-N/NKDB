@@ -53,6 +53,61 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.1",
+      "date": "2026-12-17",
+      "title": "ER reports and shared saves",
+      "changes": [
+        {
+          "category": "new",
+          "text": "Import ER diagrams from Projects or Report into a separate project. Export reports with relationship roles and cardinalities as HTML or print to PDF."
+        },
+        {
+          "category": "collaboration",
+          "text": "Set a display name when joining. Save for everyone shows how many online participants confirmed encrypted local storage."
+        },
+        {
+          "category": "fix",
+          "text": "Fixed collaborator outlines, relationship endpoints and missing first notes. Reduced edit batching delays."
+        },
+        {
+          "category": "improvement",
+          "text": "Get a reminder before leaving modified work. Accept a website update to save first, or defer it."
+        },
+        {
+          "category": "ui",
+          "text": "Updated responsive layouts, navigation, keyboard focus and the N&K icon."
+        },
+        {
+          "category": "new",
+          "text": "Docker Private Server supports optional server-side WebDAV. Export existing projects before changing storage."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Relazioni ER e salvataggi condivisi",
+          "changes": [
+            "Importa un diagramma ER da Progetti o Relazione in un nuovo progetto. Esporta la relazione con ruoli e cardinalità in HTML o stampa in PDF.",
+            "Scegli il nome entrando nella stanza. Salva per tutti mostra quante persone online hanno confermato il salvataggio locale cifrato.",
+            "Corretti i contorni delle selezioni, le estremità delle linee e la sincronizzazione della prima nota. Ridotta la latenza delle modifiche.",
+            "Ricevi un avviso prima di uscire con modifiche. Salva e aggiorna il sito oppure rimanda.",
+            "Aggiornati layout adattivi, navigazione, focus da tastiera e icona N&K.",
+            "Il server privato Docker supporta WebDAV lato server. Esporta i progetti prima di cambiare archivio."
+          ]
+        },
+        "zh": {
+          "title": "ER 报告与协作保存",
+          "changes": [
+            "从项目中心或报告页导入 ER 图，独立生成含角色与基数的报告，支持 HTML 导出和打印为 PDF。",
+            "加入时设置昵称。全员保存会显示已确认写入本机加密快照的在线人数。",
+            "修复协作选框错位、关系连线间隙和首条便签漏同步，缩短编辑等待时间。",
+            "关闭前提醒未手动保存的编辑。网站发现新版本时可先保存再更新，或稍后处理。",
+            "优化屏幕适配、导航、键盘焦点与 N&K 图标。",
+            "Docker 私人服务器可配置服务端 WebDAV，切换存储前请先导出项目。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.0",
       "date": "2026-12-16",
       "title": "NKDB, project recovery and canvas navigation",

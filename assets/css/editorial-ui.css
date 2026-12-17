@@ -2865,17 +2865,13 @@ body:not([data-route="home"]) #view.is-entering {
   }
 }
 ::view-transition-old(ddb-workspace) {
-  animation: ddbVtOut 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+  display: none;
 }
 ::view-transition-new(ddb-workspace) {
-  animation: ddbVtIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes ddbVtOut {
-  from { opacity: 1; }
-  to { opacity: 0; }
+  animation: ddbVtIn 0.14s ease-out both;
 }
 @keyframes ddbVtIn {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: .8; transform: translateY(3px); }
   to { opacity: 1; transform: none; }
 }
 

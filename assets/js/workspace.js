@@ -103,6 +103,9 @@
     };
   }
   async function snapshot(label) {
+    if (label) flush();
+    const pending = label ? new Map(unconfirmed) : null;
+    if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
     if (!label && Date.now() - (snapshot.last || 0) < 60000) {
       clearTimeout(timer);
       timer = setTimeout(() => snapshot().catch(() => {}),60020 - (Date.now() - snapshot.last));
@@ -128,6 +131,9 @@
       tx.onabort = () => reject(tx.error);
     });
     snapshot.last = Date.now();
+    if (pending) for (const [k, revision] of pending) {
+      if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
+    }
   }
   // Keep the draft last seen by this editor separate from background reads
   // made by the project list, exports and snapshots.
@@ -180,11 +186,46 @@
       if (page && !page.contains(document.activeElement)) page.dispatchEvent(new Event('ws:refresh'));
     }
   });
+  // Local drafts survive closing. A named save is a separate user checkpoint.
+  const unconfirmed = new Map(), failed = new Set(), initialModels = new Map();
+  const flush = () => window.dispatchEvent(new Event('nkdb:flush'));
+  const content = v => JSON.stringify(v?.model || v?.tables ? {model:v.model, tables:v.tables} : v);
+  function record(k, value, ok, initial) {
+    if (!ok) { failed.add(k); return; }
+    failed.delete(k);
+    const start = initialModels.get(k);
+    initialModels.delete(k);
+    if (initial || (start && (!value || start === content(value)))) return;
+    const previous = JSON.parse(baseline.get(k) || 'null')?.data ?? null;
+    if (content(previous) !== content(value)) unconfirmed.set(k, Symbol());
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  window.addEventListener('beforeunload', e => {
+    flush();
+    if (!unconfirmed.size && !failed.size && !DDB.room?.saveFailed) return;
+    e.preventDefault();
+    e.returnValue = true;
+  });
+  const namedSave = DDB.store.save;
+  DDB.store.save = function(k, ...args) {
+    flush();
+    const ok = namedSave.call(this,k,...args);
+    if (ok) {
+      // The save dialog can rename the model after the last debounced draft.
+      const draft = DDB.room?.guest ? null : readDraft(k);
+      if (draft && content(draft) !== content({model:args[1]}))
+        DDB.draft.save(k, {...draft, model:args[1]});
+      if (!DDB.room?.guest) unconfirmed.delete(k);
+      if (DDB.room?.active) DDB.room.saveTogether();
+    }
+    return ok;
+  };
   const clear = DDB.draft.clear;
   DDB.draft.clear = function(k) {
     try {
       if (conflict(k,null)) return false;
       const ok = clear(k);
+      record(k, null, ok);
       if (ok) baseline.set(k,null);
       return ok;
     } catch { return false; }
@@ -192,14 +233,16 @@
   let timer,
     changed = false;
   const save = DDB.draft.save;
-  DDB.draft.save = function (k, v) {
+  DDB.draft.save = function (k, v, initial = false) {
     let ok = false;
     try {
       if (conflict(k,v)) return false;
       ok = save(k,v);
+      record(k, v, ok, initial);
       if (ok) baseline.set(k,stored(k));
     } catch { ok = false; }
     if (!ok) {
+      failed.add(k);
       DDB.ui.toast(
         t(
           'Draft not saved. Export a copy.',
@@ -210,7 +253,7 @@
       );
       return false;
     }
-    alertStatus(t('Saved', 'Salvato', '已保存') + ' ' + new Date().toLocaleTimeString());
+    alertStatus(t('Draft saved locally', 'Bozza salvata in locale', '草稿已保存在本机') + ' ' + new Date().toLocaleTimeString());
     changed = true;
     const nodes = v?.model?.entities;
     try {
@@ -226,12 +269,22 @@
       snapshot().catch(() => {});
     }
   }, 60000);
-  function open(pid, route = 'er') {
+  async function open(pid, route = 'er') {
     if (
       document.querySelector('[data-act=live][data-host]') &&
       !confirm(t('Leave collaboration?', 'Uscire dalla collaborazione?', '离开协作房间？'))
     )
       return;
+    flush();
+    if (unconfirmed.size || failed.size) {
+      try {
+        await snapshot(t('Before switching projects', 'Prima di cambiare progetto', '切换项目前'));
+        if (unconfirmed.size || failed.size) return;
+      } catch {
+        DDB.ui.toast(t('Save failed. Export before switching.', 'Salvataggio fallito. Esporta prima di cambiare progetto.', '保存失败，请先导出再切换项目。'), 'err');
+        return;
+      }
+    }
     sessionStorage.setItem(key + 'project', pid);
     set('current', pid);
     const u = new URL(location.href);
@@ -281,7 +334,7 @@
       await Promise.allSettled([file(pid+'/history',null),file(pid+'/db',null)]);
       throw e;
     }
-    if (route) open(pid, route);
+    if (route) await open(pid, route);
     return pid;
   }
   function alertStatus(text) {
@@ -380,6 +433,7 @@
   prefs();
   header();
   window.WS = {
+    beginModel(k, model) { initialModels.set(k, content({model})); },
     t,
     id,
     list,
@@ -395,6 +449,16 @@
     get,
     save: (k, v) => DDB.draft.save(k, v),
     snapshot,
+    async saveForUpdate() {
+      flush();
+      const room = DDB.room;
+      if (room.active) await room.checkpoint();
+      // Guests must never replace their personal workspace with shared data.
+      if (!room.guest) {
+        await snapshot(t('Before site update', 'Prima dell’aggiornamento', '网站更新前'));
+        if (unconfirmed.size || failed.size) throw Error('New edits while saving');
+      } else if (!room.active) throw Error('Still joining');
+    },
     json,
     set,
     modules,

@@ -1,11 +1,11 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v7';
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v9';
 const shell = [
   './',
   './index.html',
   './README.md',
   './webmanifest.json',
-  './assets/img/nkdb.svg',
+  ...[64,192,512].map(size=>'./assets/img/nkdb-'+size+'.png'),
   './assets/data/changelog.json',
   './assets/css/info.css',
   ...['avatar.jpg','chatgpt.svg','deepseek-icon.png','gemini.png'].map(s=>'./assets/img/'+s),
@@ -14,7 +14,7 @@ const shell = [
   ...[
     'version', 'changelog', 'workspace',
     'studio','recovery',
-    'app',
+    'app', 'site-update',
     'boot',
     'network',
     'peerjs.min',
@@ -35,6 +35,9 @@ const shell = [
 ];
 const shellURLs = new Set(shell.map(x=>new URL(x,self.registration.scope).href));
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(shell))));
+self.addEventListener('message', event => {
+  if (event.data?.type === 'NKDB_ACTIVATE') event.waitUntil(self.skipWaiting());
+});
 self.addEventListener('activate', (e) =>
   e.waitUntil(
     caches

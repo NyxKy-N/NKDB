@@ -1,0 +1,130 @@
+const { SaxesParser } = require('saxes');
+const limit = 32 * 1024 * 1024;
+
+async function read(response, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > max) throw Error('Oversized upstream response');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+// Accept only direct DAV children, never use returned hrefs for network requests.
+function files(xml, folder) {
+  const names = new Set();
+  const parser = new SaxesParser({ xmlns: true });
+  const stack = [];
+  let href, status, collection, root;
+  parser.on('doctype', () => { throw Error('Unsupported document'); });
+  parser.on('opentag', tag => {
+    stack.push(tag.uri === 'DAV:' ? tag.local : '?');
+    if (stack.length > 32) throw Error('Invalid depth');
+    if (stack.length === 1) root = stack[0];
+    if (stack.length === 2) {
+      href = status = '';
+      collection = false;
+    }
+    if (stack.join('/') === 'multistatus/response/propstat/prop/resourcetype/collection') collection = true;
+  });
+  const text = value => {
+    if (stack.length !== 3 || stack[1] !== 'response') return;
+    if (stack[2] === 'href') href += value;
+    if (stack[2] === 'status') status += value;
+  };
+  parser.on('text', text);
+  parser.on('cdata', text);
+  parser.on('closetag', () => {
+    if (stack.length === 2 && stack[1] === 'response' && href && !collection &&
+        (!status || /^HTTP\/\S+ 2\d\d\b/.test(status.trim()))) {
+      try {
+        const path = new URL(href.trim(), folder).pathname;
+        const split = path.lastIndexOf('/') + 1;
+        const name = decodeURIComponent(path.slice(split));
+        if (decodeURIComponent(path.slice(0, split)) === decodeURIComponent(folder.pathname) &&
+            /^[\w-]{1,120}\.json$/.test(name)) names.add(name);
+      } catch { /* Skip malformed hrefs. */ }
+    }
+    stack.pop();
+  });
+  parser.write(xml).close();
+  if (root !== 'multistatus') throw Error('Invalid DAV response');
+  return [...names].sort();
+}
+
+module.exports = function storage(env) {
+  const { WEBDAV_URL: url, WEBDAV_USER: user, WEBDAV_TOKEN: password } = env;
+  const driver = env.NKDB_STORAGE_DRIVER || (url || user || password ? 'webdav' : 'local');
+  if (driver === 'local') return null;
+  if (driver !== 'webdav' || !url || !user || !password || user.includes(':') ||
+      !(env.NKDB_TOKEN || env.DEEPDB_TOKEN)) throw Error('Invalid storage driver or incomplete WebDAV configuration');
+  let base;
+  try { base = new URL(url); } catch { throw Error('Invalid WEBDAV_URL'); }
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash)
+    throw Error('Use an HTTP(S) WebDAV base without credentials, query or fragment');
+  base.pathname = base.pathname.replace(/\/?$/, '/');
+  const dirs = (env.WEBDAV_FOLDER || '/NKDB').split('/').filter(Boolean);
+  if (dirs.length > 16 || dirs.some(d => d === '.' || d === '..' || /[\\%\x00-\x1f]/.test(d)))
+    throw Error('Invalid WEBDAV_FOLDER');
+  const folders = [];
+  let folder = base;
+  for (const dir of dirs) {
+    folder = new URL(encodeURIComponent(dir) + '/', folder);
+    folders.push(folder);
+  }
+  const authorization = 'Basic ' + Buffer.from(user + ':' + password).toString('base64');
+  return async function webdav(req, res, id, body) {
+    const signal = AbortSignal.timeout(30000);
+    const send = (target, method, headers, payload) => fetch(target, {
+      method, headers: { authorization, ...headers }, body: payload, signal, redirect: 'manual',
+    });
+    try {
+      const headers = {};
+      for (const k of ['if-match', 'if-none-match']) {
+        if (id && req.headers[k]) headers[k] = req.headers[k];
+      }
+      const request = () => !id
+        ? send(folder, 'PROPFIND', { Depth: '1', 'Content-Type': 'application/xml' },
+            '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>')
+        : body ? send(new URL(id + '.json', folder), 'PUT', { ...headers, 'Content-Type': 'application/json' }, body)
+          : send(new URL(id + '.json', folder), 'GET', headers);
+      let r = await request();
+      if (folders.length && (body || !id) && [404, 409].includes(r.status)) {
+        await r.body?.cancel();
+        for (const dir of folders) {
+          const mk = await send(dir, 'MKCOL');
+          await mk.body?.cancel();
+          if (![201, 405].includes(mk.status)) throw Error('Cannot create folder');
+        }
+        r = await request();
+      }
+      if (!id && r.status === 207) {
+        const xml = new TextDecoder('utf-8', { fatal: true }).decode(await read(r, 8 * 1024 * 1024));
+        const list = files(xml, folder);
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify(list));
+      }
+      if (id && (body ? [200, 201, 204].includes(r.status) : r.status === 200)) {
+        let data;
+        if (body) await r.body?.cancel();
+        else {
+          data = await read(r, limit);
+          const project = JSON.parse(data);
+          if (!project?.data || (project.format !== 'deepDB/2' && !Array.isArray(project.iv)))
+            throw Error('Invalid project');
+          res.setHeader('Content-Type', 'application/json');
+        }
+        const tag = r.headers.get('etag');
+        if (tag) res.setHeader('ETag', tag);
+        return res.writeHead(body ? 201 : 200).end(data);
+      }
+      await r.body?.cancel();
+      return res.writeHead([404, 409, 412, 413, 423, 429, 507].includes(r.status) ? r.status :
+        r.status === 304 && id && !body ? 304 : 502).end();
+    } catch {
+      return res.writeHead(signal.aborted ? 504 : 502).end();
+    }
+  };
+};

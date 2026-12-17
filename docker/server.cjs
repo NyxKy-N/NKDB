@@ -10,6 +10,7 @@ if (process.env.NKDB_DATA_ROOT && process.env.DATA_ROOT && data !== resolve(proc
   throw Error('Conflicting data roots. Verify the mounted volume before continuing.');
 const token = process.env.NKDB_TOKEN || process.env.DEEPDB_TOKEN;
 if (token && token.length < 24) throw Error('Use a token with at least 24 characters');
+const dav = require('./webdav.cjs')(process.env);
 const mime = {
   '.html': 'text/html',
   '.js': 'application/javascript',
@@ -66,6 +67,8 @@ async function api(req, res, id) {
       }),
     );
   }
+  if (dav && !id && req.method !== 'GET') return res.writeHead(405).end();
+  if (dav && req.method === 'GET') return dav(req, res, id);
   const dir = join(data, id);
   if (req.method === 'GET') {
     const files = (await fs.readdir(dir))
@@ -81,7 +84,7 @@ async function api(req, res, id) {
     res.end(await fs.readFile(join(dir, files[0])));
     return;
   }
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' && !(dav && req.method === 'PUT')) {
     res.writeHead(405).end();
     return;
   }
@@ -107,6 +110,7 @@ async function api(req, res, id) {
     res.writeHead(400).end();
     return;
   }
+  if (dav) return dav(req, res, id, body);
   await fs.mkdir(dir, { recursive: true });
   const current = (await fs.readdir(dir))
     .filter((n) => n.endsWith('.json'))
@@ -137,6 +141,7 @@ createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/api/turn') return await api(req, res, null);
+    if (dav && path === '/api/projects/') return await api(req, res, '');
     const match = path.match(/^\/api\/projects\/([\w-]{1,120})$/);
     if (match) return await serialized(req, res, match[1]);
     if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
@@ -148,7 +153,10 @@ createServer(async (req, res) => {
       /text|javascript|json|svg/.test(type) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     const key = file + zip;
     if (!cache.has(key)) {
-      const raw = await fs.readFile(join(root, file)),
+      const bytes = await fs.readFile(join(root, file));
+      const raw = dav && file === '/assets/js/studio.js'
+        ? Buffer.from(require('./private-server.cjs')(bytes.toString()))
+        : bytes,
         body = zip ? gzipSync(raw) : raw;
       cache.set(key, { body, tag: '"' + createHash('sha256').update(body).digest('hex') + '"' });
     }
