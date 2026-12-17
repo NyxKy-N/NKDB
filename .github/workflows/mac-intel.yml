@@ -1,0 +1,46 @@
+name: Verify published Universal ZIP on Intel
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Verify published digest and launch both editions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == x86_64 && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          base="NKDB-${TAG#v}-macOS"
+          zip="$base-Universal.zip"
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -r --arg file "$zip" '.assets[]|select(.name==$file)|.digest')
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$zip"
+          echo "${digest#sha256:}  $zip" | shasum -a 256 -c -
+          ditto -x -k "$zip" .
+          for name in NKDB "NKDB Exam"; do
+            app="$base/$name.app"
+            bin="$app/Contents/MacOS/$name"
+            codesign --verify --deep --strict "$app"
+            lipo "$bin" -verify_arch x86_64 arm64
+            "$bin" >"$name.log" 2>&1 &
+            pid=$!
+            if [[ "$name" == NKDB ]]; then standard=$pid; port=17872; else exam=$pid; port=17972; fi
+            for i in {1..45}; do
+              kill -0 "$pid"
+              if curl -fs "http://127.0.0.1:$port/index.html" -o index.html; then break; fi
+              sleep 1
+            done
+            curl -fsS "http://127.0.0.1:$port/assets/js/version.js" | grep -F "${TAG#v}"
+            echo "$name listening on $port"
+          done
+          sleep 5
+          kill -0 "$standard" "$exam"
+          kill "$standard" "$exam"
