@@ -1163,7 +1163,11 @@
         const sig = list.map(function (el) { return el.getAttribute('data-attr-id'); }).join(',') +
           '|' + Math.round(owner.w) + 'x' + Math.round(owner.h) + '|' + (scale > 1 ? scale.toFixed(2) : '1') + '|' + edgeSig;
         let cache = attrLayoutCache[k];
-        if (!cache || cache.sig !== sig) cache = attrLayoutCache[k] = { sig: sig, map: {} };
+        const ids=list.map(el=>el.getAttribute('data-attr-id'));
+        if (!cache || cache.sig !== sig) {
+          const append=cache?.ids && cache.ids.length<ids.length && cache.ids.every((v,i)=>ids[i]===v);
+          cache = attrLayoutCache[k] = {sig,ids,map:append ? cache.map : {}};
+        }
         const openAngles = !isAttrOwner ? pickOpenSectorAngles(n, blocked, baseRx * scale, baseRy * scale) : [];
         const autoRecs = [];
         list.forEach(function (el, i) {
@@ -2537,6 +2541,33 @@
     function uniqueFrom(list, base) {
       return util.uniqueName(base + live.suffix, list.map(function (x) { return x.name; }));
     }
+    function focusResult() {
+      const match = WS.focusResult;
+      if (!match || !root.isConnected) return;
+      delete WS.focusResult;
+      if (!getNode(match.kind,match.id)) return;
+      select(match.kind,match.id,match.attr);
+      centerNode(match.kind,match.id);
+    }
+    window.addEventListener('nkdb:focus',focusResult);
+    requestAnimationFrame(focusResult);
+
+    // Score nearby slots without moving any existing element.
+    function vacant(x,y) {
+      const boxes=Object.values(computeGeo());
+      const candidates=[[0,0]];
+      for(let ring=1;ring<=10;ring++) for(let i=-ring;i<=ring;i++) {
+        candidates.push([i,ring],[i,-ring]);
+        if(Math.abs(i)<ring)candidates.push([ring,i],[-ring,i]);
+      }
+      candidates.sort((a,b)=>Math.hypot(...a)-Math.hypot(...b));
+      for(const [i,j] of candidates){
+        const cx=x+i*285, cy=y+j*195;
+        if(!boxes.some(b=>Math.abs(cx-b.x)<(b.w||170)/2+155 && Math.abs(cy-b.y)<(b.h||70)/2+116))
+          return {x:cx,y:cy};
+      }
+      return {x:Math.max(...boxes.map(b=>b.x))+350,y};
+    }
     function addEntity(opts) {
       opts = opts || {};
       const c = viewCenter();
@@ -2548,6 +2579,8 @@
         weak: false,
         attributes: []
       };
+      const slot=vacant(c.x,c.y);
+      ent.x=Math.round(slot.x-100); ent.y=Math.round(slot.y-60);
       state.model.entities.push(ent);
       dirty = true;
       pushNow();
@@ -2564,6 +2597,8 @@
         x: Math.round(c.x - 75), y: Math.round(c.y - 54),
         participants: [], attributes: []
       };
+      const slot=vacant(c.x,c.y);
+      rel.x=Math.round(slot.x-75); rel.y=Math.round(slot.y-54);
       state.model.relationships.push(rel);
       dirty = true;
       pushNow();
@@ -2981,6 +3016,13 @@
         }
         let best = null;
         const orders = arr.length <= 6 ? permute(arr) : [arr];
+        if (arr.length > 6 && arr.length <= 24) {
+          for (let i=1;i<arr.length;i++) {
+            const variant=arr.slice();
+            [variant[i-1],variant[i]]=[variant[i],variant[i-1]];
+            orders.push(variant);
+          }
+        }
         orders.forEach(function (seq) {
           const placed = layoutOrder(seq);
           const score = scoreOrder(placed);
@@ -4247,6 +4289,7 @@
       };
     })();
     return function unmount() {
+      window.removeEventListener('nkdb:focus',focusResult);
       releaseDraftListeners();
       window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);

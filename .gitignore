@@ -16,3 +16,4 @@ Thumbs.db
 tools/collab/node_modules/
 tools/studio/node_modules/
 docker/node_modules/
+tools/word/node_modules/

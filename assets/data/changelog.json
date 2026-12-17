@@ -53,6 +53,49 @@
   },
   "releases": [
     {
+      "version": "3.0.3",
+      "date": "2026-12-17",
+      "title": "Visual history, cloud uploads and room recovery",
+      "changes": [
+        {
+          "category": "new",
+          "text": "Compare ER versions visually. Bind a WebDAV file to upload edits automatically, retry offline changes and pause on conflicts."
+        },
+        {
+          "category": "collaboration",
+          "text": "Save and restore all four tools together. Review room activity and delegate editor disconnection to admins."
+        },
+        {
+          "category": "improvement",
+          "text": "Add a title, school and contents to reports. Export Word documents with diagrams and page numbers."
+        },
+        {
+          "category": "ui",
+          "text": "Switch project tabs, find ER objects with Ctrl+K and install the app from Projects. New nodes look for free space."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Cronologia visiva, cloud e ripristino condiviso",
+          "changes": [
+            "Confronta le versioni ER sul diagramma. Collega un file WebDAV per inviare modifiche, riprovare al ritorno online e fermarti in caso di conflitto.",
+            "Salva e ripristina insieme i quattro strumenti. Consulta le attività e delega agli amministratori la disconnessione degli editor.",
+            "Personalizza titolo e scuola. Esporta la relazione Word con indice, diagramma e numeri di pagina.",
+            "Cambia scheda, cerca elementi ER con Ctrl+K e installa da Progetti. I nuovi nodi cercano spazio libero."
+          ]
+        },
+        "zh": {
+          "title": "图形对比、云端上传与协作恢复",
+          "changes": [
+            "在 ER 图上对比版本。绑定 WebDAV 文件后自动上传，断网重连后补传，出现冲突时暂停。",
+            "共享四工具版本，房主可恢复并回退。查看会话动态，委派管理员断开编辑者。",
+            "自定义报告标题和学校信息，导出包含目录、ER 图和页码的 Word 文档。",
+            "支持项目标签切换、Ctrl+K 查找 ER 元素和项目页安装入口。新增节点优先放在空位。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.2",
       "date": "2026-12-17",
       "title": "Project history and save notifications",

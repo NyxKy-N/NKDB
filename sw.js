@@ -31,7 +31,7 @@ const shell = [
     'i18n',
     'i18n-dict',
   ].map((s) => './assets/js/' + s + '.js'),
-  './assets/vendor/extras.js',
+  './assets/vendor/extras.js', './assets/vendor/word.js',
 ];
 const shellURLs = new Set(shell.map(x=>new URL(x,self.registration.scope).href));
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(shell))));

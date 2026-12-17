@@ -483,6 +483,85 @@ window.startCollab = async function (ui, invite) {
       ui.vault(false);
     }
   }
+  // A room revision contains only the four models. Never embed the log in itself.
+  const log = doc.getMap('versions-v1');
+  const events = [], admins = new Set();
+  function currentModels(reset=false) {
+    return Object.fromEntries([['er',read(model,0,reset)],...[...channels].map(([k,map])=>[k,read(map,0,reset)])]);
+  }
+  function versions(){
+    return [...log.entries()].filter(([id,v])=>valid(id) && Number.isSafeInteger(v?.at) &&
+      typeof v.raw==='string' && typeof v.author==='string' && typeof v.label==='string')
+      .map(([id,{at,author,label}])=>({id,at,author,label})).sort((a,b)=>b.at-a.at || a.id.localeCompare(b.id));
+  }
+  function capture(label='') {
+    const raw=JSON.stringify(currentModels()), size=enc.encode(raw).length;
+    if(size>2400000 || Y.encodeStateAsUpdate(doc).length+size>7500000) return false;
+    doc.transact(()=>{
+      let used=size;
+      versions().forEach(({id},i)=>{
+        used+=enc.encode(log.get(id).raw).length;
+        if(i>=9 || used>3000000) log.delete(id);
+      });
+      log.set(random(),{raw,at:Date.now(),author:nick(),label:String(label || '').slice(0,80)});
+    },'version');
+    return true;
+  }
+  function versionData(id){
+    const raw=log.get(id)?.raw;
+    if(typeof raw!=='string' || raw.length>2400000) throw Error('Invalid version');
+    const data=JSON.parse(raw);
+    window.WS.check(data);
+    if(!Array.isArray(data.er?.entities) || !Array.isArray(data.er.relationships) ||
+       !Array.isArray(data.translater?.tables) || !Array.isArray(data.noer?.collections) ||
+       !Array.isArray(data.ra?.nodes)) throw Error('Invalid version');
+    return data;
+  }
+  async function restoreVersion(id) {
+    if(leader!==me || stopped || !ready || ui.busy()) throw Error('Host unavailable');
+    const target=versionData(id);
+    const scratch=new Y.Doc();
+    try {
+      for(const k of ['er',...channels.keys()]) {
+        const test=scratch.getMap(k);
+        patch(test,{},target[k]);
+        read(test);
+      }
+    } finally { scratch.destroy(); }
+    update();
+    if(!capture('↶')) throw Error('Room history full');
+    const guarded=revision();
+    if(!await save() || leader!==me || stopped || ui.busy())throw Error('Recovery point unavailable');
+    update();
+    if(revision()!==guarded)throw Error('Concurrent edits');
+    const before=currentModels(true);
+    doc.transact(()=>{
+      for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k]);
+    },'restore');
+    render();
+    flush();
+    return save();
+  }
+  for(const [tool,map] of [['designER',model],...channels]) {
+    map.observeDeep((changes,tx)=>{
+      if(!ready || stopped || tx.origin==='disk' || tx.origin==='vault') return;
+      const origin=tx.origin, author=valid(origin) ? names.get(origin) || origin.slice(0,5) : nick();
+      const change=changes.find(e=>e.path.length>1) || changes[0];
+      const fields=[...change.keysChanged || []];
+      const path=change.path;
+      const node=map.get(path[0])?.get?.(path[1] || fields[0]);
+      const what=[({translater:'translatER',noer:'noER',ra:'designQT'})[tool]||tool, String(node?.get?.('name') || path[1] || ''), (path.length%2 ? path.at(-1) : fields[0] || path.at(-1))].filter(Boolean).join(' · ').slice(0,120);
+      const at=Date.now();
+      if(events[0]?.author===author && events[0].what===what && at-events[0].at<1200) events[0].at=at;
+      else events.unshift({at,author,what});
+      events.length=Math.min(100,events.length);
+    });
+  }
+  function grant(id,enabled){
+    if(leader!==me || !members.has(id))return;
+    if(enabled) admins.add(id); else admins.delete(id);
+    broadcast(pack(17,enc.encode(JSON.stringify([...admins]))));
+  }
   // A preferred host is ephemeral. After they leave, normal succession resumes.
   let nominee = null;
   function transfer(id) {
@@ -492,6 +571,10 @@ window.startCollab = async function (ui, invite) {
     status();
   }
   function remove(id) {
+    if(leader!==me && admins.has(me) && id!==leader && !admins.has(id)){
+      send(leader,pack(18,enc.encode(id)));
+      return;
+    }
     if (leader !== me || !members.has(id)) return;
     broadcast(pack(10, enc.encode(id)));
     departed.add(id);
@@ -517,7 +600,9 @@ window.startCollab = async function (ui, invite) {
         chosen = id;
       }
     }
+    const priorLeader=leader;
     leader = nominee && (nominee === me || members.has(nominee)) ? nominee : chosen;
+    if(priorLeader!==leader) admins.clear();
     ui.status(
       ready,
       members.size,
@@ -764,6 +849,7 @@ window.startCollab = async function (ui, invite) {
     for (const id of direct.keys()) send(id, message);
   }
   function forget(id) {
+    admins.delete(id);
     inboundSaves.delete(id);
     ui.cursor(id, null);
     leases.delete(id);
@@ -782,10 +868,12 @@ window.startCollab = async function (ui, invite) {
   // IndexedDB transaction commits. Exchange missing Yjs structs on mismatch.
   const inboundSaves = new Map();
   let outgoingSave;
-  function saveTogether() {
+  function saveTogether(label, restored=false) {
     if (outgoingSave) return outgoingSave.promise;
     if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
     update();
+    flush();
+    if (!restored && !capture(label)) ui.historyFull?.();
     flush();
     const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
     let resolve, reject, timer;
@@ -860,6 +948,20 @@ window.startCollab = async function (ui, invite) {
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
       body = packet.subarray(1);
+    if (kind === 17) {
+      if(id!==leader || body.length>2500) return;
+      const list=JSON.parse(decoder.decode(body));
+      if(Array.isArray(list) && list.length<=64 && list.every(x=>typeof x==='string' && (x===me || valid(x)))){
+        admins.clear();
+        list.forEach(x=>admins.add(x));
+      }
+      return;
+    }
+    if(kind===18){
+      const target=decoder.decode(body);
+      if(leader===me && admins.has(id) && target!==me && !admins.has(target)) remove(target);
+      return;
+    }
     if (kind >= 13 && kind <= 16) return saveMessage(id, kind, body);
     if (kind === 12) {
       if (body.length > 12000 || !members.has(id)) return;
@@ -1255,7 +1357,10 @@ window.startCollab = async function (ui, invite) {
     lease,
     occupied,
     link: link.href,
-    saveTogether,
+    saveTogether, versions, versionData, restoreVersion, grant,
+    currentER:()=>read(model,0,false),
+    events:()=>events.slice(),
+    get admin(){return admins.has(me);},
     get storage() { return { savedAt, pending: !!writing || dirty, failed: saveFailed }; },
     async checkpoint() {
       if (!ready || stopped) throw Error('Room unavailable');
@@ -1293,7 +1398,7 @@ window.startCollab = async function (ui, invite) {
         tool: members.get(id).tool,
         id,
         name: names.get(id) || id.slice(0, 5),
-        leader: id === leader,
+        leader: id === leader, admin:admins.has(id),
         ms: latency.get(id),
         direct: direct.has(id),
         turn: turns.has(id),

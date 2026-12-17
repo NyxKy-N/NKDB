@@ -1288,3 +1288,32 @@ body:is([data-route=er],[data-route=noer],[data-route=ra]) .tool-canvas{containe
 .ws-versions section { padding:10px 0; border-top:1px solid var(--line); }
 .ws-versions small { display:block; margin:4px 0; }
 .ws-shell .ws-versions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; }
+
+dialog.ws-dialog.ws-compare { width:min(960px,94vw); max-width:94vw; max-height:88dvh; overflow:auto; padding:20px; }
+.ws-compare header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ws-graph { overflow:auto; max-height:54vh; margin:12px 0; background:var(--canvas); border-radius:12px; }
+.ws-graph svg { display:block; margin:auto; max-width:none; }
+.ws-compare ul { padding:0; list-style:none; overflow-wrap:anywhere; }
+.ws-compare li { margin:8px 0; }
+.ws-compare li b { padding-left:8px; }
+
+.collab-panel details[data-log] { margin:10px 0; border-top:1px solid var(--line); padding-top:10px; }
+.collab-panel [data-log] summary { cursor:pointer; font-weight:600; }
+.collab-panel [data-log] > div { max-height:30vh; overflow:auto; overflow-wrap:anywhere; }
+.collab-panel [data-log] > div > div { margin:8px 0; }
+
+.ws-dialog a.ws-match { background:var(--accent); color:white; }
+.ws-dialog > div:has(a.ws-match) { max-height:56vh; overflow:auto; }
+.ws-shell .ws-tabs { display:flex; gap:8px; overflow:auto; margin:12px 0; }
+.ws-shell .ws-tabs span { display:flex; flex:none; border-bottom:2px solid transparent; }
+.ws-shell .ws-tabs button { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; background:transparent; }
+.ws-shell .ws-tabs span.ws-tab-active { border-color:var(--accent); }
+.ws-shell .ws-tabs .ws-tab-active button { color:var(--accent); }
+
+#paperBody nav { display:grid; gap:5px; margin:18px 0; padding:14px; border:1px solid var(--border); border-radius:10px; }
+#paperBody nav a { color:inherit; text-decoration:underline; text-underline-offset:3px; }
+@media print { #paperBody nav { break-before:page; } }
+
+#ws-tab-switch {max-width:145px;border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px;}
+body[data-route=home] #ws-tab-switch, #ws-tab-switch[hidden] {display:none;}
+@media(max-width:1150px){#ws-tab-switch{display:none;}}

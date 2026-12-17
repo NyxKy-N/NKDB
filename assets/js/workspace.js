@@ -204,6 +204,7 @@
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
     });
+    if(label) dispatchEvent(new Event('nkdb:changed'));
     snapshot.last = Date.now();
     if (pending) for (const [k, revision] of pending) {
       if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
@@ -254,6 +255,7 @@
   }
   window.addEventListener('storage', e => {
     if (e.key === key + 'prefs') prefs();
+    if (e.key === key + 'tabs') header();
     if (e.key === key + 'projects') {
       header();
       const page = document.querySelector('body[data-route="projects"] .view-tool');
@@ -302,7 +304,7 @@
       if (conflict(k,null)) return false;
       const ok = clear(k);
       record(k, null, ok);
-      if (ok) baseline.set(k,null);
+      if (ok) { baseline.set(k,null); dispatchEvent(new Event('nkdb:changed')); }
       return ok;
     } catch { return false; }
   };
@@ -330,6 +332,7 @@
       return false;
     }
     alertStatus(t('Draft saved locally', 'Bozza salvata in locale', '草稿已保存在本机') + ' ' + new Date().toLocaleTimeString());
+    dispatchEvent(new Event('nkdb:changed'));
     changed = true;
     const nodes = v?.model?.entities;
     try {
@@ -363,6 +366,7 @@
     }
     sessionStorage.setItem(key + 'project', pid);
     set('current', pid);
+    if(json('tabs',[]).length)set('tabs',[...new Set([...tabs().map(p=>p.id),pid])].slice(-12));
     const u = new URL(location.href);
     u.searchParams.set('project', pid);
     u.hash = '/tools/' + route;
@@ -448,6 +452,63 @@
     document.documentElement.style.setProperty('--ws-bg',custom?p.bg:'var(--canvas)');
     DDB_BOOT.theme(p);
   }
+  function compareER(before, after, title) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'ws-dialog ws-compare';
+    dlg.dataset.i18nSkip = '';
+    const esc = x => DDB.util.esc(String(x ?? ''));
+    const index = m => new Map([...(m?.entities || []), ...(m?.relationships || [])].map(n => [n.id,n]));
+    const prev = index(before), now = index(after), union = new Map([...prev,...now]);
+    const labels = [t('Added','Aggiunti','新增'),t('Removed','Rimossi','删除'),t('Changed','Modificati','修改')];
+    const colors = ['#13764d','#ba3449','#6840bd','#626779'];
+    const entries = [], shapes = [], lines = [];
+    const points = new Map();
+    const attrs = n => (n?.attributes || n?.children || []).flatMap(a => [a.name,...attrs(a)]);
+    const coord = v => Number.isFinite(+v) ? +v : 0;
+    let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+    for (const [id,n] of union) {
+      const old = prev.get(id), next = now.get(id);
+      const state = !old ? 0 : !next ? 1 : JSON.stringify(old)!==JSON.stringify(next) ? 2 : 3;
+      const mark = ['+','−','Δ',''][state], color = colors[state];
+      const x = coord(n.x)+85, y = coord(n.y)+32;
+      points.set(id,{x,y,color});
+      left=Math.min(left,x); top=Math.min(top,y); right=Math.max(right,x); bottom=Math.max(bottom,y);
+      const label = mark+' '+String(n.name || id);
+      const shape = n.participants ? '<polygon points="-98,0 0,-42 98,0 0,42"/>' : '<rect x="-89" y="-30" width="178" height="60" rx="9"/>';
+      shapes.push('<g transform="translate('+x+' '+y+')" stroke="'+color+'" stroke-width="3" fill="var(--panel,#fff)"><title>'+esc(label)+'</title>'+shape+
+        '<text text-anchor="middle" y="5" stroke="none" fill="currentColor" font-size="14">'+esc(label.slice(0,19))+'</text></g>');
+      if (state < 3) {
+        const describe = row => row ? [row.name,...attrs(row)].join(' · ') : '';
+        entries.push('<li><b style="border-left:5px solid '+color+'">'+esc(mark+' '+labels[state])+'</b> '+esc([describe(old),describe(next)].filter(Boolean).join(' → '))+'</li>');
+      }
+    }
+    for (const [id,n] of union) {
+      const a=points.get(id);
+      for (const p of n.participants || []) {
+        const b=points.get(p.entityId);
+        if (b) lines.push('<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="'+a.color+'" stroke-width="2"/>');
+      }
+    }
+    dlg.innerHTML='<header><b>'+esc(title)+'</b><button class="btn">'+t('Close','Chiudi','关闭')+'</button></header>'+
+      (points.size ? '<div class="ws-graph"><svg role="img" viewBox="'+[left-118,top-65,right-left+236,bottom-top+130].join(' ')+'" style="width:'+Math.max(480,right-left+236)+'px">'+lines.join('')+shapes.join('')+'</svg></div>' : '')+
+      (entries.length ? '<ul>'+entries.join('')+'</ul>' : '<p>'+t('No ER changes','Nessuna modifica ER','ER 图无变化')+'</p>');
+    dlg.querySelector('button').onclick=()=>dlg.close();
+    dlg.onclose=()=>dlg.remove();
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+  let installer;
+  addEventListener('beforeinstallprompt',e=>{installer=e;});
+  addEventListener('appinstalled',()=>{installer=null;});
+  async function install(){
+    if(installer){const prompt=installer; installer=null; await prompt.prompt(); return;}
+    const cached=!!(await navigator.serviceWorker?.getRegistration())?.active;
+    alert((cached ? t('Offline worker active.','Servizio offline attivo.','离线服务已启动。') :
+      t('Offline mode needs HTTPS or localhost.','Modalità offline con HTTPS o localhost.','离线功能需要 HTTPS 或 localhost。'))+
+      '\n'+t('Use Install app in the browser menu. On iOS use Share → Add to Home Screen.',
+        'Usa Installa app nel browser. Su iOS usa Condividi → Aggiungi alla schermata Home.',
+        '在浏览器菜单中安装应用。iOS 请点分享 → 添加到主屏幕。'));
+  }
   function palette() {
     if (document.querySelector('.ws-dialog[open]')) return;
     const d = document.createElement('dialog');
@@ -455,7 +516,7 @@
     d.dataset.i18nSkip = '';
     d.innerHTML = '<input autofocus><div></div>';
     const q = d.firstChild;
-    q.placeholder = t('Find a tool…', 'Cerca strumento…', '搜索工具…');
+    q.placeholder = t('Tools, projects, entities, attributes…','Strumenti, progetti, entità, attributi…','搜索工具、项目、实体、属性…');
     q.setAttribute('aria-label',q.placeholder);
     const all = {
       er: () => 'designER',
@@ -464,19 +525,49 @@
       ra: () => 'designQT',
       ...modules,
     };
+    flush();
+    const model = DDB.room.active ? DDB.room.currentER() : get('er')?.model;
+    const entries = Object.entries(all).map(([k,f])=>[f(),()=>{location.hash='#/tools/'+k;}]);
+    entries.push([t('Save version','Salva versione','保存版本'),async()=>{
+      if(DDB.room.active)await DDB.room.saveTogether();
+      else {await snapshot(new Date().toLocaleString()); DDB.ui.toast(t('Saved','Salvato','已保存'),'ok');}
+    }]);
+    for(const p of list()) if(!p.deleted) entries.push(['▦ '+p.name,()=>open(p.id)]);
+    for(const kind of ['entity','relationship']) for(const node of model?.[kind==='entity'?'entities':'relationships'] || []){
+      const add=(name,attr)=>entries.push([(kind==='entity'?'▭ ':'◇ ')+name,()=>{
+        WS.focusResult={kind,id:node.id,attr};
+        if(document.body.dataset.route==='er') dispatchEvent(new Event('nkdb:focus'));
+        else location.hash='#/tools/er';
+      }]);
+      add(node.name);
+      for(const a of node.attributes||[]){
+        add(node.name+' / '+a.name,a.id);
+        for(const c of a.children||[])add(node.name+' / '+a.name+' / '+c.name,c.id);
+      }
+    }
+    let pos=0;
+    function highlight(){
+      Array.from(d.lastChild.children).forEach((a,i)=>a.classList.toggle('ws-match',i===pos));
+      d.lastChild.children[pos]?.scrollIntoView({block:'nearest'});
+    }
     q.oninput = () => {
+      pos=0;
       d.lastChild.replaceChildren();
-      for (const [k, f] of Object.entries(all))
-        if (f().toLowerCase().includes(q.value.toLowerCase())) {
-          const a = document.createElement('a');
-          a.textContent = f();
-          a.href = '#/tools/' + k;
-          a.onclick = () => d.close();
-          d.lastChild.append(a);
-        }
+      for (const [label,run] of entries) {
+        if (!label.toLowerCase().includes(q.value.toLowerCase().trim())) continue;
+        const a=document.createElement('a');
+        a.href='#'; a.textContent=label;
+        a.onclick=async e=>{e.preventDefault();d.close();try{await run();}catch(e){DDB.ui.toast(e.message,'err');}};
+        d.lastChild.append(a);
+        if(d.lastChild.childElementCount===60)break;
+      }
+      highlight();
     };
-    q.onkeydown = (e) => {
-      if (e.key === 'Enter') d.querySelector('a')?.click();
+    q.onkeydown = e => {
+      const n=d.lastChild.childElementCount;
+      if(!n)return;
+      if(e.key==='Enter')d.lastChild.children[pos].click();
+      if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();pos=(pos+(e.key==='ArrowDown'?1:-1)+n)%n;highlight();}
     };
     q.oninput();
     d.onclose = () => d.remove();
@@ -494,11 +585,27 @@
     },
     true,
   );
+  function tabs(){
+    const saved=json('tabs',[]);
+    return list().filter(p=>!p.deleted && (p.id===id || saved.includes(p.id)));
+  }
   function header() {
     const link = document.querySelector('#wsGo');
     if (link) {
       link.textContent = '▦ ' + modules.projects();
       link.title = current().name + ' · Ctrl+K';
+      let picker=document.getElementById('ws-tab-switch');
+      if(!picker){
+        picker=document.createElement('select');
+        picker.id='ws-tab-switch';
+        picker.dataset.i18nSkip='';
+        picker.onchange=()=>{const dest=picker.value;picker.value=id;open(dest);};
+        link.after(picker);
+      }
+      picker.setAttribute('aria-label',t('Project tabs','Schede progetto','项目标签'));
+      const items=tabs();
+      picker.hidden=items.length<2;
+      picker.replaceChildren(...items.map(p=>new Option(p.name,p.id,false,p.id===id)));
     }
   }
   addEventListener('ddb:lang', header);
@@ -512,7 +619,7 @@
     beginModel(k, model) { initialModels.set(k, content({model})); },
     t,
     id,
-    list,
+    list, tabs,
     kinds:Object.freeze([...kinds]),
     readProject,
     meta,
@@ -541,7 +648,7 @@
     extras,
     load,
     prefs,
-    palette,
+    palette, compareER, install, header,
     check,
   };
   const words = [

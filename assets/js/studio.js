@@ -233,6 +233,9 @@
   const pickER = () => pick('.er,.json,.nkdb,.deepdb', file => reportFrom(file));
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
     const versions = new Map();
+    const tabs=()=>WS.tabs();
+    const tabBar=()=>'<nav class="ws-tabs">'+tabs().map(p=>'<span class="'+(p.id===id?'ws-tab-active':'')+'">'+
+      button('open:'+p.id,p.name)+(p.id===id?'':button('untab:'+p.id,'×'))+'</span>').join('')+'</nav>';
     const active = current();
     const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
     const validate = o => {
@@ -268,8 +271,9 @@
           button('export', t('Export project', 'Esporta progetto', '导出项目')),
           button('batch', t('Export all', 'Esporta tutto', '全部导出')))),
         button('snap', t('Save version', 'Salva versione', '保存版本')),
+        window.deepdbDesktop ? '' : button('install',t('Install / Offline','Installa / Offline','安装与离线')),
       ) +
-      erImport() + row(
+      tabBar()+erImport() + row(
         input('query', '', t('Search name or folder', 'Cerca nome o cartella', '搜索名称或文件夹')),
         '<select id="sort"><option value="recent">' +
           t('Recent', 'Recenti', '最近') +
@@ -365,6 +369,7 @@
           const target = recovery || (saved ?? (label !== 'Auto')) ? manual : automatic;
           target.push('<section><b>' + esc(label) + '</b><small>' + esc(author) + ' · ' +
             esc(new Date(at).toLocaleString()) + '</small>' + row(
+              button('graph:' + key,t('ER changes','Modifiche ER','图形对比')),
               button('diff:' + key,t('Compare','Confronta','对比')),
               button('restore:' + key,t('Restore','Ripristina','恢复'))) +
               '<div data-diff="' + i + '"></div></section>');
@@ -431,7 +436,13 @@
         meta({ name, folder: prompt(t('Folder', 'Cartella', '文件夹'), p.folder || '') ?? p.folder }, pid);
         draw();
       },
+      install: WS.install,
+      untab:pid=>{set('tabs',tabs().map(p=>p.id).filter(k=>k!==pid)); WS.header();draw();},
       tab: (pid) => {
+        set('tabs',[...new Set([...tabs().map(p=>p.id),pid])]);
+        WS.header();
+        $('.ws-tabs').outerHTML=tabBar();
+        if(window.deepdbDesktop) return open(pid);
         const url = new URL(location.href);
         url.searchParams.set('project', pid);
         url.hash = '/tools/er';
@@ -472,6 +483,10 @@
         if (pid === id) return open(pid);
         toast(t('Project restored','Progetto ripristinato','项目已恢复'));
         draw();
+      },
+      graph: async (i,pid) => {
+        const version = versions.get(pid).history[i];
+        WS.compareER(version.obj.data.er?.model,(await WS.readProject(pid)).data.er?.model,version.label);
       },
       diff: async (i,pid) => {
         const {history,body} = versions.get(pid);
@@ -614,6 +629,8 @@
     };
     main.innerHTML = erImport() +
       row(
+        input('cover', d.cover || '',t('Report title','Titolo relazione','报告标题')),
+        input('school',d.school || '',t('School / Class','Scuola / Classe','学校 / 班级')),
         input('student', d.student, t('Student / ID', 'Studente / ID', '姓名 / 学号')),
         '<select id="outlang"><option value="0">EN</option><option value="1">IT</option><option value="2">中文</option></select>',
         '<select id="paper"><option>A4</option><option>A3</option></select><select id="orientation"><option value="portrait">' +
@@ -622,19 +639,20 @@
           t('Landscape', 'Orizzontale', '横向') +
           '</option></select>',
         button('print', 'PDF / ' + t('Print', 'Stampa', '打印'), 'primary'),
+        button('docx','Word (.docx)'),
         button('word', t('Save HTML', 'Salva HTML', '保存 HTML')),
       ) +
       area('requirements', d.requirements || '', 3) +
       '<article id="paperBody"></article>';
     const render = () => {
-      const fields = { student: v('student'), requirements: v('requirements'), language: v('outlang'),
+      const fields = { cover:v('cover'),school:v('school'),student: v('student'), requirements: v('requirements'), language: v('outlang'),
         paper:v('paper'), orientation:v('orientation') };
       const stage = $('#paperBody');
       const schema = DDB.sqlUnlocked() && m && ERSCHEMA.build(m);
       stage.innerHTML =
         '<h1>' +
-        esc(current().name) +
-        '</h1><p>' +
+        esc(fields.cover || current().name) +
+        '</h1><p>' + esc(fields.school) + '</p><p>' +
         esc(fields.student) +
         '</p>' +
         pre(fields.requirements) +
@@ -704,6 +722,19 @@
           '导入 ER 图或在 designER 中添加实体，即可生成报告。');
         stage.append(empty);
       }
+      const headings=Array.from(stage.querySelectorAll('h2'));
+      if(headings.length){
+        const toc=document.createElement('nav'), caption=document.createElement('strong');
+        caption.textContent=rt('Contents','Indice','目录');toc.append(caption);
+        headings.forEach((h,i)=>{
+          h.id='paper-section-'+i;
+          const link=document.createElement('a');
+          link.href='#'+h.id;link.textContent=h.textContent;
+          link.onclick=e=>{e.preventDefault();h.scrollIntoView({block:'start'});};
+          toc.append(link);
+        });
+        headings[0].before(toc);
+      }
       return fields;
     };
     $('#outlang').value =
@@ -712,16 +743,23 @@
     if (d.orientation === 'landscape') $('#orientation').value = d.orientation;
     main.oninput = () => save('report', render());
     render();
+    a.docx = async () => {
+      const copy=$('#paperBody').cloneNode(true);
+      const name=(v('cover').trim() || current().name).replace(/[\\/:*?"<>|]/g,'-');
+      await load('assets/vendor/word.js');
+      const blob=await NKWord(copy,v('paper'),v('orientation')==='landscape');
+      DDB.io.download(name+'.docx',blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    };
     a.print = () => {
       const style = document.createElement('style');
-      style.textContent = '@page{size:' + v('paper') + ' ' + v('orientation') + '; margin:14mm}';
+      style.textContent = '@page{size:' + v('paper') + ' ' + v('orientation') + '; margin:14mm; @bottom-center {content:counter(page) " / " counter(pages)}}';
       document.head.append(style);
       window.print();
       style.remove();
     };
     a.word = () =>
       dl(current().name + '.html', '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
-        esc(current().name) + '</title><style>body{max-width:960px;margin:4% auto;padding:16px;font:16px/1.5 system-ui;color:#222}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left}pre{white-space:pre-wrap}svg,img{max-width:100%}svg{width:100%}h2,h3{break-after:avoid}tr{break-inside:avoid}</style>' + $('#paperBody').innerHTML);
+        esc(current().name) + '</title><style>nav a{display:block}body{max-width:960px;margin:4% auto;padding:16px;font:16px/1.5 system-ui;color:#222}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left}pre{white-space:pre-wrap}svg,img{max-width:100%}svg{width:100%}h2,h3{break-after:avoid}tr{break-inside:avoid}</style>' + $('#paperBody').innerHTML);
   };
   WS.mountPreferences = (main) => {
     const v = name => main.querySelector('#' + name).value;

@@ -34,6 +34,19 @@ with sync_playwright() as pw:
     with page.expect_download() as downloaded:
         page.locator('[data-do="word"]').click()
     assert "Cliente" in downloaded.value.path().read_text("utf8")
+    import zipfile
+    import xml.etree.ElementTree as ET
+    page.locator('#cover').fill("Exam & report")
+    page.locator('#school').fill("School 303")
+    assert page.locator("#paperBody nav a").count() >= 2
+    with page.expect_download(timeout=9000) as response:
+        page.locator('[data-do="docx"]').click()
+    with zipfile.ZipFile(response.value.path()) as doc:
+        xml = ET.fromstring(doc.read("word/document.xml"))
+        assert all(s in "".join(xml.itertext()) for s in ["Exam & report","School 303","Cliente","City","Indice"])
+        assert b'PAGE' in doc.read('word/footer1.xml')
+        assert any(n.startswith('word/media/') and n.endswith('.png') for n in doc.namelist())
+    print('PASS Word document, contents, school, diagram, footer')
     page.set_viewport_size(dict(width=390, height=844))
     with page.expect_navigation():
         upload("Company.er", {"erDesign":{"model":{"itemsArray":[{"__type":"Entity","_id":1,"_name":"Employee"}]}}})

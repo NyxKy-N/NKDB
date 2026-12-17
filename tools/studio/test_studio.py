@@ -55,7 +55,12 @@ with sync_playwright() as pw:
     page.keyboard.press("Control+c")
     page.keyboard.press("Control+v")
     assert page.locator("[data-edit-name]").count() == 2
-    print("canvas OK")
+    page.keyboard.press("Control+k")
+    page.locator('.ws-dialog input').fill("Customer")
+    page.locator('.ws-dialog a.ws-match').first.wait_for()
+    page.keyboard.press('Enter')
+    assert not page.locator('.ws-dialog[open]').count()
+    print("canvas and palette OK")
     for removed in ("sql","normalize","documents","bridge","learn","preferences"):
         page.evaluate("k=>location.hash='#/tools/'+k",removed)
         page.wait_for_selector("body[data-route=projects]")
@@ -72,6 +77,9 @@ with sync_playwright() as pw:
     page.locator('.ws-active .ws-versions summary').first.click()
     page.wait_for_selector('[data-do="restore:0:local"]')
     page.evaluate("WS.save('notes',{text:'after version'})")
+    action("graph:0:local")
+    assert page.locator("dialog.ws-compare svg g").count()==2
+    page.locator("dialog.ws-compare button").click()
     action("diff:0:local")
     assert "after version" in page.locator("[data-diff] pre").inner_text()
     assert page.evaluate("WS.pack().then(x=>x.history.length>0)")

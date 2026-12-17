@@ -19,5 +19,23 @@
       "sizes": "512x512",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "designER",
+      "url": "./#/tools/er"
+    },
+    {
+      "name": "translatER",
+      "url": "./#/tools/translater"
+    },
+    {
+      "name": "noER",
+      "url": "./#/tools/noer"
+    },
+    {
+      "name": "designQT",
+      "url": "./#/tools/ra"
+    }
   ]
 }

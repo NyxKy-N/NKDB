@@ -142,13 +142,77 @@
     diagnostics.button(t('Copy diagnostics','Copia diagnostica','复制诊断信息'),()=>navigator.clipboard.writeText(pre.textContent));
     const link=document.createElement('a');link.textContent='GitHub Issues';link.href='https://github.com/NyxKy-N/deepDB/issues';link.target='_blank';link.rel='noopener noreferrer';diagnostics.body.append(link);
   }
+  // A binding belongs to this project and tab. Never persist its credentials.
+  let binding, cloudTimer;
+  const strong = tag => /^"[^"]*"$/.test(tag || '');
+  function showSync(message, warn=false) {
+    const status=document.querySelector('[data-sync-state]');
+    if(status) status.textContent=message;
+    if(binding) binding.message=message;
+    if(warn) DDB.ui.toast(message,'warn',6500);
+  }
+  function stopSync(){
+    clearTimeout(cloudTimer);
+    binding?.controller?.abort();
+    binding=null;
+    showSync(t('Auto-sync off','Sincronizzazione disattivata','自动同步已关闭'));
+  }
+  function schedule(wait=1500){
+    if(!binding || binding.blocked) return;
+    binding.dirty=true;
+    clearTimeout(cloudTimer);
+    showSync(navigator.onLine ? t('Upload pending','Invio in attesa','等待上传') :
+      t('Offline · saved locally','Offline · salvato in locale','离线 · 已保存到本机'));
+    cloudTimer=setTimeout(upload,wait);
+  }
+  async function upload(){
+    const job=binding;
+    if(!job || job.blocked || job.busy || !job.dirty || !navigator.onLine) return;
+    job.busy=true;
+    job.dirty=false;
+    try {
+      const body=JSON.stringify(await pack());
+      if(job!==binding)return;
+      if(bytes(body).length>67108864)throw Object.assign(Error(),{status:413});
+      job.controller=new AbortController();
+      const timer=setTimeout(()=>job.controller.abort(),30000);
+      let res;
+      try {
+        res=await fetch(job.url,{method:'PUT',body,headers:{Authorization:job.auth,'Content-Type':'application/json','If-Match':job.tag},
+          credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.controller.signal});
+      } finally { clearTimeout(timer); }
+      if(job!==binding)return;
+      if(!res.ok)throw Object.assign(Error(),{status:res.status});
+      const tag=res.headers.get('etag');
+      if(!strong(tag))throw Object.assign(Error(),{status:428});
+      job.tag=tag;
+      job.failures=0;
+      showSync(t('Synced','Sincronizzato','已同步')+' · '+job.name+' · '+new Date().toLocaleTimeString());
+    } catch(err) {
+      if(job!==binding)return;
+      if(err.status>=400 && err.status<500 && err.status!==429){
+        job.blocked=true;
+        showSync(err.status===412 ? t('Cloud conflict. Upload paused. Compare the remote copy first.',
+          'Conflitto cloud. Invio sospeso. Confronta la copia remota.','云端文件已变更，上传暂停。请先核对远程副本。') :
+          t('Sync paused. Check permissions, size and exposed ETag.','Sincronizzazione sospesa. Verifica permessi, dimensione ed ETag esposto.','同步暂停，请检查权限、大小和 ETag 响应头。'),true);
+      }else{
+        job.dirty=true;
+        if(!job.failures++) showSync(t('Upload failed. Retrying…','Invio non riuscito. Nuovo tentativo…','上传失败，正在重试…'),true);
+      }
+    } finally {
+      job.busy=false;
+      if(binding===job && job.dirty) schedule(Math.min(60000,1500*2**job.failures));
+    }
+  }
+  window.addEventListener('online',()=>{if(binding?.dirty)schedule(50)});
+  window.addEventListener('nkdb:changed',()=>schedule());
   function cloud(main){
     const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
     const hint=document.createElement('p');
     hint.textContent=t(
-      'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP. Credentials stay in this panel.',
-      'Nextcloud, ownCloud o WebDAV. HTTPS consigliato. HTTP solo su reti fidate. Abilita CORS tra origini diverse. Le pagine HTTPS possono bloccare HTTP. Le credenziali restano nel pannello.',
-      '支持 Nextcloud、ownCloud 和 WebDAV。推荐 HTTPS，HTTP 仅限可信网络。跨域需允许 CORS，HTTPS 页面可能阻止 HTTP。凭据仅在面板内使用。');
+      'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP. Credentials stay in memory for this tab.',
+      'Nextcloud, ownCloud o WebDAV. HTTPS consigliato. HTTP solo su reti fidate. Abilita CORS tra origini diverse. Le pagine HTTPS possono bloccare HTTP. Credenziali solo in memoria per questa scheda.',
+      '支持 Nextcloud、ownCloud 和 WebDAV。推荐 HTTPS，HTTP 仅限可信网络。跨域需允许 CORS，HTTPS 页面可能阻止 HTTP。凭据仅保留在本标签页内存中。');
     body.append(hint);
     const unique = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');
     let approved = '';
@@ -214,6 +278,15 @@
         },remote);
         const etag=value('getetag').trim();
         if (/^"[^"]*"$/.test(etag) && /\.nkdb$/i.test(file)) {
+          button(t('Auto-sync','Sincronizza','自动同步')+' · '+file,async()=>{
+            if(base()!==start || !user.value || !pw.value || (start.startsWith('http:') && approved!==new URL(start).origin)) throw Error();
+            if(!confirm(t('Replace this cloud file with the current project and upload edits automatically until this tab reloads? Credentials remain in memory.',
+              'Sostituire il file cloud con il progetto attuale e inviare le modifiche fino al ricaricamento? Credenziali in memoria.',
+              '用当前项目替换云端文件，并自动上传后续修改，直到刷新或关闭标签页？凭据将保留在内存中。')+'\n'+WS.current().name+' → '+start+file))return;
+            stopSync();
+            binding={url:start+encodeURIComponent(file),tag:etag,name:file,auth:'Basic '+b64(bytes(user.value+':'+pw.value)),failures:0};
+            schedule(0);
+          },remote);
           button(t('Replace','Sostituisci','替换') + ' · ' + file, async()=>{
             if (!confirm(t('Replace this cloud file with the current project?', 'Sostituire il file cloud con il progetto corrente?', '用当前项目替换云端文件？') + '\n' + file)) return;
             const data=await pack();
@@ -233,6 +306,7 @@
       WS.set('davProfiles',profiles);refresh();chooser.value=id;
     });
     button(t('Disconnect','Disconnetti','断开连接'),async()=>{
+      stopSync();
       profiles=profiles.filter(x=>x.id!==chooser.value);WS.set('davProfiles',profiles);refresh();chooser.onchange();
     });
     button(t('Create folder','Crea cartella','创建文件夹'),async()=>{if(!folder.value.trim())throw Error();await request('MKCOL')});
@@ -241,6 +315,12 @@
       await request('PUT',encodeURIComponent(data.name+'-'+unique()+'.nkdb'),JSON.stringify(data));
       return browse();
     });
+    const state=document.createElement('p');
+    state.dataset.syncState='';
+    state.setAttribute('role','status');
+    state.textContent=binding?.message || t('List files to enable automatic uploads for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用自动上传。');
+    body.append(state);
+    button(t('Stop sync','Ferma sincronizzazione','停止同步'),stopSync);
     body.append(remote);
   }
   window.NKStorage={cloud,settings,encode,unpack,restore,migrate};

@@ -383,6 +383,7 @@ window.DDB.room = (() => {
     follow(id) {
       following = following === id ? null : id;
     },
+    currentER: () => session?.currentER(),
     history: (k) => session?.history(k),
     lease: (id) => session?.lease(id) ?? true,
     yieldDrag(id) {
@@ -396,11 +397,11 @@ window.DDB.room = (() => {
     end,
     decorate,
     route,
-    async saveTogether(label) {
+    async saveTogether(label,restored=false) {
       if (!session) return;
       try {
         for (const k of editors.keys()) change(k);
-        const result = session.saveTogether();
+        const result = session.saveTogether(label,restored);
         const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
         const { saved, total } = await result;
         await history;
@@ -582,7 +583,8 @@ window.DDB.liveShare = function (button, editor) {
           panel.close();
         };
         roster.append(b);
-        if (active.host) {
+        if (member.admin) b.append(' · Admin');
+        if (active.host || (active.admin && !member.leader && !member.admin)) {
           const hand = document.createElement('button'),
             remove = document.createElement('button');
           hand.textContent = WS.t('Make host', 'Rendi host', '转让房主');
@@ -605,7 +607,12 @@ window.DDB.liveShare = function (button, editor) {
             )
               active.remove(member.id);
           };
-          for (const el of [hand, remove]) {
+          const role=document.createElement('button');
+          role.dataset.role=member.admin?'edit':'admin';
+          role.textContent=member.admin ? WS.t('Make editor','Rendi editor','改为编辑者') : WS.t('Make admin','Rendi admin','设为管理员');
+          role.title=WS.t('Admins may disconnect editors until host transfer','Gli admin possono disconnettere editor fino al cambio host','管理员可以断开编辑者，换房主时重置');
+          role.onclick=()=>{active.grant(member.id,!member.admin);list();};
+          for (const el of active.host ? [role, hand, remove] : [remove]) {
             el.className = 'btn btn--sm';
             roster.append(el);
           }
@@ -721,14 +728,62 @@ window.DDB.liveShare = function (button, editor) {
       '其他页面保留在本地。可选择仅预览 designER 或全部四个工具。分享时请保持本页在线。',
     );
     more.append(privacy);
-    panel.append(title, shared, note, input, actions, members, diagnostic, roster, more);
+    const section = (key,label) => {
+      const box = document.createElement('details'), head = document.createElement('summary');
+      box.dataset.log=key;
+      head.textContent=label;
+      box.append(head,document.createElement('div'));
+      box.ontoggle=()=>{if(box.open && active) logs();};
+      return box;
+    };
+    const versions=section('versions',t('共享版本 · 四个工具','Shared versions · Four tools','Versioni condivise · Quattro strumenti'));
+    const timeline=section('activity',t('本次会话动态','Session activity','Attività della sessione'));
+    function logs(){
+      for(const box of [versions,timeline]){
+        if(!box.open) continue;
+        const body=box.lastChild, history=box===versions;
+        const rows=history ? active.versions() : active.events();
+        const key=JSON.stringify([active.host,rows]);
+        if(body.key===key) continue;
+        body.key=key;
+        body.textContent=rows.length ? '' : history ? t('全员保存后在这里查看版本','Save for everyone to create a version','Salva per tutti per creare una versione') : '—';
+        for(const entry of rows){
+          const row=document.createElement('div');
+          row.textContent=[new Date(entry.at).toLocaleString(),entry.author,entry.what || (entry.label==='↶' ? t('↶ 恢复前','↶ Before restore','↶ Prima del ripristino') : entry.label)].filter(Boolean).join(' · ');
+          body.append(row);
+          if(!history) continue;
+          function control(key,label,fn){
+            const b=document.createElement('button');
+            b.className='btn btn--sm';
+            b.dataset.versionAction=key;
+            b.textContent=label;
+            b.onclick=async()=>{
+              b.disabled=true;
+              try {await fn();}
+              catch { alert(t('操作失败，请检查版本和房主状态','Check the version and host status','Controlla versione e ruolo host')); }
+              finally {b.disabled=false;}
+            };
+            row.append(' ',b);
+          }
+          control('compare',t('图形对比','Compare ER','Confronta ER'),()=>WS.compareER(active.versionData(entry.id).er,active.currentER(),entry.author));
+          if(active.host) control('restore',t('恢复','Restore','Ripristina'),async()=>{
+            if(!confirm(t('为所有人恢复四个工具？将保留恢复点。','Restore all four tools for everyone? A recovery point will be kept.','Ripristinare i quattro strumenti per tutti? Verrà salvato un punto di recupero.')))return;
+            if(!await active.restoreVersion(entry.id)) throw Error();
+            await DDB.room.saveTogether(t('恢复','Restore','Ripristino'),true);
+            logs();
+          });
+        }
+      }
+    }
+    panel.append(title, shared, note, input, actions, versions, timeline, members, diagnostic, roster, more);
+
     const close = action(t('关闭', 'Close', 'Chiudi'), () => panel.close());
     panel.append(close);
     active.ping();
     list();
     const poll = setInterval(() => {
       if (!roster.isConnected || !panel.open) clearInterval(poll);
-      else list();
+      else {list();logs();}
     }, 1200);
     document.body.append(panel);
     panel.showModal();
@@ -777,6 +832,7 @@ window.DDB.liveShare = function (button, editor) {
             editor.yieldDrag(id);
             DDB.room.yieldDrag(id);
           },
+          historyFull() { DDB.ui.toast(WS.t('Project too large for shared history. Saving locally.', 'Progetto troppo grande per la cronologia condivisa. Salvataggio locale.', '项目超出共享历史上限，仍保存本机快照。'),'warn'); },
           networkError() {
             button.dataset.vault = WS.t(
               'Check sync or storage',
