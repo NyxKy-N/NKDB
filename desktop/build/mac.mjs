@@ -19,6 +19,8 @@ for(const exam of [false,true]){
     .replace('17872',exam?'17972':'17872')
     .replace('const PORT_TRIES = 20','const PORT_TRIES = 0')
     .replace('frame: false','frame: true')
+    .replace('show: false','show: true')
+    .replace("win.show();","win.show(); win.focus();")
     .replace('Menu.setApplicationMenu(null);',"require('./menu.cjs')(win);")
     .replace('const gotLock =',"fs.mkdirSync(path.join(app.getPath('appData'),'"+name+"'),{recursive:true});app.setPath('userData',path.join(app.getPath('appData'),'"+name+"'));\nconst gotLock =");
   if(main.includes('autoUpdater')||!main.includes('menu.cjs'))throw Error('shell mismatch');

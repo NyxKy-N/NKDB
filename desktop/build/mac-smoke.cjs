@@ -14,7 +14,11 @@ const version=require('../package.json').version;
       page.on('pageerror',e=>console.error('renderer error',e.message));
       page.setDefaultTimeout(12000);
       await page.waitForFunction(()=>!!window.WS && !!window.DDB);
-      await page.waitForTimeout(500);
+      await page.waitForLoadState('domcontentloaded');
+      for(let i=0;i<60;i++){
+        if(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]?.isVisible()))break;
+        await page.waitForTimeout(250);
+      }
       const info=await app.evaluate(({app,Menu,BrowserWindow})=>({
         dir:app.getPath('userData'),version:app.getVersion(),arch:process.arch,
         menu:Menu.getApplicationMenu().items.map(i=>i.label),

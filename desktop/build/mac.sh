@@ -42,6 +42,7 @@ verify(){
   done
 }
 verify "$out"
+echo 'Testing both installed applications'
 node build/mac-smoke.cjs "$out"
 if [[ "${SMOKE_ONLY:-}" == true ]]; then exit; fi
 MAC_MIN=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$out/NKDB.app/Contents/Info.plist")
