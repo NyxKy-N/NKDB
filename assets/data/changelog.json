@@ -53,6 +53,37 @@
   },
   "releases": [
     {
+      "version": "3.0.6",
+      "date": "2026-12-18",
+      "title": "Interactive home page",
+      "changes": [
+        {
+          "category": "ui",
+          "text": "Explore four tool previews using the progress bar, touch or arrow keys. Layered scrolling and the logo entrance respect reduced motion."
+        },
+        {
+          "category": "improvement",
+          "text": "The DB highlight keeps its full outline. Draggable NKDB keys return to their positions and stay clear of footer links."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Homepage interattiva",
+          "changes": [
+            "Esplora i quattro strumenti con la barra di avanzamento, il tocco o i tasti freccia. Scorrimento e logo rispettano la riduzione del movimento.",
+            "La luce sulle lettere DB non taglia il bordo. I tasti NKDB tornano in posizione dopo il trascinamento senza coprire i link."
+          ]
+        },
+        "zh": {
+          "title": "首页交互与动效优化",
+          "changes": [
+            "进度条支持点击、触控和方向键切换四个工具预览。分层滚动和字标入场尊重减少动效设置。",
+            "修复 DB 悬停时边缘裁切。底部 NKDB 键帽拖动后自动回位，并为页脚链接留出空间。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.5",
       "date": "2026-12-18",
       "title": "Private workspace sync",

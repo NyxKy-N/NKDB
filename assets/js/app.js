@@ -924,8 +924,20 @@ const ROUTES = {
       }
     }
 
+    const fromHero = prevRouteKey==='home' && ['er','translater','ra','noer'].includes(route.key);
+    const origin = fromHero && !noMotion && !reduceMotion && document.querySelector('.ah-mark')?.getBoundingClientRect();
     applyRouteDom(route);
-    if (!noMotion) {
+    if (origin && origin.width) {
+      const brand=document.querySelector('.app-header .brand');
+      if(brand?.animate){
+        const dest=brand.getBoundingClientRect();
+        const dx=origin.left+origin.width/2-dest.left-dest.width/2;
+        const dy=origin.top+origin.height/2-dest.top-dest.height/2;
+        brand.animate([{translate:dx+'px '+dy+'px',opacity:.25,scale:'1.35'},
+          {translate:'0px 0px',opacity:1,scale:'1'}],{duration:380,easing:'cubic-bezier(.22,.8,.25,1)'});
+      }
+    }
+    if (!noMotion && !reduceMotion) {
       view.classList.remove('is-entering');
       void view.offsetWidth;
       view.classList.add('is-entering');

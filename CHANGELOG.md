@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.6](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.6) · 2026-12-18
+
+### EN · Interactive home page
+
+- **UI & UX** · Explore four tool previews using the progress bar, touch or arrow keys. Layered scrolling and the logo entrance respect reduced motion.
+- **Improvements** · The DB highlight keeps its full outline. Draggable NKDB keys return to their positions and stay clear of footer links.
+
+### IT · Homepage interattiva
+
+- **Interfaccia e usabilità** · Esplora i quattro strumenti con la barra di avanzamento, il tocco o i tasti freccia. Scorrimento e logo rispettano la riduzione del movimento.
+- **Miglioramenti** · La luce sulle lettere DB non taglia il bordo. I tasti NKDB tornano in posizione dopo il trascinamento senza coprire i link.
+
+### ZH · 首页交互与动效优化
+
+- **界面与交互** · 进度条支持点击、触控和方向键切换四个工具预览。分层滚动和字标入场尊重减少动效设置。
+- **功能改进** · 修复 DB 悬停时边缘裁切。底部 NKDB 键帽拖动后自动回位，并为页脚链接留出空间。
+
 ## [v3.0.5](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.5) · 2026-12-18
 
 ### EN · Private workspace sync

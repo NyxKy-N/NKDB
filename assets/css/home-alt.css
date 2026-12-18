@@ -1204,3 +1204,128 @@ html[lang="zh-CN"] .ah-slide-name { letter-spacing: 0.01em; }
   .ah-tagline { bottom: 3svh; }
   .ah-proof { display: none; }
 }
+
+.ah-wash { position:absolute; inset:0; pointer-events:none; }
+/* Motion layers stay inside the existing hero and sticky slides. */
+.ah-work-foot .ah-work-bar {
+  position:relative; overflow:visible; display:flex; align-items:center;
+}
+.ah-work-bar #ahWorkBar { position:absolute; inset:0; pointer-events:none; }
+.ah-work-bar button[data-jump] {
+  flex:1; position:relative; min-width:0; height:44px; padding:0;
+  background:transparent; color:var(--ah-purple-light); border:0;
+  cursor:pointer; touch-action:manipulation; border-radius:5px;
+}
+.ah-work-bar button[data-jump]::after {
+  content:""; position:absolute; inset:calc(50% - 1px) 2px auto;
+  height:2px; background:currentColor; opacity:0;
+}
+.ah-work-bar button[data-jump]:is(:focus-visible,:hover)::after { opacity:1; }
+.ah-work-bar button[data-jump]:focus-visible { outline:2px solid currentColor; }
+@media (pointer:coarse) {
+  .ah-work-foot .ah-work-bar { width:176px; }
+  .ah-work-foot { bottom:max(26px,4svh,calc(env(safe-area-inset-bottom) + 22px)); }
+}
+@keyframes ah-type-in {
+  0% { opacity:0; transform:translateY(.29em); }
+  70% { opacity:1; transform:translateY(-.014em); }
+  100% { opacity:1; transform:none; }
+}
+@keyframes ah-glint { from { background-position:100% 0; } to { background-position:0 0; } }
+@keyframes ah-key-release {
+  0% { scale:.91; }
+  46% { scale:1.04; }
+  100% { scale:1; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion="off"]) .ah-glyph {
+    display:inline-block;
+    animation:ah-type-in .64s cubic-bezier(.25,.65,.3,1) backwards;
+  }
+  .ah-word > .ah-glyph:nth-child(2) { animation-delay:50ms !important; }
+  .ah-word > .ah-word-dot { animation-delay:100ms !important; }
+  .ah-word-db > .ah-glyph:first-child { animation-delay:150ms !important; }
+  .ah-word-db > .ah-glyph:last-child { animation-delay:200ms !important; }
+  html:not([data-motion="off"]) .ah-word { transition:none; }
+  html:not([data-motion="off"]) .ah-nav-left .ah-pill { transition:translate .18s ease-out, background-color .25s ease; }
+  .ah-nav-left .ah-pill span { position:relative; }
+  .ah-nav-left .ah-pill span::after {
+    content:""; position:absolute; inset:auto 0 -2px; height:1px;
+    background:currentColor; transform:scaleX(0); transform-origin:left;
+    transition:transform .28s ease;
+  }
+  html:not([data-motion="off"]) .ah-nav-left .ah-pill:hover span::after { transform:scaleX(1); }
+  html:not([data-motion="off"]) .ah-nav-left .ah-arrow { transition:transform .28s ease; }
+  html:not([data-motion="off"]) .ah-nav-left .ah-pill:hover .ah-arrow { transform:translate(2px,-2px); }
+  html:not([data-motion="off"]) .ah-slide.on .ah-slide-window { transform:rotate(0); }
+  html:not([data-motion="off"]) .ah-slide.on:hover .ah-slide-window { transform:translateY(-6px); }
+  html:not([data-motion="off"]) .ah-slide-open { position:relative; transition:translate .18s ease-out; }
+  .ah-slide-open::after {
+    content:""; position:absolute; bottom:-1px; left:0; height:1px; width:100%;
+    background:currentColor; transform:scaleX(0); transform-origin:left;
+  }
+  html:not([data-motion="off"]) .ah-slide-open::after,
+  html:not([data-motion="off"]) .ah-slide-open i { transition:transform .32s ease; }
+  html:not([data-motion="off"]) .ah-slide-open:hover::after,
+  html:not([data-motion="off"]) .ah-slide:focus-visible .ah-slide-open::after { transform:scaleX(1); }
+  html:not([data-motion="off"]) .ah-slide-open:hover i { transform:translate(3px,-3px); }
+  html:not([data-motion="off"]) .ah-key.is-dragging { scale:.92; transition:scale .1s; }
+  html:not([data-motion="off"]) .ah-key.was-pressed:not(.is-dragging) {
+    animation:ah-key-release .34s ease-out;
+  }
+  @media (hover:hover) and (pointer:fine) {
+    /* Negative tracking puts the last glyph beyond its inline paint box. */
+    html:not([data-motion="off"]) .ah-word-db:hover:not(:has(.ah-glyph)) {
+      padding-inline-end:.12em;
+      margin-inline-end:-.12em;
+      background:linear-gradient(110deg,var(--ah-purple) 40%,#c4a4ff 49%,var(--ah-purple) 58%) 100% 0/300% 100%;
+      background-clip:text; -webkit-text-fill-color:transparent;
+      animation:ah-glint .72s ease-in-out;
+    }
+
+  }
+  @media(max-width:860px) {
+    html:not([data-motion="off"]) .ah-slide { transition-duration:.32s,.42s; }
+    html:not([data-motion="off"]) .ah-glyph { animation-duration:.48s; }
+  }
+}
+html[data-motion="off"] .althome * { transition:none !important; animation:none !important; }
+@media(prefers-reduced-motion:reduce){
+  .althome * { transition:none !important; animation:none !important; }
+}
+
+/* Sculpted key faces, with pointer feedback independent of the physics transform. */
+.ah-keys .ah-key {
+  aspect-ratio:1;
+  container-type:inline-size;
+  border-radius:17%;
+  background:linear-gradient(145deg,#37363b,#141316 47%,#08080a);
+  box-shadow:inset 0 1px 1px #ffffff38,inset 0 -4px 3px #0006,
+             0 7px 8px -5px #1e0a324d,0 20px 26px -12px #1e0a3259;
+}
+.ah-keys .ah-key::before {
+  content:""; position:absolute; inset:5% 6% 12%;
+  border-radius:15%; background:linear-gradient(155deg,#26252a,#111114 86%);
+  box-shadow:inset 0 1px 1px #ffffff17,0 2px 3px #0005;
+}
+.ah-keys .ah-key span {
+  position:relative; font-size:clamp(24px,3.35vw,62px);
+  font-size:50cqw; transform:translateY(-7%); opacity:1;
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  html:not([data-motion="off"]) .ah-keys .ah-key {
+    transition:translate .2s ease-out,scale .14s ease-out;
+  }
+  html:not([data-motion="off"]) .ah-key:hover:not(.is-dragging) {
+    translate:0 -6px;
+  }
+  html:not([data-motion="off"]) .ah-key:hover span { color:#d5c1ff; }
+}
+.ah-keys .ah-key.is-dragging { box-shadow:0 22px 30px -10px #200d3b80; }
+@media(prefers-reduced-motion:reduce){.ah-keys .ah-key {cursor:default!important;}}
+html[data-motion="off"] .ah-keys .ah-key {cursor:default!important;}
+
+/* Keep the link columns clear of the draggable row on smaller laptops. */
+@media(min-width:861px) and (max-width:1280px) {
+  .ah-footer .ah-fcols { grid-template-columns:repeat(3,minmax(0,16vw)); gap:3vw; }
+}

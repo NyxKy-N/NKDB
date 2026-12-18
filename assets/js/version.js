@@ -1,1 +1,1 @@
-self.DEEPDB_VERSION = '3.0.5';
+self.DEEPDB_VERSION = '3.0.6';
