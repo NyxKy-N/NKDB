@@ -181,13 +181,13 @@ const ROUTES = {
       title: '设置',
       origin: invoker || (document.getElementById('settingsBtn') || null),
       body: desktopUpdateMarkup() + [
-        '<div class="set-block"><div class="set-label">动画</div>' + seg('motion', [{ id: 'on', label: 'ON' }, { id: 'off', label: 'OFF' }], motion) + '<div class="hint">关闭后页面的过渡与动效停用。</div></div>',
+        '<div class="set-block"><div class="set-label">动画</div>' + seg('motion', [{ id: 'on', label: 'ON' }, { id: 'off', label: 'OFF' }], motion) + '</div>',
         '<div class="set-block"><div class="set-label">强调色</div><div class="swatches" role="group" aria-label="accent">' +
         ACCENTS.map(function (a) {
           const on = a.id === readAccent();
           return '<button type="button" class="swatch' + (on ? ' active' : '') + '" data-set-accent="' + a.id + '" style="--sw:' + a.hex + '" aria-label="' + a.id + '" aria-pressed="' + (on ? 'true' : 'false') + '"><span></span></button>';
         }).join('') +
-        '</div><div class="hint">只改变按钮、链接与高亮等强调色，不影响界面底色。</div></div>'
+        '</div></div>'
       ].join('') + '<div class="workspace-prefs" data-i18n-skip></div>',
       actions: [{ label: '完成', primary: true, onClick: function (close) { close(); } }]
     });
@@ -265,7 +265,7 @@ const ROUTES = {
     }
     return SCRIPT_CACHE[src];
   }
-  if (WS.json('dav-active-'+WS.id,false)) loadScript('assets/js/recovery.js').catch(()=>{});
+  if (WS.json('dav-active-'+WS.id,false)||sessionStorage.getItem('nkdb:private:'+WS.id)) loadScript('assets/js/recovery.js').catch(()=>{});
   function ensureRoute(route) {
     const list = (route && route.scripts) || [];
     // Dynamic classic scripts with async=false execute in insertion order.

@@ -20,7 +20,7 @@
       tx.oncomplete=ok;
       tx.onabort=()=>no(tx.error||Error('Project changed'));
       if(!expired())return tx.abort();
-      for(const k of ['db','history','dav-v2'])tx.objectStore('files').delete(pid+'/'+k);
+      for(const k of ['db','history','dav-v2','private-base'])tx.objectStore('files').delete(pid+'/'+k);
       const keys=kinds.map(k=>original(k)+(pid==='local'?'':':'+pid));
       const prev=keys.map(k=>localStorage.getItem(k));
       const projects=list();

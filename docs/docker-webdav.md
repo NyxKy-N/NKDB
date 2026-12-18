@@ -1,6 +1,6 @@
 # Docker Private Server with Nextcloud
 
-Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.4-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.4 .`.
+Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.5-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.5 .`.
 
 ## Example deployment
 
@@ -9,7 +9,7 @@ Create an untracked Compose file outside the repository. Set NKDB_TOKEN to a ran
 ```yaml
 services:
   nkdb:
-    image: nkdb:3.0.4
+    image: nkdb:3.0.5
     ports:
       - "127.0.0.1:8080:8080"
     environment:
@@ -25,7 +25,7 @@ Run `docker compose up -d`. Replace username in both places. Use the actual Next
 
 ## Usage and storage
 
-In Projects open Private Server, keep `/api/projects/`, and enter only NKDB_TOKEN. Use List projects to choose an ID, then Download copy. To upload, enter an ID and use Upload version. Upload replaces that ID's JSON file. Edits are local until explicitly uploaded. All token holders share one folder. Use a dedicated account and directory. No Nextcloud volume mount is required.
+In Projects open Private Server, keep `/api/projects/`, and enter NKDB_TOKEN. List workspaces and Connect to an existing one, or enter an unused ID and choose Create on server. An active linked workspace automatically uploads edits and checks remote changes every five seconds. Disconnect clears session access without deleting either copy. A strong ETag and support for conditional writes are required. All token holders share one folder. Use a dedicated account and directory. No Nextcloud volume mount is required.
 
 The supplied repository compose.yaml also passes these environment variables to the existing deepdb service. Use `docker compose up -d --build` with that file. Preserve existing volumes. Empty settings keep local backups. A complete URL/user/token trio selects WebDAV automatically. Partial credentials or an invalid driver stop startup. Explicit `NKDB_STORAGE_DRIVER=local` overrides WebDAV settings. Switching drivers does not migrate files. Export before switching and upload the desired copies afterward. Recreate the container when settings change.
 
@@ -33,7 +33,7 @@ WEBDAV_FOLDER defaults to /NKDB relative to the DAV base. Use raw folder names w
 
 ## API
 
-Send Authorization Bearer with the NKDB token. GET /api/projects/ returns a sorted JSON array of immediate filenames such as ["local.json"]. IDs consist of 1–120 ASCII letters, digits, underscores or hyphens. GET /api/projects/{id} returns a project. POST or PUT to the same endpoint accepts the existing application/json backup format up to 32 MiB and writes {id}.json unchanged. Conditional headers are forwarded. Use If-None-Match: * to create only or If-Match with the current ETag for conditional updates when supported. The UI uses unconditional uploads.
+Send Authorization Bearer with the NKDB token. GET /api/projects/ returns a sorted JSON array of immediate filenames such as ["local.json"]. IDs consist of 1–120 ASCII letters, digits, underscores or hyphens. GET /api/projects/{id} returns a project. POST or PUT to the same endpoint accepts the existing application/json backup format up to 32 MiB and writes {id}.json unchanged. Conditional headers are forwarded. Use If-None-Match: * to create only or If-Match with the current ETag for conditional updates when supported. NKDB 3.0.5 advertises X-NKDB-Sync: 1 and uses conditional writes. HTTP 412 triggers a three-way merge or pauses for review.
 
 A 401 indicates an NKDB token mismatch, 412 a conflicting write, 502 an upstream failure including authentication errors or invalid data, and 504 a timeout after 30 seconds. No automatic local fallback occurs. Verify the remote file before retrying an interrupted upload.
 

@@ -94,9 +94,9 @@
   const pages = {};
   const tips = {
     projects: [
-      'Expand a project’s history to compare or restore a saved version.',
-      'Apri la cronologia del progetto per confrontare o ripristinare una versione.',
-      '展开项目的保存历史，可对比或恢复之前的版本。',
+      'Open a workspace or create one for your four tools.',
+      'Apri un workspace o creane uno per i quattro strumenti.',
+      '打开或新建工作区，在四个工具之间切换。',
     ],
     report: [
       'Preview the project and use Print to save a PDF.',
@@ -232,6 +232,12 @@
   }
   const pickER = () => pick('.er,.json,.nkdb,.deepdb', file => reportFrom(file));
   pages.projects = async ({ main, $, v, actions: a, draw }) => {
+    const dockerDAV = false; // Docker capability
+    const sessionKey=pid=>'nkdb:private:'+pid;
+    let draft;
+    try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))); }
+    catch { sessionStorage.removeItem(sessionKey(id)); }
+    const endpoint='/api/projects/';
     const versions = new Map();
     const tabs=()=>WS.tabs();
     const tabBar=()=>'<nav class="ws-tabs">'+tabs().map(p=>'<span class="'+(p.id===id?'ws-tab-active':'')+'">'+
@@ -285,20 +291,20 @@
       '<div id="trash-info"></div><div class="ws-cards"></div>' +
       fold(
         t('Private server', 'Server privato', '私人服务器'),
-        '<p>' +
-          t(
-            'Optional shared backups. Only use a trusted HTTPS server.',
-            'Backup opzionali. Usa solo un server HTTPS affidabile.',
-            '可选共享备份，仅使用可信 HTTPS 服务。',
-          ) +
-          '</p>' +
-          row(
-            input('server', json('server', '/api/projects/'), 'HTTPS'),
-            '<input type="password" id="token" placeholder="Token">',
-            input('room', id, 'Project ID'),
-            button('push', t('Upload version', 'Carica versione', '上传版本')),
-            button('pull', t('Download copy', 'Scarica copia', '下载副本')),
-          ),
+        '<p>'+t(
+          'One workspace contains ER, relational, NoSQL and algebra data. Connect opens a separate local workspace. Only this workspace syncs.',
+          'Un workspace contiene ER, schema relazionale, NoSQL e algebra. Collega apre uno spazio locale separato. Si sincronizza solo questo workspace, non l’intero sito.',
+          '每个工作区包含 ER、关系模式、NoSQL 和代数。连接会打开独立的本地工作区。仅同步当前工作区，不会同步整个站点。')+'</p>'+
+        '<div class="ws-private">'+
+          '<label>Endpoint'+input('server',endpoint,endpoint)+'</label>'+
+          '<label>Token<input type="password" id="token" autocomplete="off" spellcheck="false"></label>'+
+          '<label>Workspace'+input('room','','office')+'</label></div>'+
+        (dockerDAV?row(button('davList',t('List workspaces','Elenca workspace','列出工作区')),
+          '<select hidden id="davFiles" aria-label="Workspace"></select>'):'')+
+        row(button('pull',t('Connect','Collega','连接'),'primary'),
+          button('push',t('Upload workspace','Carica workspace','上传工作区')),
+          button('unlink',t('Disconnect','Scollega','断开连接')))+
+        '<small id="server-status" role="status"></small>',
       );
     const render = () => {
       versions.clear();
@@ -391,29 +397,137 @@
       if (e.dataTransfer.files[0]) importOne(e.dataTransfer.files[0]).catch(fail);
     };
     const find = (pid) => list().find((p) => p.id === pid);
-    const server = async (push) => {
-      const url = new URL(v('server').replace(/\/?$/, '/') + encodeURIComponent(v('room')), location.href);
-      if (!['localhost', '127.0.0.1'].includes(url.hostname) && url.protocol !== 'https:')
-        throw Error(t('Use HTTPS for remote servers.', 'Usa HTTPS per i server remoti.', '远程服务器必须使用 HTTPS。'));
-      if (!v('token')) throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
-      const res = await fetch(url, {
-        headers: { Authorization: 'Bearer ' + v('token'), 'Content-Type': 'application/json' },
-        method: push ? 'POST' : 'GET',
-        body: push ? JSON.stringify(await pack()) : undefined,
-        redirect: 'error',
-      });
-      if (!res.ok) throw Error('HTTP ' + res.status);
-      set('server', v('server'));
-      if (push) toast(t('Backup saved.', 'Backup salvato.', '备份已保存。'));
-      else {
-        const o = await res.json().catch(() => null);
-        validate(o);
-        await create(o.name, o);
+    const panel=$('#token').closest('details');
+    const fields=['server','token','room'];
+    const status=$('#server-status');
+    let linked=!!draft?.uid, request;
+    function remember(){
+      if(linked)return;
+      sessionStorage.setItem(sessionKey(id),JSON.stringify({
+        server:v('server'),token:v('token'),room:v('room'),linked
+      }));
+    }
+    function controls(){
+      for(const field of fields)$('#'+field).readOnly=linked||!!request;
+      for(const key of ['push','pull','davList']){
+        const btn=panel.querySelector('[data-do="'+key+'"]');
+        if(btn)btn.disabled=!!request||(linked&&key!=='push');
       }
+      if($('#davFiles'))$('#davFiles').disabled=linked||!!request;
+      panel.querySelector('[data-do="push"]').textContent=linked?t('Sync now','Sincronizza ora','立即同步'):t('Create on server','Crea sul server','在服务器创建');
+      status.textContent=linked
+        ?NKStorage.privateMessage()||t('Two-way sync active','Sincronizzazione bidirezionale attiva','双向同步已开启')
+        :t('Connect to an existing workspace or create a new one. Changes sync automatically in this tab.','Collega un workspace esistente o creane uno sul server. Le modifiche si sincronizzano in questa scheda.','连接已有工作区或在服务器创建新工作区。当前标签页会自动双向同步。');
+    }
+    for(const field of fields){
+      const el=$('#'+field);
+      if(draft)el.value=draft[field]??'';
+      el.oninput=el.onchange=()=>{
+        if(field!=='room'&&$('#davFiles'))$('#davFiles').hidden=true;
+        remember();
+      };
+    }
+    if(draft)panel.open=true;
+    controls();
+    if($('#davFiles'))$('#davFiles').onchange=()=>{
+      if(v('davFiles')){$('#room').value=v('davFiles');remember();}
+    };
+    function unlink(){
+      request?.abort();
+      const stopped=NKStorage.disconnectPrivate();
+      linked=false;
+      $('#server').value=endpoint;
+      $('#token').value=$('#room').value='';
+      if($('#davFiles')){$('#davFiles').hidden=true;$('#davFiles').replaceChildren();}
+      controls();
+      return stopped;
+    }
+    const server = async action => {
+      if(request)return;
+      const listing=action==='list',push=action==='push';
+      if(linked)return push?NKStorage.syncPrivate():undefined;
+      if(push&&!NKStorage.canPublish())throw Error(t('Stop cloud sync first.','Ferma prima la sincronizzazione cloud.','请先停止云端同步。'));
+      const name=v('room').trim();
+      const url=new URL(v('server').trim()||endpoint,location.href);
+      if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol))
+        throw Error(t('Check the endpoint.','Controlla l’indirizzo del server.','请检查服务器地址。'));
+      url.pathname=url.pathname.replace(/\/+$/,'')+'/';
+      const internal=url.origin===location.origin&&url.pathname===endpoint;
+      if(listing&&!internal)throw Error('Use /api/projects/');
+      if(!internal&&url.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(url.hostname))
+        throw Error(t('Use HTTPS for remote servers.', 'Usa HTTPS per i server remoti.', '远程服务器必须使用 HTTPS。'));
+      if(!v('token').trim())throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
+      if(!listing){
+        if(!/^[\w-]{1,120}$/.test(name))throw Error(t('Workspace · Use 1–120 letters A–Z, digits, _ or -.', 'Workspace · Usa da 1 a 120 lettere A–Z, numeri, _ o -.', '工作区名称限 1–120 个英文字母、数字、下划线或连字符。'));
+        url.pathname+=name;
+      }
+      remember();
+      const ctl=request=new AbortController();
+      controls();
+      const timeout=setTimeout(()=>ctl.abort(),45000);
+      status.textContent=t('Connecting…','Connessione…','正在连接…');
+      try{
+        const auth='Bearer '+v('token').trim();
+        const form={server:v('server'),token:v('token'),room:name};
+        const unsupported=t('Update the private server to enable safe sync.','Aggiorna il server privato per la sincronizzazione sicura.','请升级私人服务器以启用安全同步。');
+        const exists=t('Workspace exists. Use Connect.','Workspace già presente. Usa Collega.','工作区已存在，请使用连接。');
+        let snapshot;
+        if(push){
+          const check=await fetch(url,{headers:{Authorization:auth},redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal});
+          await check.body?.cancel();
+          if(check.ok)throw Error(exists);
+          if(check.status!==404)throw Error('HTTP '+check.status);
+          if(check.headers.get('X-NKDB-Sync')!=='1')throw Error(unsupported);
+          dispatchEvent(new Event('nkdb:flush'));
+          snapshot=await pack();
+        }
+        const res=await fetch(url,{
+          headers:{Authorization:auth,...(push?{'Content-Type':'application/json','If-None-Match':'*'}:{})},
+          method:push?'POST':'GET',body:push?JSON.stringify(snapshot):undefined,
+          redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal
+        });
+        if(push&&res.status===412)throw Error(exists);
+        if(res.status===401||res.status===403)throw Error(t('Access denied. Check the token.','Accesso negato. Verifica il token.','访问被拒绝，请检查令牌。'));
+        if(!push&&res.status===404)throw Error(t('Workspace not found. Check the name and endpoint.','Workspace non trovato. Controlla nome e indirizzo.','找不到工作区，请检查名称和地址。'));
+        if(!res.ok)throw Error('HTTP '+res.status);
+        if(!panel.isConnected||ctl.signal.aborted)return;
+        const tag=res.headers.get('etag');
+        if(!listing&&(res.headers.get('X-NKDB-Sync')!=='1'||!/^"[^"]+"$/.test(tag||'')))throw Error(unsupported);
+        if(push){
+          await NKStorage.connectPrivate(id,form,url.href,tag,snapshot);
+          linked=true;
+          toast(t('Workspace uploaded.','Workspace caricato.','工作区已上传。'));return;
+        }
+        if(Number(res.headers.get('content-length'))>33554432)throw Error(invalidProject());
+        const o=await res.json();
+        if(!main.isConnected||!panel.isConnected||ctl.signal.aborted)return;
+        if(listing){
+          const select=$('#davFiles');
+          select.replaceChildren(new Option(t('Choose a workspace','Scegli un workspace','选择工作区'),''));
+          for(const filename of o)if(/^[\w-]{1,120}\.json$/.test(filename))select.add(new Option(filename,filename.slice(0,-5)));
+          select.hidden=select.length===1;
+          if(select.hidden)toast(t('No workspaces','Nessun workspace','没有工作区'));
+          return;
+        }
+        validate(o);
+        if(Object.entries(o.data).some(([k,x])=>!WS.kinds.includes(k)||!x||typeof x!=='object'))throw Error(invalidProject());
+        if(o.data.er && (!Array.isArray(o.data.er.model?.entities)||!Array.isArray(o.data.er.model?.relationships)))
+          throw Error(invalidProject());
+        const pid=await create(name,o,null);
+        if(ctl.signal.aborted||!panel.isConnected)return;
+        await NKStorage.connectPrivate(pid,form,url.href,tag,o);
+        await unlink();
+        await open(pid);
+      }catch(error){
+        if(!ctl.signal.aborted)throw error;
+        if(sessionStorage.getItem(sessionKey(id)))throw Error(t('Server timeout','Tempo di connessione scaduto','连接超时'));
+      }finally{clearTimeout(timeout);request=null;controls();}
     };
     Object.assign(a, {
-      push: () => server(true),
-      pull: () => server(false),
+      push:()=>server('push'),
+      pull:()=>server('pull'),
+      davList:()=>server('list'),
+      unlink,
       resume: () => go('er'),
       new: async () => create(await WS.ask(t('Project name', 'Nome progetto', '项目名'))),
       open: (pid) => (pid === id ? go('er') : open(pid)),
@@ -438,6 +552,8 @@
         const deleted=!find(pid).deleted;
         if(deleted){
           WS.set('dav-active-'+pid,false);
+          sessionStorage.removeItem(sessionKey(pid));
+          await WS.file(pid+'/private-base',null);
           await WS.file(pid+'/dav-v2',null);
         }
         meta({deleted,deletedAt:deleted?Date.now():null},pid);
@@ -784,7 +900,27 @@
       if (key && Object.hasOwn(a,key)) a[key]();
     };
     const p = json('prefs', {});
+    const guide=[
+      [t('Start a workspace','Crea un workspace','创建工作区'),
+       t('In Projects choose New project. Switch among designER, translatER, noER and designQT to work on the same workspace.',
+         'In Progetti scegli Nuovo progetto. Passa da designER a translatER, noER o designQT per lavorare nello stesso workspace.',
+         '在项目页新建项目。切换 designER、translatER、noER 和 designQT 时，数据属于同一个工作区。')],
+      [t('Save and restore','Salva e ripristina','保存与恢复'),
+       t('Edits are saved locally. Choose Save version in Projects to name a checkpoint. Open the project history to compare or restore it.',
+         'Le modifiche si salvano in locale. In Progetti scegli Salva versione e assegna un nome. Apri la cronologia per confrontare o ripristinare una versione.',
+         '修改会自动保存在本机。在项目页保存命名版本，展开历史记录即可比较或恢复。')],
+      [t('Connect to a private server','Collega un server privato','连接私人服务器'),
+       t('In Projects open Private server. Enter the endpoint, NKDB token and remote workspace name. Connect downloads a separate copy. Create on server publishes a new workspace. Changes sync automatically while open. Disconnect clears this tab’s credentials for the workspace and keeps both copies.',
+         'In Progetti apri Server privato. Inserisci indirizzo, token NKDB e nome del workspace remoto. Collega scarica una copia separata. Crea sul server pubblica un nuovo workspace. Le modifiche si sincronizzano automaticamente mentre è aperto. Scollega cancella le credenziali del workspace nella scheda e conserva entrambe le copie.',
+         '在项目页打开私人服务器，输入地址、NKDB 令牌和远端工作区名称。连接会下载独立副本，在服务器创建后，打开的工作区会自动双向同步。断开后清除此标签页中该工作区的凭据，保留两份数据。')],
+      [t('Automatic sync or live editing','Sincronizzazione o collaborazione','自动同步与协作'),
+       t('For automatic WebDAV sync use Add cloud. For simultaneous editing open P2P in designER and share the invitation only with participants.',
+         'Per sincronizzare automaticamente con WebDAV usa Aggiungi cloud. Per modificare insieme apri P2P in designER e condividi il link solo con i partecipanti.',
+         '如需 WebDAV 自动同步，请使用添加云盘。多人实时编辑请在 designER 中打开 P2P，仅向参与者发送邀请链接。')]
+    ];
     main.innerHTML =
+      fold(t('How to use','Guida all’uso','使用指南'),
+        '<ol class="ws-guide">'+guide.map(([title,text])=>'<li><strong>'+esc(title)+'</strong><p>'+esc(text)+'</p></li>').join('')+'</ol>')+
       card(
         t('Display', 'Aspetto', '显示'),
         [
@@ -861,6 +997,12 @@
       ),
     );
     NKStorage.settings(main);
+    const heading=(title,before)=>{
+      const h=document.createElement('h2');
+      h.className='ws-prefs-group';h.textContent=title;before.before(h);
+    };
+    heading(t('Controls and terms','Comandi e termini','操作与术语'),main.querySelector('article:last-of-type + details'));
+    heading(t('Data and privacy','Dati e privacy','数据与隐私'),main.querySelector('.nk-section'));
     main.oninput = (e) => {
       if (e.target.dataset.shortcut) {
         const choice = e.target.value.toLowerCase();

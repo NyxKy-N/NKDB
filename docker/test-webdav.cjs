@@ -12,7 +12,7 @@ const token = require('node:crypto').randomUUID();
 const project = '{"format":"deepDB/2","name":"test","data":{}}';
 const davPath = '/remote.php/dav/files/me/NK%20DB/';
 let exists = false, calls = 0, child, davPort;
-const items = new Map();
+const items = new Map(), versions = new Map();
 const dav = http.createServer(async (req, res) => {
   calls++;
   assert.equal(req.headers.authorization, 'Basic ' + Buffer.from('me:app-password').toString('base64'));
@@ -34,15 +34,19 @@ const dav = http.createServer(async (req, res) => {
   if (name === 'redirect.json') return res.writeHead(302, { Location: '/unsafe' }).end();
   if (name === 'invalid.json') return res.end('<html>login</html>');
   if (name === 'denied.json') return res.writeHead(401).end('private upstream text');
+  const etag='"v'+(versions.get(name)||0)+'"';
+  if(req.method==='GET' && req.headers['if-none-match']===etag)return res.writeHead(304).end();
   if (req.method === 'GET') return items.has(name)
-    ? res.writeHead(200, { ETag: '"v1"' }).end(items.get(name)) : res.writeHead(404).end();
+    ? res.writeHead(200, { ETag: etag }).end(items.get(name)) : res.writeHead(404).end();
   assert.equal(req.method, 'PUT');
   if ((req.headers['if-none-match'] === '*' && items.has(name)) ||
-      (req.headers['if-match'] && req.headers['if-match'] !== '"v1"')) return res.writeHead(412).end();
+      (req.headers['if-match'] && req.headers['if-match'] !== etag)) return res.writeHead(412).end();
   let body = '';
   for await (const chunk of req.setEncoding('utf8')) body += chunk;
   items.set(name, body);
-  res.writeHead(204, { ETag: '"v1"' }).end();
+  versions.set(name,(versions.get(name)||0)+1);
+  if(name==='missing.json')return res.writeHead(204).end();
+  res.writeHead(204, { ETag: '"v'+versions.get(name)+'"' }).end();
 });
 async function start(driver) {
   const probe = http.createServer().listen(0, '127.0.0.1');
@@ -95,6 +99,7 @@ async function run() {
   assert.equal((await request('sample','PUT',project,{'If-Match':'"old"'})).status,412);
   assert.equal((await request('sample','PUT',project,{'If-Match':'"v1"'})).status,201);
   assert.equal((await request('sample','PUT',project,{'If-None-Match':'*'})).status,412);
+  assert.equal((await request('missing','POST',project,{'If-None-Match':'*'})).headers.get('etag'),'"v1"');
   for (const id of ['redirect','invalid','denied']) {
     const err = await request(id);
     assert.equal(err.status,502);
@@ -118,6 +123,15 @@ async function run() {
   assert.equal((await request('local','POST',project)).status,201);
   assert.equal(await (await request('local')).text(),project);
   assert.equal(await (await fetch(base+'/assets/js/studio.js')).text(),fs.readFileSync(join(root,'assets/js/studio.js'),'utf8'));
+  const tag=(await request('local')).headers.get('etag');
+  assert.equal((await request('local','GET',undefined,{'If-None-Match':tag})).status,304);
+  const writes=await Promise.all([1,2].map(()=>request('local','POST',project,{'If-Match':tag})));
+  assert.deepEqual(writes.map(r=>r.status).sort(),[201,412]);
+  assert.equal((await request('local','POST',project,{'If-None-Match':'*'})).status,412);
+  if(process.argv.includes('--local-browser')){
+    console.log(JSON.stringify({base,token}));
+    await once(process.stdin,'data');
+  }
   assert.equal(calls,before);
   console.log('PASS Docker WebDAV and local storage');
 }

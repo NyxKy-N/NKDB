@@ -25,7 +25,7 @@ const mime = {
 const cache = new Map();
 const roomWrites = new Map();
 async function serialized(req, res, id) {
-  if (!id.startsWith('room_') || req.method !== 'POST') return api(req, res, id);
+  if (!['POST','PUT'].includes(req.method)) return api(req, res, id);
   const previous = roomWrites.get(id) || Promise.resolve();
   const task = previous.catch(() => {}).then(() => api(req, res, id));
   roomWrites.set(id, task);
@@ -67,6 +67,7 @@ async function api(req, res, id) {
       }),
     );
   }
+  res.setHeader('X-NKDB-Sync','1');
   if (dav && !id && req.method !== 'GET') return res.writeHead(405).end();
   if (dav && req.method === 'GET') return dav(req, res, id);
   const dir = join(data, id);
@@ -81,6 +82,8 @@ async function api(req, res, id) {
     }
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('ETag', '"' + files[0] + '"');
+    if (req.headers['if-none-match'] === res.getHeader('ETag')) return res.writeHead(304).end();
+    if (req.headers['if-match'] && req.headers['if-match'] !== res.getHeader('ETag')) return res.writeHead(412).end();
     res.end(await fs.readFile(join(dir, files[0])));
     return;
   }
@@ -117,9 +120,8 @@ async function api(req, res, id) {
     .sort()
     .at(-1);
   if (
-    id.startsWith('room_') &&
     ((req.headers['if-none-match'] === '*' && current) ||
-      (req.headers['if-match'] && req.headers['if-match'] !== '"' + current + '"'))
+      (req.headers['if-match'] && (!current || req.headers['if-match'] !== '"' + current + '"')))
   )
     return res.writeHead(412).end();
   const ts = Math.max(Date.now(), (parseInt(current, 10) || 0) + 1);

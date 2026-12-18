@@ -116,7 +116,15 @@ module.exports = function storage(env) {
             throw Error('Invalid project');
           res.setHeader('Content-Type', 'application/json');
         }
-        const tag = r.headers.get('etag');
+        let tag = r.headers.get('etag');
+        // A server can omit the validator on PUT. Only adopt a subsequent
+        // validator when the exact bytes we sent are still current.
+        if (body && !tag && (headers['if-match'] || headers['if-none-match'])) {
+          const check = await send(new URL(id + '.json', folder), 'GET', {});
+          if (check.status !== 200 || !Buffer.from(await read(check, limit)).equals(body))
+            return res.writeHead(412).end();
+          tag = check.headers.get('etag');
+        }
         if (tag) res.setHeader('ETag', tag);
         return res.writeHead(body ? 201 : 200).end(data);
       }

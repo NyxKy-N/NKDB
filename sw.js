@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v10';
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v11';
 const shell = [
   './',
   './index.html',

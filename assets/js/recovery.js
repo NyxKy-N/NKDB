@@ -153,11 +153,20 @@
   const label=()=>t('Synced','Sincronizzato','已同步')+' · '+binding.name+' · '+new Date().toLocaleTimeString();
   function showSync(message,warn=false){
     const status=document.querySelector('[data-sync-state]');
-    if(status) status.textContent=message;
+    if(binding?.private){
+      const privateState=document.querySelector('#server-status');
+      if(privateState)privateState.textContent=message;
+    }else if(status) status.textContent=message;
     if(binding)binding.message=message;
     paintStatus();
     const tools=document.querySelector('[data-conflict]');
-    if(tools)tools.hidden=!binding?.blocked;
+    if(tools){
+      if(binding?.private){
+        const host=document.querySelector('#server-status');
+        if(host&&host.nextElementSibling!==tools)host.after(tools);
+      }
+      tools.hidden=!binding?.blocked;
+    }
     if(warn)DDB.ui.toast(message,'warn',6500);
   }
   function paintStatus(){
@@ -188,7 +197,7 @@
         action(t('Cloud settings','Impostazioni cloud','云端设置'),()=>{
           dlg.close();location.hash='#/tools/projects';
           let n=0;const timer=setInterval(()=>{
-            const node=document.querySelector('[data-sync-state]')?.closest('details');
+            const node=document.querySelector(binding?.private?'#server-status':'[data-sync-state]')?.closest('details');
             if(node){node.open=true;node.scrollIntoView({block:'center'});}
             if(node||++n>40)clearInterval(timer);
           },100);
@@ -211,7 +220,35 @@
     binding?.ctl?.abort();
     binding=null;paintStatus();
   }
+  const privateKey=pid=>'nkdb:private:'+pid;
+  const privateSlot=pid=>pid+'/private-base';
+  const privateSession=()=>JSON.parse(sessionStorage.getItem(privateKey(WS.id))||'null');
+  const occupied=()=>t('Disconnect the other sync service first.','Scollega prima l’altro servizio di sincronizzazione.','请先断开另一项同步服务。');
+  async function connectPrivate(pid,form,url,tag,source){
+    if(pid===WS.id && (binding||WS.json(enabled,false)))throw Error(occupied());
+    if(!strong(tag))throw problem(428);
+    const uid=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    const ancestor={data:source.data,database:source.database||''};
+    await WS.file(privateSlot(pid),{uid,ancestor,tag,last:Date.now(),mode:'normal',base:await fingerprint(source)});
+    sessionStorage.setItem(privateKey(pid),JSON.stringify({...form,url,uid,linked:true}));
+    if(pid===WS.id)await resume();
+  }
+  async function disconnectPrivate(){
+    const uid=privateSession()?.uid;
+    sessionStorage.removeItem(privateKey(WS.id));
+    if(binding?.private)detach();
+    const resolve=document.querySelector('#server-status + [data-conflict]');
+    if(resolve){
+      resolve.hidden=true;
+      resolve.querySelector('[data-choices]')?.remove();
+      document.querySelector('[data-sync-state]')?.after(resolve);
+    }
+    if(uid)await lock(async()=>{
+      if((await WS.file(privateSlot(WS.id)))?.uid===uid)await WS.file(privateSlot(WS.id),null);
+    });
+  }
   async function stopSync(){
+    if(binding?.private)return disconnectPrivate();
     detach();
     WS.set(enabled,false);
     await lock(()=>WS.file(slot,null));
@@ -219,6 +256,7 @@
     showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'));
   }
   async function bind(job){
+    if(binding?.private||privateSession()?.uid)throw Error(occupied());
     detach();
     if(crypto.subtle){
       const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -235,9 +273,19 @@
   }
   async function resume(){
     detach();
-    if(!WS.json(enabled,false))return;
     const token=generation;
     try {
+      const session=privateSession();
+      if(session?.uid && session.linked){
+        const row=await WS.file(privateSlot(WS.id));
+        if(token!==generation)return;
+        if(!row||row.uid!==session.uid||WS.json(enabled,false))throw Error();
+        binding={...row,private:true,url:session.url,name:session.room,auth:'Bearer '+session.token.trim()};
+        showSync(t('Checking server…','Verifica del server…','正在检查服务器…'));
+        schedule(250);
+        return;
+      }
+      if(!WS.json(enabled,false))return;
       const row=await WS.file(slot);
       if(!row||token!==generation)return;
       const auth=new TextDecoder().decode(await crypto.subtle.decrypt(
@@ -248,7 +296,7 @@
     } catch {showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
   }
   if(channel) channel.onmessage=e=>{
-    if(e.data==='stop')detach();
+    if(e.data==='stop'&&!binding?.private)detach();
     else if(e.data==='reset')resume();
     else if(e.data==='changed')DDB.ui.toast(t('Updated in another tab. Reload before editing.','Aggiornato in un’altra scheda. Ricarica prima di modificare.','其他标签页已更新，请刷新后再编辑。'),'warn');
   };
@@ -309,17 +357,20 @@
     const ancestor={data:source.data,database:source.database||''};
     const last=Date.now();
     if(!strong(tag))throw problem(428);
-    if(crypto.subtle){
-      const row=await WS.file(slot);
+    if(job.private||crypto.subtle){
+      const row=await WS.file(job.private?privateSlot(WS.id):slot);
       if(row?.uid!==job.uid || job!==binding)return;
-      await WS.file(slot,{...row,tag,base,ancestor,last,mode:'normal'});
+      await WS.file(job.private?privateSlot(WS.id):slot,{...row,tag,base,ancestor,last,mode:'normal'});
     }
     Object.assign(job,{tag,base,ancestor,last,mode:'normal',failures:0});
     showSync(label());
   }
   async function call(job,method,headers,body){
+    if(job.private&&(privateSession()?.uid!==job.uid||WS.json(enabled,false)))throw problem(409);
+    if(job.private&&method==='PUT')method='POST';
     const response=await fetch(job.url,{method,headers:{Authorization:job.auth,...headers},body,
       credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.ctl.signal});
+    if(job.private&&response.ok&&response.headers.get('X-NKDB-Sync')!=='1')throw problem(428);
     if(!response.ok && response.status!==304)throw problem(response.status);
     return response;
   }
@@ -334,8 +385,8 @@
     try {
       await lock(async()=>{
         if(job!==binding)return;
-        if(crypto.subtle){
-          const row=await WS.file(slot);
+        if(job.private||crypto.subtle){
+          const row=await WS.file(job.private?privateSlot(WS.id):slot);
           if(row?.uid!==job.uid)return detach();
           Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode});
         }
@@ -343,11 +394,12 @@
         dispatchEvent(new Event('nkdb:flush'));
         job.flushing=false;
         const snapshot=await pack(), local=await fingerprint(snapshot);
+        if(job.private&&job.mode==='push'&&job.base!==local)throw problem(412);
         if(job!==binding)return;
         let concurrent=false;
         if(job.mode==='push'||(job.mode==='normal' && local!==job.base)){
           const body=JSON.stringify(snapshot);
-          if(bytes(body).length>67108864)throw problem(413);
+          if(bytes(body).length>(job.private?33554432:67108864))throw problem(413);
           try {
           const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':job.tag},body);
           if(job===binding)await saveTag(job,res.headers.get('etag'),local,snapshot);
@@ -367,13 +419,14 @@
         }
         const tag=res.headers.get('etag');
         if(!strong(tag))throw problem(428);
-        if(Number(res.headers.get('content-length'))>67108864)throw problem(413);
+        const sizeLimit=job.private?33554432:67108864;
+        if(Number(res.headers.get('content-length'))>sizeLimit)throw problem(413);
         const chunks=[], reader=res.body.getReader();
         let size=0;
         for(;;){
           const {value,done}=await reader.read();
           if(done)break;
-          if((size+=value.length)>67108864){await reader.cancel();throw problem(413);}
+          if((size+=value.length)>sizeLimit){await reader.cancel();throw problem(413);}
           chunks.push(value);
         }
         let remote=JSON.parse(await new Blob(chunks).text());
@@ -420,12 +473,13 @@
       if(job===binding&&!job.blocked){
         if(job.pending&&!job.failures)schedule(250);
         clearTimeout(refreshTimer);
-        refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):20000);
+        refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):job.private?5000:20000);
       }
     }
   }
   window.addEventListener('online',()=>schedule(50));
   window.addEventListener('focus',()=>schedule(500));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(100);});
   window.addEventListener('nkdb:changed',()=>{if(binding&&!binding.flushing){binding.pending=true;paintStatus();schedule();}});
   resume();
   function cloud(main){
@@ -551,7 +605,7 @@
     const state=document.createElement('p');
     state.dataset.syncState='';
     state.setAttribute('role','status');
-    state.textContent=binding?.message || t('List files to enable two-way sync for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用双向同步。');
+    state.textContent=(!binding?.private&&binding?.message) || t('List files to enable two-way sync for one .nkdb file with a strong ETag.','Elenca i file per sincronizzare un file .nkdb con ETag forte.','列出文件后，可对具有强 ETag 的 .nkdb 文件启用双向同步。');
     const resolve=document.createElement('div');
     resolve.dataset.conflict='';
     resolve.hidden=!binding?.blocked;
@@ -577,17 +631,30 @@
         button(question,async()=>{
           if(binding!==job||!confirm(question+'? '+job.name))return;
           dispatchEvent(new Event('nkdb:flush'));
-          await bind({url:job.url,tag,name:job.name,auth:job.auth,mode,uid:unique(),base:await fingerprint(await pack())});
+          const base=await fingerprint(await pack());
+          if(job.private){
+            if(job.busy||!job.blocked)return;
+            const key=privateSlot(WS.id);
+            const row=await WS.file(key);
+            if(binding!==job||row?.uid!==job.uid)return;
+            await WS.file(key,{...row,tag,base,mode});
+            job.blocked=false;await sync();
+          }else await bind({url:job.url,tag,name:job.name,auth:job.auth,mode,uid:unique(),base});
           choices.remove();
         },choices);
       }
     },resolve);
     body.append(state,resolve);
+    const privatePanel=main.querySelector('#server-status');
+    if(binding?.private&&privatePanel)privatePanel.after(resolve);
     button(t('Sync now','Sincronizza ora','立即同步'),async()=>{
-      if(!binding)throw Error();
+      if(!binding||binding.private)throw Error();
       binding.blocked=false;await sync();return binding?.message;
     });
-    button(t('Stop sync','Ferma sincronizzazione','停止同步'),stopSync);
+    button(t('Stop sync','Ferma sincronizzazione','停止同步'),async()=>{
+      if(binding?.private)throw Error(occupied());
+      return stopSync();
+    });
     const access=document.createElement('details');
     const summary=document.createElement('summary');
     summary.textContent=t('Access on this device','Accessi su questo dispositivo','此设备的授权');
@@ -620,5 +687,7 @@
     };
     body.append(remote);
   }
-  window.NKStorage={cloud,settings,encode,unpack,restore,migrate};
+  window.NKStorage={connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:'',
+    canPublish:()=>!binding&&!WS.json(enabled,false),
+    syncPrivate:async()=>{if(binding?.private){binding.blocked=false;await sync();}else await resume();},cloud,settings,encode,unpack,restore,migrate};
 })();

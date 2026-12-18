@@ -53,6 +53,37 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.5",
+      "date": "2026-12-18",
+      "title": "Private workspace sync",
+      "changes": [
+        {
+          "category": "new",
+          "text": "Connect an isolated workspace or create one on the private server. Edits sync both ways with session-only authorization."
+        },
+        {
+          "category": "improvement",
+          "text": "Merge independent edits, review conflicts and retry offline changes. Find the new How to use guide in Settings."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Sincronizzazione del workspace privato",
+          "changes": [
+            "Collega un workspace separato o creane uno sul server privato. Sincronizzazione bidirezionale con autorizzazione di sessione.",
+            "Le modifiche indipendenti si uniscono, i conflitti si possono confrontare e la sincronizzazione riprende al ritorno della rete. Nuova guida nelle impostazioni."
+          ]
+        },
+        "zh": {
+          "title": "私人服务器双向同步",
+          "changes": [
+            "连接独立工作区或在私人服务器新建工作区。双向自动同步，授权仅保留在当前会话。",
+            "自动合并独立修改、对比冲突版本、联网后重试。设置中新增使用指南。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.4",
       "date": "2026-12-17",
       "title": "Cloud merge and project recovery",

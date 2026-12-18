@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.5](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.5) · 2026-12-18
+
+### EN · Private workspace sync
+
+- **New features** · Connect an isolated workspace or create one on the private server. Edits sync both ways with session-only authorization.
+- **Improvements** · Merge independent edits, review conflicts and retry offline changes. Find the new How to use guide in Settings.
+
+### IT · Sincronizzazione del workspace privato
+
+- **Novità** · Collega un workspace separato o creane uno sul server privato. Sincronizzazione bidirezionale con autorizzazione di sessione.
+- **Miglioramenti** · Le modifiche indipendenti si uniscono, i conflitti si possono confrontare e la sincronizzazione riprende al ritorno della rete. Nuova guida nelle impostazioni.
+
+### ZH · 私人服务器双向同步
+
+- **新增功能** · 连接独立工作区或在私人服务器新建工作区。双向自动同步，授权仅保留在当前会话。
+- **功能改进** · 自动合并独立修改、对比冲突版本、联网后重试。设置中新增使用指南。
+
 ## [v3.0.4](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.4) · 2026-12-17
 
 ### EN · Cloud merge and project recovery
