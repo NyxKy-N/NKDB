@@ -174,7 +174,9 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // Reconcile visible SVG only if the worker has actually failed.
     if(host.isConnected)recover?.()
   }
+  let cameraTimer=0
   function stop(){
+    clearTimeout(cameraTimer)
     disabled=true
     fallback()
     worker?.terminate()
@@ -189,6 +191,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     if(!busy&&!frame)frame=requestAnimationFrame(draw)
   }
   function camera(){
+    if(!active||disabled)return
+    clearTimeout(cameraTimer)
+    cameraTimer=window.setTimeout(()=>{
+      cameraTimer=0
+      // Return to a viewport-sized backing store without exposing the SVG.
+      if(presented?.padX||requested?.padX){++seq;patchFrame()}
+    },180)
     // Reproject a complete frame while the worker catches up. A small margin
     // also covers short pans and zoom-outs. Never expose a clipped bitmap.
     if(!presented||!position(presented))return schedule()
@@ -229,7 +238,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       }
       const width=host.clientWidth,height=host.clientHeight
       if(!width||!height)return
-      const padX=Math.min(128,Math.ceil(width*.1)),padY=Math.min(96,Math.ceil(height*.1))
+      const padX=cameraTimer?Math.min(128,Math.ceil(width*.1)):0
+      const padY=cameraTimer?Math.min(96,Math.ceil(height*.1)):0
       const w=width+2*padX,h=height+2*padY
       const view={...getView()}
       requested={view,w,h,padX,padY}
