@@ -589,6 +589,9 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
   const pendingMarkers=new Set<HTMLElement>()
   let lastCamera=""
   let refreshMarkers=true,markedSelection=false
+  // Only these stable Vue hosts own markers. Ignore SVG geometry, cursors,
+  // annotation edits and camera transforms when maintaining the tile index.
+  const markerLayers=world.querySelectorAll<HTMLElement>('#erNodes,#erAttrNodes,#erOverlay')
   const markerSelector='[data-node],[data-attr-node],.er-card[data-pid]'
   function invalidateMarkers(records:MutationRecord[]){
     for(const r of records){
@@ -605,7 +608,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
     }
   }
   const observer=new MutationObserver(invalidateMarkers)
-  observer.observe(world,{subtree:true,childList:true,attributes:true,attributeFilter:['style','data-node','data-attr-node']})
+  for(const layer of markerLayers)observer.observe(layer,{subtree:true,childList:true,attributes:true,attributeFilter:['style','data-node','data-attr-node','data-pid']})
   function paint() {
     const v=state.view
     cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
@@ -613,9 +616,12 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
     if(state.model.entities.length+state.model.relationships.length>90||canvas.dataset.culling){
       if(!canvas.dataset.culling)canvas.dataset.culling='1'
       invalidateMarkers(observer.takeRecords())
-      if(refreshMarkers){
+      const fullScan=refreshMarkers
+      if(fullScan){
         markers.clear();pendingMarkers.clear();onScreen.clear()
-        for(const el of world.querySelectorAll<HTMLElement>(markerSelector))pendingMarkers.add(el)
+        for(const layer of markerLayers){
+          for(const el of layer.querySelectorAll<HTMLElement>(markerSelector))pendingMarkers.add(el)
+        }
         refreshMarkers=false
       }
       for(const el of pendingMarkers){
@@ -634,7 +640,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
       // Include previously visible markers to retire those just outside the
       // new camera. Unchanged distant tiles need no class reads or writes.
-      if(camera!==lastCamera){
+      if(!fullScan&&camera!==lastCamera){
         for(const el of onScreen)pendingMarkers.add(el)
         for(const {el} of markers.near((-pad-v.x)/v.s,(-pad-v.y)/v.s,
           (box.width+pad-v.x)/v.s,(box.height+pad-v.y)/v.s))pendingMarkers.add(el)

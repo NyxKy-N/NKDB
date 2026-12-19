@@ -74,7 +74,6 @@ export function createPlacement(ctx:Context){
     const geo = preGeo || computeGeo();
     if (!attrGroups.length) return pos;
     const blockedById = edgeAnglesByOwner(geo);
-    const changed:Row[] = [];
     const index=new Map<string,Field>();
     for(const owner of [...ctx.model.entities,...ctx.model.relationships]){
       for(const a of owner.attributes){
@@ -192,17 +191,16 @@ export function createPlacement(ctx:Context){
         const rec:Row = { ntype: 'attr', x: cx, y: cy, w, h: isAttrOwner ? 12 : 18, comp, manual, attrId, el, model:a,
           name:a.name,mx:a.x,my:a.y,ox:a.ox,oy:a.oy,dir:a.labelDir,lx:a.labelX,ly:a.labelY,flags:el.className,labelWidth };
         pos[attrId] = rec;
-        changed.push(rec);
+        position(rec,owner);
         cache.rows.push(rec);
         if(!manual)autoRecs.push(rec);
       });
     });
-    changed.forEach(function (rec) {
-      const el = rec.el;
-      const owner = el.getAttribute('data-owner-kind');
-      const oid = el.getAttribute('data-owner-id');
-      const o = ownerBox(owner, oid);
-      const dx = rec.x - (o ? o.x : rec.x), dy = rec.y - (o ? o.y : rec.y);
+    return pos;
+  }
+  function position(rec:Row,owner:Point){
+      const el=rec.el
+      const dx=rec.x-owner.x,dy=rec.y-owner.y
       let dir = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 'down' : 'up') : (dx >= 0 ? 'right' : 'left');
       /* Keep composite names perpendicular to the child branch. */
       if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
@@ -211,14 +209,17 @@ export function createPlacement(ctx:Context){
       const lx=rec.model.labelX||0, ly=rec.model.labelY||0;
       const x=Math.round(rec.x-rec.w/2), y=Math.round(rec.y-rec.h/2);
       const prev=drawnAttrs.get(el);
-      if(!prev || prev.lx!==lx || prev.ly!==ly)
-        (el.firstElementChild as HTMLElement).style.translate=lx+'px '+ly+'px';
+      if(!prev || prev.lx!==lx || prev.ly!==ly){
+        // Default captions have no offset. Avoid creating an inline style,
+        // transform layer and mutation record for each label on first paint.
+        const label=el.firstElementChild as HTMLElement
+        if(lx||ly)label.style.translate=lx+'px '+ly+'px'
+        else if(label.hasAttribute('style'))label.style.removeProperty('translate')
+      }
       if(!prev || prev.x!==x || prev.y!==y)
         el.style.transform='translate('+x+'px,'+y+'px)';
       if(!prev || prev.x!==x || prev.y!==y || prev.lx!==lx || prev.ly!==ly)
         drawnAttrs.set(el,{x,y,lx,ly});
-    });
-    return pos;
   }
   return {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds}
 }

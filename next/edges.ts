@@ -94,7 +94,7 @@ function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakM
   // their paint once per class for this pass only. Keep special/inline
   // strokes independent and rebuild the palette on the next theme pass.
   const palette=new Map<string,Omit<Vector,'bounds'|'path'|'arrow'>>()
-  for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not(.e-keyhit)')){
+  for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs)')){
     indices.set(node,vectors.length)
     const known=cache.get(node)
     if(known){vectors.push(known);continue}
@@ -134,7 +134,7 @@ function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakM
 export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!window.Worker||!window.OffscreenCanvas)return
   const canvas=document.createElement('canvas')
-  canvas.style.cssText='position:absolute;inset:0;pointer-events:none;width:100%;height:100%'
+  canvas.style.cssText='position:absolute;inset:0;pointer-events:none;transform-origin:0 0'
   canvas.setAttribute('aria-hidden','true')
   const ctx=canvas.getContext('2d')
   if(!ctx)return
@@ -153,7 +153,17 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // raster flag immediately restores all strokes during fallback.
   style.textContent=`#${edges.id}[data-raster]{opacity:0!important}
     @media screen {#${edges.id}[data-raster]>line.attr{display:none!important}}`
+  type Frame={view:View,w:number,h:number,padX:number,padY:number}
+  let requested:Frame|undefined,presented:Frame|undefined
+  function position(frame:Frame){
+    const v=getView(),scale=v.s/frame.view.s
+    const x=v.x-(frame.view.x+frame.padX)*scale,y=v.y-(frame.view.y+frame.padY)*scale
+    if(x>0||y>0||x+frame.w*scale<frame.w-2*frame.padX||y+frame.h*scale<frame.h-2*frame.padY)return false
+    canvas.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')'
+    return true
+  }
   function fallback(){
+    presented=undefined
     canvas.hidden=true
     edges.removeAttribute('data-raster')
   }
@@ -178,6 +188,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     fallback()
     if(!busy&&!frame)frame=requestAnimationFrame(draw)
   }
+  function camera(){
+    // Reproject a complete frame while the worker catches up. A small margin
+    // also covers short pans and zoom-outs. Never expose a clipped bitmap.
+    if(!presented||!position(presented))return schedule()
+    ++seq
+    patchFrame()
+  }
   function patchFrame(){
     // Keep the last bitmap while a single stem group is moving. Re-enabling
     // thousands of hidden SVG lines between consecutive frames forces a repaint.
@@ -193,22 +210,29 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         worker.onerror=failWorker
         worker.onmessage=({data:{seq:id,bitmap}})=>{
           busy=false
-          if(id===seq&&active&&!disabled){
+          if(id===seq&&active&&!disabled&&requested&&position(requested)){
             if(canvas.width!==bitmap.width)canvas.width=bitmap.width
             if(canvas.height!==bitmap.height)canvas.height=bitmap.height
             ctx!.clearRect(0,0,canvas.width,canvas.height)
             ctx!.drawImage(bitmap,0,0)
+            presented=requested
+            canvas.style.width=presented.w+'px'
+            canvas.style.height=presented.h+'px'
             canvas.hidden=false
             if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
             if(pending.size||changedVectors.size)patchFrame()
-          }else schedule()
+          }else patchFrame()
           bitmap.close()
         }
         host.prepend(canvas)
         host.append(style)
       }
-      const w=host.clientWidth,h=host.clientHeight
-      if(!w||!h)return
+      const width=host.clientWidth,height=host.clientHeight
+      if(!width||!height)return
+      const padX=Math.min(128,Math.ceil(width*.1)),padY=Math.min(96,Math.ceil(height*.1))
+      const w=width+2*padX,h=height+2*padY
+      const view={...getView()}
+      requested={view,w,h,padX,padY}
       // A camera move cannot change the layer's palette. Avoid rescanning
       // thousands of stems for an absent subtype on every zoom frame.
       if(!ink||vectorDirty){
@@ -218,7 +242,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
           return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
         })
       }
-      const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
+      const job:Job={seq,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){
         indices=new WeakMap()
         job.vectors=vectorsFor(edges,cache,indices)
@@ -375,7 +399,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(dirty||!active)geometry()
       else if(pending.size)schedule()
     },
-    view:schedule,
+    view:camera,
     destroy(){recover=undefined;changes.disconnect();resize.disconnect();theme.disconnect();stop()}
   }
 }

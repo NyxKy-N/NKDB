@@ -28,6 +28,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
   let stems:StemLayer|null=null
   let paintedView='',previous='',dirty=true,lastScan=0,lastChange=0,deferred=0
+  let rasterPose:{x:number,y:number,k:number}|undefined,settle=0
   const changed=new Set<Element>()
   const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
   const shapes=selector+',svg path[d],svg line'
@@ -145,7 +146,16 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     const viewport=[key,view.x,view.y,view.w,view.h].join('|')
     if(!dirty&&paintedView===viewport)return
     const css=getComputedStyle(box),accent=css.getPropertyValue('--accent').trim()
-    if(dirty||key!==previous){
+    // When the viewport extends outside the diagram, the minimap transform
+    // also changes on every wheel tick. Project its cached layer briefly and
+    // keep the live viewport and hit testing in the exact current coordinates.
+    const scale=rasterPose?a.k/rasterPose.k:1
+    const reuse=!dirty&&key!==previous&&nodes.size>1000&&rasterPose&&
+      scale>=.75&&scale<=1.33&&layer.width===map.width&&layer.height===map.height
+    clearTimeout(settle)
+    if(reuse){
+      settle=window.setTimeout(()=>{dirty=true;schedule()},120)
+    }else if(dirty||key!==previous){
       if(layer.width!==map.width)layer.width=map.width
       if(layer.height!==map.height)layer.height=map.height
       const bg=layer.getContext('2d')
@@ -186,11 +196,14 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         bg.fillRect(n.x,n.y,Math.max(2/a.k,n.w),Math.max(2/a.k,n.h))
         if(n.locked)bg.strokeRect(n.x,n.y,n.w,n.h)
       }
+      rasterPose={x:a.x,y:a.y,k:a.k}
       previous=key;dirty=false
     }
     paintedView=viewport
     ctx.resetTransform();ctx.globalAlpha=1
-    ctx.clearRect(0,0,map.width,map.height);ctx.drawImage(layer,0,0)
+    ctx.clearRect(0,0,map.width,map.height)
+    if(reuse&&rasterPose)ctx.setTransform(scale,0,0,scale,d*(a.x-rasterPose.x*scale),d*(a.y-rasterPose.y*scale))
+    ctx.drawImage(layer,0,0)
     ctx.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
     ctx.globalAlpha=.12;ctx.fillStyle=accent;ctx.fillRect(view.x,view.y,view.w,view.h);
     ctx.globalAlpha=1;ctx.strokeStyle=accent;ctx.lineWidth=1.6/a.k;ctx.strokeRect(view.x,view.y,view.w,view.h);
@@ -266,7 +279,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
       resize.observe(canvas);resize.observe(map);collect(world);dirty=true;schedule();
     }else{
-      theme.disconnect();resize.disconnect();clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0;drag=null;
+      theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0;drag=null;
     }
   });
   lifecycle.observe(document.getElementById('view')!,{childList:true});
@@ -280,7 +293,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   },destroy(){
     stems=null
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
-    clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
+    clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()
     layer.width=layer.height=0
     box.remove()
