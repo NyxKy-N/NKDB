@@ -432,6 +432,7 @@
     root.addEventListener('compositionstart',()=>composing=true);
     root.addEventListener('compositionend',()=>composing=false);
     const live = DDB.liveShare(root.querySelector('[data-act=live]'), {
+      peek: () => state.model,
       get: () => util.clone(state.model),
       cursor:(id,p)=>board?.cursor(id,p),
       follow:id=>board?.follow(id),
@@ -996,9 +997,12 @@
       }
     }
     function renderNodes() {
-      const parts=state.model.entities.map(e=>[e.id,entityNodeHTML(e)]);
-      for(const r of state.model.relationships)parts.push([r.id,relNodeHTML(r)]);
-      patchLayer(nodesEl,parts,'node');
+      if(window.nkNodes) nkNodes.er(nodesEl,state.model,clipLabel,relWidth);
+      else {
+        const parts=state.model.entities.map(e=>[e.id,entityNodeHTML(e)]);
+        for(const r of state.model.relationships)parts.push([r.id,relNodeHTML(r)]);
+        patchLayer(nodesEl,parts,'node');
+      }
       nodeById.clear();
       for(const element of nodesEl.children)nodeById.set(element.dataset.node,element);
       renderAttrNodes();
@@ -1030,6 +1034,19 @@
         else cls.push(isWeak ? 'is-partial' : 'is-key');
       }
       if (a.children && a.children.length) cls.push('is-composite');
+      if(window.nkNodes){
+        // Keep only immutable display values. History and P2P can replace model
+        // objects without changing the attribute layer or its membership.
+        const prev=attrViews[attrCursor], classes=cls.join(' ');
+        const index=attrCursor++;
+        if(prev && prev.id===a.id && prev.name===a.name && prev.classes===classes &&
+          prev.ownerKind===ownerKind && prev.ownerId===ownerId && prev.rootKind===rootKind &&
+          prev.rootId===rootId && prev.min===a.min && prev.nocard===a.nocard)return prev.vnode;
+        const vnode=nkNodes.attribute(a,cls,ownerKind,ownerId,rootKind,rootId);
+        attrViews[index]={id:a.id,name:a.name,classes,ownerKind,ownerId,rootKind,rootId,min:a.min,nocard:a.nocard,vnode};
+        attrChanged=true;
+        return vnode;
+      }
       return '<div class="' + cls.join(' ') + '" data-attr-node data-attr-id="' + a.id + '"' +
         ' data-owner-kind="' + ownerKind + '" data-owner-id="' + ownerId + '"' +
         ' data-nid="' + rootId + '" data-nk="' + rootKind + '" data-dir="up">' +
@@ -1037,8 +1054,11 @@
         (a.nocard ? '' : '<span class="er-attr-card">(' + (a.multi ? String(a.min || 0) + ',N' : '0,1') + ')</span>') +
         '</div>';
     }
-    let attrGroups = [];
+    let attrGroups = [], attrCursor=0, attrChanged=false;
+    const attrViews=[],attrElements=new Map();
     function renderAttrNodes() {
+      attrCursor=0;
+      attrChanged=false;
       const parts = [];
       state.model.entities.forEach(function (ent) {
         ent.attributes.forEach(function (a) {
@@ -1056,10 +1076,17 @@
           });
         });
       });
-      patchLayer(attrNodesEl,parts,'attrId');
+      if(window.nkNodes){
+        if(!attrChanged && attrViews.length===attrCursor)return;
+        attrViews.length=attrCursor;
+        nkNodes.layer(attrNodesEl,parts.map(p=>p[1]));
+      }
+      else patchLayer(attrNodesEl,parts,'attrId');
       // Membership changes only when the node layer is reconciled.
       const groups = new Map();
+      attrElements.clear();
       for (const el of attrNodesEl.children) {
+        attrElements.set(el.dataset.attrId,el);
         const key = el.dataset.ownerKind + ':' + el.dataset.ownerId;
         if (!groups.has(key)) groups.set(key,[]);
         groups.get(key).push(el);
@@ -2630,16 +2657,17 @@
     }
     /* ---------- 选择 ---------- */
     /* 只切换选中类，避免整块 DOM 重建造成一次闪烁 */
+    let selectedElement,selectedAttribute;
     function paintSelection() {
       const sel = state.selected;
-      nodesEl.querySelectorAll('.er-node').forEach(function (el) {
-        const on = !!sel && !sel.attrOnly && sel.ntype === el.getAttribute('data-ntype') && sel.id === el.getAttribute('data-node');
-        el.classList.toggle('selected', on);
-      });
-      attrNodesEl.querySelectorAll('[data-attr-node]').forEach(function (el) {
-        const on = !!sel && !!state.selectedAttr && el.getAttribute('data-attr-id') === state.selectedAttr && el.getAttribute('data-nid') === sel.id;
-        el.classList.toggle('selected', on);
-      });
+      const node=sel && !sel.attrOnly ? nodeById.get(sel.id) : null;
+      const attr=sel && state.selectedAttr ? attrElements.get(state.selectedAttr) : null;
+      if(selectedElement!==node)selectedElement?.classList.remove('selected');
+      if(selectedAttribute!==attr)selectedAttribute?.classList.remove('selected');
+      selectedElement=node;
+      selectedAttribute=attr;
+      if(node)node.classList.toggle('selected',node.dataset.ntype===sel.ntype);
+      if(attr)attr.classList.toggle('selected',attr.dataset.nid===sel.id);
       overlayEl.querySelectorAll('.isa-label').forEach(function (el) {
         const on = !!sel && sel.ntype === 'isa' && sel.id === el.getAttribute('data-node');
         el.classList.toggle('selected', on);
@@ -3809,8 +3837,8 @@
       }
     }
     function inlineRename(span, old, apply) {
-      markup.delete(span.closest('[data-node],[data-attr-node]'));
       if (!span) return;
+      markup.delete(span.closest('[data-node],[data-attr-node]'));
       span.setAttribute('contenteditable', 'true');
       span.focus();
       const r = document.createRange();

@@ -616,15 +616,19 @@ window.startCollab = async function (ui, invite) {
   }
   let typing = false;
   function update(isTyping = false) {
-    if (!ready || rendering || stopped) return;
+    if (!ready || rendering || stopped) return false;
+    // During camera motion and remote renders compare the borrowed view first.
+    // Only the detached snapshot below may become the next CRDT baseline.
+    if(ui.peek && sameSnapshot(base,{annotations:[],locked:[],...ui.peek()}))return false;
     const next = readEditor();
-    if (sameSnapshot(base,next)) return;
+    if (!ui.peek && sameSnapshot(base,next)) return false;
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
     const removed = base.entities?.length > next.entities?.length;
     base = next;
     if (removed && !pending) pending = setTimeout(render, 16);
+    return true;
   }
   function render() {
     clearTimeout(pending);

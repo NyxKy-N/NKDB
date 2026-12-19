@@ -1,6 +1,12 @@
 /* Lightweight workspace state, loaded before the router. */
 (() => {
   'use strict';
+  const disk=window.nkDisk;
+  const localStorage=disk?.storage||window.localStorage;
+  function durable(keys,ok,no,result){
+    if(!disk)return ok(result);
+    disk.flush(keys).then(()=>ok(result),no);
+  }
   const t = (en, it, zh) => ({ it, zh })[document.documentElement.lang.slice(0, 2)] || en;
   const key = 'deepdb:2:',
     json = (k, d) => {
@@ -14,10 +20,10 @@
   async function purge(pid){
     const expired=()=>list().some(p=>p.id===pid && p.deleted && p.deletedAt && Date.now()-p.deletedAt>=30*86400000);
     if(pid===id||!expired())throw Error('Protected project');
-    const d=await db();
+    const d=disk?.db||await db();
     await new Promise((ok,no)=>{
       const tx=d.transaction('files','readwrite');
-      tx.oncomplete=ok;
+      tx.oncomplete=()=>durable([pid+'/db',pid+'/history'],ok,no);
       tx.onabort=()=>no(tx.error||Error('Project changed'));
       if(!expired())return tx.abort();
       for(const k of ['db','history','dav-v2','private-base'])tx.objectStore('files').delete(pid+'/'+k);
@@ -32,6 +38,7 @@
       keys.forEach(k=>localStorage.removeItem(k));
       localStorage.removeItem(key+'dav-active-'+pid);
     });
+    if(disk)await Promise.all(['dav-v2','private-base'].map(k=>file(pid+'/'+k,null)));
   }
   const requested = new URLSearchParams(location.search).get('project');
   const available=json('projects',[{id:'local'}]).filter(p=>!p.deleted);
@@ -102,20 +109,20 @@
     return rows.map(({outgoing,...entry})=>entry);
   }
   async function historyTx(pid, change) {
-    const d=await db();
+    const d=disk?.db||await db();
     return new Promise((resolve,reject)=>{
       const tx=d.transaction('files','readwrite'), store=tx.objectStore('files');
       const key=pid+'/history', req=store.get(key);
-      let result,error;
+      let result,error,wrote=false;
       req.onsuccess=()=>{
         try {
           const rows=expandHistory(req.result||[]);
           const update=change(rows);
           result=update.result;
-          if(update.write)store.put(compactHistory(rows),key);
+          if(update.write){wrote=true;store.put(compactHistory(rows),key);}
         }catch(e){error=e;tx.abort();}
       };
-      tx.oncomplete=()=>resolve(result);
+      tx.oncomplete=()=>wrote?durable([key],resolve,reject,result):resolve(result);
       tx.onabort=()=>reject(error||tx.error);
     });
   }
@@ -135,12 +142,13 @@
   async function file(k, value) {
     const history = typeof k==='string' && k.endsWith('/history');
     if (history && Array.isArray(value)) value = compactHistory(publicHistory(value));
-    const d = await db();
+    const nativeFile=disk && (history||k.endsWith('/db'));
+    const d = nativeFile?disk.db:await db();
     return new Promise((ok, no) => {
       const tx = d.transaction('files', value === undefined ? 'readonly' : 'readwrite'),
         s = tx.objectStore('files');
       const q = value === undefined ? s.get(k) : value === null ? s.delete(k) : s.put(value, k);
-      tx.oncomplete = () => ok(history && value === undefined ? publicHistory(expandHistory(q.result)) : q.result);
+      tx.oncomplete = () => nativeFile && value!==undefined ? durable([k],ok,no,q.result) : ok(history && value === undefined ? publicHistory(expandHistory(q.result)) : q.result);
       tx.onabort = () => no(tx.error);
     });
   }
@@ -214,7 +222,7 @@
     flush();
     if (failed.size) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
     const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;
-    const d = await db();
+    const d = disk?.db||await db();
     const prefix = pid === 'local' ? '' : ':' + pid;
     const keys = kinds.map(k => original(k) + prefix);
     const at = Date.now();
@@ -258,7 +266,7 @@
           for (const [k,v,written] of writes.reverse()) if (localStorage.getItem(k) === written) put(k,v);
         } finally { reject(error || tx.error); }
       };
-      tx.oncomplete = resolve;
+      tx.oncomplete = ()=>durable([pid+'/db',pid+'/history'],resolve,reject);
     });
     if (pid === id) {
       clearTimeout(timer);
@@ -287,7 +295,7 @@
     const obj = { format:'deepDB/2', name:current().name, created:new Date().toISOString(),
       data:savedData, database:bytes ? base64(bytes) : '' };
     // A single read/write transaction serializes concurrent snapshot inserts.
-    const d = await db();
+    const d = disk?.db||await db();
     await new Promise((resolve,reject) => {
       const tx = d.transaction('files','readwrite');
       const store = tx.objectStore('files');
@@ -318,7 +326,7 @@
           if(committed)store.put(compactHistory(trimmed),key);
         }catch{tx.abort();}
       };
-      tx.oncomplete = resolve;
+      tx.oncomplete = ()=>durable(committed?[key]:[],resolve,reject);
       tx.onabort = () => reject(tx.error);
     });
     if (!committed) return;
@@ -490,6 +498,7 @@
     sessionStorage.setItem(key + 'project', pid);
     set('current', pid);
     if(json('tabs',[]).length)set('tabs',[...new Set([...tabs().map(p=>p.id),pid])].slice(-12));
+    if(disk)await disk.flush();
     const u = new URL(location.href);
     u.searchParams.set('project', pid);
     u.hash = '/tools/' + route;
@@ -537,6 +546,7 @@
       await Promise.allSettled([file(pid+'/history',null),file(pid+'/db',null)]);
       throw e;
     }
+    if(disk)await disk.flush();
     if (route) await open(pid, route);
     return pid;
   }

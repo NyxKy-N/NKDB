@@ -320,8 +320,10 @@
     function redo() { const shared=DDB.room.history('ra');if(shared){shared.redo();updateToolbar();return;} if (history.redo()) { state.sel = null; refresh(); } }
 
     /* ---------- 视图 ---------- */
+    const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
     function applyView() {
+      raster?.view();
       updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px, ' + state.view.y + 'px) scale(' + state.view.s + ')';
       worldEl.style.transformOrigin = '0 0';
@@ -450,20 +452,25 @@
       const emptyRoot = !state.model.root || state.model.root.kind === 'slot';
       const list = [];
       if (!emptyRoot) everyNode(state.model.root, function (n) { list.push(n); });
-      nodesEl.innerHTML = list.map(nodeHTML).join('');
+      if(window.nkNodes)nkNodes.layer(nodesEl,list.map(n=>{
+        const names = schemaNames(n);
+        return nkNodes.algebra(n,KINDS[n.kind]||KINDS.slot,n.kind==='slot'?[]:infoLines(n),names);
+      }));
+      else nodesEl.innerHTML = list.map(nodeHTML).join('');
+      const index=new Map(list.map(n=>[n.id,n]));
       // 先测量，再布局，再定位
       const els = nodesEl.querySelectorAll('.ra-node');
       els.forEach(function (el) {
-        el.style.left = '0px'; el.style.top = '0px';
+
         geo[el.getAttribute('data-node')] = { w: el.offsetWidth, h: el.offsetHeight };
       });
       if (!emptyRoot) relayout();
       els.forEach(function (el) {
         const id = el.getAttribute('data-node');
-        const r = findNode(state.model.root, id);
-        if (!r) return;
-        el.style.left = r.node.x + 'px';
-        el.style.top = r.node.y + 'px';
+        const n=index.get(id);
+        if (!n) return;
+        el.style.left = n.x + 'px';
+        el.style.top = n.y + 'px';
         el.classList.toggle('selected', state.sel === id);
       });
       const hint = $('#raHint');
@@ -1211,6 +1218,7 @@
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      raster?.destroy();
       root.innerHTML = '';
     };
   }

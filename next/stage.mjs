@@ -10,7 +10,7 @@ const compile = entry => build({
   define:{__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
   build:{write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
 })
-const result = await compile('main.ts')
+const [result,disk] = await Promise.all(['main.ts','disk.ts'].map(compile))
 rmSync(out,{force:true,recursive:true})
 mkdirSync(out,{recursive:true})
 for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
@@ -27,3 +27,11 @@ writeFileSync(app,source.replace(hook,hook.replace('const','let')+
   " if(list.some(x=>/\\/(studio|er|ra|noer|translater)\\.js$/.test(x)))list=['assets/js/next.js',...list];"))
 const sw=out+'/sw.js'
 writeFileSync(sw,readFileSync(sw,'utf8').replace("'version', 'changelog'","'version', 'next', 'changelog'"))
+
+// On desktop the router must not read drafts until migration is verified.
+for(const name of ['workspace','app','site-update']){
+  const path=out+'/assets/js/'+name+'.js'
+  const prefix=name==='workspace'?'if(window.isTauri){'+disk[0].output[0].code+'}\n':''
+  const failed=name==='workspace'?"document.getElementById('view').textContent='Cannot open local projects. Original data preserved. / Impossibile aprire i progetti. Dati originali conservati. / 本机项目无法打开，原数据已保留。'":''
+  writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+readFileSync(path,'utf8')+'\n});\n')
+}

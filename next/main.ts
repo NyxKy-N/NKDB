@@ -20,3 +20,5 @@ Object.assign(window,{nkZoom:mountZoom})
 import './panels'
 import './projects'
 import './native'
+import './screens'
+import './nodes'

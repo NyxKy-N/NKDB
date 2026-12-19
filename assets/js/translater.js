@@ -347,7 +347,14 @@
         return '<button type="button" class="tr-chip' + (a.pk ? ' pk' : '') + (a.fk ? ' fk' : '') + '" data-chip="' + a.id + '" data-table="' + t.id + '">' + esc(a.name) + (a.fk ? '<i>(FK)</i>' : '') + '</button>';
       }).join('');
     }
+    const boundInputs=new WeakSet();
     function renderTables() {
+      if(window.nkNodes){
+        nkNodes.tables(tablesEl,state.tables,match,WS.t);
+        bind();
+        requestAnimationFrame(pkLines);
+        return;
+      }
       if (!state.tables.length) {
         tablesEl.innerHTML = '<div class="tr-empty tr-empty-editor"><b>No tables yet</b><span>' + WS.t('Add a table and enter its name.', 'Aggiungi una tabella e inserisci il nome.', '添加表后输入表名。') + '</span></div>';
         requestAnimationFrame(pkLines); return;
@@ -367,6 +374,8 @@
 
     function bind() {
       tablesEl.querySelectorAll('[data-table-name]').forEach(function (inp) {
+        if(boundInputs.has(inp))return;
+        boundInputs.add(inp);
         inp.addEventListener('input', function () {
           var t = tableById(inp.getAttribute('data-table-name')); if (!t) return;
           t.name = inp.value; state.checked = false; clear(); DDB.room.change('translater');
@@ -381,6 +390,8 @@
         });
       });
       tablesEl.querySelectorAll('[data-attr-input]').forEach(function (inp) {
+        if(boundInputs.has(inp))return;
+        boundInputs.add(inp);
         inp.addEventListener('keydown', function (e) {
           if (e.key !== 'Enter' && e.key !== ',') return;
           e.preventDefault();
@@ -397,6 +408,8 @@
         });
       });
       tablesEl.querySelectorAll('[data-chip]').forEach(function (chip) {
+        if(boundInputs.has(chip))return;
+        boundInputs.add(chip);
         chip.addEventListener('dblclick', function (e) {
           e.preventDefault(); e.stopPropagation();
           var t = tableById(chip.getAttribute('data-table')); if (!t) return;
@@ -419,6 +432,8 @@
         });
       });
       tablesEl.querySelectorAll('[data-del-table]').forEach(function (b) {
+        if(boundInputs.has(b))return;
+        boundInputs.add(b);
         b.addEventListener('click', function () {
           var tid = b.getAttribute('data-del-table');
           var tb = tableById(tid);

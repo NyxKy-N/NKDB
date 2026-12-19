@@ -8,9 +8,20 @@ with sync_playwright() as pw:
     page.set_default_timeout(12000)
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
-    page.add_init_script("""()=>{
+    page.add_init_script("""{
       window.isTauri=true
       window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
+        const disk=JSON.parse(sessionStorage.getItem('mock-disk')||'{}')
+        if(command==='workspace_load')return Object.values(disk)
+        if(command==='workspace_commit'){
+          if(window.failSave)throw Error('Disk full')
+          for(const row of args.changes){
+            if((disk[row.key]?.revision||0)!==row.revision)throw Error('revision conflict')
+            disk[row.key]={...row,revision:row.revision+1}
+          }
+          sessionStorage.setItem('mock-disk',JSON.stringify(disk))
+          return
+        }
         if(command==='store_project'){
           sessionStorage.setItem('test:'+args.id,args.payload)
         }else if(command==='list_projects'){
@@ -20,11 +31,38 @@ with sync_playwright() as pw:
           return sessionStorage.getItem('test:'+args.id)
         }else throw new Error(command)
       }}
-    }""".replace('()=>{','{'))
-    page.goto(os.environ['TEST_URL']+'#/tools/er')
+    }""")
+    page.goto(os.environ['TEST_URL']+'#/about')
+    page.wait_for_function('!!window.WS')
+    page.evaluate('''async()=>{
+      localStorage.setItem("designerdb:v1:draft:notes",JSON.stringify({kind:"notes",data:{text:"旧项目"}}))
+      const q=indexedDB.open('deepDB-studio',1)
+      q.onupgradeneeded=()=>q.result.createObjectStore('files')
+      await new Promise(resolve=>q.onsuccess=resolve)
+      const tx=q.result.transaction('files','readwrite')
+      tx.objectStore('files').put(new Uint8Array([0,127,255]),'local/db')
+      tx.objectStore('files').put([{label:'Old',obj:{database:{value:'AH//'}}}],'local/history')
+      await new Promise(resolve=>tx.oncomplete=resolve)
+      q.result.close()
+    }''')
+    page.reload()
+    page.wait_for_function('!!window.WS')
+    assert page.evaluate("WS.get('notes').text")== '旧项目'
+    assert page.evaluate("WS.file('local/db').then(x=>[...x])")==[0,127,255]
+    assert page.evaluate("WS.file('local/history').then(x=>x[0].obj.database)")== 'AH//'
+    page.evaluate("location.hash='#/tools/er'")
     page.locator('[data-act=add-entity]').first.click()
     page.evaluate("WS.snapshot('Test')")
     assert page.evaluate("JSON.parse(sessionStorage.getItem('test:local')).data.er.model.entities.length") == 1
+    page.reload()
+    page.wait_for_selector('#erNodes [data-node]')
+    assert page.evaluate("!localStorage.getItem('designerdb:v1:draft:er')")
+    assert page.evaluate("WS.file('local/history').then(x=>x.some(r=>r.label==='Test'))")
+    assert page.evaluate('''async()=>{
+      window.failSave=true
+      try{await WS.file('local/db',new Uint8Array([123]));return false}
+      catch{window.failSave=false;await nkDisk.flush();return true}
+    }''')
     page.evaluate("location.hash='#/tools/projects'")
     page.locator('[data-native] button').click()
     page.locator('dialog[open] p button').first.click()

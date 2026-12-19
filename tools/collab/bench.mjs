@@ -94,6 +94,7 @@ async function join(invite, n) {
   const start = performance.now();
   a.s = await window.startCollab(
     {
+      peek: () => a.model,
       get: () => structuredClone(a.model),
       set: (m) => {
         a.model = structuredClone(m);

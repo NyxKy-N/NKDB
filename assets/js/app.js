@@ -817,12 +817,8 @@ const ROUTES = {
   const cache = {};
 
   function showTool(route) {
-    let box = cache[route.key];
-    if (!box) {
-      box = document.createElement('div');
-      box.className = 'view-tool';
-      box.style.height = '100%';
-      view.appendChild(box);
+    const existing = cache[route.key];
+    function setupScreen(box) {
       cache[route.key] = box;
       const tool = DDB.tools[route.key];
       if (!tool || !tool.mount) {
@@ -830,15 +826,24 @@ const ROUTES = {
         return;
       }
       try {
-        tool.mount(box, { mode: 'full' });
+        const cleanup=tool.mount(box, { mode: 'full' });
         decorateTool(box);
         DDB.room.decorate(route.key,box);
+        return cleanup;
       } catch (err) {
         console.error('[NKDB] mount ' + route.key + ' failed', err);
         box.innerHTML = '<div class="home"><div class="err-note">工具初始化失败：' + util.esc(String(err && err.message || err)) + '</div></div>';
       }
-    } else {
+    }
+    if(window.nkScreen)window.nkScreen(view,route.key,setupScreen);
+    else {
+      const box=existing||document.createElement('div');
+      if(!existing){box.className='view-tool';box.style.height='100%';}
       view.appendChild(box);
+      if(!existing)setupScreen(box);
+    }
+    if(existing){
+      const box=existing;
       if (WS.modules[route.key]) box.dispatchEvent(new Event('ws:refresh'));
       if (route.key === 'er') box.dispatchEvent(new Event('ddb:invite'));
     }

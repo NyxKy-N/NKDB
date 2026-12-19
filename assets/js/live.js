@@ -1033,8 +1033,7 @@ window.DDB.liveShare = function (button, editor) {
       return active?.undo;
     },
     update(typing) {
-      active?.update(typing);
-      if (active) DDB.room.source(editor.get());
+      if(active && active.update(typing)!==false) DDB.room.source(editor.peek?.() ?? editor.get());
     },
   };
 };

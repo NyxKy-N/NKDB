@@ -1,0 +1,103 @@
+import {h, render, Fragment, type VNode} from 'vue'
+type Node={id:string,name:string,x:number,y:number,weak?:boolean}
+type Translate=(en:string,it:string,zh:string)=>string
+function layer(host:HTMLElement, children:VNode[]){
+  render(h(Fragment,null,children),host)
+}
+function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,width:(s:string)=>number){
+  const node=(n:Node,entity:boolean)=>{
+    const label=clip(n.name,14)
+    const w=entity?0:width(label)
+    const title={title:n.name,'data-edit-name':''}
+    return h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
+      class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
+      style:{transform:'translate('+Math.round(n.x)+'px,'+Math.round(n.y)+'px)',width:w?w+'px':undefined}
+    },entity?[h('div',{class:'er-entity-head'},[h('span',{...title,class:'er-entity-name'},label)])]:[
+      h('svg',{class:'er-diamond',width:w,height:92,viewBox:'0 0 160 92',preserveAspectRatio:'none','aria-hidden':'true'},
+        [h('polygon',{points:'80,6 154,46 80,86 6,46'})]),
+      h('div',{...title,class:'er-rel-title'},label)
+    ])
+  }
+  layer(host,[...model.entities.map(e=>node(e,true)),...model.relationships.map(r=>node(r,false))])
+}
+type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}
+function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string){
+  return h('div',{key:a.id,class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
+    'data-owner-kind':kind,'data-owner-id':owner,'data-nid':root,'data-nk':rootKind,'data-dir':'up'},[
+    h('span',{class:'er-attr-name'},a.name),
+    a.nocard?null:h('span',{class:'er-attr-card'},'('+(a.multi?String(a.min||0)+',N':'0,1')+')')
+  ])
+}
+type Field={id:string,name:string,type:string,itemType?:string,ref?:string,required?:boolean,unique?:boolean,key?:boolean,children?:Field[]}
+type Collection=Node&{fields:Field[]}
+function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:string,chid?:string}|null,
+                     nested:(f:Field)=>boolean,ref:(c:string,f:string)=>Collection|undefined,t:Translate){
+  const byId=new Map(items.map(c=>[c.id,c]))
+  layer(host,items.map(c=>{
+    const current=sel?.cid===c.id
+    const rows:VNode[]=[]
+    function field(f:Field,child?:Field){
+      const d=child||f
+      const selected=current&&sel?.fid===f.id&&(child?child.id===sel.chid:!sel.chid)
+      const target=d.type==='ref'?(child?byId.get(d.ref||''):ref(c.id,f.id)):null
+      const type=d.type==='array'?'array<'+(d.itemType||'mixed')+'>':d.type
+      rows.push(h('div',{key:d.id,class:['noer-field',child?'nested':'',selected?'f-sel':''],
+        'data-col':c.id,'data-field':f.id,'data-child':child?.id||''},[
+        d.required?h('span',{class:'flag',title:t('Required','Obbligatorio','必填')}):null,
+        d.unique?h('span',{class:'flag uniq',title:t('Unique','Unico','唯一')}):null,
+        h('span',{class:'fn'},d.name+(d.key?' 🔑':'')),
+        h('span',{class:d.type==='ref'?'ft fref':'ft'},d.type==='ref'?'→ '+(target?.name||'?'):type)
+      ]))
+    }
+    for(const f of c.fields){
+      field(f)
+      if(nested(f))for(const child of f.children||[])field(f,child)
+    }
+    const count=rows.length-c.fields.length
+    if(!rows.length)rows.push(h('div',{class:'noer-empty'},t('Add your first field','Aggiungi il primo campo','请添加字段')))
+    rows.push(h('div',{class:'noer-field-add','data-act':'add-field','data-col':c.id},t('＋ Field','＋ Campo','＋ 字段')))
+    return h('div',{key:c.id,class:'noer-node','data-col':c.id,style:{left:c.x+'px',top:c.y+'px'}},[
+      h('div',{class:['noer-card',current&&!sel?.fid?'selected':'']},[
+        h('div',{class:'noer-head','data-col':c.id,'data-head':'1'},[
+          h('span',{class:'dot'}),h('span',{class:'nm','data-edit-name':c.id},c.name),
+          h('span',{class:'kind'},c.fields.length+t(' fields',' campi',' 个字段')+(count?' · '+count+t(' nested',' annidati',' 个嵌套'):''))
+        ]),h('div',{class:'noer-fields'},rows)
+      ])
+    ])
+  }))
+}
+type Table={id:string,name:string,attrs:{name:string,id:string,pk?:boolean,fk?:boolean}[]}
+function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefined,t:Translate){
+  if(!items.length){
+    layer(host,[h('div',{class:'tr-empty tr-empty-editor'},[
+      h('b',t('No tables yet','Nessuna tabella','暂无表')),
+      h('span',t('Add a table and enter its name.','Aggiungi una tabella e inserisci il nome.','添加表后输入表名。'))
+    ])])
+    return
+  }
+  layer(host,items.map((item,i)=>{
+    const linked=match(item.name)
+    return h('div',{key:item.id,class:'tr-table','data-table':item.id},[
+      h('div',{class:'tr-table-head'},[
+        h('span',{class:'tr-table-idx'},i+1),
+        h('input',{class:'tr-table-name','data-table-name':item.id,value:item.name,placeholder:t('Table name','Nome tabella','表名'),spellcheck:false}),
+        linked?h('span',{class:'tr-match'},'= '+linked.name):null,
+        h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
+      ]),
+      h('div',{class:'tr-paren'},['(',h('div',{class:'tr-chips','data-chips':item.id},[
+        ...item.attrs.map(a=>h('button',{key:a.id,type:'button',class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null])),
+        h('span',{class:'tr-pk-line'})
+      ]),h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),spellcheck:false}),')'])
+    ])
+  }))
+}
+function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boolean},lines:{dim:boolean,t:string}[],names:string[]|null){
+  return h('div',{class:'ra-node',key:n.id,'data-node':n.id},[n.kind==='slot'?
+    h('div',{class:'ra-slot'},['＋ 占位符',h('br'),'点击左侧操作填充']):
+    h('div',{class:['ra-card',def.rel?'ra-rel':'']},[
+      h('div',{class:'ra-sym'},[h('span',{class:'s'},def.sym),h('span',def.label)]),
+      lines.length?h('div',{class:'ra-info'},lines.map(l=>h('div',{class:l.dim?'ln dim':'ln'},l.t))):null,
+      names?.length?h('div',{class:'ra-cols'},[...names.slice(0,10).map(x=>h('span',x)),names.length>10?h('span','…'):null]):null
+    ])])
+}
+Object.assign(window,{nkNodes:{layer,er,attribute,collections,tables,algebra}})

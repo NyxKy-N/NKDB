@@ -1,11 +1,14 @@
 mod storage;
+mod workspace;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             storage::store_project,
             storage::read_project,
-            storage::list_projects
+            storage::list_projects,
+            workspace::workspace_load,
+            workspace::workspace_commit
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

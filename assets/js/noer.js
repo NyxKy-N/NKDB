@@ -346,8 +346,10 @@
     }
 
     /* ---------------- 视图 ---------------- */
+    const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
     function applyView() {
+      raster?.view();
       updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       const z = $('#noerZoom');
@@ -434,12 +436,14 @@
         '</div>';
     }
     function renderNodes() {
-      nodesEl.innerHTML = state.model.collections.map(collectionCardHTML).join('');
+      if(window.nkNodes)nkNodes.collections(nodesEl,state.model.collections,state.sel,hasChildren,getRefTarget,WS.t);
+      else nodesEl.innerHTML = state.model.collections.map(collectionCardHTML).join('');
       geo = {};
-      state.model.collections.forEach(function (c) {
-        const el = nodesEl.querySelector('.noer-node[data-col="' + c.id + '"]');
-        if (el) geo[c.id] = { x: c.x, y: c.y, w: el.offsetWidth, h: el.offsetHeight };
-      });
+      const byId=new Map(state.model.collections.map(c=>[c.id,c]));
+      for(const el of nodesEl.children){
+        const c=byId.get(el.dataset.col);
+        if(c)geo[c.id]={x:c.x,y:c.y,w:el.offsetWidth,h:el.offsetHeight};
+      }
       hintEl.style.display = state.model.collections.length ? 'none' : '';
     }
 
@@ -1371,6 +1375,7 @@
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      raster?.destroy();
       root.innerHTML = '';
     };
   }

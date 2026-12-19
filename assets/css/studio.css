@@ -537,7 +537,8 @@ html:not(.hide-peers) .er-node.er-rel.peer-selected .er-diamond polygon {
 .ws-exam [data-act='translate'] {
   display: none !important;
 }
-.er-attr-node .er-attr-name {
+#erAttrNodes .er-attr-node .er-attr-name {
+  pointer-events: auto;
   cursor: text;
 }
 @media print {

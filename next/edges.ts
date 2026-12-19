@@ -2,14 +2,18 @@ type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Stem={p1:Point,p2:Point,cls:string}
 type Ink={stroke:string,width:number,alpha:number}
-type Job={seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
+type Vector={path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
+  fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
+type Job={vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // This function is serialized into an isolated worker, so it has no external dependencies.
 function rasterWorker(){
+  let vectors:(Vector&{shape:Path2D})[]=[]
   let lines:Float64Array=new Float64Array(0)
   self.onmessage=({data}:MessageEvent<Job>)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
     if(data.lines) lines=data.lines
+    if(data.vectors)vectors=data.vectors.map(v=>({...v,shape:new Path2D(v.path)}))
     const surface=new OffscreenCanvas(Math.ceil(w*ratio),Math.ceil(h*ratio))
     const ctx=surface.getContext('2d')!
     ctx.setTransform(s*ratio,0,0,s*ratio,x*ratio,y*ratio)
@@ -29,11 +33,63 @@ function rasterWorker(){
       ctx.globalAlpha=ink[i].alpha
       ctx.stroke(path)
     })
+    for(const v of vectors){
+      ctx.lineWidth=v.width
+      ctx.lineCap=v.cap
+      ctx.lineJoin=v.join
+      ctx.setLineDash(v.dash)
+      if(v.fill!=='none'){
+        ctx.fillStyle=v.fill
+        ctx.globalAlpha=v.alpha*v.fillAlpha
+        ctx.fill(v.shape)
+      }
+      if(v.stroke!=='none'&&v.width>0){
+        ctx.strokeStyle=v.stroke
+        ctx.globalAlpha=v.alpha*v.strokeAlpha
+        ctx.stroke(v.shape)
+        if(v.arrow){
+          const [x,y,a]=v.arrow
+          ctx.save()
+          ctx.translate(x,y)
+          ctx.rotate(a)
+          ctx.scale(.7*v.width,.7*v.width)
+          ctx.fillStyle=v.stroke
+          ctx.fill(new Path2D('M-9,-5 L1,0 L-9,5 Z'))
+          ctx.restore()
+        }
+      }
+    }
     const bitmap=surface.transferToImageBitmap()
     ;(self as unknown as {postMessage:(v:unknown,t:Transferable[])=>void}).postMessage({seq,bitmap},[bitmap])
   }
 }
 
+function vectorsFor(edges:SVGElement){
+  const vectors:Vector[]=[]
+  for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not(.e-keyhit)')){
+    const num=(key:string)=>Number(node.getAttribute(key))
+    const css=getComputedStyle(node)
+    if(css.display==='none'||css.visibility==='hidden')continue
+    let path:string
+    if(node.localName==='path')path=node.getAttribute('d')||''
+    else if(node.localName==='line')path='M'+num('x1')+','+num('y1')+'L'+num('x2')+','+num('y2')
+    else if(node.localName==='polygon')path='M'+node.getAttribute('points')+'Z'
+    else if(node.localName==='circle'){
+      const x=num('cx'),y=num('cy'),r=num('r')
+      path='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
+    }else throw Error('Unsupported shape')
+    let arrow
+    if(node.hasAttribute('marker-end')){
+      const len=node.getTotalLength(), end=node.getPointAtLength(len), prev=node.getPointAtLength(Math.max(0,len-.5))
+      arrow=[end.x,end.y,Math.atan2(end.y-prev.y,end.x-prev.x)]
+    }
+    vectors.push({path,arrow,stroke:css.stroke,fill:css.fill,width:parseFloat(css.strokeWidth),
+      dash:css.strokeDasharray==='none'?[]:css.strokeDasharray.split(/[, ]+/).map(v=>parseFloat(v)),
+      cap:css.strokeLinecap as CanvasLineCap,join:css.strokeLinejoin as CanvasLineJoin,
+      alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)})
+  }
+  return vectors
+}
 export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!window.Worker||!window.OffscreenCanvas)return
   const canvas=document.createElement('canvas')
@@ -43,8 +99,9 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!ctx)return
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
+  let vectorDirty=true
   const style=document.createElement('style')
-  style.textContent='#erEdges[data-raster] > line.e-line.attr{visibility:hidden!important}'
+  style.textContent='#'+edges.id+'[data-raster]{opacity:0!important}'
   function fallback(){
     canvas.hidden=true
     edges.removeAttribute('data-raster')
@@ -87,13 +144,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       }
       const w=host.clientWidth,h=host.clientHeight
       if(!w||!h)return
-      const first=edges.querySelector('line.attr')
-      if(!first)return
+      const first=edges.querySelector('line.attr')||edges
       const ink=['line.attr:not(.child)','line.attr.child'].map(selector=>{
         const css=getComputedStyle(edges.querySelector(selector)||first)
         return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
       })
       const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
+      if(vectorDirty){job.vectors=vectorsFor(edges);vectorDirty=false}
       if(dirty){
         const values=Object.values(stems)
         job.lines=new Float64Array(values.length*5)
@@ -111,17 +168,23 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   }
   const resize=new ResizeObserver(schedule)
   resize.observe(host)
-  const theme=new MutationObserver(schedule)
+  function geometry(){
+    active=edges.childElementCount>0&&!!edges.querySelector(':scope > :not(defs)')
+    vectorDirty=true
+    if(active)schedule()
+    else {seq++;fallback()}
+  }
+  const changes=new MutationObserver(geometry)
+  changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class']})
+  const theme=new MutationObserver(()=>{vectorDirty=true;schedule()})
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']})
   return {
     update(next:Record<string,Stem>){
       stems=next
-      active=Object.keys(next).length>=400
       dirty=true
-      if(active)schedule()
-      else {seq++;fallback()}
+      geometry()
     },
     view:schedule,
-    destroy(){resize.disconnect();theme.disconnect();stop()}
+    destroy(){changes.disconnect();resize.disconnect();theme.disconnect();stop()}
   }
 }

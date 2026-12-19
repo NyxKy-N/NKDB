@@ -384,31 +384,31 @@ window.DDB = (function () {
     save(kind, name, model) {
       try {
         const rec = { kind: kind, name: name, model: model, savedAt: Date.now() };
-        localStorage.setItem(store.key(kind, name), JSON.stringify(rec));
+        (window.nkDisk?.storage||localStorage).setItem(store.key(kind, name), JSON.stringify(rec));
         const idx = store.list(kind).filter(function (r) { return r.name !== name; });
         idx.push({ name: name, savedAt: rec.savedAt });
-        localStorage.setItem(PREFIX + 'index:' + kind, JSON.stringify(idx));
+        (window.nkDisk?.storage||localStorage).setItem(PREFIX + 'index:' + kind, JSON.stringify(idx));
         return true;
       } catch (e) { return false; }
     },
     list(kind) {
       try {
-        const raw = localStorage.getItem(PREFIX + 'index:' + kind);
+        const raw = (window.nkDisk?.storage||localStorage).getItem(PREFIX + 'index:' + kind);
         const arr = raw ? JSON.parse(raw) : [];
         return (Array.isArray(arr) ? arr : []).sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
       } catch (e) { return []; }
     },
     load(kind, name) {
       try {
-        const raw = localStorage.getItem(store.key(kind, name));
+        const raw = (window.nkDisk?.storage||localStorage).getItem(store.key(kind, name));
         return raw ? JSON.parse(raw) : null;
       } catch (e) { return null; }
     },
     remove(kind, name) {
       try {
-        localStorage.removeItem(store.key(kind, name));
+        (window.nkDisk?.storage||localStorage).removeItem(store.key(kind, name));
         const idx = store.list(kind).filter(function (r) { return r.name !== name; });
-        localStorage.setItem(PREFIX + 'index:' + kind, JSON.stringify(idx));
+        (window.nkDisk?.storage||localStorage).setItem(PREFIX + 'index:' + kind, JSON.stringify(idx));
         return true;
       } catch (e) { return false; }
     }
@@ -419,20 +419,20 @@ window.DDB = (function () {
     key(kind) { return PREFIX + 'draft:' + kind; },
     save(kind, data) {
       try {
-        localStorage.setItem(draft.key(kind), JSON.stringify({ kind: kind, data: data, savedAt: Date.now() }));
+        (window.nkDisk?.storage||localStorage).setItem(draft.key(kind), JSON.stringify({ kind: kind, data: data, savedAt: Date.now() }));
         return true;
       } catch (e) { return false; }
     },
     load(kind) {
       try {
-        const raw = localStorage.getItem(draft.key(kind));
+        const raw = (window.nkDisk?.storage||localStorage).getItem(draft.key(kind));
         if (!raw) return null;
         const rec = JSON.parse(raw);
         return rec && rec.data ? rec.data : null;
       } catch (e) { return null; }
     },
     clear(kind) {
-      try { localStorage.removeItem(draft.key(kind)); return true; } catch (e) { return false; }
+      try { (window.nkDisk?.storage||localStorage).removeItem(draft.key(kind)); return true; } catch (e) { return false; }
     }
   };
 
