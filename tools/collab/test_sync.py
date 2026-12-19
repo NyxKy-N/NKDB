@@ -72,7 +72,7 @@ def wait(p, n):
 h = page("H", url)
 act(h, "add-entity")
 act(h, "live")
-link = h.locator(".collab-panel input").input_value()
+link = h.locator(".collab-panel input[readonly]").input_value()
 h.locator(".collab-panel button").last.click()
 start = time.monotonic()
 a = page("A", link)

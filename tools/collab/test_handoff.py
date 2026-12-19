@@ -84,7 +84,7 @@ def leave(p):
 h = page("H", url)
 act(h, "add-entity")
 act(h, "live")
-link = h.locator(".collab-panel input").input_value()
+link = h.locator(".collab-panel input[readonly]").input_value()
 h.locator(".collab-panel button").last.click()
 a = page("A", link)
 wait(a, 1)

@@ -22,7 +22,7 @@ with sync_playwright() as pw:
     h = tab(base + "#/tools/er")
     h.locator("[data-act=add-entity]").first.click()
     h.locator("[data-act=live]").click()
-    invite = h.locator(".collab-panel input").input_value()
+    invite = h.locator(".collab-panel input[readonly]").input_value()
     h.locator(".collab-panel button").last.click()
     a = tab(invite)
     selector = "[data-edit-name]"

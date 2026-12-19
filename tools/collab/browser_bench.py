@@ -69,7 +69,7 @@ def measure(before):
             h.goto(base + "#/tools/er")
             h.locator("[data-act=add-entity]").first.click()
             h.locator("[data-act=live]").click()
-            link = h.locator(".collab-panel input").input_value()
+            link = h.locator(".collab-panel input[readonly]").input_value()
             h.locator(".collab-panel button").last.click()
             time.sleep(2)
         else:

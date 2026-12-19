@@ -493,6 +493,12 @@ window.DDB.liveShare = function (button, editor) {
     guest = !!invite,
     timeout,
     panel;
+  // Only transient events belong here. Saved revisions come from the room itself.
+  const presence = [];
+  function recordPresence(what,author=''){
+    presence.unshift({at:Date.now(),author,what});
+    if(presence.length>100)presence.pop();
+  }
   const scripts = (window.DDB.collabScripts ||= {});
   function load(name) {
     return (scripts[name] ||= new Promise((resolve, reject) => {
@@ -772,12 +778,38 @@ window.DDB.liveShare = function (button, editor) {
     };
     const versions=section('versions',t('共享版本 · 四个工具','Shared versions · Four tools','Versioni condivise · Quattro strumenti'));
     const timeline=section('activity',t('本次会话动态','Session activity','Attività della sessione'));
+    const filters=document.createElement('section');
+    filters.className='ws-row';
+    const category=document.createElement('select');
+    category.setAttribute('aria-label',t('动态类型','Activity type','Tipo di attività'));
+    for(const [key,text] of [['',t('全部动态','All activity','Tutte le attività')],['edit',t('编辑','Edits','Modifiche')],['member',t('成员','Members','Partecipanti')],['save',t('版本','Versions','Versioni')]]){
+      category.add(new Option(text,key));
+    }
+    const search=document.createElement('input');
+    search.type='search';
+    search.placeholder=t('作者、工具或对象','Author, tool or object','Autore, strumento o oggetto');
+    search.setAttribute('aria-label',search.placeholder);
+    filters.append(category,search);
+    timeline.insertBefore(filters,timeline.lastChild);
+    category.onchange=search.oninput=()=>{if(active)logs()};
+    function activity(){
+      const query=search.value.toLowerCase().trim();
+      const entries=[];
+      if(!category.value||category.value==='edit')entries.push(...active.events());
+      if(!category.value||category.value==='member')entries.push(...presence);
+      if(!category.value||category.value==='save')for(const v of active.versions()){
+        entries.push({at:v.at,author:v.author,what:v.label==='↶'?t('恢复前的版本','Before restore','Prima del ripristino'):
+          t('共享版本','Shared version','Versione condivisa')+' · '+v.label});
+      }
+      return entries.filter(e=>!query||[e.author,e.what].some(s=>s?.toLowerCase().includes(query)))
+        .sort((a,b)=>b.at-a.at).slice(0,100);
+    }
     let restoringVersion=false;
     function logs(){
       for(const box of [versions,timeline]){
         if(!box.open) continue;
         const body=box.lastChild, history=box===versions;
-        const rows=history ? active.versions() : active.events();
+        const rows=history ? active.versions() : activity();
         const key=JSON.stringify([active.host,history&&restoringVersion,rows]);
         if(body.key===key) continue;
         body.key=key;
@@ -834,6 +866,7 @@ window.DDB.liveShare = function (button, editor) {
     input.select();
   }
   async function start(id) {
+    presence.length=0;
     if (!crypto.subtle) {
       stop();
       return alert(
@@ -947,6 +980,7 @@ window.DDB.liveShare = function (button, editor) {
                       : t('已同步', 'Synced', 'Sincronizzato');
             if (ready && previousCount !== null && previousCount !== count) {
               const joined = count > previousCount;
+              recordPresence((joined ? t('成员加入','Member joined','Partecipante entrato') : t('成员离开','Member left','Partecipante uscito'))+' · '+(count+1));
               DDB.ui.toast(
                 (joined
                   ? t('成员加入', 'Member joined', 'Partecipante entrato')

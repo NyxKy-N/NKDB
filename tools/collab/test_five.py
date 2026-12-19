@@ -88,7 +88,7 @@ h.evaluate(
 )
 act(h, "add-entity")
 act(h, "live")
-link = h.locator(".collab-panel input").input_value()
+link = h.locator(".collab-panel input[readonly]").input_value()
 h.wait_for_function(
     """() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")""",
     timeout=60000,
@@ -96,9 +96,9 @@ h.wait_for_function(
 h.locator(".collab-panel details:not([data-log]) > summary").click()
 h.get_by_role("button", name="Read-only link").click()
 h.wait_for_function(
-    """() => document.querySelector(".collab-panel input").value.includes("watch.html")"""
+    """() => document.querySelector(".collab-panel input[readonly]").value.includes("watch.html")"""
 )
-watch = h.locator(".collab-panel input").input_value()
+watch = h.locator(".collab-panel input[readonly]").input_value()
 assert "watch.html" in watch
 viewer = b.new_page()
 local_relay(viewer)
@@ -109,12 +109,12 @@ viewer.wait_for_function(
 assert viewer.locator("nav button").count() == 0
 h.get_by_role("button", name="Preview all four tools").click()
 h.wait_for_function(
-    "old=>document.querySelector('.collab-panel input').value!==old", arg=watch
+    "old=>document.querySelector('.collab-panel input[readonly]').value!==old", arg=watch
 )
 viewer.close()
 viewer = b.new_page()
 local_relay(viewer)
-viewer.goto(h.locator(".collab-panel input").input_value())
+viewer.goto(h.locator(".collab-panel input[readonly]").input_value())
 viewer.wait_for_selector("nav button")
 for i in [1, 2, 3]:
     viewer.locator("nav button").nth(i).click()

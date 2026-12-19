@@ -46,7 +46,7 @@ async def run(port):
         h = await visit(os.environ["TEST_URL"] + "#/tools/er")
         await h.locator("[data-act=add-entity]").first.click()
         await h.locator("[data-act=live]").click()
-        link = await h.locator(".collab-panel input").input_value()
+        link = await h.locator(".collab-panel input[readonly]").input_value()
         await h.locator(".collab-panel button").last.click()
         start=perf_counter()
         clients = [h, *await asyncio.gather(*(visit(link) for _ in range(9)))]

@@ -62,7 +62,7 @@ with sync_playwright() as pw:
     h = tab(base + "#/tools/er")
     h.locator("[data-act=add-entity]").first.click()
     h.locator("[data-act=live]").click()
-    link = h.locator(".collab-panel input").input_value()
+    link = h.locator(".collab-panel input[readonly]").input_value()
     h.locator(".collab-panel button").last.click()
     a, c, d = [tab(link) for _ in range(3)]
     for p in (a, c, d):
@@ -165,6 +165,15 @@ with sync_playwright() as pw:
     panel.locator('[data-role=edit]').first.wait_for(timeout=4000)
     panel.locator('[data-log=activity] summary').click()
     panel.locator('[data-log=activity] > div > div').first.wait_for(timeout=4000)
+    activity=panel.locator('[data-log=activity]')
+    filters=activity.locator('select')
+    if filters.count():
+        filters.select_option('save')
+        activity.locator('div > div').first.wait_for()
+        activity.locator('input').fill('missing-session-entry-90819')
+        assert activity.locator('div > div').count()==0
+        activity.locator('input').fill('')
+        filters.select_option('')
     panel.locator('[data-log=versions] summary').click()
     panel.locator('[data-version-action=compare]').first.click()
     h.locator('.ws-compare button').click()
