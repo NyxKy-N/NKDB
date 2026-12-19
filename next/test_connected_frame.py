@@ -1,5 +1,6 @@
 """Connected drag preview must agree with the committed straight edge and label."""
 import os
+from edge_probe import observe_edges
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
@@ -8,6 +9,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(12000)
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
+    observe_edges(page)
     page.goto(os.environ["TEST_URL"]+'#/about')
     page.wait_for_selector('.info-page')
     page.evaluate("""()=>{
@@ -25,17 +27,21 @@ with sync_playwright() as pw:
       const rect=node.getBoundingClientRect()
       const fire=(type,x)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:100,
         clientX:rect.x+rect.width/2+x,clientY:rect.y+rect.height/2,button:0}))
-      const path=()=>document.querySelector('#erEdges [data-to=e0]')
+      const path=()=>edgeFrame.lines
+      if(path().length!==20||path()[14]!==2)throw Error('missing direct lines')
       const original=path()
       const read=()=>{
         const label=document.querySelector('#erOverlay [data-pid=p0]')
-        return [...path().getAttribute('d').match(/[-+0-9.e]+/g).map(Number),
+        return [...path().slice(10,14),
           parseFloat(label.style.left),parseFloat(label.style.top)]
       }
       const before=read()
       fire('pointerdown',0)
       fire('pointermove',36);await frame()
+      await edgeFrame.until(()=>read()[0]!==before[0])
+      const interim=read()[0]
       fire('pointermove',60);await frame()
+      await edgeFrame.until(()=>read()[0]!==interim)
       const next=read()
       if(path()!==original||next[0]===before[0])throw Error('preview was rebuilt or stale')
       fire('pointerup',60);await frame()

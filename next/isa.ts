@@ -1,14 +1,21 @@
+import type {ScenePath} from './edges'
 type Isa={id:string,parentId:string|null,childIds:string[],totality?:string,exclusivity?:string}
 type Box={x:number,y:number,w:number,h:number}
 type Line=(x:number,y:number,u:number,v:number,kind:string)=>SVGLineElement
 function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e')}
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
-  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement}){
+  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[]){
   const scene:{id:string,d:string,filled:boolean}[]=[]
   const factory=record||document
   isas.forEach(function (isa) {
     function line(x:number,y:number,u:number,v:number,kind:string){
+      if(paths){
+        const d='M'+x+','+y+'L'+u+','+v
+        scene.push({id:isa.id,d,filled:false})
+        paths.push({d,role:'isa'})
+        return
+      }
       const shape=svgLine(x,y,u,v,kind)
       if(!record){
         shape.dataset.isa=isa.id
@@ -17,6 +24,11 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
       batch.appendChild(shape)
     }
     function curve(d:string){
+      if(paths){
+        scene.push({id:isa.id,d,filled:false})
+        paths.push({d,role:'isa'})
+        return
+      }
       const path=factory.createElementNS('http://www.w3.org/2000/svg','path')
       path.setAttribute('d',d)
       path.setAttribute('class','e-line isa')
@@ -41,17 +53,21 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     const ax = par.x + (vertical ? 0 : sign * (par.w / 2 + 1));
     const ay = par.y + (vertical ? sign * (par.h / 2 + 1) : 0);
     const TW = 8.5, TD = 15;
-    const tri = factory.createElementNS('http://www.w3.org/2000/svg', 'polygon');
     const points=[
       ax + ',' + ay,
       (ax + ux * TD + px * TW) + ',' + (ay + uy * TD + py * TW),
       (ax + ux * TD - px * TW) + ',' + (ay + uy * TD - py * TW)
     ].join(' ')
-    tri.setAttribute('points',points)
-    if(!record)scene.push({id:isa.id,d:'M'+points+'Z',filled:true})
-    tri.setAttribute('class', 'e-isa-tri');
-    tri.dataset.isa=isa.id;
-    batch.appendChild(tri);
+    const d='M'+points+'Z'
+    if(!record)scene.push({id:isa.id,d,filled:true})
+    if(paths)paths.push({d,role:'triangle'})
+    else{
+      const tri=factory.createElementNS('http://www.w3.org/2000/svg','polygon')
+      tri.setAttribute('points',points)
+      tri.setAttribute('class','e-isa-tri')
+      tri.dataset.isa=isa.id
+      batch.appendChild(tri)
+    }
     const projs = kids.map(function (k) {
       const halfAlong = vertical ? (k.h || 64) / 2 : (k.w || 160) / 2;
       const along = (k.x - ax) * ux + (k.y - ay) * uy;

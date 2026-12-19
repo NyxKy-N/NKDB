@@ -27,6 +27,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   const layer=document.createElement('canvas')
   type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
   let stems:StemLayer|null=null,routes:StemLayer[string][]|undefined
+  let scene:{d:string}[]|undefined
   let paintedView='',previous='',dirty=true,lastScan=0,lastChange=0,deferred=0
   let rasterPose:{x:number,y:number,k:number}|undefined,settle=0
   const changed=new Set<Element>()
@@ -185,6 +186,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         }
         if(count)bg.stroke()
       }
+      if(scene)for(const path of scene)bg.stroke(new Path2D(path.d))
       if(paths.size<1000){
         for(const p of paths.values())bg.stroke(p)
       }else{
@@ -290,14 +292,15 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   lifecycle.observe(document.getElementById('view')!,{childList:true});
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
   configure();
-  return Object.assign(schedule,{setStems(next:StemLayer|null,segments?:StemLayer[string][]){
-    if(stems===next&&routes===segments)return
+  return Object.assign(schedule,{setStems(next:StemLayer|null,segments?:StemLayer[string][],special?:{d:string}[]){
+    if(stems===next&&routes===segments&&special===scene)return
+    scene=special
     routes=segments
     stems=next
     dirty=true
     schedule()
   },destroy(){
-    stems=null;routes=undefined
+    stems=null;routes=undefined;scene=undefined
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
     clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()

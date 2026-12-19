@@ -1,6 +1,7 @@
 """Exercise the migrated handlers via real editor events and downloaded bytes."""
 import json
 import os
+from edge_probe import observe_edges
 import xml.etree.ElementTree as ET
 from playwright.sync_api import sync_playwright
 
@@ -11,6 +12,7 @@ with sync_playwright() as pw:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.add_init_script('window.showSaveFilePicker=undefined')
+    observe_edges(page)
     page.goto(os.environ['TEST_URL'] + '#/about')
     page.wait_for_selector('.info-page')
     page.evaluate("""()=>{
@@ -22,13 +24,14 @@ with sync_playwright() as pw:
     }""")
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     page.wait_for_selector('#erNodes [data-raster]', state='attached')
-    assert page.locator('#erEdges [data-isa]').count() >= 5
+    assert page.evaluate('edgeFrame.vectors.length') >= 5
+    assert not page.locator('#erEdges [data-isa]').count()
     assert page.evaluate("""()=>{
       const canvas=document.querySelector('#erCanvas')
-      const tri=document.querySelector('polygon.e-isa-tri').getBoundingClientRect()
+      const [x,y]=edgeFrame.position('triangle')
       const fire=(type,x,y)=>canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,
         pointerId:41,clientX:x,clientY:y,button:0}))
-      fire('click',tri.x+tri.width/2,tri.y+tri.height/2)
+      fire('click',x,y)
       return !!document.querySelector('#erEdgeMenu:not([hidden]) [data-act=set-isa]')
     }""")
     page.locator('#erEdgeMenu [data-v="p,o"]').click()

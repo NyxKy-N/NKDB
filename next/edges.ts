@@ -1,6 +1,6 @@
 import {size} from './dimensions'
 import {edgePoint} from './geometry'
-import {pathBounds} from './path-geometry'
+import {commandBounds,pathBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
@@ -9,12 +9,16 @@ type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
 type Drag={ntype:string,id:string,model:Entity}
 type Participant={id:string,entityId:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 export type RouteSegment={p1:Point,p2:Point,from:string,field:Participant,total:boolean}
+export type ScenePath={
+  d:string,role:'keychain'|'cross'|'dot'|'triangle'|'isa'|'route'|'total'|'slot'|'reference'|'active'|'algebra',
+  from?:string,to?:string,box?:{x:number,y:number,width:number,height:number}
+}
 type Relation=Point&{id:string,name:string,participants:Participant[]}
 type Model={entities:Entity[],relationships:Relation[],isas:{parentId:string|null,childIds:string[]}[]}
 type Row=Box&{attrId:string,el:HTMLElement,model:Field}
 type Layout=Point&{rows:Row[]}
 type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Box,line?:{isConnected?:boolean,setAttribute:(name:string,value:string)=>void}}
-type Ink={stroke:string,width:number,alpha:number}
+type Ink={stroke:string,width:number,alpha:number,dash?:number[]}
 type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
 type Job={changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
@@ -50,6 +54,7 @@ function rasterWorker(){
       path.lineTo(c,d)
     }
     paths.forEach((path,i)=>{
+      ctx.setLineDash(ink[i].dash||[])
       ctx.strokeStyle=ink[i].stroke
       ctx.lineWidth=ink[i].width
       ctx.globalAlpha=ink[i].alpha
@@ -87,6 +92,38 @@ function rasterWorker(){
     const bitmap=surface.transferToImageBitmap()
     ;(self as unknown as {postMessage:(v:unknown,t:Transferable[])=>void}).postMessage({seq,bitmap},[bitmap])
   }
+}
+
+// ER paths originate from the same world geometry used for hit testing
+// and export. The only style dependency is the active theme's CSS palette.
+function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
+  const css=getComputedStyle(host)
+  const color=(key:string)=>css.getPropertyValue(key).trim()||css.color
+  const soft=color('--edge-soft'),strong=color('--edge-strong'),ink=color('--ink')
+  const strokes:Ink[]=[
+    {stroke:soft,width:1.7,alpha:1},{stroke:soft,width:1.6,alpha:1,dash:[5,4]},
+    {stroke:color('--edge'),width:1.65,alpha:1},{stroke:strong,width:1.75,alpha:1},
+    {stroke:color('--accent'),width:3,alpha:1}
+  ]
+  const vectors=paths.map(({d,role,from,to,box}):Vector=>{
+    const geo=box||commandBounds(d)
+    const {x,y,width,height}=geo
+    const ref=role==='reference'||role==='active'
+    const pad=ref?20:4
+    const bounds=[x-pad,y-pad,x+width+pad,y+height+pad]
+    if(ref||role==='algebra'||role==='slot'){
+      return {bounds,path:d,fill:'none',stroke:role==='active'?strokes[4].stroke:strokes[2].stroke,
+        width:ref?1.65:1.8,dash:role==='slot'?[5,4]:[],alpha:1,strokeAlpha:1,fillAlpha:1,
+        cap:'butt',join:'miter',arrow:ref&&'arrow' in geo?geo.arrow as number[]:undefined}
+    }
+    const dot=role==='dot'||role==='cross'
+    const route=role==='route'||role==='total'
+    const style=strokes[hover&&(from===hover||to===hover)?4:role==='total'?3:2]
+    return {path:d,bounds,dash:[],alpha:1,strokeAlpha:1,fillAlpha:1,cap:'round',join:'round',
+      stroke:dot?'none':route?style.stroke:role==='keychain'?ink:strong,
+      fill:dot?ink:role==='triangle'?color('--panel'):'none',width:route?style.width:1.9}
+  })
+  return {strokes,vectors}
 }
 
 function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakMap<Element,number>){
@@ -145,6 +182,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // pointer moves while a worker job is in flight.
   const slots=new Map<string,number>(), pending=new Set<string>()
   let ink:Ink[]|undefined
+  let scene:ScenePath[]|undefined
+  const curved=new Set<string>()
   let routes:RouteSegment[]=[],hover:string|undefined
   const byParticipant=new Map<Participant,number>()
   const byNode=new Map<string,number[]>(),pendingRoutes=new Set<number>()
@@ -154,10 +193,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   function hoverRoutes(e:PointerEvent){
     const id=e.target instanceof Element?e.target.closest<HTMLElement>('[data-node]')?.dataset.node:undefined
     if(id===hover)return
+    if((hover&&curved.has(hover))||(id&&curved.has(id)))vectorDirty=true
     if(hover)for(const i of byNode.get(hover)||[])pendingRoutes.add(i)
     hover=id
     if(id)for(const i of byNode.get(id)||[])pendingRoutes.add(i)
-    if(pendingRoutes.size)patchFrame()
+    if(pendingRoutes.size||vectorDirty)patchFrame()
   }
   host.addEventListener('pointerover',hoverRoutes)
   const changedVectors=new Map<number,Vector>()
@@ -260,21 +300,12 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       const w=width+2*padX,h=height+2*padY
       const view={...getView()}
       requested={view,w,h,padX,padY}
-      // A camera move cannot change the layer's palette. Avoid rescanning
-      // thousands of stems for an absent subtype on every zoom frame.
-      if(!ink||vectorDirty){
-        const first=edges.querySelector('line.attr')||edges
-        const selectors=['line.attr:not(.child)','line.attr.child']
-        if(routes.length)selectors.push('[data-route-ink="normal"]','[data-route-ink="total"]','[data-route-ink="ws-hover"]')
-        ink=selectors.map(selector=>{
-          const css=getComputedStyle(edges.querySelector(selector)||first)
-          return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
-        })
-      }
-      const job:Job={seq,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
+      const paint=scene&&(!ink||vectorDirty)?scenePaint(host,scene,hover):undefined
+      if(paint)ink=paint.strokes
+      const job:Job={seq,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){
         indices=new WeakMap()
-        job.vectors=vectorsFor(edges,cache,indices)
+        job.vectors=paint?.vectors??vectorsFor(edges,cache,indices)
         vectorDirty=false
       }else if(changedVectors.size)job.changedVectors=[...changedVectors]
       changedVectors.clear()
@@ -320,9 +351,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   const resize=new ResizeObserver(schedule)
   resize.observe(host)
   function geometry(){
-    active=edges.childElementCount>0&&!!edges.querySelector(':scope > :not(defs)')
+    active=scene?!!(scene.length||routes.length||Object.keys(stems).length):edges.childElementCount>0&&!!edges.querySelector(':scope > :not(defs)')
     vectorDirty=true
-    if(active)schedule()
+    if(active&&scene&&presented&&position(presented)){++seq;patchFrame()}
+    else if(active)schedule()
     else {seq++;fallback()}
   }
   const changes=new MutationObserver(records=>{
@@ -348,11 +380,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   })
   changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','d','points','x1','y1','x2','y2','cx','cy','r','stroke','stroke-width','fill','marker-end']})
   const theme=new MutationObserver(()=>{cache=new WeakMap();vectorDirty=true;schedule()})
-  theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']})
+  theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-accent','class','style']})
   // During a gesture only simple straight links can be re-routed locally.
   // Cache references for this gesture only. Reconciliation, remote updates
   // and a different drag invalidate them before the next pointer frame.
-  type Link={path:SVGPathElement|null,route?:number,label:HTMLElement,field:Participant,relation:Box}
+  type Link={route:number,label:HTMLElement,field:Participant,relation:Box}
   let localLinks=new WeakMap<Drag,Link[]>()
   function incident(drag:Drag,model:Model,overlay:HTMLElement,clip:(name:string,limit:number)=>string){
     const known=localLinks.get(drag)
@@ -363,28 +395,24 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(!endpoints.length)continue
       const field=endpoints[0]
       if(endpoints.length!==1||field.bendX||field.bendY)return
-      const from=CSS.escape(rel.id),to=CSS.escape(drag.id)
+      const from=CSS.escape(rel.id)
       const route=byParticipant.get(field)
-      const path=route===undefined?edges.querySelector<SVGPathElement>('path[data-from="'+from+'"][data-to="'+to+'"]'):null
       const label=overlay.querySelector<HTMLElement>('[data-rel-id="'+from+'"][data-pid="'+CSS.escape(field.id)+'"]')
-      if((!path&&route===undefined)||!label)return
+      if(route===undefined||!label)return
       const {w,h}=size('relationship',clip(rel.name,14))
-      links.push({field,path,route,label,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
+      links.push({field,route,label,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
     }
     localLinks.set(drag,links)
     return links
   }
   function reroute(links:Link[],box:Box){
     const entity={...box,ntype:'entity'}
-    for(const {path,route,label,field,relation} of links){
+    for(const {route,label,field,relation} of links){
       const a=edgePoint(relation,entity,{...relation,ntype:'relationship'})
       const b=edgePoint(entity,relation,entity)
       const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1
-      if(route!==undefined){
-        routes[route].p1=a;routes[route].p2=b
-        pendingRoutes.add(route)
-      }
-      path?.setAttribute('d','M'+a.x+','+a.y+' L'+b.x+','+b.y)
+      routes[route].p1=a;routes[route].p2=b
+      pendingRoutes.add(route)
       label.style.left=(a.x+.58*dx-14*dy/len+(field.labelX||0))+'px'
       label.style.top=(a.y+.58*dy+14*dx/len+(field.labelY||0))+'px'
     }
@@ -406,10 +434,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       for(const [i,row] of group.rows.entries()){
         const a=entity.attributes[i],stem=stems[row.attrId]
         if(row.model!==a||a.key||a.children?.length||a.x!=null||a.y!=null||
-          !stem||stem.attr!==row||(stem.line&&!stem.line.isConnected)||!row.el.isConnected)return false
+          !stem||stem.attr!==row||!row.el.isConnected)return false
       }
       const links=incident(drag,model,overlay,clip)
-      if(!links||links.some(l=>(l.path&&!l.path.isConnected)||!l.label.isConnected))return false
+      if(!links||links.some(l=>!l.label.isConnected))return false
       const box=stems[group.rows[0].attrId].parent
       const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
       if(!dx&&!dy)return true
@@ -422,16 +450,21 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         row.el.style.transform='translate('+x+'px,'+y+'px)'
         drawn.delete(row.el)
         for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
-        const line=stem.line
-        line?.setAttribute('x1',String(stem.p1.x));line?.setAttribute('y1',String(stem.p1.y))
-        line?.setAttribute('x2',String(stem.p2.x));line?.setAttribute('y2',String(stem.p2.y))
         pending.add(row.attrId)
       }
       reroute(links,box)
       patchFrame()
       return true
     },
-    update(next:Record<string,Stem>,segments:RouteSegment[]=[]){
+    update(next:Record<string,Stem>,segments:RouteSegment[]=[],special:ScenePath[]=[]){
+      if(disabled)return
+      if(scene?.length||special.length)vectorDirty=true
+      scene=special
+      curved.clear()
+      for(const path of scene){
+        if(path.from)curved.add(path.from)
+        if(path.to)curved.add(path.to)
+      }
       localLinks=new WeakMap()
       if(routes.length||segments.length){
         dirty=true
@@ -455,8 +488,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         }
       }else dirty=true
       stems=next
-      if(dirty||!active)geometry()
-      else if(pending.size)schedule()
+      if(dirty||vectorDirty||!active)geometry()
+      else if(pending.size)patchFrame()
     },
     view:camera,
     destroy(){recover=undefined;changes.disconnect();resize.disconnect();theme.disconnect();stop()}

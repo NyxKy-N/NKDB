@@ -1,5 +1,6 @@
 """Run against the 4.0 preview, with a fresh Chromium profile."""
 import os
+from edge_probe import observe_edges
 from playwright.sync_api import sync_playwright
 
 size=int(os.getenv("NKDB_LARGE_ENTITIES","180"))
@@ -10,6 +11,7 @@ with sync_playwright() as pw:
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.set_default_timeout(12000)
+    observe_edges(page)
     page.goto(os.environ["TEST_URL"] + "#/about")
     page.wait_for_selector(".info-page")
     page.evaluate("""size => {
@@ -20,7 +22,7 @@ with sync_playwright() as pw:
       WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:50,y:50,s:.35}});
       location.hash='#/tools/er'
     }""",size)
-    page.wait_for_function("n=>document.querySelectorAll('line.e-line.attr').length===n",arg=size*5)
+    page.wait_for_function("n=>edgeFrame.lines.length===n*5&&!document.querySelector('#erEdges line.attr')",arg=size*5)
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     assert page.evaluate("""() => {
       const c=document.querySelector('#erCanvas > canvas')
@@ -28,9 +30,9 @@ with sync_playwright() as pw:
     }""")
     page.locator('#erZoom select').select_option('75')
     page.wait_for_function("document.querySelector('#erZoom select').value==='75'")
-    page.evaluate("window.beforeLines=[...document.querySelectorAll('line.e-line.attr')]")
+    page.evaluate("window.beforeLines=edgeFrame.lines.slice()")
     page.locator('[data-act="add-entity"]').first.click()
-    assert page.evaluate("beforeLines.every(el=>el.isConnected)")
+    page.wait_for_function("beforeLines.length===edgeFrame.lines.length&&beforeLines.every((v,i)=>v===edgeFrame.lines[i])")
     assert page.locator('#erNodes [data-node]').count()==size+1
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     assert page.locator('#erOutline .outline-item').count()==size+1

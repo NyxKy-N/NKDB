@@ -1,3 +1,4 @@
+import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
 export {}
 declare const __EXAM__:boolean
@@ -38,9 +39,9 @@ declare const nkFields:{
  operation(state:State,kind:string|null,id:string|null,create:(k:string)=>Expr,kinds:Kinds):boolean|string
 }
 declare const nkLayout:(root:HTMLElement,k:string,full:boolean)=>void
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>()=>void
-declare const nkEdges:(canvas:HTMLElement,edges:HTMLElement,view:()=>View)=>Surface
-declare const nkCardCanvas:typeof nkEdges
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>ReturnType<typeof import('./minimap').minimap>
+declare const nkEdges:typeof import('./edges').mountEdges
+declare const nkCardCanvas:(canvas:HTMLElement,nodes:HTMLElement,view:()=>View)=>Surface
 declare const nkSize:{card(el:HTMLElement):{w:number,h:number}}
 declare const nkInspector:{ra(host:HTMLElement,n:Expr|undefined,k:Kinds,text?:string,names?:string[]|null):void}
 declare const nkNodes:{layer(el:HTMLElement,rows:unknown[]):void,algebra(n:Expr,def:Kinds[string],lines:{t:string,dim?:boolean}[],names:string[]|null):unknown}
@@ -266,7 +267,7 @@ declare const nkCardPointer:{
     const canvasEl = $('#raCanvas');
     const worldEl = $('#raWorld');
     const nodesEl = $('#raNodes');
-    const edgesEl = $('#raEdges');
+    const edgesEl = root.querySelector<SVGElement>('#raEdges')!;
 
     /* ---------- 历史 ---------- */
     function pushNow() { clearTimeout(histTimer);histTimer=undefined; history.push(); updateToolbar(); saveDraft(); }
@@ -282,6 +283,7 @@ declare const nkCardPointer:{
     const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
+    const paintConnections=cardEdges(edgesEl,raster,updateMap)
     function applyView() {
       raster?.view();
       cards?.view();
@@ -419,7 +421,7 @@ declare const nkCardPointer:{
     }
 
     function renderEdges() {
-      const parts:string[]=[];
+      const parts:CardPath[]=[];
       function walk(n:Expr) {
         if (!n || !n.children.length || n.x===undefined || n.y===undefined) return;
         const gp = geo[n.id] || { w: 170, h: 60 };
@@ -429,13 +431,13 @@ declare const nkCardPointer:{
           const gc = geo[c.id] || { w: 170, h: 60 };
           const cx = c.x + gc.w / 2, cy = c.y;
           const mid = (py + cy) / 2;
-          parts.push('<path class="ra-edge' + (c.kind === 'slot' ? ' slot' : '') + '" d="M' + px + ',' + py +
-            ' C' + px + ',' + mid + ' ' + cx + ',' + mid + ' ' + cx + ',' + cy + '"/>');
+          parts.push({role:c.kind==='slot'?'slot':'algebra',
+            d:'M'+px+','+py+' C'+px+','+mid+' '+cx+','+mid+' '+cx+','+cy})
           walk(c);
         });
       }
       walk(state.model.root);
-      edgesEl.innerHTML = parts.join('');
+      paintConnections(parts)
     }
 
     /* ---------- 大纲 ---------- */
@@ -917,6 +919,7 @@ declare const nkCardPointer:{
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);window.removeEventListener('blur',onPointerUp);
       cards?.destroy();
+      updateMap.destroy();
       raster?.destroy();
       root.innerHTML = '';
     };

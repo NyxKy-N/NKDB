@@ -1,14 +1,16 @@
 """ISA triangle and branch remain selectable without mounted SVG or labels."""
 import os
+from edge_probe import observe_edges
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel="chrome")
-    for selector in ("polygon.e-isa-tri","line[data-isa]","path[data-isa]"):
+    for selector in ("triangle","line","curve"):
         page=browser.new_page(viewport={"width":1600,"height":960},service_workers="block")
         page.set_default_timeout(12000)
         errors=[]
         page.on("pageerror",lambda e: errors.append(str(e)))
+        observe_edges(page)
         page.goto(os.environ["TEST_URL"]+"#/about")
         page.wait_for_selector(".info-page")
         page.evaluate("""()=>{
@@ -21,14 +23,12 @@ with sync_playwright() as pw:
         page.wait_for_selector('#erEdges[data-raster]',state='attached')
         page.wait_for_selector('#erNodes [data-raster]',state='attached')
         page.evaluate("""async selector=>{
-          const el=document.querySelector('#erEdges '+selector)
-          const b=el.getBoundingClientRect()
-          const p=el.localName==='polygon'?{x:b.x+b.width/2,y:b.y+b.height/2}:
-            el.getPointAtLength(el.getTotalLength()/2).matrixTransform(el.getScreenCTM())
+          if(document.querySelector('#erEdges [data-isa]'))throw Error('Live SVG geometry')
+          const [x,y]=edgeFrame.position(selector)
           document.querySelectorAll('#erEdges [data-isa],.isa-label').forEach(n=>n.remove())
           await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))
           document.querySelector('#erCanvas').dispatchEvent(new MouseEvent('click',
-              {bubbles:true,clientX:p.x,clientY:p.y}))
+              {bubbles:true,clientX:x,clientY:y}))
         }""",selector)
         page.wait_for_selector('#erEdgeMenu:not([hidden]) [data-act=set-isa]')
         assert not errors,errors

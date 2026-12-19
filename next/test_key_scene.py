@@ -1,5 +1,6 @@
 """Composite key menu uses scene geometry even with no key SVGs or node sheet."""
 import os
+from edge_probe import observe_edges
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
@@ -11,6 +12,7 @@ with sync_playwright() as pw:
         page.on("pageerror",lambda e:errors.append(str(e)))
         if fallback:
             page.add_init_script("delete CanvasRenderingContext2D.prototype.roundRect")
+        observe_edges(page)
         page.goto(os.environ["TEST_URL"]+"#/about")
         page.wait_for_selector(".info-page")
         page.evaluate("""()=>{
@@ -19,13 +21,12 @@ with sync_playwright() as pw:
           if(!WS.save('er',{model:{name:'Check',entities,relationships:[],isas:[]},view:{x:120,y:100,s:.75}}))throw Error('save')
           location.hash='#/tools/er'
         }""")
-        page.wait_for_selector('#erEdges .e-keydot',state='attached')
+        page.wait_for_selector('#erEdges[data-raster]',state='attached')
+        assert not page.locator('#erEdges .e-keydot,#erEdges .e-keycross,#erEdges .keychain').count()
         assert not page.locator('.e-keyhit').count()
         page.wait_for_function("document.getAnimations().every(a=>a.playState!=='running'||a.effect.getTiming().iterations===Infinity)")
         point=page.evaluate("""async()=>{
-          const dot=document.querySelector('#erEdges .e-keydot')
-          const rect=dot.getBoundingClientRect()
-          const x=rect.x+rect.width/2,y=rect.y+rect.height/2
+          const [x,y]=edgeFrame.position('dot')
           document.querySelectorAll('#erEdges .e-keydot,.er-cpk').forEach(el=>el.remove())
           await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))
           return [x,y]

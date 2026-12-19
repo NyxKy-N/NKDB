@@ -1,3 +1,4 @@
+import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
 export {}
 declare const __EXAM__:boolean
@@ -52,8 +53,8 @@ declare const nkExport:{json:(io:typeof DDB.io,name:string,m:Model)=>void}
 declare const nkPointer:{owns:(e:Event,owner:Drag|Pan|null)=>boolean}
 declare const nkCardPointer:{start:(e:PointerEvent,c:object)=>{card?:Drag,pan?:Pan}|undefined,move:(e:PointerEvent,d:Drag|null,p:Pan|null,c:object)=>void,end:(e:Event,d:Drag|null,p:Pan|null,c:object)=>void}
 declare const nkCardCanvas:(canvas:HTMLElement,nodes:HTMLElement,view:()=>View)=>Layer|undefined
-declare const nkEdges:(canvas:HTMLElement,edges:SVGElement,view:()=>View)=>Layer|undefined
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>(()=>void)&{destroy:()=>void}
+declare const nkEdges:typeof import('./edges').mountEdges
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>ReturnType<typeof import('./minimap').minimap>
 
 (function () {
   'use strict';
@@ -277,6 +278,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
+    const paintConnections=cardEdges(edgesEl,raster,updateMap)
     function applyView() {
       raster?.view();
       cards?.view();
@@ -346,7 +348,6 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       return { x: cx + dx * t, y: cy + dy * t };
     }
     function renderEdges() {
-      const defs = '<defs><marker id="noerArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>';
       const refs = allRefs();
       const groups:Record<string,Ref[]>=Object.create(null);
       refs.forEach(function (r) {
@@ -355,7 +356,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         groups[key] = groups[key] || [];
         groups[key].push(r);
       });
-      const paths:string[]=[];
+      const paths:CardPath[]=[];
       const labels:(XY&{text:string})[]=[];
       Object.keys(groups).forEach(function (key) {
         const list = groups[key];
@@ -370,7 +371,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           if (sc.id === tc.id) {
             const x = gs.x + gs.w, y = gs.y + 40;
             const d = 'M' + x + ',' + y + ' C' + (x + 90) + ',' + (y - 40) + ' ' + (x + 90) + ',' + (y + 70) + ' ' + x + ',' + (y + 50);
-            paths.push('<path class="e-line" d="' + d + '" marker-end="url(#noerArrow)"/>');
+            paths.push({d,role:'reference'})
             labels.push({ x: x + 70, y: y + 10, text: r.name });
             return;
           }
@@ -382,11 +383,11 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           const sp = rectPoint(csx + px, csy + py, gs.w, gs.h, dx, dy);
           const tp = rectPoint(ctx2 + px, cty + py, gt.w, gt.h, -dx, -dy);
           const active = state.sel && state.sel.cid === sc.id && state.sel.fid === r.fid;
-          paths.push('<path class="e-line' + (active ? ' active' : '') + '" d="M' + sp.x + ',' + sp.y + ' L' + tp.x + ',' + tp.y + '" marker-end="url(#noerArrow)"/>');
+          paths.push({role:active?'active':'reference',d:'M'+sp.x+','+sp.y+' L'+tp.x+','+tp.y})
           labels.push({ x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2, text: r.name });
         });
       });
-      edgesEl.innerHTML = defs + paths.join('');
+      paintConnections(paths)
       overlayEl.innerHTML = labels.map(function (l) {
         return '<span class="er-edge-label" style="left:' + l.x + 'px;top:' + l.y + 'px"><span class="card">' + util.esc(l.text) + '</span></span>';
       }).join('');

@@ -15,15 +15,15 @@ type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
 type Layer=Recording|DocumentFragment
 type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
-declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>IsaPath[]}
+declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording,paths?:ScenePath[])=>IsaPath[]}
 type IsaPath={id:string,d:string,filled:boolean}
-import type {RouteSegment} from './edges'
+import type {RouteSegment,ScenePath} from './edges'
 import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
-  raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[])=>void},
+  board:{stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
   keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Entity)=>Entry[],
@@ -71,11 +71,11 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       while(current){const after=current.nextSibling;current.remove();current=after;}
     }
-    let lastStemCount = -1, hadRoutes=false;
     const stemGeometry = new WeakMap<ChildNode,Stem>();
     const sameShape = (a:Shape,b:Shape) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
     function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo){
       const keyHits:KeyHit[]=[]
+      const scene:ScenePath[]|undefined=!record&&raster?.nativeStems?[]:undefined
       const batch=record||document.createDocumentFragment()
       const labels=record||document.createDocumentFragment()
       let participantIds:{from:string,to:string}|undefined
@@ -102,23 +102,14 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       const attrStems:Record<string,Stem> = Object.create(null);
       const relStems:Record<string,Link[]> = Object.create(null);
       // Stems form a contiguous prefix. Reconcile curves from its end.
-      let stemCount=0, changed=false;
-      // Keep just two zero-length CSS colour probes for dense worker
-      // layers. Exports and SVG-only browsers always emit complete geometry.
-      const native=!record&&raster?.nativeStems&&Object.keys(pos).length>2000
-      if(native){
-        emit(makeLine(0,0,0,0,'attr'))
-        emit(makeLine(0,0,0,0,'attr child'))
-      }
-      let cursor=record?null:edgesEl.firstChild;
+      // Screen strokes go to the renderer. Only the fallback reconciles SVG.
+      let cursor=record||scene?null:edgesEl.firstChild
       function attrLink(parentShape:Shape,attrId:string,cls:string) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
-        stemCount++;
-        if(native){
+        if(scene){
           const p1=edgePoint(parentShape,ap,parentShape),p2=edgePoint(ap,parentShape,ap)
           attrStems[attrId]={p1,p2,cls,parent:parentShape,attr:ap}
-          changed=true
           return
         }
         const old = cursor && stemGeometry.get(cursor);
@@ -128,7 +119,6 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           attrStems[attrId] = old;
           return;
         }
-        changed=true;
         const p1 = edgePoint(parentShape, ap, parentShape);
         const p2 = edgePoint(ap, parentShape, ap);
         const ln = line || makeLine(p1.x, p1.y, p2.x, p2.y, cls);
@@ -160,25 +150,20 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
         });
       });
-      function svgCurve(x1:number,y1:number,cx:number,cy:number,x2:number,y2:number,cls:string) {
-        const p = create('path');
-        p.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + cx.toFixed(1) + ',' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
-        p.setAttribute('class', 'e-line ' + (cls || ''));
-        p.setAttribute('fill', 'none');
-        return p;
+      function routePath(d:string,role:'keychain'|'total'|'route'){
+        if(scene){
+          scene.push({d,role,...participantIds})
+          return
+        }
+        const path=create('path')
+        path.setAttribute('d',d)
+        path.setAttribute('class','e-line '+(role==='route'?'':role))
+        path.setAttribute('fill','none')
+        emit(path)
       }
       // Per-paint index shared by live routing and export. Expand by maximum extent
       // to retain crossings and boxes spanning a tile boundary.
       const crossings=board.config.bridges?new ViewportIndex<number,Point&{a:Point,b:Point}>():null;
-      // Resolve the palette with three empty paths. All ordinary segments
-      // (including elbow and manual bends) go straight to the worker buffer.
-      const direct=!record&&raster?.nativeStems&&!crossings&&state.model.relationships.length>=100
-      if(direct)for(const cls of ['', 'total', 'ws-hover']){
-        const probe=create('path')
-        probe.setAttribute('class','e-line '+cls)
-        probe.setAttribute('data-route-ink',cls||'normal')
-        emit(probe)
-      }
       let bridgeId=0, reachX=0, reachY=0;
       const obstacles=board.config.lines==='avoid'?new ViewportIndex<string,Shape&{id:string}>():null;
       let marginX=0,marginY=0;
@@ -190,7 +175,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       function segment(start:Point,end:Point,total:boolean) {
         const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
         if(len<0.1)return;
-        if(direct&&participant&&participantIds){
+        if(scene&&!crossings&&participant&&participantIds){
           routes.push({p1:start,p2:end,from:participantIds.from,field:participant,total})
           return
         }
@@ -209,15 +194,13 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           reachX=Math.max(reachX,Math.abs(dx)/2+1);
           reachY=Math.max(reachY,Math.abs(dy)/2+1);
         }
-        const path=create('path');
         const pt=(s:number,o=0)=>(start.x+(dx*s-dy*o)/len)+','+(start.y+(dy*s+dx*o)/len);
         let d='M'+pt(0),last=-16;
         for(const h of hits.sort((a,b)=>a-b)){
           if(h-last<15)continue;
           d+=' L'+pt(h-6)+' Q'+pt(h,11)+' '+pt(h+6);last=h;
         }
-        path.setAttribute('d',d+' L'+pt(len));path.setAttribute('fill','none');path.setAttribute('class','e-line '+(total?'total':''));
-        emit(path);
+        routePath(d+' L'+pt(len),total?'total':'route')
       }
       function drawRelationLink(pa:Point,pb:Point,double:boolean,curveOffset:number,participant:Participant,relId:string) {
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
@@ -261,7 +244,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         }
         const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
         const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
-        emit(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, double ? 'total' : ''));
+        routePath('M'+pa.x.toFixed(1)+','+pa.y.toFixed(1)+' Q'+cx.toFixed(1)+','+cy.toFixed(1)+' '+pb.x.toFixed(1)+','+pb.y.toFixed(1),double?'total':'route')
         const t = 0.5, mt = 0.5;
         const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
         const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
@@ -415,21 +398,22 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             keyHits.push({x:Number(x.toFixed(1)),y:Number(y.toFixed(1)),r:10,names:allKeyNames,composite:isComposite})
           }
         };
-        const addCross = function (pt:Point) {
-          const dot = create('circle');
-          dot.setAttribute('cx', pt.x.toFixed(1));
-          dot.setAttribute('cy', pt.y.toFixed(1));
-          dot.setAttribute('r',String(2.6));
-          dot.setAttribute('class', 'e-keycross');
-          emit(dot);
-        };
+        function keyDot(pt:Point,role:'cross'|'dot'){
+          const cx=pt.x.toFixed(1),cy=pt.y.toFixed(1),r=role==='dot'?5.2:2.6
+          if(scene){
+            const x=+cx,y=+cy
+            scene.push({d:'M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0',
+              role,box:{x:x-r,y:y-r,width:r*2,height:r*2}})
+            return
+          }
+          const dot=create('circle')
+          dot.setAttribute('cx',cx);dot.setAttribute('cy',cy);dot.setAttribute('r',String(r))
+          dot.setAttribute('class','e-key'+role)
+          emit(dot)
+        }
+        const addCross=(pt:Point)=>keyDot(pt,'cross')
         const addMainDot = function (pt:Point,isComposite:boolean) {
-          const dot = create('circle');
-          dot.setAttribute('cx', pt.x.toFixed(1));
-          dot.setAttribute('cy', pt.y.toFixed(1));
-          dot.setAttribute('r',String(5.2));
-          dot.setAttribute('class', 'e-keydot');
-          emit(dot);
+          keyDot(pt,'dot')
           addHit(pt.x, pt.y, isComposite);
         };
 
@@ -461,13 +445,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           }
           const Q = { x: P.x - bx * 7, y: P.y - by * 7 };
           const E = { x: P.x - bx * 13 - st.u.x * 4.5, y: P.y - by * 13 - st.u.y * 4.5 };
-          const bar = create('path');
-          bar.setAttribute('d', 'M' + S.x.toFixed(1) + ',' + S.y.toFixed(1) +
+          routePath('M' + S.x.toFixed(1) + ',' + S.y.toFixed(1) +
             ' L' + P.x.toFixed(1) + ',' + P.y.toFixed(1) +
-            ' Q' + Q.x.toFixed(1) + ',' + Q.y.toFixed(1) + ' ' + E.x.toFixed(1) + ',' + E.y.toFixed(1));
-          bar.setAttribute('class', 'e-line keychain');
-          bar.setAttribute('fill', 'none');
-          emit(bar);
+            ' Q' + Q.x.toFixed(1) + ',' + Q.y.toFixed(1) + ' ' + E.x.toFixed(1) + ',' + E.y.toFixed(1),'keychain');
           addCross(P);
           addMainDot(S, false);
           return;
@@ -580,27 +560,21 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             s.end.x.toFixed(1) + ',' + s.end.y.toFixed(1));
         });
         dParts.push(endCmd);
-        const arc = create('path');
-        arc.setAttribute('d', dParts.join(' '));
-        arc.setAttribute('class', 'e-line keychain');
-        arc.setAttribute('fill', 'none');
-        emit(arc);
+        routePath(dParts.join(' '),'keychain')
         seq.forEach(function (item) { addCross(item.p); });
         addMainDot(dotPt, true);
       }
       state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
       state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
-      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
-      patchDrawing(edgesEl,batch,cursor);
+      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record,scene);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
+      if(!scene)patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
       // Index the complete frame once, including freshly reconciled cardinalities.
       // Painting before labels arrive invalidates the index on the next camera event.
       board.paint();
       hooks.setScene?.(keyHits,isaPaths)
-      board.stemLayer(native?attrStems:null,routes.length?routes:undefined)
-      if(changed||lastStemCount!==stemCount||routes.length||hadRoutes)raster?.update(attrStems,routes);
-      hadRoutes=!!routes.length
-      lastStemCount=stemCount;
+      board.stemLayer(scene?attrStems:null,routes.length?routes:undefined,scene)
+      if(scene)raster?.update(attrStems,routes,scene)
     }
     raster?.onFailure(()=>paintEdges())
     return paintEdges
