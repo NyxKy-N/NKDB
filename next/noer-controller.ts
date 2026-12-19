@@ -79,7 +79,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
   function newField(name:string,type:string) {return nkFields.field(name,type,false,util.uid)}
   function newChild(name:string,type:string) {return nkFields.field(name,type,true,util.uid)}
 
-  function sampleModel() {
+  const sampleModel=__EXAM__?undefined:function sampleModel() {
     const users = newCollection('users', 60, 60);
     users.fields = [
       { id: util.uid('fld'), name: '_id', type: 'objectId', required: true, unique: true, key: true },
@@ -439,7 +439,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     function renderInspector() {nkInspector.noer($('#noerTabInsp'),state.model.collections,state.sel,state.refMode,TYPES,ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);}
 
     /* ---------------- 检查 ---------------- */
-    function checks() {
+    const checks=__EXAM__?undefined:function checks() {
       const out:Issue[] = [];
       const err = function (m:string,t?:Target) { out.push({ level: 'err', msg: m, target: t }); };
       const warn = function (m:string,t?:Target) { out.push({ level: 'warn', msg: m, target: t }); };
@@ -515,8 +515,8 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       });
       return out;
     }
-    function renderChecks() {
-      const list = checks();
+    const renderChecks=__EXAM__?undefined:function renderChecks() {
+      const list = checks!();
       const bad = list.filter(function (x) { return x.level !== 'info'; }).length;
       const cnt = $('#noerCheckCnt');
       if (cnt) { cnt.textContent = String(bad); cnt.style.display = bad ? '' : 'none'; }
@@ -539,7 +539,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       renderEdges();
       renderOutline();
       if (!opts.keepInspector) renderInspector();
-      if(!__EXAM__)renderChecks();
+      renderChecks?.();
       updateToolbar();
       saveDraft();
       if (!opts.keepView) applyView();
