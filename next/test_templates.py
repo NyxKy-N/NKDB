@@ -1,0 +1,45 @@
+"""Project template library creates isolated models and reopens custom copies."""
+import json,os
+from playwright.sync_api import sync_playwright
+with sync_playwright() as pw:
+    b=pw.chromium.launch(channel='chrome')
+    p=b.new_page(service_workers='block',viewport={'width':1400,'height':920})
+    p.set_default_timeout(12000)
+    p.on('dialog',lambda dialog:dialog.accept('Example') if dialog.type=='prompt' else dialog.accept())
+    p.add_init_script('window.showSaveFilePicker=undefined')
+    p.goto(os.environ['TEST_URL']+'#/tools/projects')
+    launch=p.locator('[data-do=templates]')
+    launch.click()
+    box=p.locator('.nk-templates')
+    box.wait_for()
+    assert box.locator('details').count()==12
+    box.locator('input[type=search]').fill('Library')
+    box.locator('summary').click()
+    box.locator('[data-template=star]').click()
+    with p.expect_download() as downloaded:
+        box.locator('[data-template=export]').click()
+    original=json.loads(downloaded.value.path().read_text())
+    box.locator('[data-template=create]').click()
+    p.wait_for_selector('#erCanvas')
+    p.wait_for_function("WS.get('er')?.model?.entities.length===3")
+    model=p.evaluate("WS.get('er').model")
+    ids={n['id'] for n in model['entities']}
+    assert not ids.intersection(n['id'] for n in original['data']['er']['model']['entities'])
+    assert len(model['relationships'])==2 and all(q['entityId'] in ids for rel in model['relationships'] for q in rel['participants'])
+    p.evaluate("location.hash='#/tools/projects'")
+    launch.click()
+    box.locator('[data-template=save]').click()
+    box.locator('summary').filter(has_text='Example').first.wait_for()
+    p.reload()
+    launch.click()
+    box.locator('input[type=search]').fill('Example')
+    box.locator('summary').first.click()
+    box.locator('[data-template=remove]').first.click()
+    box.locator('summary').first.wait_for(state='detached')
+    with p.expect_file_chooser() as picker:
+        box.locator('[data-template=import]').click()
+    picker.value.set_files(downloaded.value.path())
+    box.locator('summary').first.wait_for()
+    assert p.evaluate("WS.get('er').model.entities.length") == 3
+    b.close()
+    print('PASS 12 templates, fresh IDs and references, local library, export and import')

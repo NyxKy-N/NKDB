@@ -1,0 +1,133 @@
+import {defineComponent,h,ref,render,shallowRef} from 'vue'
+import type {Translate} from './projects'
+type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
+type Entry={id:string,group:string,name:string,project:Archive}
+type Context={t:Translate,create:(name:string,project:Archive)=>Promise<string>,dl:(name:string,value:unknown)=>void,
+  fail:(e:unknown)=>void,pick:(accept:string,fn:(f:File)=>unknown)=>void}
+declare const WS:{editTemplates:(entry:Entry|string)=>Promise<Entry[]>,syncSnapshot:()=>Promise<Archive>,check:(o:unknown)=>void,kinds:string[],json:<T>(key:string,v:T)=>T,set:(key:string,v:unknown)=>void,
+  ask:(prompt:string,init?:string)=>Promise<string|null>,file:(key:string,value?:unknown)=>Promise<unknown>}
+function uid(){return 'tpl_'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('_')}
+function catalog(t:Translate){
+  const education=t('Education','Istruzione','教育'),business=t('Business','Impresa','商业'),services=t('Services','Servizi','服务')
+  const rows=[
+    [education,t('School','Scuola','学校管理'),'School','Class','Student','Offers','Enrols'],
+    [services,t('Hospital','Ospedale','医院管理'),'Patient','Visit','Doctor','Books','Conducted_by'],
+    [education,t('Library','Biblioteca','图书馆'),'Member','Loan','Book','Borrows','Includes'],
+    [business,t('Online store','Negozio online','电商'),'Customer','Order','Product','Places','Contains'],
+    [services,t('Hotel booking','Prenotazioni hotel','酒店预订'),'Guest','Booking','Room','Makes','Reserves'],
+    [business,t('Warehouse','Magazzino','仓库管理'),'Warehouse','Shelf','Item','Contains','Stores'],
+    [business,t('Employees','Dipendenti','公司员工'),'Department','Employee','Project','Employs','Works_on'],
+    [business,t('Bank accounts','Conti bancari','银行账户'),'Client','Account','Transaction','Owns','Records'],
+    [services,t('Restaurant','Ristorante','餐厅管理'),'Dining_table','Order','Dish','Served_at','Includes'],
+    [education,t('Exams','Esami','课程与考试'),'Course','Exam','Candidate','Has','Taken_by'],
+    [services,t('Social network','Rete sociale','社交网络'),'Profile','Post','Comment','Publishes','Receives'],
+    [services,t('Blank project','Progetto vuoto','空白项目')]
+  ]
+  return rows.map(([group,name,...words],i)=>({id:'built'+i,group,name,project:example(name,words)}))
+}
+function example(name:string,words:string[]):Archive{
+  if(!words.length)return {format:'deepDB/2',name,data:{}}
+  const entities=words.slice(0,3).map((label,i)=>({
+    id:uid(),name:label,x:60+i*430,y:180,weak:false,fks:[],
+    attributes:['id',/Order|Loan|Booking|Visit|Transaction|Exam/.test(label)?'date':'name'].map((field,j)=>({
+      id:uid(),name:field,key:j===0,type:j===0?'INTEGER':field==='date'?'DATE':'VARCHAR',min:1,multi:false
+    }))
+  }))
+  const relationships=words.slice(3).map((label,i)=>({
+    id:uid(),name:label,x:275+i*430,y:180,attributes:[],
+    participants:entities.slice(i,i+2).map((e,j)=>({id:uid(),entityId:e.id,role:'',min:j,max:j?'1':'N'}))
+  }))
+  return {format:'deepDB/2',name,data:{er:{model:{name,version:1,entities,relationships,isas:[]}}} as Archive['data']}
+}
+function clean(project:Archive){
+  if(project?.format!=='deepDB/2'||typeof project.name!=='string'||!project.name.trim()||!project.data||typeof project.data!=='object'||Array.isArray(project.data))throw Error('Invalid template')
+  for(const [k,d] of Object.entries(project.data)){
+    if(!WS.kinds.includes(k)||!d||typeof d!=='object'||Array.isArray(d))throw Error('Invalid template data')
+  }
+  const model=project.data.er?.model
+  if(project.data.er&&(!Array.isArray(model?.entities)||!Array.isArray(model?.relationships)))throw Error('Invalid ER')
+  if(model){
+    const ids=new Set<string>()
+    for(const node of [...model.entities||[],...model.relationships||[]]){
+      const row=node as {id:string,name:string,attributes?:unknown[]}
+      if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id)||typeof row.name!=='string'||
+         (row.attributes!=null&&!Array.isArray(row.attributes)))throw Error('Invalid ER node')
+      ids.add(row.id)
+    }
+  }
+  WS.check(project.data)
+  return {name:project.name,format:'deepDB/2',data:project.data}
+}
+export async function templates({t,create,fail,dl,pick}:Context){
+  const dialog=document.createElement('dialog')
+  dialog.className='ws-dialog nk-templates'
+  dialog.dataset.i18nSkip=''
+  const mine=t('My templates','I miei modelli','我的模板')
+  const title=t('Templates','Modelli','模板')
+  const storage='nkdb:template-library:1'
+  const read=async()=>await WS.file(storage) as Entry[]|undefined
+  const saved=shallowRef(await read()||[])
+  const built=catalog(t)
+  const fav=ref(WS.json<string[]>('favoriteTemplates',[]))
+  const search=ref(''),category=ref(''),stars=ref(false),busy=ref(false)
+  const label=t('Template name','Nome modello','模板名称')
+  const button=(text:string,fn:()=>unknown,action:string)=>h('button',{type:'button',class:'btn','data-template':action,
+    disabled:busy.value,onClick:async()=>{if(busy.value)return;busy.value=true;try{await fn()}catch(e){fail(e)}finally{busy.value=false}}},text)
+  async function store(project:Archive){
+    const checked=clean(project)
+    const name=(await WS.ask(label,checked.name))?.trim()
+    if(!name)return
+    saved.value=await WS.editTemplates({id:uid(),name,group:mine,project:{...checked,name}})
+    category.value=mine;stars.value=false;search.value=''
+  }
+  const app=defineComponent({setup:()=>()=> {
+    const rows=[...saved.value.map(v=>({...v,group:mine})),...built].filter(v=>
+      (!stars.value||fav.value.includes(v.id))&&(!category.value||category.value===v.group)&&
+      [v.name,...(v.project.data.er?.model?.entities||[]).map(e=>e.name)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
+    const find=t('Search templates','Cerca modelli','搜索模板')
+    const all=t('All categories','Tutte le categorie','全部分类')
+    return h('section',[
+      h('div',{class:'ws-row'},[h('h2',title),button(t('Close','Chiudi','关闭'),()=>dialog.close(),'close')]),
+      h('p',t('Creates a separate project. Templates contain tool data, without history or database files.',
+        'Crea un progetto separato con i dati degli strumenti, senza cronologia o file del database.',
+        '使用模板创建独立项目。模板包含工具数据，不含历史记录和数据库文件。')),
+      h('div',{class:'ws-row'},[
+        h('input',{type:'search',placeholder:find,'aria-label':find,value:search.value,onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value}),
+        h('select',{'aria-label':all,value:category.value,onChange:(e:Event)=>category.value=(e.target as HTMLSelectElement).value},
+          [h('option',{value:''},all),...[mine,...new Set(built.map(v=>v.group))].map(x=>h('option',{value:x},x))]),
+        h('label',[h('input',{type:'checkbox',checked:stars.value,onChange:()=>stars.value=!stars.value}),t('Favorites','Preferiti','收藏')])
+      ]),
+      h('div',{class:'ws-row'},[
+        button(t('Save current as template','Salva come modello','当前项目存为模板'),async()=>store(await WS.syncSnapshot()),'save'),
+        button(t('Import','Importa','导入'),()=>pick('.json',async f=>{
+          try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(JSON.parse(await f.text()))}catch(e){fail(e)}
+        }),'import')
+      ]),
+      ...rows.map(v=>h('details',{class:'ws-fold',key:v.id},[
+        h('summary',v.name+' · '+v.group),
+        h('p',Object.keys(v.project.data).join(' · ')),
+        h('div',{class:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,12).map(e=>h('span',e.name))),
+        h('div',{class:'ws-row'},[
+          button(t('Create project','Crea progetto','创建项目'),async()=>{
+            const name=(await WS.ask(t('Project name','Nome progetto','项目名'),v.name))?.trim()
+            if(!name)return
+            const project=built.includes(v)?catalog(t).find(x=>x.id===v.id)!.project:structuredClone(v.project)
+            if(await create(name,project))dialog.close()
+          },'create'),
+          button(fav.value.includes(v.id)?'★':'☆',()=>{
+            fav.value=fav.value.includes(v.id)?fav.value.filter(x=>x!==v.id):[...fav.value,v.id]
+            WS.set('favoriteTemplates',fav.value)
+          },'star'),
+          button(t('Export','Esporta','导出'),()=>dl(v.name+'.json',v.project),'export'),
+          v.group===mine?button(t('Remove','Rimuovi','移除'),async()=>{
+            if(!confirm(v.name+' · '+t('Remove?','Rimuovere?','确认移除？')))return
+            saved.value=await WS.editTemplates(v.id)
+          },'remove'):null
+        ])
+      ])),
+      rows.length?null:h('p',t('No matching templates','Nessun modello trovato','没有匹配的模板'))
+    ])
+  }})
+  dialog.onclose=()=>{render(null,dialog);dialog.remove()}
+  document.body.append(dialog);render(h(app),dialog);dialog.showModal()
+}

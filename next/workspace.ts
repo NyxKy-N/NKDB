@@ -1,3 +1,4 @@
+declare const __EXAM__:boolean
 import {h,render,Fragment,type VNodeChild} from 'vue'
 import type {T} from './controls'
 
@@ -37,6 +38,7 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
   render(h(Fragment,null,[
     row(button('resume',t('Continue','Continua','继续编辑'),true),
       button('new','＋ '+t('New project','Nuovo progetto','新建项目')),
+      __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
       fold(t('Export','Esporta','导出'),[row(button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出')))]),
       button('snap',t('Save version','Salva versione','保存版本')),

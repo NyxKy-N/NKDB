@@ -516,6 +516,23 @@ declare const window:Window & typeof globalThis & {
     t,
     id,
     list, tabs, purge,
+    async editTemplates<T extends {id:string}>(entry:T|string){
+      const database=await db()
+      return new Promise<T[]>((resolve,reject)=>{
+        const tx=database.transaction('files','readwrite')
+        const store=tx.objectStore('files'),key='nkdb:template-library:1'
+        const req=store.get(key)
+        let next:T[]
+        req.onsuccess=()=>{
+          const rows:T[]=req.result??[]
+          if(!Array.isArray(rows)){tx.abort();return}
+          next=typeof entry==='string'?rows.filter(v=>v.id!==entry):[entry,...rows]
+          store.put(next,key)
+        }
+        tx.oncomplete=()=>resolve(next)
+        tx.onabort=()=>reject(tx.error||Error('Template storage unavailable'))
+      })
+    },
     kinds:Object.freeze([...kinds]),
     readProject,
     meta,

@@ -1,3 +1,5 @@
+import {templates} from './templates'
+declare const __EXAM__:boolean
 import {render as mountView} from 'vue'
 import {historyView,compareView} from './history-view'
 import {tabs as projectTabs,cards,type Project,type Translate} from './projects'
@@ -252,6 +254,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       davList:()=>server('list'),
       unlink,
       resume: () => go('er'),
+      ...(__EXAM__?{}:{templates:()=>templates({t,create,dl,fail,pick})}),
       new: async () => create(await WS.ask(t('Project name', 'Nome progetto', '项目名'))),
       open: (pid:string) => (pid === id ? go('er') : open(pid)),
       pin:(pid:string)=>{meta({pinned:!find(pid).pinned},pid);render()},
