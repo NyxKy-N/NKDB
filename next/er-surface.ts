@@ -3,6 +3,7 @@ import {render} from 'vue'
 import {createPlacement,type Cache} from './er-placement'
 import {createConnections} from './er-connections'
 import {arrange} from './er-layout'
+import {preview} from './er-layout-preview'
 import {attributeLayer} from './attribute-layer'
 import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
 import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
@@ -188,7 +189,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           const field=findAttrModel(id);if(field)Object.assign(field,attrDrag.original);
           attrDrag=null;
         }else return;
-        renderNodes();drawEdges();
+        board.guides.clear();renderNodes();drawEdges();
         ui.toast(WS.t('Moving elsewhere','Spostamento in corso','其他成员正在拖动'));
       },
       busy: () => composing || drag || attrDrag || board?.busy() || root.querySelector<HTMLElement>('[contenteditable=true]'),
@@ -232,7 +233,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         refresh();
       }
     });
-    board=boardTools({occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+    board=boardTools({distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
       all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
@@ -619,7 +620,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function findAttrModel(id:string) {return nkRecords.find(state.model,id)}
 
     let attrLayoutCache:Record<string,Cache>=Object.create(null)
-    const {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds}=createPlacement({
+    const {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
       get model(){return state.model},get groups(){return attrGroups},
       get cache(){return attrLayoutCache},get fan(){return !!board.config.fan},
       computeGeo
@@ -975,11 +976,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     /* ---------- 几何位置 ---------- */
 
     /* ---------- 自动布局（感知属性光环 + Barycenter 降交叉 + 碰撞消解） ---------- */
-    function autoLayout() {
+    function autoLayout(mode?:string) {
       const ents = state.model.entities;
       if (!ents.length) return;
       hideNodeMenu(false); hideEdgeMenu(false);
       const geo = computeGeo();
+      if(mode==='preview'){
+        preview(state.model,()=>state.model,geo,board.selection(),WS.t,()=>{
+          attrLayoutCache=Object.create(null)
+          commitChange();refresh();fitView(.35)
+        },signal)
+        return
+      }
       arrange(state.model,geo,id=>board.locked(id),name=>relWidth(clipLabel(name,14)))
       attrLayoutCache = Object.create(null);
       refresh();
@@ -1117,7 +1125,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,attrHalfSize,ownerCentre,live});
         if(start)({drag=null,attrDrag=null,pan=null}=start);}
     function pointerMove(e:PointerEvent) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
-        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView)&&!pendingFrame){
+        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView,board.guides)&&!pendingFrame){
         pendingFrame=true;
         requestAnimationFrame(()=>{
           pendingFrame=false;
@@ -1127,7 +1135,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         });
       }}
     function pointerUp(e:Event) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
-        const d=drag,a=attrDrag,p=pan;
+        const d=drag,a=attrDrag,p=pan;board.guides.clear();
         drag=attrDrag=pan=null;
         nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
           select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView,

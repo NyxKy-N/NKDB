@@ -1,3 +1,4 @@
+import {guides as createGuides,type Snap} from './er-guides'
 declare const __EXAM__:boolean
 import {ViewportIndex} from './viewport-index'
 import {h,render,ref,defineComponent,type VNode} from 'vue'
@@ -6,6 +7,8 @@ type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
 type Mark=XY&{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
+  distribute:(ids:string[],fieldId:string|null,mode:string)=>void,
+  guides:Snap,geometry:()=>Record<string,XY&{w:number,h:number}>,siblings:(id:string)=>XY[],
   t:(a:string,b:string,c:string)=>string,root:HTMLElement,ids:Set<string>,list:()=>Item[],selected:()=>Item[],locked:(id:string)=>boolean,
   select:(type:string,id:string,attr?:string)=>void,jump:(x:number,y:number)=>void,
   state:{model:{annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string|null},
@@ -257,12 +260,16 @@ function controls(c:Board){
           const p=c.point(ev)
           dx=p.x-start.x;dy=p.y-start.y
           if(!moved&&Math.hypot(dx,dy)<3)return
-          moved=true;position(ox+dx,oy+dy)
+          moved=true
+          const px=target?.x||0,py=target?.y||0
+          const q=c.guides.project(ev,e,{x:px+ox+dx,y:py+oy+dy},{})
+          dx=q.x-px-ox;dy=q.y-py-oy
+          position(ox+dx,oy+dy)
         }
         const finish=(ev:PointerEvent)=>{
           if(ev.pointerId!==e.pointerId)return
           button.onpointerup=button.onpointercancel=button.onlostpointercapture=button.onpointermove=null
-          moving=false
+          moving=false;c.guides.clear()
           if(ev.type!=='pointerup'){position(ox,oy);return}
           if(!moved)return discussion(item.id)
           item.x=ox+dx;item.y=oy+dy;changed()
@@ -422,19 +429,38 @@ function controls(c:Board){
       layout,
       movable >= 3,
     );
+    field(t('Snap distance','Distanza magnetica','吸附距离'),h('select',{
+      'data-snap':'',value:String(config.snap??6),onChange:(e:Event)=>{
+        config.snap=(e.target as HTMLSelectElement).value;saveConfig()
+      }
+    },[0,3,6,10].map(v=>h('option',{value:String(v)},v?v+' px':t('Off','Disattivato','关闭')))))
+    hint(t('Hold Ctrl or ⌘ to bypass snapping. Dashed guides show equal spacing or 15° steps.',
+      'Tieni Ctrl o ⌘ per spostare liberamente. Le guide tratteggiate mostrano spazi uguali o angoli di 15°.',
+      '按住 Ctrl 或 ⌘ 暂停吸附。虚线表示等距或 15° 角度。'))
     heading(t('Attributes', 'Attributi', '属性'));
+    const spread=row()
+    const targets=nodes.filter(n=>!locked(n.id)&&n.attributes.length).map(n=>n.id)
+    const layouts=[
+      ['circle',t('Circle','Cerchio','环形')],['fan',t('Fan','Ventaglio','扇形')],
+      ['row',t('Row','Riga','水平排列')],['column',t('Column','Colonna','垂直排列')]]
+    for(const [mode,label] of layouts)btn(label,()=>{
+      c.distribute(targets,state.selectedAttr,mode);changed()
+    },spread,targets.length>0)
+    hint(t('Rearrange fields on selected nodes. Select a child to arrange its siblings only.',
+      'Riordina gli attributi dei nodi selezionati. Seleziona un sottoattributo per disporre solo il suo gruppo.',
+      '整理所选节点的属性。选中子属性后仅排列同组子属性。'))
     const attrs = row();
     btn(
       t('Reset positions', 'Ripristina posizioni', '重置属性位置'),
       () => {
         resetCache();
-        for (const n of selected())
+        for (const n of selected().filter(n=>!locked(n.id)))
           for (const attr of n.attributes.flatMap((a) => [a, ...(a.children || [])]))
             attr.x = attr.y = attr.ox = attr.oy = null;
         changed();
       },
       attrs,
-      nodes.some((n) => n.attributes.length),
+      targets.length>0,
     );
     btn(
       t('Rotate label', 'Ruota etichetta', '切换名称方向'),
@@ -544,7 +570,7 @@ function controls(c:Board){
 
 import {bind,point as worldPoint,type Context} from './board-pointer'
 type Peer=XY&{name:string,editing?:boolean,selected?:string,view?:XY&{s:number}}
-type Options=Pick<Board,'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
+type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
   findAttr:(id:string)=>Field|undefined
 }
@@ -552,11 +578,12 @@ declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const peerColor:(id:string)=>string
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
     saveConfig = () => WS.set('canvas', config);
+  const guides=createGuides(world,()=>state.view,config,geometry,siblings)
   const tool = document.createElement('button');
   tool.className = 'btn btn--sm';
   tool.type = 'button';
@@ -722,14 +749,14 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
     paint();
   }
 
-  const controller=controls({t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
+  const controller=controls({distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
       findAttr,resetCache,edges,fitView,changed,paint,marks,point,uid,center,
       ask:(...args)=>WS.ask(...args),members:()=>[...new Set(Array.from(remote.values(),p=>p.name))],nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
   const {copy,paste,lock,panel}=controller;
 
   tool.onclick = () => panel();
 
-  const gestures=bind({root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
+  const gestures=bind({guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
       paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
       inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
       busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
@@ -761,7 +788,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
     }
   }
   return {
-    paint,
+    paint,guides,selection:()=>selected().map(n=>n.id),
     config,
     locked,
     cursor,
@@ -769,7 +796,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){guides.clear();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

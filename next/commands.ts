@@ -170,8 +170,7 @@ function er(act:string,btn:HTMLElement,services:Er){
     }
     case 'layout':
       pushNow();
-      autoLayout();
-      if (state.model.entities.length) commitChange();
+      autoLayout('preview');
       break;
     case 'zoom-in': zoomAt(1.15); break;
     case 'zoom-out': zoomAt(1 / 1.15); break;

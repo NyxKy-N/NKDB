@@ -221,5 +221,77 @@ export function createPlacement(ctx:Context){
       if(!prev || prev.x!==x || prev.y!==y || prev.lx!==lx || prev.ly!==ly)
         drawnAttrs.set(el,{x,y,lx,ly});
   }
-  return {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds}
+  // Explicit local layout: a selected subattribute scopes the operation to
+  // its own branch. Coordinates use the same anchored format as hand drags.
+  function spreadAttributes(selected:string[],fieldId:string|null,mode:string){
+    const geometry=computeGeo(),chosen=new Set(selected)
+    const owners=[...ctx.model.entities,...ctx.model.relationships].filter(o=>chosen.has(o.id))
+    const clusters:{ownerId:string,owner:Box,root:Box,fields:Field[]}[]=[]
+    for(const n of owners){
+      const parent=fieldId&&n.attributes.find(a=>a.children?.some(c=>c.id===fieldId))
+      if(parent&&positions[parent.id]){
+        clusters.push({ownerId:n.id,owner:positions[parent.id],root:geometry[n.id],fields:parent.children!})
+      }else if(n.attributes.length)clusters.push({ownerId:n.id,owner:geometry[n.id],root:geometry[n.id],fields:n.attributes})
+    }
+    const movable=new Set(clusters.flatMap(g=>g.fields.map(a=>a.id)))
+    const obstacles=new Map<string,Box[]>()
+    function cells(b:Box,add=false){
+      if(!Number.isSafeInteger(Math.floor(b.x))||!Number.isSafeInteger(Math.floor(b.y)))return false
+      for(let i=Math.floor((b.x-b.w/2)/240);i<=Math.floor((b.x+b.w/2)/240);i++)
+        for(let j=Math.floor((b.y-b.h/2)/240);j<=Math.floor((b.y+b.h/2)/240);j++){
+          const key=i+':'+j
+          const list=obstacles.get(key)
+          if(add){if(!list)obstacles.set(key,[b]);else list.push(b)}
+          else if(list?.some(a=>Math.abs(a.x-b.x)*2<a.w+b.w&&Math.abs(a.y-b.y)*2<a.h+b.h))return true
+        }
+      return false
+    }
+    for(const b of Object.values(geometry))cells(b,true)
+    for(const a of Object.values(positions))if(!movable.has(a.attrId))
+      cells({x:a.x,y:a.y,w:Math.min(800,a.labelWidth+45),h:48},true)
+    const blocked=edgeAnglesByOwner(geometry)
+    for(const {ownerId,owner,root,fields} of clusters){
+      const n=fields.length
+      const w=fields.reduce((v,a)=>Math.max(v,Math.min(800,nkSize.attributeWidth(a.name)+52)),98)
+      const row=mode==='row',column=mode==='column',fan=mode==='fan'
+      const direction=owner===root?-Math.PI/2:Math.atan2(owner.y-root.y,owner.x-root.x)
+      const radius=Math.max(owner.w/2+68,n*w/(fan?Math.PI:Math.PI*2))
+      const blockedAngles=blocked[ownerId||'']||[]
+      let best:Box[]=[],score=Infinity
+      for(let trial=0;trial<24;trial++){
+        const turn=trial%8,extra=Math.floor(trial/8)*60
+        const batch:Box[]=[]
+        let cost=extra*.01+trial*.001
+        for(let i=0;i<n;i++){
+          const slot=i-(n-1)/2
+          const angle=direction+slot*(fan?Math.PI:Math.PI*2)/n+turn*Math.PI/4
+          let dx=Math.cos(angle)*(radius+extra),dy=Math.sin(angle)*(radius+extra)
+          if(row){dx=slot*w;dy=(turn%2?1:-1)*(owner.h/2+72+extra+Math.floor(turn/2)*50)}
+          if(column){dx=(turn%2?1:-1)*(owner.w/2+w/2+30+extra+Math.floor(turn/2)*50);dy=slot*54}
+          const box={x:Math.round(owner.x+dx),y:Math.round(owner.y+dy),w,h:48}
+          if(cells(box))cost+=100
+          if(blockedAngles.some(a=>Math.cos(a-Math.atan2(dy,dx))>.98))cost+=10
+          batch.push(box)
+        }
+        if(cost<score){score=cost;best=batch}
+        if(!score)break
+      }
+      fields.forEach((a,i)=>{
+        const {x,y}=best[i]
+        Object.assign(a,{x,y,ox:owner.x,oy:owner.y})
+        cells(best[i],true)
+      })
+    }
+  }
+  function siblingPositions(id:string){
+    const row=positions[id]
+    if(!row)return []
+    const {ownerKind,ownerId}=row.el.dataset
+    const parent=ownerKind==='attr'?positions[ownerId!]:computeGeo()[ownerId!]
+    const rows=ctx.cache[ownerKind+':'+ownerId]?.rows||[]
+    const points=rows.filter(v=>v.attrId!==id).map(v=>({x:v.x,y:v.y}))
+    if(parent)points.push({x:parent.x,y:parent.y})
+    return points
+  }
+  return {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}
 }

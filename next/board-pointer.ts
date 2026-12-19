@@ -1,9 +1,10 @@
-import {elementSize} from './dimensions'
+import type {Snap} from './er-guides'
 import {resolve} from './hits'
 type Point={x:number,y:number}
 type Shape=Point&{id:string}
 type Label={id:string,labelX?:number,labelY?:number,bendX?:number,bendY?:number}
 type Context={
+ guides:Snap,geometry:()=>Record<string,Point&{w:number,h:number}>,
  root:HTMLElement,canvas:HTMLElement,world:HTMLElement,state:{view:Point&{s:number},selected?:{id:string}|null,
  model:{relationships:{participants:Label[]}[]}},ids:Set<string>,live:{active:boolean,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void},
  locked:(id:string)=>boolean,select:(type:string,id:string)=>void,findAttr:(id:string)=>Label|null|undefined,
@@ -17,7 +18,7 @@ type Gesture={id:number,start:Point}&(
  {kind:'box',el:HTMLElement,original:string[],bounds:(Point&{id:string,w:number,h:number})[]}|
  {kind:'pan',origin:Point}|
  {kind:'label',a:Label,x:'bendX'|'labelX',y:'bendY'|'labelY',ox?:number,oy?:number}|
- {kind:'group',nodes:Entry[]})
+ {kind:'group',nodes:Entry[],origin:Point})
 function point(canvas:HTMLElement,v:Point&{s:number},e:MouseEvent){
   const r=canvas.getBoundingClientRect()
   return {x:(e.clientX-r.left-canvas.clientLeft+canvas.scrollLeft-v.x)/v.s,
@@ -39,6 +40,8 @@ function bind(c:Context){
     const owner=hit?.el||e.target
     const node=owner.closest<HTMLElement>('[data-node]'),attr=owner.closest<HTMLElement>('[data-attr-node]'),card=owner.closest<HTMLElement>('[data-pid]')
     const id=e.pointerId
+    if(attr&&c.locked(attr.dataset.nid!)){stop(e);c.select(attr.dataset.nk!,attr.dataset.nid!);return}
+    if(card&&e.altKey&&c.locked(card.dataset.relId!)){stop(e);return}
     if(e.altKey&&(attr||card)){
       const a=attr?c.findAttr(attr.dataset.attrId!):state.model.relationships.find(r=>r.participants.some(p=>p.id===card?.dataset.pid))?.participants.find(p=>p.id===card?.dataset.pid)
       if(a){
@@ -65,10 +68,10 @@ function bind(c:Context){
       }
       const el=document.createElement('div')
       el.className='ws-box';world.append(el)
-      const map=elements()
+      const geometry=c.geometry()
       const bounds=c.list().map(({x,y,id})=>{
-        const el=map.get(id)
-        return {x,y,id,...(el?elementSize(el):{w:156,h:48})}
+        const {w,h}=geometry[id]||{w:156,h:48}
+        return {x,y,id,w,h}
       })
       gesture={id,kind:'box',el,start:point(canvas,state.view,e),original:[...ids],bounds}
       return
@@ -83,7 +86,7 @@ function bind(c:Context){
         const chosen=c.selected().filter(n=>!c.locked(n.id))
         if(!chosen.length||!live.lease(chosen.map(n=>n.id)))return c.busy()
         const map=elements()
-        gesture={id,kind:'group',start:point(canvas,state.view,e),nodes:chosen.map(n=>({n,x:n.x,y:n.y,el:map.get(n.id)}))}
+        gesture={id,kind:'group',origin:{x:Math.min(...chosen.map(n=>n.x)),y:Math.min(...chosen.map(n=>n.y))},start:point(canvas,state.view,e),nodes:chosen.map(n=>({n,x:n.x,y:n.y,el:map.get(n.id)}))}
       }
     }else if(!attr&&ids.size){ids.clear();c.paint()}
   }
@@ -116,9 +119,14 @@ function bind(c:Context){
       return
     }
     const p=point(canvas,state.view,e),dx=p.x-g.start.x,dy=p.y-g.start.y
-    if(g.kind==='group')group(g.nodes,dx,dy)
+    if(g.kind==='group'){
+      const q=c.guides.project(e,g,{x:g.origin.x+dx,y:g.origin.y+dy},{moving:ids})
+      group(g.nodes,q.x-g.origin.x,q.y-g.origin.y)
+    }
     else if(g.kind==='label'){
-      g.a[g.x]=Math.round((g.ox||0)+dx);g.a[g.y]=Math.round((g.oy||0)+dy)
+      const anchor={x:g.start.x-(g.ox||0),y:g.start.y-(g.oy||0)}
+      const q=c.guides.project(e,g,p,{field:g.a.id,anchor})
+      g.a[g.x]=Math.round(q.x-anchor.x);g.a[g.y]=Math.round(q.y-anchor.y)
       c.edges()
     }else{
       const x=Math.min(p.x,g.start.x),y=Math.min(p.y,g.start.y),w=Math.abs(dx),h=Math.abs(dy)
@@ -132,6 +140,7 @@ function bind(c:Context){
     const g=gesture
     gesture=undefined
     if(!g)return
+    c.guides.clear()
     if(g.kind==='box'){
       g.el.remove()
       if(cancel){ids.clear();g.original.forEach(id=>ids.add(id));c.paint()}

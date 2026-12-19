@@ -26,7 +26,7 @@ function select(state:Selection,ntype:string|null,id?:string,attrId?:string|null
 type Cache={delete(el:HTMLElement):unknown}
 function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute|null,
   pan:{vx:number,vy:number,sx:number,sy:number,moved:boolean}|null,
-  drawn:Cache,applyView:()=>void){
+  drawn:Cache,applyView:()=>void,guides:import('./er-guides').Snap){
   const d=attr||drag
   if(!d){
     if(pan){
@@ -43,8 +43,11 @@ function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute
   const child='attrId' in d
   const model=d.model
   if(!model)return false
-  const unit=!child&&document.documentElement.classList.contains('ws-grid')?16:1
-  const x=Math.round((d.ox+dx/view.s)/unit)*unit,y=Math.round((d.oy+dy/view.s)/unit)*unit
+  const unit=!child&&!e.ctrlKey&&!e.metaKey&&document.documentElement.classList.contains('ws-grid')?16:1
+  const raw={x:d.ox+dx/view.s,y:d.oy+dy/view.s}
+  const target=guides.project(e,d,raw,child?{field:d.attrId,anchor:{x:d.ax,y:d.ay}}:{moving:new Set([d.id])})
+  const x=Math.round(target.x===raw.x?raw.x/unit:target.x)*(target.x===raw.x?unit:1)
+  const y=Math.round(target.y===raw.y?raw.y/unit:target.y)*(target.y===raw.y?unit:1)
   if(model.x===x&&model.y===y)return false
   model.x=x
   model.y=y

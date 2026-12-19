@@ -294,8 +294,8 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
       return cross * 40 + boxHits * 160 + dev;
     }
     let best:{score:number,placed:Placement[]}|null = null;
-    const orders = arr.length <= 6 ? permute(arr) : [arr];
-    if (arr.length > 6 && arr.length <= 24) {
+    const orders = arr.length <= 6 && ents.length<=100 ? permute(arr) : [arr];
+    if (arr.length > 6 && arr.length <= 24 && ents.length<=300) {
       for (let i=1;i<arr.length;i++) {
         const variant=arr.slice();
         [variant[i-1],variant[i]]=[variant[i],variant[i-1]];
@@ -304,7 +304,7 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
     }
     for(const seq of orders){
       const placed = layoutOrder(seq);
-      const score = scoreOrder(placed);
+      const score = orders.length===1 ? 0 : scoreOrder(placed);
       if (!best || score < best.score) best = { score: score, placed: placed };
     }
     (best ? best.placed : []).forEach(function (p) { relCenter[p.o.rel.id] = { cx: laneX, cy: p.y }; });
@@ -371,9 +371,5 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
     rel.y = Math.round(bx.cy + sy - rm.h / 2);
   });
 
-  function resetAttrPos(list:Field[]|undefined) {
-    (list || []).forEach(function (a) { a.x = null; a.y = null; a.ox = null; a.oy = null; resetAttrPos(a.children); });
-  }
-  model.entities.forEach(function (e) { if(!locked(e.id))resetAttrPos(e.attributes); });
-  model.relationships.forEach(function (r) { if(!locked(r.id))resetAttrPos(r.attributes); });
+  // Attribute offsets are relative to their original owner centre and follow its new position.
 }
