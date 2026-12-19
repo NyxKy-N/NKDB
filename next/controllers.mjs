@@ -299,37 +299,11 @@ export function mountViews(out,exam){
     if(!modules.has('virtual:layout-'+file))throw Error('Missing layout for '+file)
     writeFileSync(path,source)
   }
-  const studio=out+'/assets/js/studio.js'
-  let ws=readFileSync(studio,'utf8').replaceAll('\r\n','\n')
-  function replaceView(start,stop,view){
-    const from=ws.indexOf(start),to=ws.indexOf(stop,from)
-    if(from<0||to<0)throw Error('Missing workspace view '+start)
-    ws=ws.slice(0,from)+view+'\n'+ws.slice(to)
-  }
-  replaceView('      root.innerHTML =','      const main = root.querySelector',
-    `      nkWorkspace.workspace(root,k,Object.entries(modules)${exam?'':'.filter(([key])=>!blocked(key))'}.map(([id,f])=>[id,f()]),
-        current().name,t('Workspace','Spazio di lavoro','工作区'),t(...tips[k]),DEEPDB_VERSION);`)
-  replaceView('  pages.projects =',exam?'  function diagram(m)':'  function ddl(model)',`
-    pages.projects=page=>{
-      const dockerDAV = false; // Docker capability
-      return nkProjectPage(page,dockerDAV,{id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,esc,row,button,fold,toast,fail,pre,diff,pick,pickER,reportFrom,dl,go,desktop:!!window.deepdbDesktop})
-    }`)
-  replaceView('  async function reportFrom(file, parsed)', '  const pickER =', `
-    function reportFrom(file,parsed){
-      return nkReport.reportFrom(file,parsed,{t,load,check:WS.check,parse:raw=>DDB_ER_IMPORT(raw),create})
-    }`)
-  replaceView('  function diagram(m)', '  WS.mountPreferences =', `
-    pages.report=page=>nkReport.report({model:get('er')?.model,draft:get('report')||{},t,save,current,json,esc,table,pre,pickER,reportFrom,fail,WS,
-      load,word:(...args)=>NKWord(...args),dl,download:(...args)=>DDB.io.download(...args),
-      ${exam?"extras:()=>'',sql:()=>''":`extras:(m,rt)=>{
-        const schema=DDB.sqlUnlocked()&&ERSCHEMA.build(m)
-        return (schema?'<h2>02 / '+rt('Schema','Schema','关系模式')+'</h2>'+pre(schema.tables.map(x=>x.name+'('+x.columns.map(c=>c.name).join(', ')+')').join('\\n'))+
-          '<h2>03 / SQL</h2>'+pre(get('translater')?.sql||ddl(m)):'')+
-          '<h2>'+(schema?'04':'02')+' / '+rt('Checks','Controlli','检查')+'</h2>'+pre(ERSCHEMA.checks(m).map(x=>translate(x.msg||x.text||x.message)).join('\\n')||'✓')
-      },sql:()=>pre(get('sql')?.code||'')`}
-    })(page)`)
-  parse(ws,{ecmaVersion:'latest'})
-  writeFileSync(studio,ws)
+  // The Docker server toggles this capability on its own origin only.
+  writeFileSync(out+'/assets/js/studio.js',`(() => {
+    const dockerDAV = false; // Docker capability
+    WS.mountStudio(dockerDAV)
+  })();`)
   const names=Object.keys(updates)
   modules.set('virtual:layouts',names.map(n=>`import {render as ${n}} from 'virtual:layout-${n}'`).join('\n')+
     `\n export default {${names.join(',')}}`)

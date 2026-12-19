@@ -4,10 +4,10 @@ type Attr={name:string,type:string,key?:boolean,nocard?:boolean,min?:number,mult
 type Participant={entityId:string,min:number,max:string,role:string}
 type Item={id:string,x:number,y:number,name:string,attributes:Attr[],participants?:Participant[]}
 type Model={name:string,entities:Item[],relationships:Item[]}
-type Page={main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,()=>unknown>}
+type Page={main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,(...args:never[])=>unknown>}
 type Html=(...args:unknown[])=>string
 type Hooks={model?:Model,draft:Record<string,string>,t:Translate,save:(k:string,v:object)=>void,
- current:()=>{name:string},json:Html,esc:Html,table:Html,pre:Html,
+ current:()=>{name:string},json:Html,esc:Html,table:(fields:string[],rows:unknown[][])=>string,pre:Html,
  pickER:()=>void,reportFrom:(file:File)=>Promise<unknown>,fail:(e:unknown)=>void,
  WS:{reportSvg?:{signature:string,src:string}},extras:(m:Model,t:Translate)=>string,sql:()=>string,
  load:(url:string)=>Promise<void>,word:(node:HTMLElement,paper:string,landscape:boolean)=>Promise<Blob>,
@@ -106,10 +106,14 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
       const f = event.dataTransfer?.files[0];
       if (f) reportFrom(f).catch(fail);
     };
-    const field=(id:string,label:string)=>h('input',{id,placeholder:label,'aria-label':label,value:d[id]||''})
+    const labeled=(label:string,node:ReturnType<typeof h>)=>h('label',{class:'ws-labeled'},[label,node])
+    const field=(id:string,label:string)=>{
+      const input=h('input',{id,placeholder:label,'aria-label':label,value:d[id]||''})
+      return id==='student'?labeled(t('Student or ID','Studente o matricola','学生姓名或学号'),input):input
+    }
     const action=(id:string,label:string)=>h('button',{'data-do':id,class:id==='print'?'primary':''},label)
-    const choice=(id:string,label:string,items:string[][])=>h('select',{id,'aria-label':label},
-      items.map(([value,caption])=>h('option',{value},caption||value)))
+    const choice=(id:string,label:string,items:string[][])=>labeled(label,h('select',{id,'aria-label':label},
+      items.map(([value,caption])=>h('option',{value},caption||value))))
     mountView(h(Fragment,[
       h('div',{class:'ws-er-import'},[
         h('div',[
@@ -131,8 +135,8 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
         action('print','PDF / '+t('Print','Stampa','打印')),action('docx','Word (.docx)'),
         action('word',t('Save HTML','Salva HTML','保存 HTML'))
       ]),
-      h('textarea',{id:'requirements',rows:3,spellcheck:false,value:d.requirements||'',
-        'aria-label':t('Requirements','Requisiti','需求说明')}),
+      labeled(t('Report notes','Note della relazione','报告备注'),h('textarea',{id:'requirements',rows:3,spellcheck:false,value:d.requirements||'',
+        'aria-label':t('Requirements','Requisiti','需求说明')})),
       h('article',{id:'paperBody'})
     ]),main)
     const signature=m&&WS.reportSvg?JSON.stringify(m):undefined
@@ -254,5 +258,4 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     const name = file.name.replace(/\.[^.]+$/, '') || model.name;
     return create(name, {data:{er:{model}}}, 'report');
   }
-Object.assign(window,{nkReport:{report,reportFrom}})
-export {}
+export {report,reportFrom,type Model,type Hooks as ReportHooks}

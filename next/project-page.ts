@@ -370,4 +370,4 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       },
     });
   }
-Object.assign(window,{nkProjectPage:mount})
+export {mount as mountProjects,type Hooks as ProjectHooks,type Page}

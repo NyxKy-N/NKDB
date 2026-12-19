@@ -43,5 +43,4 @@ import './schema-export'
 
 import './models'
 import './board'
-import './report'
-import './project-page'
+import './studio'

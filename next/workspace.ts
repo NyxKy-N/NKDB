@@ -82,6 +82,6 @@ function dialog(host:HTMLElement,o:Dialog){
   ]),host)
   return host.firstElementChild
 }
-Object.assign(window,{nkWorkspace:{workspace,projects,dialog,dismiss:(host:HTMLElement)=>render(null,host)}})
+Object.assign(window,{nkWorkspace:{dialog,dismiss:(host:HTMLElement)=>render(null,host)}})
 
-export {projects}
+export {projects,workspace}
