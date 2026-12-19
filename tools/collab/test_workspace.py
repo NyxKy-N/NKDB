@@ -179,8 +179,16 @@ with sync_playwright() as pw:
         assert all(peer.evaluate("window.injected")==2 for peer in (a,h))
         if os.getenv('NKDB_JOIN_RETRY'):
             assert all(p.evaluate('window.retryFirstPaint===false') for p in (a,c,d))
+        from time import perf_counter
+        import statistics
+        def stats(peer):
+            return peer.evaluate('''()=>({...DDB.room.diagnostics().metrics,
+                heapBytes:performance.memory?.usedJSHeapSize??null})''')
+        print('Encrypted protocol before restore stress', [stats(peer) for peer in (h,a,c,d)],flush=True)
+        durations=[]
         for _ in range(int(os.environ['NKDB_RESTORE_ROUNDS'])):
             for count in (1, 2):
+                start=perf_counter()
                 panel.locator('[data-log=versions] > div > div').filter(has_text='↶').first.locator('[data-version-action=restore]').click(timeout=15000)
                 for peer in (h,a,c,d):
                     peer.wait_for_function("n=>DDB.room.currentER().entities.length===n",arg=count,timeout=10000)
@@ -196,6 +204,10 @@ with sync_playwright() as pw:
                 assert all(peer.evaluate("DDB.room.currentER()")==expected for peer in (a,c,d))
                 a.wait_for_function("n=>document.querySelectorAll('#trSrc .tr-src-block').length===n+1",arg=count)
                 c.wait_for_function("n=>!!document.querySelector('.noer-node')===(n===2)",arg=count)
+                durations.append(round((perf_counter()-start)*1000))
+        print('Encrypted protocol after restore stress', [stats(peer) for peer in (h,a,c,d)],flush=True)
+        if durations:
+            print('Restore click to all views including automation (ms) median, max',statistics.median(durations),max(durations),flush=True)
         h.wait_for_function('''()=>DDB.room.phase==='READY' && !document.querySelector('[data-version-action=restore]:disabled')''',timeout=20000)
         history=h.evaluate('window.roomHistory()')
         assert len(history)>=2

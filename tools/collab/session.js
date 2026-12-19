@@ -1,6 +1,6 @@
 import {Lifecycle} from './lifecycle.ts';
 import {sameSnapshot} from './snapshot.ts';
-import { checkpoint, frames, assembly, network } from './transport.js';
+import { checkpoint, frames, assembly, network, relayAddress } from './transport.js';
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
 
@@ -231,13 +231,18 @@ window.startCollab = async function (ui, invite) {
   if (invite && !/^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(invite)) throw Error('Invalid invitation');
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
+  const started=performance.now();
+  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0};
+  // TURN discovery is optional. Do not hold the encrypted relay behind a
+  // credential endpoint that may be slow or unreachable on this network.
+  const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
+  let net;
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), 'AES-GCM', false, [
     'encrypt',
     'decrypt',
   ]);
-  const net = await network(),
-    incoming = assembly();
-  let cached, cacheTimer;
+  const incoming = assembly();
+  let cached, cacheTimer, recoveryTimer;
   function mergeCache() {
     if (!cached || stopped) return;
     const bytes = cached;
@@ -585,10 +590,10 @@ window.startCollab = async function (ui, invite) {
     } finally { scratch.destroy(); }
     update();
     if(!capture('↶')) throw Error('Room history full');
-    const guarded=revision();
+    const guarded=mutation;
     if(!await save() || leader!==me || stopped || ui.busy() || renderFailures || retriesByTool.size)throw Error('Recovery point unavailable');
     update();
-    if(revision()!==guarded)throw Error('Concurrent edits');
+    if(mutation!==guarded || doc.store.pendingStructs || doc.store.pendingDs)throw Error('Concurrent edits');
     life.assertActive();
     const before=currentModels(true);
     doc.transact(()=>{
@@ -640,6 +645,9 @@ window.startCollab = async function (ui, invite) {
     setTimeout(() => forget(id), 250);
   }
   // Include deletions: equal state vectors alone cannot confirm a delete.
+  // Local transaction counter for restore barriers. A 32-bit wire stamp
+  // is a reconciliation hint and cannot prove that nothing changed.
+  let mutation=0;
   let stamp, announceTimer, cachedVector;
   // A burst of joining peers shares the same immutable vector until the next edit.
   const stateVector = () => cachedVector ??= Y.encodeStateVector(doc);
@@ -736,6 +744,7 @@ window.startCollab = async function (ui, invite) {
         // must never outrank the live room simply because no reply arrived yet.
         rank = highestRank ? ++highestRank : (highestRank = 1000000);
         ready = true;
+        metrics.initialSyncMs=Math.round(performance.now()-started);
         queueMicrotask(mergeCache);
         announce();
       }
@@ -869,12 +878,16 @@ window.startCollab = async function (ui, invite) {
           if (channel.bufferedAmount > 524288) throw Error('Congestion');
         }
         conn.send(packet);
+        metrics.sentBytes+=packet.byteLength;
         return;
       } catch {
         direct.delete(to);
       }
     }
-    if (relay?.connected) relay.publish(target, packet);
+    if (relay?.connected){
+      relay.publish(target, packet);
+      metrics.sentBytes+=packet.byteLength;
+    }
   }
   // Direct neighbours exchange changes even when the creator has gone.
   // Yjs drops duplicate updates, including those received through a bridge.
@@ -923,13 +936,16 @@ window.startCollab = async function (ui, invite) {
     if (!batch.length) return;
     const bytes = pack(EDIT, batch.length === 1 ? batch[0] : Y.mergeUpdates(batch));
     batch = [];
-    if (peers.size >= 4 && relay?.connected) {
+    // In a direct mesh a room publication would duplicate every edit.
+    // Fan out once via the broker only when at least two peers need it.
+    if (peers.size >= 4 && peers.size-direct.size>=2 && relay?.connected) {
       send('room', bytes);
       for (const id of direct.keys()) send(id, bytes);
     } else broadcast(bytes);
   }
   doc.on('update', (bytes, origin) => {
     if (stopped) return;
+    ++mutation;
     stamp = cachedVector = undefined;
     clearTimeout(announceTimer);
     announceTimer = setTimeout(() => {
@@ -1103,7 +1119,7 @@ window.startCollab = async function (ui, invite) {
       ui.saved?.(names.get(id) || id.slice(0, 5), committed);
     });
   }
-  function receive(id, packet) {
+  function receive(id, packet, roomMessage=false) {
     if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
@@ -1224,7 +1240,9 @@ window.startCollab = async function (ui, invite) {
         dial(who);
       }
     } else if (kind === HELLO) {
-      if (ready && !(body.length === 1 && relay?.connected && leader !== me && members.size >= 3)) {
+      // Only the elected host responds to an empty room-wide vector.
+      // Targeted HELLO remains available when the leader is unreachable.
+      if (ready && !(roomMessage && body.length === 1 && relay?.connected && leader !== me && members.size >= 1)) {
         if (first || body.length === 1) send(id, presence(me, rank, ++seq));
         const delta = Y.encodeStateAsUpdate(doc, body);
         if (delta.length > 2 || first) {
@@ -1378,8 +1396,12 @@ window.startCollab = async function (ui, invite) {
       peer = null;
     }
   }
-  if (window.Peer && window.RTCPeerConnection) startPeer();
-  relay = mqtt.connect(net.relay, {
+  rtcConfig?.then(config=>{
+    if(stopped)return;
+    net=config;
+    startPeer();
+  }).catch(()=>{if(!stopped)ui.networkError?.()});
+  relay = mqtt.connect(relayAddress(), {
     reconnectPeriod: 2500,
     connectTimeout: 7000,
     queueQoSZero: false,
@@ -1417,15 +1439,18 @@ window.startCollab = async function (ui, invite) {
         key,
         data.subarray(12),
       );
+      if(stopped)return;
+      metrics.receivedBytes+=data.byteLength;
+      metrics.firstPeerMs??=Math.round(performance.now()-started);
       const packet = await incoming.add(id, new Uint8Array(bytes));
-      if (packet) receive(id, packet);
+      if (packet) receive(id, packet,path===topic+'room/'+id);
     } catch {
       /* Ignore unauthenticated public broker traffic. */
     }
   }
   // Rotate short-lived relay credentials for new WebRTC connections.
   const refreshIce =
-    window.deepDBNetwork?.credentials &&
+    rtcConfig && window.deepDBNetwork?.credentials &&
     setInterval(
       async () => {
         const fresh = await network();
@@ -1479,7 +1504,7 @@ window.startCollab = async function (ui, invite) {
   snapshotTimer = setInterval(() => publishView().catch(() => {}), 1150);
   if (vaultToken) {
     vaultDirty = ready;
-    if (!host) setTimeout(recover, 3000);
+    if (!host) recoveryTimer=setTimeout(recover, 3000);
   }
 
   if (host) {
@@ -1521,7 +1546,7 @@ window.startCollab = async function (ui, invite) {
     saveTogether, versions, versionData, restoreVersion, grant,
     get viewsPending(){return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering)},
     get phase(){return life.phase},
-    diagnostics:()=>life.diagnostics(),
+    diagnostics:()=>({...life.diagnostics(),metrics:{...metrics}}),
     currentER:()=>{life.assertActive();return read(model,0,false)},
     events:()=>events.slice(),
     get admin(){return admins.has(me);},
@@ -1599,6 +1624,7 @@ window.startCollab = async function (ui, invite) {
       clearInterval(pulse);
       clearTimeout(localTimer);
       clearTimeout(cacheTimer);
+      clearTimeout(recoveryTimer);
       clearTimeout(announceTimer);
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);

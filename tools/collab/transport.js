@@ -146,5 +146,9 @@ export async function network() {
       /* Direct and encrypted relay remain available. */
     }
   peer.config = { iceServers, iceCandidatePoolSize: 2 };
-  return { peer, relay: /^wss:\/\//.test(cfg.relay) ? cfg.relay : 'wss://broker.hivemq.com:8884/mqtt' };
+  return { peer };
+}
+export function relayAddress() {
+  const relay=window.deepDBNetwork?.relay;
+  return /^wss:\/\//.test(relay) ? relay : 'wss://broker.hivemq.com:8884/mqtt';
 }
