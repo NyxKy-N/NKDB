@@ -25,6 +25,7 @@
   },
   "bundle": {
     "active": true,
+    "resources": {"../../desktop/node_modules/electron/dist/": "reader/"},
     "targets": ["nsis","app"],
     "icon": [
       "icons/32x32.png",

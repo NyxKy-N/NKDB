@@ -12,6 +12,7 @@ with sync_playwright() as pw:
       window.isTauri=true
       window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
         const disk=JSON.parse(sessionStorage.getItem('mock-disk')||'{}')
+        if(command==='workspace_electron')return []
         if(command==='workspace_load')return Object.values(disk)
         if(command==='workspace_commit'){
           if(window.failSave)throw Error('Disk full')

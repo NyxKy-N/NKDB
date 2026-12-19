@@ -580,12 +580,14 @@
 
     /* ---------- 视图 ---------- */
     const panels = window.nkPanels?.(root,window.WS.t);
+    const nodeSheet=window.nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const zoomControl = window.nkZoom?.(root.querySelector('#erZoom'), scale => zoomAt(scale/state.view.s));
     function applyView() {
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       board?.paint();
       raster?.view();
+      nodeSheet?.view();
       const z = $('#erZoom');
       if (zoomControl) zoomControl.update(state.view.s);
       else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
@@ -2427,6 +2429,7 @@
       if(!DDB.sqlUnlocked()){ $('#erTabSchema').replaceChildren(); return; }
       if(state.tab!=='schema')return;
       const box = $('#erTabSchema');
+      if(window.nkSchema)return window.nkSchema(box,state.schema,window.WS.t);
       let html = '<div class="insp">';
       if (!state.schema || !state.schema.tables.length) {
         html += '<div class="insp-empty">还没有实体；先添加实体与属性。</div>';
@@ -4469,6 +4472,7 @@
       window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);
       live.stop();
+      nodeSheet?.destroy();
       raster?.destroy();
       panels?.destroy();
       zoomControl?.destroy();

@@ -582,10 +582,12 @@ window.startCollab = async function (ui, invite) {
     setTimeout(() => forget(id), 250);
   }
   // Include deletions: equal state vectors alone cannot confirm a delete.
-  let stamp, announceTimer;
+  let stamp, announceTimer, cachedVector;
+  // A burst of joining peers shares the same immutable vector until the next edit.
+  const stateVector = () => cachedVector ??= Y.encodeStateVector(doc);
   function revision() {
     if (stamp !== undefined) return stamp;
-    const vectors = [...Y.decodeStateVector(Y.encodeStateVector(doc))].sort(([a], [b]) => a - b);
+    const vectors = [...Y.decodeStateVector(stateVector())].sort(([a], [b]) => a - b);
     const deleted = [...Y.createDeleteSetFromStructStore(doc.store).clients].sort(([a], [b]) => a - b);
     let hash = 2166136261;
     for (const c of JSON.stringify([vectors, deleted])) hash = Math.imul(hash ^ c.charCodeAt(0), 16777619);
@@ -813,7 +815,7 @@ window.startCollab = async function (ui, invite) {
   }
   doc.on('update', (bytes, origin) => {
     if (stopped) return;
-    stamp = undefined;
+    stamp = cachedVector = undefined;
     clearTimeout(announceTimer);
     announceTimer = setTimeout(() => {
       announce();
@@ -844,7 +846,7 @@ window.startCollab = async function (ui, invite) {
         render();
       }, document.hidden ? 16 : 8);
   });
-  const hello = (id) => send(id, pack(HELLO, Y.encodeStateVector(doc)));
+  const hello = (id) => send(id, pack(HELLO, stateVector()));
   const presence = (id, order, serial) =>
     pack(
       PRESENT,
@@ -944,7 +946,7 @@ window.startCollab = async function (ui, invite) {
       if (payload.length > 11 || (previous && Date.now() - previous.at < 500)) return;
       inboundSaves.set(id, { nonce, at: Date.now() });
       if (decoder.decode(payload) !== ':' + revision()) {
-        reply(14, Y.encodeStateVector(doc));
+        reply(14, stateVector());
         return;
       }
     } else {

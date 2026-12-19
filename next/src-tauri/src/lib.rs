@@ -1,5 +1,6 @@
 mod storage;
 mod workspace;
+mod electron;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -8,6 +9,7 @@ pub fn run() {
             storage::read_project,
             storage::list_projects,
             workspace::workspace_load,
+            electron::workspace_electron,
             workspace::workspace_commit
         ])
         .setup(|app| {

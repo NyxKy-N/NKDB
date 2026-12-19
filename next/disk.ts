@@ -36,11 +36,12 @@ function encode(k:string,v:unknown){
   if(k.endsWith('/history')){
     if(!Array.isArray(v))throw Error('Invalid project history')
     const pool:string[]=[]
+    const positions=new Map<string,number>()
     const rows=v.map(row=>{
       const db=row?.obj?.database
       if(typeof db?.value!=='string')return row
-      let i=pool.indexOf(db.value)
-      if(i<0)i=pool.push(db.value)-1
+      let i=positions.get(db.value)
+      if(i===undefined){i=pool.push(db.value)-1;positions.set(db.value,i)}
       return {...row,obj:{...row.obj,database:{pool:i}}}
     })
     return JSON.stringify({pool,rows})
@@ -86,6 +87,15 @@ async function init(){
       for(const k of Object.keys(raw).filter(isProject))changes.push({key:k,revision:0,value:raw.getItem(k)})
       for(const [k,v] of await files(legacy))changes.push({key:'file:'+k,revision:0,value:encode(k,v)})
     }finally{legacy.close()}
+    if(!changes.length){
+      const imported=await invoke<Entry[]>('workspace_electron')
+      for(const row of imported){
+        if(row.revision!==0||row.value===null)throw Error('Invalid Electron data')
+        if(row.key.startsWith('file:')&&isFile(row.key.slice(5)))decode(row.key,row.value)
+        else if(!isProject(row.key))throw Error('Unknown Electron entry')
+        changes.push(row)
+      }
+    }
     if(changes.length){
       await invoke('workspace_commit',{changes,migration:true})
       rows=await load()

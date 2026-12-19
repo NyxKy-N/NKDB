@@ -1,0 +1,155 @@
+use super::workspace::Entry;
+use std::{fs, path::Path, process::Command};
+
+// Hold existing LevelDB locks while copying, never create files in the original profile.
+fn copy_tree(from: &Path, to: &Path, locks: &mut Vec<fs::File>) -> std::io::Result<()> {
+    if from.symlink_metadata()?.file_type().is_symlink() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let modified = from.metadata()?.modified()?;
+    let lock = from.join("LOCK");
+    if lock.try_exists()? {
+        if !lock.symlink_metadata()?.is_file() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let file = fs::File::open(lock)?;
+        file.try_lock_shared()
+            .map_err(|_| std::io::ErrorKind::WouldBlock)?;
+        locks.push(file);
+    }
+    fs::create_dir_all(to)?;
+    for item in fs::read_dir(from)? {
+        let item = item?;
+        let dst = to.join(item.file_name());
+        if item.file_type()?.is_dir() {
+            copy_tree(&item.path(), &dst, locks)?
+        } else if item.file_type()?.is_file() {
+            if item.file_name() != "LOCK" {
+                let before = item.metadata()?;
+                let count = fs::copy(item.path(), dst)?;
+                let after = item.path().metadata()?;
+                if count != before.len()
+                    || count != after.len()
+                    || before.modified()? != after.modified()?
+                {
+                    return Err(std::io::ErrorKind::WouldBlock.into());
+                }
+            }
+        } else {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+    }
+    if modified != from.metadata()?.modified()? {
+        return Err(std::io::ErrorKind::WouldBlock.into());
+    }
+    Ok(())
+}
+fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Entry>> {
+    let tmp = tempfile::Builder::new().prefix("nkdb-import-").tempdir()?;
+    let mut locks = Vec::new();
+    for name in ["Local Storage", "IndexedDB"] {
+        let dir = source.join(name);
+        if dir.try_exists()? {
+            copy_tree(&dir, &tmp.path().join(name), &mut locks)?;
+        }
+    }
+    drop(locks);
+    let status = Command::new(exe)
+        .arg(script)
+        .arg(tmp.path())
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .status()?;
+    if !status.success() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(serde_json::from_slice(&fs::read(
+        tmp.path().join("snapshot.json"),
+    )?)?)
+}
+fn profile(id: &str) -> &'static str {
+    if id.split('.').any(|part| part == "exam") {
+        "NKDB Exam"
+    } else {
+        "NKDB"
+    }
+}
+#[test]
+fn isolated() {
+    assert_eq!(profile("app.nkdb.exam.preview"), "NKDB Exam");
+    assert_eq!(profile("app.nkdb.preview"), "NKDB");
+}
+#[tauri::command]
+pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Entry>, String> {
+    use tauri::Manager;
+    let id = &app.config().identifier;
+    let source = if id.starts_with("app.nkdb.smoke.") {
+        app.path()
+            .app_local_data_dir()
+            .map_err(|_| "isolated path")?
+            .join("nkdb-import-test")
+    } else {
+        app.path()
+            .data_dir()
+            .map_err(|_| "missing application data")?
+            .join(profile(id))
+    };
+    if !source.try_exists().map_err(|_| "profile inaccessible")? {
+        return Ok(vec![]);
+    }
+    let bin = if cfg!(target_os = "windows") {
+        "electron.exe"
+    } else if cfg!(target_os = "macos") {
+        "Electron.app/Contents/MacOS/Electron"
+    } else {
+        "electron"
+    };
+    let helper = if cfg!(debug_assertions) {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/node_modules/electron/dist")
+    } else {
+        app.path()
+            .resource_dir()
+            .map_err(|_| "missing reader")?
+            .join("reader")
+    };
+    let exe = helper.join(bin);
+    tauri::async_runtime::spawn_blocking(move || {
+        let script = tempfile::Builder::new()
+            .suffix(".cjs")
+            .tempfile()
+            .map_err(|_| "reader unavailable")?;
+        fs::write(script.path(), include_bytes!("../../electron-reader.cjs"))
+            .map_err(|_| "reader unavailable")?;
+        extract(&source, &exe, script.path()).map_err(|_| "legacy import failed".into())
+    })
+    .await
+    .map_err(|_| "reader interrupted")?
+}
+#[test]
+#[cfg(windows)]
+fn import_copy() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exe = base.join("../../desktop/node_modules/electron/dist/electron.exe");
+    let script = base.join("../electron-reader.cjs");
+    let tmp = tempfile::Builder::new()
+        .prefix("nkdb-import-")
+        .tempdir()
+        .unwrap();
+    assert!(Command::new(&exe)
+        .arg(&script)
+        .arg("--fixture")
+        .arg(tmp.path())
+        .status()
+        .unwrap()
+        .success());
+    let lock = fs::File::open(tmp.path().join("Local Storage/leveldb/LOCK")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(extract(tmp.path(), &exe, &script).is_err());
+    drop(lock);
+    let expected = fs::read(tmp.path().join("snapshot.json")).unwrap();
+    let rows = extract(tmp.path(), &exe, &script).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        serde_json::to_value(rows).unwrap(),
+        serde_json::from_slice::<serde_json::Value>(&expected).unwrap()
+    );
+}

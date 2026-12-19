@@ -4,6 +4,8 @@
 mod storage;
 #[path = "../src/workspace.rs"]
 mod workspace;
+#[path = "../src/electron.rs"]
+mod electron;
 use tauri::Manager;
 
 #[tauri::command]
@@ -20,7 +22,7 @@ addEventListener('DOMContentLoaded',async()=>{
     await window.nkReady
     if(!window.nkDisk)throw Error()
     stage="legacy seed"
-    if(!sessionStorage.getItem('seed')){
+    if(!window.electronFixture&&!sessionStorage.getItem('seed')){
       localStorage.setItem('designerdb:v1:draft:notes',JSON.stringify({kind:'notes',data:{text:'旧项目'}}))
       const q=indexedDB.open('deepDB-studio',1)
       q.onupgradeneeded=()=>q.result.createObjectStore('files')
@@ -38,7 +40,7 @@ addEventListener('DOMContentLoaded',async()=>{
     if(WS.get('notes')?.text!=='旧项目')throw Error()
     if((await WS.file('local/db')).join(',')!=='0,127,255')throw Error()
     if(!(await WS.file('local/history')).some(r=>r.label==='Legacy'&&r.obj.database==='AH//'))throw Error()
-    if(!localStorage.getItem('designerdb:v1:draft:notes'))throw Error()
+    if(!window.electronFixture&&!localStorage.getItem('designerdb:v1:draft:notes'))throw Error()
     stage="mount"
     location.hash='#/tools/er'
     const wait=async selector=>{
@@ -84,12 +86,22 @@ fn main() {
             storage::read_project,
             storage::list_projects,
             workspace::workspace_load,
+            electron::workspace_electron,
             workspace::workspace_commit,
             finish_smoke
         ])
         .setup(move |app| {
             let root = app.path().app_local_data_dir()?;
             assert!(!root.join("workspace.sqlite3").exists());
+            let mut check=CHECK.to_owned();
+            if cfg!(windows) {
+                let base=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                let source=root.join("nkdb-import-test");
+                std::fs::create_dir_all(&source)?;
+                assert!(std::process::Command::new(base.join("../../desktop/node_modules/electron/dist/electron.exe"))
+                    .arg(base.join("../electron-reader.cjs")).arg("--fixture").arg(&source).status()?.success());
+                check.insert_str(0,"window.electronFixture=true;");
+            }
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -97,7 +109,7 @@ fn main() {
             )
             .data_directory(data)
             .visible(false)
-            .initialization_script(CHECK)
+            .initialization_script(check)
             .build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {

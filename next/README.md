@@ -6,7 +6,7 @@ Run npm ci in next, then npm run dev for the standard preview or npm run dev:exa
 
 stage.mjs builds a native bootstrap and one shared Vue runtime for the editor and workspace routes. The home route stays outside Vue. screens.ts uses KeepAlive for workspace pages, including all four collaborative editors. projects.ts renders cards and tabs. panels.ts owns outlines, checks, validation output and collaborative navigation. nodes.ts renders entities, relationships, attributes, document collections, algebra cards and translation tables. Existing editor actions, inspectors, history and sync protocols remain in the compatibility layer. Rebuild tools/collab with npm run build in that directory after editing session.js or snapshot.ts.
 
-edges.ts rasterizes the ER, document and algebra edge layers with OffscreenCanvas in a dedicated Worker. The SVG stays available for interaction, export, unsupported browsers and frames awaiting a new bitmap. Text and form controls stay in the DOM.
+edges.ts rasterizes the ER, document and algebra edge layers with OffscreenCanvas in a dedicated Worker. The SVG stays available for interaction, export, unsupported browsers and frames awaiting a new bitmap. node-canvas.ts draws visible idle ER entities and relationships with labels on a viewport-sized canvas. Vue DOM remains available for interaction, rich states, accessibility and fallback. Attributes and other tools still use DOM nodes. schema.ts renders the standard edition logical schema panel.
 
 ## Desktop data
 
@@ -14,7 +14,7 @@ The Tauri build uses workspace.sqlite3 in the application local data directory. 
 
 The projects-v4 directory retains the latest deepDB/2 snapshot per project. Local backups opens a separate copy. These snapshots exclude history and remain independent of the trash. Neither the database nor these files are encrypted. Preserve the entire app directory, including SQLite journal files, when taking a filesystem backup with the app closed.
 
-Browser, Electron and Tauri profiles are separate. The application does not open another installation's private profile. Export projects or backups from the older app and import them in Projects. Import password-protected backups from Settings. Check names, diagrams and history before removing any older installation. Reconnect external services in the new profile.
+Install desktop dependencies with npm ci in desktop before building Tauri. The preview includes that platform's Electron runtime for migration, increasing bundle size. Close the previous app and back up the profile before upgrading. With no SQLite records or current WebView project data, Tauri copies the corresponding NKDB or NKDB Exam Local Storage and IndexedDB directories to temporary storage. The reader opens the copy with sandboxed renderers and an intercepted local page for ports 17872–17892. It never navigates to the old server. Only supported project keys, databases and history enter SQLite. Existing workspaces are not merged. Multiple populated origins, a locked source or a read error can stop startup. Close the old version and retry. For a different profile or an existing preview workspace, export projects or backups from the older app and import them in Projects. Import password-protected backups from Settings. Check names, diagrams and history before removing any older installation. Reconnect external services in the new profile.
 
 ## Checks
 

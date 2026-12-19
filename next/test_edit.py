@@ -29,6 +29,16 @@ with sync_playwright() as pw:
     page.locator('[data-act=redo]').first.click()
     page.wait_for_function("document.querySelectorAll('#erAttrNodes [data-attr-node]').length===2")
     page.wait_for_selector('#erEdges[data-raster]',state='attached')
+    page.locator('#erCanvas').click(position={'x':40,'y':60})
+    page.wait_for_selector('#erNodes [data-raster]',state='attached')
+    assert page.evaluate("""()=>{
+      const c=document.querySelector('.nk-node-sheet'), r=c.getBoundingClientRect()
+      const n=document.querySelector('.er-entity').getBoundingClientRect()
+      return c.getContext('2d').getImageData((n.x+n.width/2-r.x)*c.width/r.width,(n.y+10-r.y)*c.height/r.height,1,1).data[3]>0
+    }""")
+    page.locator('.er-entity-name').first.dblclick()
+    page.wait_for_selector('#erNodes [contenteditable=true]')
+    page.keyboard.press('Escape')
     assert not errors,errors
     print('PASS retained attribute rename, add, undo, redo, raster')
     browser.close()
