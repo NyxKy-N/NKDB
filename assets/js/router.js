@@ -3,13 +3,14 @@
   // router.ts
   function createRouter(modules) {
     const runtime = window;
+    const exam = false ? __EXAM__ : "NKDB_EXAM" in runtime;
     const routes = /* @__PURE__ */ new Map();
     const register = (key, title, scripts2, tool = false) => {
       routes.set(tool ? "tools/" + key : key === "home" ? "" : key, {
         key,
         title,
         nav: tool || key === "home" ? key : "",
-        scripts: scripts2
+        scripts: exam ? scripts2.filter((s) => s !== "er-schema") : scripts2
       });
     };
     register("home", "NKDB \xB7 Database design teaching tools", ["home-alt"]);

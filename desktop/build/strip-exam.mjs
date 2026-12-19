@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {cleanScript} from './clean-script.mjs';
 export function stripExam(dest) {
+fs.appendFileSync(dest+'/assets/js/version.js','\nself.NKDB_EXAM=true;\n');
 for (const file of ['app','core','er-schema','er','noer','ra','studio','translater','workspace','live','i18n-dict']) {
   const path = dest + '/assets/js/' + file + '.js';
   if(file==='er-schema'){fs.unlinkSync(path);continue;}

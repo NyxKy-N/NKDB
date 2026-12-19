@@ -1,6 +1,7 @@
 // Rebuild the static site's loader from next/ with:
 // node_modules/.bin/esbuild router.ts --bundle --define:__NEXT__=false --outfile=../assets/js/router.js
 declare const __NEXT__:boolean
+declare const __EXAM__:boolean
 type Route={key:string,nav:string,title:string,scripts:string[]}
 type Runtime=Window & {
   DDB_HOMEALT?:unknown, boardTools?:unknown, nkMap?:unknown,mountChangelog?:unknown,
@@ -8,10 +9,11 @@ type Runtime=Window & {
 }
 export function createRouter(modules:Record<string,()=>string>){
   const runtime=window as Runtime
+  const exam=__NEXT__?__EXAM__:'NKDB_EXAM' in runtime
   const routes=new Map<string,Route>()
   const register=(key:string,title:string,scripts:string[],tool=false)=>{
     routes.set(tool?'tools/'+key:key==='home'?'':key,{
-      key,title,nav:tool||key==='home'?key:'',scripts
+      key,title,nav:tool||key==='home'?key:'',scripts:exam?scripts.filter(s=>s!=='er-schema'):scripts
     })
   }
   register('home','NKDB · Database design teaching tools',['home-alt'])
