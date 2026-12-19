@@ -26,7 +26,7 @@ function select(state:Selection,ntype:string,id:string,attrId?:string){
 type Cache={delete(el:HTMLElement):unknown}
 function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute|null,
   pan:{vx:number,vy:number,sx:number,sy:number,moved:boolean}|null,
-  markup:Cache,drawn:Cache,applyView:()=>void){
+  drawn:Cache,applyView:()=>void){
   const d=attr||drag
   if(!d){
     if(pan){
@@ -51,15 +51,13 @@ function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute
   if(child){
     Object.assign(model,{ox:d.ax,oy:d.ay})
     drawn.delete(d.el)
-  }else markup.delete(d.el)
+  }
   d.el.style.transform='translate('+(x-(child?d.hw:0))+'px,'+(y-(child?d.hh:0))+'px)'
   return true
 }
-function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,markup:Cache,
+function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,
   live:{active:boolean,update:(immediate:boolean)=>void},save:()=>void){
   if(!span||span.isContentEditable)return
-  const owner=span.closest<HTMLElement>('[data-node],[data-attr-node]')
-  if(owner)markup.delete(owner)
   span.contentEditable='true'
   span.textContent=old
   span.focus()

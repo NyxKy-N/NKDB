@@ -1,0 +1,72 @@
+<div class="tool">
+  <div class="tool-bar">
+    <div class="tool-title"><b>designQT</b><span class="tool-mode">basic · 关系代数</span></div>
+    <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>
+      <div class="dd-file-pop">
+        <button class="btn btn--sm" data-act="new">新建</button>
+        <button class="btn btn--sm" data-act="sample">示例</button>
+        <button class="btn btn--sm" data-act="save">保存</button>
+        <button class="btn btn--sm" data-act="open">打开</button>
+        <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>
+        <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
+      </div>
+    </details>
+    <span class="sep"></span>
+    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>
+    <span class="sep"></span>
+    <button class="btn btn--sm" data-act="layout">自动布局</button>
+    <span class="spacer"></span>
+    <button class="btn btn--sm btn--primary" data-act="gen">生成表达式</button>
+  </div>
+  <div class="tool-body">
+    <aside class="tool-left">
+      <div class="panel-body">
+        <div class="panel-title">添加操作</div>
+        <div class="ra-ops">
+          <button class="btn btn--sm" data-act="add-op" data-kind="relation" title="填入占位符：基表">▤ 关系</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="select" title="σ 选择">σ 选择</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="project" title="π 投影">π 投影</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="rename" title="ρ 重命名">ρ 重命名</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="join" title="⋈ 连接">⋈ 连接</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="product" title="× 笛卡尔积">× 积</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="union" title="∪ 并">∪ 并</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="intersect" title="∩ 交">∩ 交</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="diff" title="− 差">− 差</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="group" title="γ 分组聚合">γ 聚合</button>
+          <button class="btn btn--sm" data-act="add-op" data-kind="division" title="÷ 除">÷ 除</button>
+        </div>
+        <div class="hint">先点占位符再选操作；选中节点会包一层。</div>
+      </div>
+      <div class="panel-body">
+        <div class="panel-title">表达式树</div>
+        <div class="outline-list" id="raOutline"></div>
+      </div>
+      <div class="panel-body">
+        <div class="panel-title">快捷键</div>
+        <div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除节点 · Esc 取消选中 · 滚轮缩放画布</div>
+      </div>
+    </aside>
+    <div class="tool-canvas">
+      <div class="canvas" id="raCanvas">
+        <div class="world" id="raWorld">
+          <svg class="edges" id="raEdges" width="4000" height="3000"></svg>
+          <div class="nodes" id="raNodes"></div>
+        </div>
+        <div class="ra-root-empty" id="raHint"><b>还没有表达式</b><span>点击左侧「▤ 关系」开始，或先点「示例」</span></div>
+        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out">−</button><span class="zval" id="raZoom">100%</span><button class="icon-btn" data-act="zoom-in">＋</button><button class="icon-btn" data-act="zoom-fit" title="适应画布">⤢</button></div></div>
+        <div class="canvas-legend">σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ ∩ − 集合运算 · γ 聚合</div>
+      </div>
+    </div>
+    <aside class="tool-right">
+      <div class="tabbar">
+        <button class="tab active" data-tab="insp">属性</button>
+        <button class="tab" data-tab="checks">检查<span class="cnt" id="raCheckCnt"></span></button>
+        <button class="tab" data-tab="expr">表达式</button>
+      </div>
+      <div class="tab-panel" id="raTabInsp"></div>
+      <div class="tab-panel hidden" id="raTabChecks"></div>
+      <div class="tab-panel hidden" id="raTabExpr"></div>
+    </aside>
+  </div>
+</div>

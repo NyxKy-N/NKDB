@@ -1,0 +1,77 @@
+<div class="tool">
+  <div class="tool-bar">
+    <div class="tool-title"><b>designER</b><span class="tool-mode">{{isFull?'FULL':'BASIC'}}</span></div>
+    <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>
+      <div class="dd-file-pop">
+    <button class="btn btn--sm" data-act="new" title="新建空白模型">新建</button>
+    <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>
+    <button class="btn btn--sm" data-act="open">打开</button>
+    <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>
+    <button class="btn btn--sm" data-act="export-svg" title="导出为 .svg 矢量图">导出 SVG</button>
+    <button class="btn btn--sm" data-act="export-png" title="导出为 .png 图片">导出 PNG</button>
+    <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
+      </div>
+    </details>
+    <button class="btn btn--sm" data-act="live">P2P</button>
+    <span class="sep"></span>
+    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>
+    <span class="sep"></span>
+    <button class="btn btn--sm" data-act="add-entity">＋ 实体</button>
+    <button class="btn btn--sm" data-act="add-rel">＋ 关系</button>
+    <button class="btn btn--sm" data-act="add-attr-sel" title="给选中的实体 / 关系添加属性">＋ 属性</button>
+    <span class="sep"></span>
+    <button class="btn btn--sm" data-act="layout" title="重新排布所有元素">自动布局</button>
+  </div>
+  <div class="tool-body">
+    <aside class="tool-left">
+      <div class="panel-body">
+        <div class="panel-title">添加元素</div>
+        <button class="btn btn--sm btn--block er-add-btn" data-act="add-entity"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.3" y="4.5" width="11.4" height="7" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i><span class="cn">实体</span><span class="en">Entity</span><span class="it">Entità</span></button>
+        <button class="btn btn--sm btn--block er-add-btn" data-act="add-rel"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 13.6 8 8 13.6 2.4 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></i><span class="cn">关系</span><span class="en">Relationship</span><span class="it">Associazione</span></button>
+        <button class="btn btn--sm btn--block er-add-btn" data-act="add-attr-sel" title="给选中的实体 / 关系添加属性"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></svg></i><span class="cn">属性</span><span class="en">Attribute</span><span class="it">Attributo</span></button>
+        <div class="hint">属性以小球围绕实体；点击编辑，拖动移动。</div>
+      </div>
+      <div class="panel-body">
+        <div class="panel-title">模型结构 <span class="hint" id="erCount"></span></div>
+        <div class="outline-list" id="erOutline"></div>
+      </div>
+      <div class="panel-body">
+        <div class="panel-title">快捷键</div>
+        <div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除 · Esc 取消<br>双击改名 · 滚轮缩放 · 拖动平移</div>
+      </div>
+    </aside>
+    <div class="tool-canvas">
+      <div class="canvas" id="erCanvas">
+        <div class="world" id="erWorld">
+          <svg class="edges" id="erEdges"></svg>
+          <div class="overlay" id="erOverlay"></div>
+          <div class="nodes" id="erNodes"></div>
+          <div class="attr-layer" id="erAttrNodes"></div>
+        </div>
+        <div class="canvas-hint" id="erHint">
+          <b>空白模型</b><span>从「＋ 实体」开始</span>
+        </div>
+        <div class="node-menu" id="erMenu" hidden></div>
+        <div class="node-menu edge-menu" id="erEdgeMenu" hidden></div>
+      </div>
+      <div class="canvas-tools">
+        <div class="zoom-chip">
+          <button data-act="zoom-out" title="缩小">−</button>
+          <span class="zval" id="erZoom">100%</span>
+          <button data-act="zoom-in" title="放大">＋</button>
+          <button data-act="zoom-fit" title="适应画布">⤢</button>
+        </div>
+      </div>
+      <div class="canvas-legend">
+        <span><i class="lg-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.3" y="4.5" width="11.4" height="7" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i><span>实体</span></span><span><i class="lg-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 13.6 8 8 13.6 2.4 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></i><span>关系</span></span><span><i class="lg-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></svg></i><span>属性</span></span><span><i class="lg-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.6" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.8 8h6.6M11.4 8v2M13.4 8v1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></i><span>主键</span></span><span>(min,max) 参与基数</span>
+      </div>
+    </div>
+    <aside class="tool-right">
+      <div class="tabbar" id="erTabs">
+        <button class="tab active" data-tab="insp">属性</button>
+      </div>
+      <div class="tab-panel" id="erTabInsp"></div>
+    </aside>
+  </div>
+</div>

@@ -1,4 +1,4 @@
-import {createApp, h, ref} from 'vue'
+import {createApp, h, ref, render, Fragment} from 'vue'
 
 function mountZoom(host: HTMLElement, zoom: (scale:number)=>void) {
   const scale = ref(100)
@@ -44,3 +44,5 @@ import './schema-export'
 import './models'
 import './board'
 import './studio'
+
+Object.assign(window,{nkVue:{createApp,h,ref,render,Fragment}})

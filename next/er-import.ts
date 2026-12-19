@@ -1,3 +1,4 @@
+declare const __EXAM__:boolean
 /** Read legacy designerdb.io items without mutating the source archive. */
 type RecordValue=Record<string,unknown>
 type Point={id:string,x:number,y:number}
@@ -27,11 +28,11 @@ function cardinality(value:unknown){
 }
 function attribute(item:RecordValue,id:string):Field{
   const name=String(item._name||'attr'),identifier=!!item._identifier
-  const schema=(window as Window&{ERSCHEMA?:{guessType?:(name:string)=>string}}).ERSCHEMA
+  const schema=__EXAM__?undefined:(window as Window&{ERSCHEMA?:{guessType?:(name:string)=>string}}).ERSCHEMA
   const card=cardinality(item._cardinality)
   const plain=!card||(card.min===1&&card.max==='1')
   return {
-    id:'a_er'+id,name,type:schema?.guessType?.(name)||(identifier?'INT':'VARCHAR(64)'),
+    id:'a_er'+id,name,type:__EXAM__?'':schema?.guessType?.(name)||(identifier?'INT':'VARCHAR(64)'),
     key:identifier,partial:false,multi:card?.max==='N',min:plain?0:card.min,
     nocard:plain,composite:false,x:null,y:null,children:[]
   }

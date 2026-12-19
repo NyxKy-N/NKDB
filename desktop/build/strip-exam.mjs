@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import {cleanScript} from './clean-script.mjs';
-export function stripExam(dest) {
+export function stripExam(dest, compiled=new Set()) {
 for (const file of ['app','core','er-schema','er','noer','ra','studio','translater','workspace','live','i18n-dict']) {
+  if(compiled.has(file))continue;
   const path = dest + '/assets/js/' + file + '.js';
   if(file==='er-schema'){fs.unlinkSync(path);continue;}
   fs.writeFileSync(path, cleanScript(file, fs.readFileSync(path, 'utf8')));
