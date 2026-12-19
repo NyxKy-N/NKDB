@@ -36,7 +36,7 @@ function pickOpenSectorAngles(n:number, blocked:number[]) {
   // Preserve the greedy order so adding a sibling never changes earlier angles.
   return chosen;
 }
-function edgePoint(from:Point, to:Point, shape:Shape) {
+export function edgePoint(from:Point, to:Point, shape:Shape) {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy) || 1;

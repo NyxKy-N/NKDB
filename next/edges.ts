@@ -1,3 +1,5 @@
+import {size} from './dimensions'
+import {edgePoint} from './geometry'
 import {pathBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
@@ -5,14 +7,16 @@ type Box=Point&{w:number,h:number}
 type Field={id:string,key?:boolean,children?:Field[],x?:number,y?:number}
 type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
 type Drag={ntype:string,id:string,model:Entity}
-type Model={entities:Entity[],relationships:{participants:{entityId:string}[]}[],isas:{parentId:string,childIds:string[]}[]}
+type Participant={id:string,entityId:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
+type Relation=Point&{id:string,name:string,participants:Participant[]}
+type Model={entities:Entity[],relationships:Relation[],isas:{parentId:string,childIds:string[]}[]}
 type Row=Box&{attrId:string,el:HTMLElement,model:Field}
 type Layout=Point&{rows:Row[]}
 type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Row,line:SVGLineElement}
 type Ink={stroke:string,width:number,alpha:number}
 type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
-type Job={patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
+type Job={changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // This function is serialized into an isolated worker, so it has no external dependencies.
 function rasterWorker(){
@@ -28,6 +32,7 @@ function rasterWorker(){
       for(let i=0;i<patch.length;i+=6)lines.set(patch.subarray(i+1,i+6),patch[i])
     }
     if(data.vectors)vectors=data.vectors
+    if(data.changedVectors)for(const [i,v] of data.changedVectors)vectors[i]=v
     const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
     if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
     const ctx=surface.getContext('2d')!
@@ -83,14 +88,15 @@ function rasterWorker(){
   }
 }
 
-function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>){
+function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakMap<Element,number>){
   const vectors:Vector[]=[]
   for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not(.e-keyhit)')){
+    indices.set(node,vectors.length)
     const known=cache.get(node)
     if(known){vectors.push(known);continue}
     const num=(key:string)=>Number(node.getAttribute(key))
     const css=getComputedStyle(node)
-    if(css.display==='none'||css.visibility==='hidden')continue
+    if(css.display==='none'||css.visibility==='hidden'){indices.delete(node);continue}
     let path:string
     if(node.localName==='path')path=node.getAttribute('d')||''
     else if(node.localName==='line')path='M'+num('x1')+','+num('y1')+'L'+num('x2')+','+num('y2')
@@ -125,6 +131,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // pointer moves while a worker job is in flight.
   const slots=new Map<string,number>(), pending=new Set<string>()
   let ink:Ink[]|undefined
+  const changedVectors=new Map<number,Vector>()
+  let indices=new WeakMap<Element,number>()
   let vectorDirty=true,cache=new WeakMap<Element,Vector>()
   const style=document.createElement('style')
   style.textContent='#'+edges.id+'[data-raster]{opacity:0!important}'
@@ -168,7 +176,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
             ctx!.drawImage(bitmap,0,0)
             canvas.hidden=false
             if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
-            if(pending.size)patchFrame()
+            if(pending.size||changedVectors.size)patchFrame()
           }else schedule()
           bitmap.close()
         }
@@ -187,7 +195,12 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         })
       }
       const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
-      if(vectorDirty){job.vectors=vectorsFor(edges,cache);vectorDirty=false}
+      if(vectorDirty){
+        indices=new WeakMap()
+        job.vectors=vectorsFor(edges,cache,indices)
+        vectorDirty=false
+      }else if(changedVectors.size)job.changedVectors=[...changedVectors]
+      changedVectors.clear()
       if(dirty){
         const keys=Object.keys(stems)
         slots.clear()
@@ -222,23 +235,73 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     else {seq++;fallback()}
   }
   const changes=new MutationObserver(records=>{
-    if(records.every(r=>r.type==='attributes'&&r.target instanceof SVGLineElement&&
-      r.target.classList.contains('attr')&&['x1','x2','y1','y2'].includes(r.attributeName!)))return
-    for(const r of records)if(r.type==='attributes')cache.delete(r.target as Element)
-    geometry()
+    let rebuild=false
+    for(const record of records){
+      const node=record.target
+      if(record.type!=='attributes'||!(node instanceof SVGElement)){rebuild=true;continue}
+      const attr=record.attributeName
+      if(node instanceof SVGLineElement&&node.classList.contains('attr')&&
+        ['x1','x2','y1','y2'].includes(attr!))continue
+      const slot=indices.get(node),old=cache.get(node)
+      if(!vectorDirty&&attr==='d'&&node instanceof SVGPathElement&&slot!==undefined&&old&&!old.arrow){
+        const path=node.getAttribute('d')||''
+        const box=pathBounds(node,path),pad=Math.max(2,old.width*2)
+        const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
+        const updated={...old,path,bounds}
+        cache.set(node,updated)
+        changedVectors.set(slot,updated)
+      }else{cache.delete(node);rebuild=true}
+    }
+    if(rebuild)geometry()
+    else if(changedVectors.size)patchFrame()
   })
   changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','d','points','x1','y1','x2','y2','cx','cy','r','stroke','stroke-width','fill','marker-end']})
   const theme=new MutationObserver(()=>{cache=new WeakMap();vectorDirty=true;schedule()})
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']})
+  // During a gesture only simple straight links can be re-routed locally.
+  // Cache references for this gesture only. Reconciliation, remote updates
+  // and a different drag invalidate them before the next pointer frame.
+  type Link={path:SVGPathElement,label:HTMLElement,field:Participant,relation:Box}
+  let localLinks=new WeakMap<Drag,Link[]>()
+  function incident(drag:Drag,model:Model,overlay:HTMLElement,clip:(name:string,limit:number)=>string){
+    const known=localLinks.get(drag)
+    if(known)return known
+    const links:Link[]=[]
+    for(const rel of model.relationships){
+      const endpoints=rel.participants.filter(p=>p.entityId===drag.id)
+      if(!endpoints.length)continue
+      const field=endpoints[0]
+      if(endpoints.length!==1||field.bendX||field.bendY)return
+      const from=CSS.escape(rel.id),to=CSS.escape(drag.id)
+      const path=edges.querySelector<SVGPathElement>('path[data-from="'+from+'"][data-to="'+to+'"]')
+      const label=overlay.querySelector<HTMLElement>('[data-rel-id="'+from+'"][data-pid="'+CSS.escape(field.id)+'"]')
+      if(!path||!label)return
+      const {w,h}=size('relationship',clip(rel.name,14))
+      links.push({field,path,label,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
+    }
+    localLinks.set(drag,links)
+    return links
+  }
+  function reroute(links:Link[],box:Box){
+    const entity={...box,ntype:'entity'}
+    for(const {path,label,field,relation} of links){
+      const a=edgePoint(relation,entity,{...relation,ntype:'relationship'})
+      const b=edgePoint(entity,relation,entity)
+      const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1
+      path.setAttribute('d','M'+a.x+','+a.y+' L'+b.x+','+b.y)
+      label.style.left=(a.x+.58*dx-14*dy/len+(field.labelX||0))+'px'
+      label.style.top=(a.y+.58*dy+14*dx/len+(field.labelY||0))+'px'
+    }
+  }
   return {
-    // A disconnected entity with automatic fields is a rigid group. Translate
+    // An entity with automatic fields is a rigid group. Translate
     // its existing geometry and leave routing, layout and other owners alone.
-    // Complex keys, manual anchors and relationships need the general layout.
-    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>){
+    // Complex keys, manual anchors and special routes need the general layout.
+    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},overlay:HTMLElement,clip:(name:string,limit:number)=>string){
       const entity=drag.model
       if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
          !model.entities.includes(entity)||entity.fks?.length||
-         model.relationships.some(r=>r.participants.some(p=>p.entityId===entity.id))||
+         config.bridges||(config.lines&&config.lines!=='straight')||
          model.isas.some(i=>i.parentId===entity.id||i.childIds.includes(entity.id)))return false
       const group=layout['entity:'+entity.id]
       if(!group||!group.rows.length||group.rows.length!==entity.attributes.length)return false
@@ -247,6 +310,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         if(row.model!==a||a.key||a.children?.length||a.x!=null||a.y!=null||
           !stem||stem.attr!==row||!stem.line.isConnected||!row.el.isConnected)return false
       }
+      const links=incident(drag,model,overlay,clip)
+      if(!links||links.some(l=>!l.path.isConnected||!l.label.isConnected))return false
       const box=stems[group.rows[0].attrId].parent
       const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
       group.x+=dx;group.y+=dy
@@ -263,10 +328,12 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         line.setAttribute('x2',String(stem.p2.x));line.setAttribute('y2',String(stem.p2.y))
         pending.add(row.attrId)
       }
+      reroute(links,box)
       patchFrame()
       return true
     },
     update(next:Record<string,Stem>){
+      localLinks=new WeakMap()
       const keys=Object.keys(next)
       if(!dirty&&keys.length===slots.size){
         for(const key of keys){

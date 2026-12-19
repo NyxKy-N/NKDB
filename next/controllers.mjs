@@ -93,7 +93,7 @@ export function mountViews(out,exam){
         pendingFrame=true;
         requestAnimationFrame(()=>{
           pendingFrame=false;
-          if(drag&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs))board.paint();
+          if(drag&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,overlayEl,clipLabel))board.paint();
           else drawEdges()
         });
       }`,

@@ -1,5 +1,5 @@
 """Run per build in a fresh Chrome context. JSON lines are safe to archive."""
-import functools, http.server, json, statistics, sys, threading
+import os, functools, http.server, json, statistics, sys, threading
 from playwright.sync_api import sync_playwright
 
 class Static(http.server.SimpleHTTPRequestHandler):
@@ -12,17 +12,21 @@ def measure(page, url, size):
     page.set_default_timeout(90000)
     page.goto(url + "#/about")
     page.wait_for_selector(".info-page")
-    page.evaluate("""size => {
+    page.evaluate("""([size,linked]) => {
       const entities=Array.from({length:size},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
         attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]
       }));
+      const relationships=linked?entities.slice(1).map((e,i)=>({
+        id:'r'+i,name:'Link'+i,x:entities[i].x+192,y:entities[i].y+75,attributes:[],
+        participants:[entities[i],e].map((n,j)=>({id:'p'+i+'_'+j,entityId:n.id,min:0,max:'N',role:''}))
+      })):[];
       const start=performance.now();
-      if(!WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
+      if(!WS.save('er',{model:{name:'Large',entities,relationships,isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
       window.renderStart=performance.now();
       window.writeTime=renderStart-start;
       location.hash='#/tools/er'
-    }""", size)
+    }""", [size,os.getenv("NKDB_BENCH_LINKS")=="1"])
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     stats=page.evaluate("""async () => {
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())));
