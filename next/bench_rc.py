@@ -12,21 +12,35 @@ def measure(page, url, size):
     page.set_default_timeout(90000)
     page.goto(url + "#/about")
     page.wait_for_selector(".info-page")
-    page.evaluate("""([size,linked]) => {
+    topology=os.getenv("NKDB_BENCH_TOPOLOGY","chain" if os.getenv("NKDB_BENCH_LINKS")=="1" else "none")
+    if topology not in ("grid","chain","none"):
+        raise ValueError("Choose grid, chain or none")
+    page.evaluate("""([size,topology]) => {
       const entities=Array.from({length:size},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
         attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]
       }));
-      const relationships=linked?entities.slice(1).map((e,i)=>({
+      const relationships=topology==="chain"?entities.slice(1).map((e,i)=>({
         id:'r'+i,name:'Link'+i,x:entities[i].x+192,y:entities[i].y+75,attributes:[],
         participants:[entities[i],e].map((n,j)=>({id:'p'+i+'_'+j,entityId:n.id,min:0,max:'N',role:''}))
       })):[];
+      if(topology==='grid'){
+        for(let i=0;i<size;i++){
+          for(const step of [1,15]){
+            if(i+step>=size||(step===1&&i%15===14))continue
+            const a=entities[i],b=entities[i+step],id='grid'+i+'_'+step
+            relationships.push({id,name:'Link'+i,x:(a.x+b.x)/2,y:(a.y+b.y)/2,attributes:[],
+              participants:[a,b].map((n,j)=>({id:id+'p'+j,entityId:n.id,min:0,max:'N',role:''}))})
+          }
+        }
+      }
+      window.expectedLinks=relationships.length
       const start=performance.now();
       if(!WS.save('er',{model:{name:'Large',entities,relationships,isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
       window.renderStart=performance.now();
       window.writeTime=renderStart-start;
       location.hash='#/tools/er'
-    }""", [size,os.getenv("NKDB_BENCH_LINKS")=="1"])
+    }""", [size,topology])
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     frames=int(os.getenv("NKDB_BENCH_FRAMES","30"))
     if not 30<=frames<=3600:
@@ -56,8 +70,10 @@ def measure(page, url, size):
       await frame();
       if(node.getBoundingClientRect().x===r.x)throw Error('drag not applied');
       const a=performance.now(), data=JSON.stringify(await WS.pack()), b=performance.now();
-      if(JSON.parse(data).data.er.model.entities.length===0)throw Error('empty');
-      return {render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
+      const packed=JSON.parse(data).data.er.model
+      if(packed.entities.length===0)throw Error('empty');
+      if(packed.relationships.length!==expectedLinks)throw Error('missing links')
+      return {relationships:expectedLinks,render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
         load:performance.getEntriesByType('navigation')[0].loadEventEnd,
         requests:performance.getEntriesByType('resource').length,heapMiB:Math.max(...heap)/1048576,samples}
     }""",frames)
@@ -71,7 +87,7 @@ def measure(page, url, size):
     page.wait_for_timeout(1000)
     stats.update(taskPct=(task()-start)*100,fps=1000/statistics.mean(times),frames=len(times),p95=sorted(times)[math.ceil(.95*len(times))-1],slowPct=100*sum(t>1000/30 for t in times)/len(times),drag=statistics.median(times))
     assert not errors,errors
-    return dict(size=size,**{k:round(v,2) for k,v in stats.items()})
+    return dict(size=size,topology=topology,**{k:round(v,2) for k,v in stats.items()})
 
 with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=sys.argv[1])) as server, sync_playwright() as pw:
     threading.Thread(target=server.serve_forever,daemon=True).start()
