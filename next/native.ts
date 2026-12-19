@@ -7,16 +7,18 @@ type RecordRow=[string,string,string]
 if(isTauri()){
   const ws=(window as unknown as {WS:WSApi}).WS
   const t=ws.t
-  let queue=Promise.resolve()
+  // The workspace owns ordering. Never convert a rejected backup into a saved version.
+  let pending=Promise.resolve()
   const warn=()=>alert(t('Local backup failed. Export a copy.','Backup locale non riuscito. Esporta una copia.','本机备份失败，请导出副本。'))
   Object.assign(window,{nkStore(id:string,project:Project){
     const payload=JSON.stringify(project)
-    queue=queue.then(()=>invoke<void>('store_project',{id,payload})).catch(warn)
-    return queue
+    const write=invoke<void>('store_project',{id,payload})
+    pending=write.catch(()=>{})
+    return write
   }})
   async function browse(){
     try{
-      await queue
+      await pending
       const rows=await invoke<RecordRow[]>('list_projects')
       const dialog=document.createElement('dialog')
       dialog.className='ws-dialog'
@@ -31,7 +33,7 @@ if(isTauri()){
       }
       render(h('section',[
         h('h2',t('Restore as copy','Ripristina come copia','恢复为副本')),
-        rows.length?rows.map(([id,name,date])=>h('p',[h('button',{class:'btn',onClick:()=>restore(id)},name+' · '+new Date(date).toLocaleString())])):h('p',t('No backups yet','Nessun backup','暂无备份')),
+        rows.length?rows.map(([id,name,date])=>h('p',[h('button',{class:'btn',onClick:()=>restore(id)},name+(id.startsWith('previous:')?t(' · Previous backup',' · Backup precedente',' · 上一份备份'):'')+' · '+new Date(date).toLocaleString())])):h('p',t('No backups yet','Nessun backup','暂无备份')),
         h('button',{class:'btn',onClick:close},t('Close','Chiudi','关闭'))
       ]),dialog)
       document.body.append(dialog)
