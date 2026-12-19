@@ -4,7 +4,7 @@ type Attr=Label&{id:string,name:string,type:string,key?:boolean,partial?:boolean
 type RecordNode={id:string,name:string,x:number,y:number,attributes:Attr[]}
 type Entity=RecordNode&{weak:boolean,fks:{id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean|null}[]}
 type Relationship=RecordNode&{participants:(Label&{id:string,bendX:number,bendY:number,entityId:string,min:number,max:string,role:string})[]}
-type ER={name?:string,locked?:{id:string}[],annotations?:{id:string,name:string,author:string,at:number,parentId:string,target:string,x:number,y:number,color:string,region:boolean,resolved:boolean}[],
+type ER={name?:string,locked?:{id:string}[],annotations?:{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId:string,target:string,x:number,y:number,color:string,region:boolean,resolved:boolean}[],
   entities?:Entity[],relationships?:Relationship[],isas?:{id:string,name:string,x:number,y:number,parentId:string|null,childIds:string[],totality:string,exclusivity:string}[]}
 function numOrNull(v:unknown){return typeof v==='number'&&Number.isFinite(v)?v:null}
 function normalizeER(value:ER,uid:Uid){
@@ -39,7 +39,7 @@ function normalizeER(value:ER,uid:Uid){
       version: 1,
       name: model.name || 'Untitled ER model',
       locked:(model.locked||[]).map(l=>({id:l.id})),
-      annotations:(model.annotations||[]).map(a=>({id:a.id,name:String(a.name),author:String(a.author||''),at:numOrNull(a.at)||0,parentId:a.parentId||'',target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
+      annotations:(model.annotations||[]).map(a=>({id:a.id,name:String(a.name),...(typeof a.owner==='string'&&a.owner?{owner:a.owner}:{}),...(typeof a.fieldId==='string'&&a.fieldId?{fieldId:a.fieldId}:{}),...(a.edited?{edited:numOrNull(a.edited)||0}:{}),author:String(a.author||''),at:numOrNull(a.at)||0,parentId:a.parentId||'',target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
       entities: (model.entities || []).map(function (e) {
         return {
           id: e.id || uid('ent'), type: 'entity', name: e.name || 'Entity',

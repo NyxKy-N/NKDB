@@ -751,7 +751,29 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
       const cnt = $('#erCheckCnt');
       let checks:Issue[] = [];
-      try { checks = ERSCHEMA.checks(state.model); } catch (e) { checks = []; }
+      try {
+        checks = ERSCHEMA.checks(state.model)
+        const nested=(owner:Owner,ntype:string)=>{
+          for(const a of owner.attributes){
+            if(!a.composite&&!a.children?.length)continue
+            const names=new Set<string>()
+            const issue=(attrId:string,text:string)=>checks.push({
+              level:'err',msg:owner.name+'.'+a.name+' · '+text,target:{id:owner.id,ntype,attrId}
+            })
+            if(!a.children?.length)issue(a.id,WS.t('Empty composite attribute','Attributo composto vuoto','复合属性缺少子属性'))
+            for(const child of a.children||[]){
+              const key=child.name.trim().toLowerCase()
+              if(!key)issue(child.id,WS.t('Missing subattribute name','Sottoattributo senza nome','子属性缺少名称'))
+              else if(names.has(key))issue(child.id,WS.t('Duplicate subattribute','Sottoattributo duplicato','子属性重名')+' · '+child.name)
+              names.add(key)
+            }
+          }
+        }
+        for(const owner of state.model.entities)nested(owner,'entity')
+        for(const owner of state.model.relationships)nested(owner,'relationship')
+      }catch{
+        checks.push({level:'err',msg:WS.t('Validation incomplete. Check imported data.','Controllo incompleto. Verifica i dati importati.','检查未完成，请核对导入数据。')})
+      }
       issueCount=checks.length
       const issues = checks.filter(function (c) { return c.level !== 'info'; });
       if (cnt) {

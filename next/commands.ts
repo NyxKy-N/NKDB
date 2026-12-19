@@ -177,7 +177,7 @@ function er(act:string,btn:HTMLElement,services:Er){
     case 'zoom-out': zoomAt(1 / 1.15); break;
     case 'zoom-fit': fitView(); break;
     case 'locate':
-      select(d.ntype, d.id);
+      select(d.ntype, d.id, d.attrId);
       centerNode(d.ntype, d.id);
       break;
     case 'del-node': select(d.ntype, d.id); delNode(d.ntype, d.id); break;

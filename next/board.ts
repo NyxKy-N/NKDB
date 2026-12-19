@@ -3,14 +3,14 @@ import {h,render,ref,defineComponent,type VNode} from 'vue'
 type XY={x:number,y:number}
 type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null,ox?:number|null,oy?:number|null,children?:Field[]}
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
-type Mark=XY&{id:string,name:string,author:string,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
+type Mark=XY&{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
   t:(a:string,b:string,c:string)=>string,root:HTMLElement,ids:Set<string>,list:()=>Item[],selected:()=>Item[],locked:(id:string)=>boolean,
   select:(type:string,id:string,attr?:string)=>void,jump:(x:number,y:number)=>void,
   state:{model:{annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string|null},
   config:Record<string,string|boolean>&{color?:string,lines?:string},saveConfig:()=>void,
   findAttr:(id:string)=>Field|undefined,resetCache:()=>void,edges:()=>void,fitView:()=>void,changed:()=>void,paint:()=>void,
-  ask:(prompt:string,old?:string)=>Promise<string|null>,nickname:()=>string,uid:(kind:string)=>string,center:()=>XY,
+  ask:(prompt:string,old?:string)=>Promise<string|null>,members:()=>string[],nickname:()=>string,uid:(kind:string)=>string,center:()=>XY,
   uniqueName:(name:string,others:string[])=>string,point:(e:PointerEvent)=>XY,marks:HTMLElement
 }
 function dialog(className:string){
@@ -71,7 +71,15 @@ function controls(c:Board){
     nodes.forEach((n,i)=>n[axis]=Math.round(min+i*d))
     changed()
   }
+  // Local attribution is not a room permission. Never claim unsigned legacy notes.
+  const owner=WS.json('commentIdentity','')||c.uid('author')
+  if(!WS.json('commentIdentity',''))WS.set('commentIdentity',owner)
+  const seen=WS.json<Record<string,number>>('seenComments',{})||{}
   function discussion(id?:string){
+    let author='',status=''
+    const stamp=(n:Mark)=>Math.max(n.at,n.edited||0)
+    const anon=t('Anonymous','Anonimo','匿名')
+    const label=(n:Mark)=>n.author||anon
     const d=open('nk-discussion')
     const current=()=>state.model.annotations||[]
     const get=()=>current().find(n=>n.id===id)
@@ -80,28 +88,78 @@ function controls(c:Board){
       if(!d.isConnected)return
       const items=[control(t('Close','Chiudi','关闭'),()=>d.close())]
       if(!id){
-        for(const n of current())if(!n.parentId)items.push(h('p',[control((n.resolved?'✓ ':'')+n.name,()=>{id=n.id;draw()})]))
+        const filter=(title:string,value:string,values:string[][],update:(value:string)=>void)=>
+          h('select',{'aria-label':title,value,onChange:(e:Event)=>{update((e.target as HTMLSelectElement).value);draw()}},
+            [h('option',{value:''},title),...values.map(([k,v])=>h('option',{value:k},v))])
+        const heads=current().filter(n=>!n.parentId)
+        const latest=new Map<string,number>()
+        for(const row of current()){
+          const key=row.parentId||row.id
+          latest.set(key,Math.max(latest.get(key)||0,stamp(row)))
+        }
+        items.push(h('div',{class:'ws-row'},[
+          filter(t('All authors','Tutti gli autori','所有作者'),author,[...new Set(heads.map(label))].map(a=>[a,a]),v=>author=v),
+          filter(t('All threads','Tutte le discussioni','所有讨论'),status,[
+            ['open',t('Open','Aperte','未解决')],['done',t('Resolved','Risolte','已解决')],['new',t('Unread','Non lette','未读')]],v=>status=v)
+        ]))
+        for(const n of heads){
+          const unread=(latest.get(n.id)||0)>(seen[n.id]||0)
+          if(author&&author!==label(n)||status==='open'&&n.resolved||status==='done'&&!n.resolved||status==='new'&&!unread)continue
+          items.push(h('p',[control((unread?'● ':'')+(n.resolved?'✓ ':'')+label(n)+' · '+n.name,()=>{id=n.id;draw()})]))
+        }
       }else{
         const head=get()
         if(!head){d.close();return}
-        for(const row of [head,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]){
-          items.push(h('small',[row.author,row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),h('p',row.name))
+        items.push(control(t('All comments','Tutti i commenti','全部评论'),()=>{id=undefined;draw()}))
+        const rows=[head,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]
+        const field=head.fieldId&&findAttr(head.fieldId)
+        if(field)items.push(h('strong',field.name))
+        seen[head.id]=rows.reduce((v,n)=>Math.max(v,stamp(n)),0)
+        WS.set('seenComments',Object.fromEntries(Object.entries(seen).slice(-500)))
+        for(const row of rows){
+          items.push(h('small',[label(row),row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),h('p',row.name))
+          if(row.owner!==owner)continue
+          const find=()=>current().find(n=>n.id===row.id&&n.owner===owner)
+          items.push(control(t('Edit','Modifica','编辑'),()=>{
+            const input=document.createElement('textarea')
+            input.value=row.name
+            input.maxLength=4000
+            const before=row.name
+            const save=document.createElement('button')
+            save.className='btn';save.textContent=t('Save','Salva','保存')
+            save.onclick=()=>{
+              const target=find()
+              if(target&&target.name===before&&input.value.trim()){
+                target.name=input.value.trim();target.edited=Date.now();changed()
+              }
+              edit.close();draw()
+            }
+            const edit=open('nk-comment-edit')
+            edit.append(input,save);edit.showModal();input.focus()
+          }))
+          items.push(control(t('Delete','Elimina','删除'),()=>{
+            const index=current().findIndex(n=>n===find())
+            if(index<0||!confirm(t('Delete comment?','Eliminare il commento?','删除评论？')))return
+            const target=current()[index]
+            if(current().some(n=>n.parentId===row.id)){
+              target.name=t('Deleted comment','Commento eliminato','评论已删除')
+              target.owner='';target.author='';target.edited=Date.now()
+            }else current().splice(index,1)
+            changed();draw()
+          }))
         }
+        for(const name of c.members())if(name)items.push(control('@'+name,()=>{
+          const input=d.querySelector('textarea')
+          if(input){input.setRangeText('@'+name+' ',input.selectionStart,input.selectionEnd,'end');input.focus()}
+        }))
         const placeholder=t('Reply · @name','Rispondi · @nome','回复 · @昵称')
         items.push(h('textarea',{placeholder,maxLength:4000,'aria-label':placeholder}))
         items.push(control(t('Reply','Rispondi','回复'),()=>{
           const parent=get(),input=d.querySelector('textarea')
           if(!parent||!input?.value.trim())return
           parent.resolved=false
-          current().push({id:c.uid('reply'),parentId:parent.id,name:input.value.trim(),author:c.nickname(),at:Date.now(),x:0,y:0,target:'',color:'',region:false,resolved:false})
+          current().push({id:c.uid('reply'),parentId:parent.id,owner,name:input.value.trim(),author:c.nickname(),at:Date.now(),x:0,y:0,target:'',color:'',region:false,resolved:false})
           input.value='';changed();draw()
-        }))
-        items.push(control(t('Edit','Modifica','编辑'),async()=>{
-          const before=get()?.name
-          if(!before)return
-          const text=await c.ask(t('Note','Nota','便签'),before)
-          const item=get()
-          if(d.isConnected&&text?.trim()&&item?.name===before){item.name=text.trim();changed();draw()}
         }))
         items.push(control(head.resolved?t('Reopen','Riapri','重新打开'):t('Resolve','Risolvi','解决'),()=>{
           const n=get();if(n){n.resolved=!n.resolved;changed();draw()}
@@ -109,6 +167,7 @@ function controls(c:Board){
         items.push(control(t('Locate','Localizza','定位'),()=>{
           const n=get();if(!n)return
           const target=list().find(x=>x.id===n.target)
+          if(target)select(target.participants?'relationship':'entity',target.id,n.fieldId)
           jump((target?.x||0)+n.x,(target?.y||0)+n.y);d.close()
         }))
       }
@@ -121,7 +180,7 @@ function controls(c:Board){
     if(!text?.trim()||!root.isConnected)return
     const n=selected()[0],p=c.center()
     const marks=state.model.annotations||=[]
-    marks.push({id:c.uid('note'),name:text,author:c.nickname(),at:Date.now(),target:n?.id||'',x:n?185:p.x,y:n?-44:p.y,
+    marks.push({id:c.uid('note'),owner,...(n&&state.selectedAttr?{fieldId:state.selectedAttr}:{}),name:text,author:c.nickname(),at:Date.now(),target:n?.id||'',x:n?185:p.x,y:n?-44:p.y,
       region,color:config.color||'#fff0ae',resolved:false})
     changed()
   }
@@ -132,7 +191,7 @@ function controls(c:Board){
     const marks=state.model.annotations||[]
     const byId=marks.length?new Map(nodes.map(n=>[n.id,n])):null
     for(const item of marks){
-      if(item.resolved||item.parentId)continue
+      if(config.hideComments||item.resolved||item.parentId)continue
       visible.add(item.id)
       let el=elements.get(item.id)
       if(!el){
@@ -232,6 +291,7 @@ function controls(c:Board){
     if(state.model.annotations?.length)btn(t('Comments','Commenti','评论列表'),()=>discussion(),notes);
     btn(t('Add note', 'Aggiungi nota', '添加便签'), () => note(), notes);
     btn(t('Mark an area', 'Delimita area', '标记区域'), () => note(true), notes);
+    toggle('hideComments',t('Hide annotations','Nascondi annotazioni','隐藏标注'),paint)
     field(t('New annotation color','Colore delle nuove annotazioni','新标注颜色'),
       h('input',{type:'color',value:config.color||'#fff0ae',onInput:(e:Event)=>{
         config.color=(e.target as HTMLInputElement).value;saveConfig()
@@ -555,7 +615,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
 
   const controller=controls({t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
       findAttr,resetCache,edges,fitView,changed,paint,marks,point,uid,center,
-      ask:(...args)=>WS.ask(...args),nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
+      ask:(...args)=>WS.ask(...args),members:()=>[...new Set(Array.from(remote.values(),p=>p.name))],nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
   const {copy,paste,lock,panel}=controller;
 
   tool.onclick = () => panel();

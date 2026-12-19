@@ -2,7 +2,7 @@ import {h,render} from 'vue'
 import {mountEdges} from './edges'
 type Item={id:string,name:string}
 type Model={entities:(Item&{attributes:unknown[]})[],relationships:(Item&{participants:unknown[]})[],isas:(Item&{childIds:string[]})[]}
-type Target={ntype:string,id:string}
+type Target={ntype:string,id:string,attrId?:string}
 type Issue={level:string,msg:string,target?:Target}
 type Translate=(en:string,it:string,zh:string)=>string
 
@@ -10,7 +10,7 @@ function mountPanels(root:HTMLElement,t:Translate){
   let showingOverview=false
   const tree=root.querySelector<HTMLElement>('#erOutline')!
   const checks=root.querySelector<HTMLElement>('#erTabChecks')!
-  const locate=({ntype,id}:Target)=>({'data-act':'locate','data-ntype':ntype,'data-id':id})
+  const locate=({ntype,id,attrId}:Target)=>({'data-attr-id':attrId,'data-act':'locate','data-ntype':ntype,'data-id':id})
   return {
     overview(box:HTMLElement,m:Model&{name:string},count:number|null){
       if(!showingOverview)box.replaceChildren()
