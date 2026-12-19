@@ -1,4 +1,8 @@
-"""Run per build in a fresh Chrome context. JSON lines are safe to archive."""
+"""Run per build in a fresh Chrome context. JSON lines are safe to archive.
+
+python next/bench_rc.py next/dist             # classroom, then stress
+python next/bench_rc.py next/dist 5000 10000  # reproduce the previous sizes
+"""
 import math, os, functools, http.server, json, statistics, sys, threading
 from playwright.sync_api import sync_playwright
 
@@ -89,10 +93,16 @@ def measure(page, url, size):
     assert not errors,errors
     return dict(size=size,topology=topology,**{k:round(v,2) for k,v in stats.items()})
 
+if len(sys.argv)<2:
+    raise SystemExit("Usage: python next/bench_rc.py BUILD_DIR [ENTITY_COUNT ...]")
+sizes=list(map(int,sys.argv[2:])) or [2500,5000]
+if len(sys.argv)==2:
+    os.environ.setdefault("NKDB_BENCH_FRAMES","240")
+
 with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=sys.argv[1])) as server, sync_playwright() as pw:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     browser=pw.chromium.launch(channel='chrome',args=['--enable-precise-memory-info'])
-    for size in map(int,sys.argv[2:]):
+    for size in sizes:
         page=browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
         print(json.dumps(measure(page,'http://127.0.0.1:%s/'%server.server_port,size)),flush=True)
         page.close()
