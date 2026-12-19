@@ -52,9 +52,9 @@ async function gzip(bytes, Stream) {
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
-export async function frames(bytes) {
+export async function frames(bytes, threshold=4096) {
   if (bytes.length > limit) throw Error('Payload too large');
-  if (bytes.length <= 4096) return [bytes];
+  if (bytes.length <= threshold) return [bytes];
   let compressed = false;
   if (globalThis.CompressionStream) {
     const data = await gzip(bytes, CompressionStream);

@@ -232,7 +232,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0};
+  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -668,6 +668,31 @@ window.startCollab = async function (ui, invite) {
       deferredChecks.clear();
     }, 450);
   }
+  // The advertised revision follows the edit stream. If a receiver missed
+  // a QoS 0 edit it should request a delta before the 2.5 s heartbeat.
+  // Choose only one source, after the other announcements have had time
+  // to arrive. Agreement never replaces the periodic vector exchange.
+  let auditTimer;
+  function auditRevision(){
+    if(auditTimer || stopped || !ready)return;
+    auditTimer=setTimeout(()=>{
+      auditTimer=undefined;
+      if(stopped || !ready)return;
+      const own=revision(), groups=new Map();
+      let agreement=1;
+      for(const [id,m] of members){
+        if(!Number.isSafeInteger(m.stamp))continue;
+        if(m.stamp===own){agreement++;continue}
+        const group=groups.get(m.stamp);
+        if(group)group.count++;
+        else groups.set(m.stamp,{count:1,id});
+      }
+      let source;
+      for(const other of groups.values())
+        if(other.count>=agreement&&(!source||source.count<other.count))source=other;
+      if(source)hello(source.id);
+    },160);
+  }
   // A burst of joining peers shares the same immutable vector until the next edit.
   const stateVector = () => cachedVector ??= Y.encodeStateVector(doc);
   function revision() {
@@ -714,12 +739,14 @@ window.startCollab = async function (ui, invite) {
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
-    // A structural command is already a complete transaction. Start
-    // encryption before the editor paints instead of waiting behind other
-    // clients' paints. Keep batching text, coordinate and gesture updates.
+    // A structural command can synchronously normalize references in a
+    // second transaction. Merge both before encryption and before the
+    // browser paints. Keep the 4 ms batch for typing and gestures.
     if (!isTyping && batch.length && (base.entities?.length !== next.entities?.length ||
         base.relationships?.length !== next.relationships?.length ||
-        base.isas?.length !== next.isas?.length)) flush();
+        base.isas?.length !== next.isas?.length)) {
+      queueMicrotask(()=>{if(!stopped&&batch.length)flush()});
+    }
     const removed = base.entities?.length > next.entities?.length;
     base = next;
     if (removed && !pending) pending = setTimeout(render, 16);
@@ -1208,6 +1235,19 @@ window.startCollab = async function (ui, invite) {
     }
     return packet;
   }
+  // A run of new subscribers usually shares one small document. Compress
+  // that immutable packet once and still address each guest separately.
+  // Leave the first arrival and every retry on the regular wire path.
+  async function sendSeed(id, packet, first) {
+    if (!first || packet!==seed?.packet || packet.length<=512 || packet.length>4096 ||
+        !relayFanout() || !globalThis.CompressionStream) return send(id,packet);
+    const cached=seed;
+    const compact=await (cached.compact ??= frames(packet,512)
+      .then(([frame])=>frame.length<packet.length ? frame : packet,()=>packet));
+    if(stopped || departed.has(id))return;
+    if(compact!==packet)metrics.compactSeeds++;
+    return send(id,compact);
+  }
   function receive(id, packet, roomMessage=false) {
     if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
@@ -1311,7 +1351,9 @@ window.startCollab = async function (ui, invite) {
         return;
       highestRank = Math.max(highestRank, order);
       if (typeof name === 'string') names.set(who, name.slice(0, 28));
-      const fresh = !members.has(who);
+      // A seed may arrive before the first presence. Its provisional
+      // rank is enough for election, but must not suppress a direct dial.
+      const fresh = !members.get(who)?.serial;
       members.set(who, {
         rank: order,
         stamp: Number.isSafeInteger(remoteStamp) ? remoteStamp : null,
@@ -1325,9 +1367,9 @@ window.startCollab = async function (ui, invite) {
           send(other, packet);
       }
       if (fresh) {
-        if (ready && remoteStamp !== revision()) hello(who);
+        if (ready && remoteStamp !== revision()) checkRevision(who);
         dial(who);
-      }
+      }else if(ready && remoteStamp!==revision()) auditRevision();
     } else if (kind === HELLO) {
       // Late subscribers missed earlier non-retained presence packets.
       // Publish once per burst instead of waiting for the 2.5 s heartbeat.
@@ -1337,9 +1379,13 @@ window.startCollab = async function (ui, invite) {
       // Only the elected host responds to an empty room-wide vector.
       // Targeted HELLO remains available when the leader is unreachable.
       if (ready && !(roomMessage && body.length === 1 && relay?.connected && leader !== me && members.size >= 1)) {
-        if (first || body.length === 1) send(id, presence(me, rank, ++seq));
+        // The seed header already carries the leader rank. Share a single
+        // full presence per short join burst without delaying the seed.
+        if (first && roomMessage && body.length===1 && relayFanout())
+          rosterTimer ??= setTimeout(announce,12);
+        else if (first || body.length === 1) send(id, presence(me, rank, ++seq));
         const response = seedPacket(body,first);
-        if (response) send(id,response);
+        if (response) sendSeed(id,response,first);
       }
       // A room-wide empty vector is a new guest asking for its seed.
       // Other unseeded guests have nothing to offer each other. Keep the
@@ -1500,7 +1546,7 @@ window.startCollab = async function (ui, invite) {
     queueQoSZero: false,
     keepalive: 10,
   });
-  let brokerSeen = Date.now(), joinTimer, fragmentSeen=-Infinity;
+  let brokerSeen = Date.now(), joinTimer, fragmentSeen=-Infinity, rawRequested=false;
   // A missed QoS0 discovery or response used to stall until the next
   // heartbeat. Prefer a known member when just the seed was lost. Keep
   // the ordinary heartbeat as the fallback and avoid racing a large seed.
@@ -1570,7 +1616,17 @@ window.startCollab = async function (ui, invite) {
       metrics.receivedBytes+=data.byteLength;
       metrics.firstPeerMs??=Math.round(performance.now()-started);
       const frame=new Uint8Array(bytes);
-      if(!ready && frame[0]===11)fragmentSeen=performance.now();
+      if(!ready && frame[0]===11) {
+        fragmentSeen=performance.now();
+        // An older WebView may lack gzip streams. Retry a compact seed
+        // once, directly, without waiting for the fragment watchdog.
+        if(frame[1]===1 && !globalThis.DecompressionStream && !rawRequested){
+          rawRequested=true;
+          metrics.joinRetries++;
+          hello(id);
+          return;
+        }
+      }
       const packet = await incoming.add(id, frame);
       if (packet) receive(id, packet,path===topic+'room/'+id);
     } catch {
@@ -1760,6 +1816,7 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(announceTimer);
       clearTimeout(rosterTimer);
       clearTimeout(repairTimer);
+      clearTimeout(auditTimer);
       clearTimeout(joinTimer);
       clearTimeout(seedTimer);
       seed=undefined;

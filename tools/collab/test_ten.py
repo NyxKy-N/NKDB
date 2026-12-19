@@ -38,6 +38,8 @@ async def run(port):
      }},get(){return window.runTestRoom}})
    """.replace("TEST_PORT", str(port))
             )
+            if "join=" in link and os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
+                await p.add_init_script("window.DecompressionStream=undefined")
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
                 await p.wait_for_selector("[data-edit-name]")
@@ -92,11 +94,15 @@ async def run(port):
         }""") for p in clients[1:]))
         if os.getenv("NKDB_TEST_NETWORK") == "lost-hello":
             assert any(v[5] > 0 for v in phases), "First discovery retry was not exercised"
+        compact=await h.evaluate("DDB.room.diagnostics().metrics.compactSeeds")
+        if os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
+            assert compact and any(v[5] for v in phases), "Raw seed fallback was not exercised"
         print("Guest timing and per-profile WebSocket bytes",
               dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],
                    remote_edits=[v[2] for v in phases],
                    editor_paints=[v[3] for v in phases],
                    seed_reuses=await h.evaluate("DDB.room.diagnostics().metrics.seedReuses"),
+                   compact_seeds=compact,
                    join_retries=[v[5] for v in phases],
                    complete_bursts=[v[4] for v in phases],
                    join_bytes=[v[0] for v in initial],
