@@ -45,7 +45,7 @@ with sync_playwright() as pw:
                   if(a[1]&&window.retryFirstPaint){window.retryFirstPaint=false;throw Error('test initial paint')}
                   if(window.failER){window.failER=false;window.injected++;throw Error('test ER paint')}
                   return ui.set(...a)}
-              },...args)})
+              },...args).then(session=>{window.roomHistory=()=>session.versions().map(v=>[v,session.versionData(v.id)]);return session})})
             }})""")
         if fault_script:
             p.route('**/sync.min.js*',lambda route:route.fulfill(body=fault_script,content_type='application/javascript'))
@@ -196,6 +196,16 @@ with sync_playwright() as pw:
                 assert all(peer.evaluate("DDB.room.currentER()")==expected for peer in (a,c,d))
                 a.wait_for_function("n=>document.querySelectorAll('#trSrc .tr-src-block').length===n+1",arg=count)
                 c.wait_for_function("n=>!!document.querySelector('.noer-node')===(n===2)",arg=count)
+        h.wait_for_function('''()=>DDB.room.phase==='READY' && !document.querySelector('[data-version-action=restore]:disabled')''',timeout=20000)
+        history=h.evaluate('window.roomHistory()')
+        assert len(history)>=2
+        for peer in (a,c,d):
+            peer.wait_for_function('''expected=>{
+              const stable=o=>JSON.stringify(o,(_,v)=>v && typeof v==='object'&&!Array.isArray(v)
+                ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
+              return stable(window.roomHistory())===stable(expected)
+            }''',arg=history,timeout=10000)
+        print('PASS complete shared history after',int(os.environ['NKDB_RESTORE_ROUNDS']),'rounds')
     panel.locator('button').last.click()
     print("PASS admin, activity, shared ER diff, host restore and rollback")
     verify(h)

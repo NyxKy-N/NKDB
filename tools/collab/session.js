@@ -1,3 +1,4 @@
+import {Lifecycle} from './lifecycle.ts';
 import {sameSnapshot} from './snapshot.ts';
 import { checkpoint, frames, assembly, network } from './transport.js';
 import * as Y from 'yjs';
@@ -225,6 +226,7 @@ const pack = (kind, bytes = []) => {
 };
 
 window.startCollab = async function (ui, invite) {
+  const life=new Lifecycle();
   const host = !invite;
   if (invite && !/^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(invite)) throw Error('Invalid invitation');
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
@@ -563,14 +565,12 @@ window.startCollab = async function (ui, invite) {
        !Array.isArray(data.ra?.nodes)) throw Error('Invalid version');
     return data;
   }
-  let restoring = false;
-  async function restoreVersion(id) {
-    if (restoring) throw Error('Restore already running');
-    restoring = true;
-    try {
-      if (outgoingSave) await outgoingSave.promise;
-      return await applyVersion(id);
-    } finally { restoring = false; }
+  function restoreVersion(id) {
+    return life.run(id, async()=>{
+      if(outgoingSave)await outgoingSave.promise;
+      life.assertActive();
+      return applyVersion(id);
+    });
   }
   async function applyVersion(id) {
     if(leader!==me || stopped || !ready || ui.busy() || renderFailures || retriesByTool.size) throw Error('Host unavailable');
@@ -580,7 +580,7 @@ window.startCollab = async function (ui, invite) {
       for(const k of ['er',...channels.keys()]) {
         const test=scratch.getMap(k);
         patch(test,{},target[k]);
-        read(test);
+        if(!sameSnapshot(read(test),target[k]))throw Error('Invalid snapshot roundtrip');
       }
     } finally { scratch.destroy(); }
     update();
@@ -589,10 +589,12 @@ window.startCollab = async function (ui, invite) {
     if(!await save() || leader!==me || stopped || ui.busy() || renderFailures || retriesByTool.size)throw Error('Recovery point unavailable');
     update();
     if(revision()!==guarded)throw Error('Concurrent edits');
+    life.assertActive();
     const before=currentModels(true);
     doc.transact(()=>{
       for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k],true);
     },'restore');
+    if(!sameSnapshot(currentModels(),target))throw Error('Restore verification failed');
     deliverTools();
     render();
     flush();
@@ -662,6 +664,8 @@ window.startCollab = async function (ui, invite) {
     const priorLeader=leader;
     leader = nominee && (nominee === me || members.has(nominee)) ? nominee : chosen;
     if(priorLeader!==leader) admins.clear();
+    const syncing=!!pending || !!batchTimer || [...members.values()].some((m) => m.stamp !== revision());
+    life.network(navigator.onLine,!!(direct.size||relay?.connected),ready,syncing);
     ui.status(
       ready,
       members.size,
@@ -669,7 +673,7 @@ window.startCollab = async function (ui, invite) {
       !!relay?.connected,
       leader === me,
       turns.size,
-      !!pending || !!batchTimer || [...members.values()].some((m) => m.stamp !== revision()),
+      syncing,
     );
   }
   let typing = false, renderFailures = 0;
@@ -739,6 +743,7 @@ window.startCollab = async function (ui, invite) {
       if (dirty && !localTimer) save();
       status();
     } catch (e) {
+      life.note('PAINT_FAILED');
       if (!ready && (!validated || renderFailures >= 4)) {
         ui.fail();
         return;
@@ -898,6 +903,7 @@ window.startCollab = async function (ui, invite) {
         return true;
       } catch {
         dirty = true;
+        life.note('CHECKPOINT_FAILED');
         saveFailed = true;
         ui.networkError?.();
         return false;
@@ -998,7 +1004,7 @@ window.startCollab = async function (ui, invite) {
   const inboundSaves = new Map();
   let outgoingSave;
   function saveTogether(label, restored=false) {
-    if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
+    if (life.restoring || !ready || stopped) return Promise.reject(Error('Room unavailable'));
     // A view whose last render failed must never become the new baseline.
     if (!restored) update();
     if (outgoingSave) {
@@ -1514,7 +1520,9 @@ window.startCollab = async function (ui, invite) {
     link: link.href,
     saveTogether, versions, versionData, restoreVersion, grant,
     get viewsPending(){return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering)},
-    currentER:()=>read(model,0,false),
+    get phase(){return life.phase},
+    diagnostics:()=>life.diagnostics(),
+    currentER:()=>{life.assertActive();return read(model,0,false)},
     events:()=>events.slice(),
     get admin(){return admins.has(me);},
     get storage() { return { savedAt, pending: !!writing || dirty, failed: saveFailed }; },
@@ -1571,6 +1579,7 @@ window.startCollab = async function (ui, invite) {
       save();
       persist();
       stopped = true;
+      life.close();
       outgoingSave?.cancel();
       if(cursorFrame)cancelAnimationFrame(cursorFrame);
       if(cursorTimer)clearTimeout(cursorTimer);

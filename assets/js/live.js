@@ -397,7 +397,12 @@ window.DDB.room = (() => {
     follow(id) {
       following = following === id ? null : id;
     },
-    currentER: () => session?.currentER(),
+    get phase(){return session ? session.phase : 'IDLE'},
+    diagnostics:()=>session ? session.diagnostics() : {phase:'IDLE',events:[]},
+    currentER() {
+      if(!session)throw Error('No active room');
+      return session.currentER();
+    },
     history: (k) => session?.history(k),
     lease: (id) => session?.lease(id) ?? true,
     yieldDrag(id) {
@@ -414,6 +419,7 @@ window.DDB.room = (() => {
     async saveTogether(label,restored=false) {
       if (!session) return;
       try {
+        if(session.phase==="RESTORING")throw Error("Restore in progress");
         if(!restored)for (const k of editors.keys()) change(k);
         const room=session;
         if(restored){
@@ -862,16 +868,19 @@ window.DDB.liveShare = function (button, editor) {
         {
           ...editor,
           cursor(id, p) {
+            if(token!==generation)return;
             DDB.room.pointer(id, p);
             if (!p || p.tool === 'er') editor.cursor(id, p);
             else editor.cursor(id, null);
           },
           yieldDrag(id) {
+            if(token!==generation)return;
             editor.yieldDrag(id);
             DDB.room.yieldDrag(id);
           },
           historyFull() { DDB.ui.toast(WS.t('Project too large for shared history. Saving locally.', 'Progetto troppo grande per la cronologia condivisa. Salvataggio locale.', '项目超出共享历史上限，仍保存本机快照。'),'warn'); },
           networkError() {
+            if(token!==generation)return;
             button.dataset.vault = WS.t(
               'Check sync or storage',
               'Controlla rete o archivio',
@@ -880,8 +889,9 @@ window.DDB.liveShare = function (button, editor) {
           },
 
           initial: DDB.room.initial,
-          receive: DDB.room.receive,
+          receive: (...args)=>{if(token===generation)return DDB.room.receive(...args)},
           set(m, first) {
+            if(token!==generation)return;
             editor.set(m, first);
             DDB.room.source(m);
           },
@@ -893,6 +903,7 @@ window.DDB.liveShare = function (button, editor) {
             }
           },
           vault(ok) {
+            if(token!==generation)return;
             button.dataset.vault = ok ? 'Backup ✓' : 'Backup ×';
           },
           saved(name, ok) {
