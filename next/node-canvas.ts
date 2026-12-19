@@ -19,7 +19,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   css.textContent=`@media screen {
     #erCanvas{overflow:clip}
     #erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}
-    #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled]{display:none!important}
+    #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled],#erOverlay > .er-card[data-er-culled]:not(:focus){display:none!important}
   }`
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0

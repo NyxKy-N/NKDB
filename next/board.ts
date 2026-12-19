@@ -458,16 +458,17 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
   const pendingMarkers=new Set<HTMLElement>()
   let lastCamera=""
   let refreshMarkers=true,markedSelection=false
+  const markerSelector='[data-node],[data-attr-node],.er-card[data-pid]'
   function invalidateMarkers(records:MutationRecord[]){
     for(const r of records){
       if(r.type==='childList'){
         for(const nodes of [r.addedNodes,r.removedNodes]){
           for(const node of nodes)if(node instanceof HTMLElement&&
-            (node.matches('[data-node],[data-attr-node]')||node.querySelector('[data-node],[data-attr-node]'))){
+            (node.matches(markerSelector)||node.querySelector(markerSelector))){
             refreshMarkers=true;return
           }
         }
-      } else if(r.target instanceof HTMLElement&&r.target.matches('[data-node],[data-attr-node]')){
+      } else if(r.target instanceof HTMLElement&&r.target.matches(markerSelector)){
         pendingMarkers.add(r.target)
       }
     }
@@ -483,10 +484,17 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       invalidateMarkers(observer.takeRecords())
       if(refreshMarkers){
         markers.clear();pendingMarkers.clear();onScreen.clear()
-        for(const el of world.querySelectorAll<HTMLElement>('[data-node],[data-attr-node]'))pendingMarkers.add(el)
+        for(const el of world.querySelectorAll<HTMLElement>(markerSelector))pendingMarkers.add(el)
         refreshMarkers=false
       }
       for(const el of pendingMarkers){
+        if(el.matches('.er-card[data-pid]')){
+          const x=parseFloat(el.style.left),y=parseFloat(el.style.top)
+          if(Number.isFinite(x)&&Number.isFinite(y)){
+            markers.set(el,{el,x,y})
+            continue
+          }
+        }
         const tr=el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/)
         if(tr)markers.set(el,{el,x:+tr[1],y:+tr[2]})
         else {markers.delete(el);onScreen.delete(el);el.removeAttribute('data-er-culled')}

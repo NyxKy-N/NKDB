@@ -56,6 +56,11 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       for(let node=next.firstChild;node;){
         if(!current){layer.append(next);break;}
         const after=current.nextSibling, following=node.nextSibling;
+        // Viewport state belongs to the mounted label. Preserve it for
+        // equality checks, but recompute after a real replacement.
+        if(current instanceof HTMLElement&&node instanceof HTMLElement&&current.hasAttribute('data-er-culled')){
+          node.setAttribute('data-er-culled','')
+        }
         if(!current.isEqualNode(node))current.replaceWith(node);
         else node.remove();
         current=after;
