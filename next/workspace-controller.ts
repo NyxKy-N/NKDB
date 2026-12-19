@@ -92,9 +92,12 @@ declare const window:Window & typeof globalThis & {
     }
   }
 
+  // Serialize durable writes, including the native mirror. Capture each caller's
+  // drafts before waiting so a later edit cannot be attributed to an earlier save.
+  let writes=Promise.resolve(), saving=0
   function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false){
     return restore(pid,obj,expected,valid,{
-      busy:()=>!!(DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
+      busy:()=>!!(saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
       replacing:v=>{replacing=v},complete(){
         clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
         if(!expected)dispatchEvent(new Event('nkdb:changed'))
@@ -102,6 +105,7 @@ declare const window:Window & typeof globalThis & {
     })
   }
   async function snapshot(label?:string, manual = !!label) {
+    if(replacing)throw Error('Project restore in progress')
     if (label) flush();
     const pending = label ? new Map(unconfirmed) : null;
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
@@ -116,18 +120,24 @@ declare const window:Window & typeof globalThis & {
     const savedData = data();
     const outgoing=(!label||manual) && window.NKStorage?.queueVersion();
 
-    const bytes=await file(id+'/db')
-    const obj={format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
-    const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
-    if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
-    if(delay!==0)return;
-    lastSnapshot = Date.now();
-    if(window.nkStore)await window.nkStore(id,obj);
-    autoWarning=false
-    if(outgoing)dispatchEvent(new Event('nkdb:version'));
-    if (pending) for (const [k, revision] of pending) {
-      if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
-    }
+    const name=current().name
+    saving++
+    const task=writes.then(async()=>{
+      const bytes=await file(id+'/db')
+      const obj={format:'deepDB/2',name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
+      const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
+      if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
+      if(delay!==0)return;
+      lastSnapshot = Date.now();
+      if(window.nkStore)await window.nkStore(id,obj);
+      autoWarning=false
+      if(outgoing)dispatchEvent(new Event('nkdb:version'));
+      if (pending) for (const [k, revision] of pending) {
+        if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
+      }
+    }).finally(()=>{saving--})
+    writes=task.catch(()=>{})
+    return task
   }
   // Keep the draft last seen by this editor separate from background reads
   // made by the project list, exports and snapshots.

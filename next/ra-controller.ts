@@ -1,3 +1,4 @@
+import {bindDraft} from './draft-lifecycle'
 export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
@@ -248,15 +249,7 @@ declare const nkCardPointer:{
       clearTimeout(draftTimer);draftTimer=undefined;
       writeDraft();
     }
-    window.addEventListener('pagehide',flushDraft,true);
-    window.addEventListener('nkdb:flush',flushDraft,true);
-    window.addEventListener('hashchange',flushDraft,true);
-    function releaseDraftListeners(){
-      window.removeEventListener('pagehide',flushDraft,true);
-      window.removeEventListener('nkdb:flush',flushDraft,true);
-      window.removeEventListener('hashchange',flushDraft,true);
-
-    }
+    const releaseDraftListeners=bindDraft(flushDraft)
     function loadDraft() {
       const d = DDB.draft.load('ra');
       if (!d || !d.model || !d.model.root) return false;

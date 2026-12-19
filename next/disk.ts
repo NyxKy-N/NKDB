@@ -153,6 +153,15 @@ async function init(){
     return typeof v==='function'?v.bind(target):v
   }})
   Object.assign(window,{nkDisk:{storage,db:nativeDB,flush}})
+  // Let capture listeners finish committing debounced drafts before draining IPC.
+  function checkpoint(){
+    queueMicrotask(()=>{
+      if(dirty.size||retryFiles.size)void flush().catch(()=>alert(warn()))
+    })
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint()})
+  document.addEventListener('freeze',checkpoint)
+  window.addEventListener('pagehide',checkpoint)
   window.addEventListener('beforeunload',event=>{
     if(!dirty.size&&!pending&&!retryFiles.size)return
     event.preventDefault()

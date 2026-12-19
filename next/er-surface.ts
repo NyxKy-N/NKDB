@@ -1,3 +1,4 @@
+import {bindDraft} from './draft-lifecycle'
 import {render} from 'vue'
 import {createPlacement,type Cache} from './er-placement'
 import {createConnections} from './er-connections'
@@ -253,15 +254,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       clearTimeout(draftTimer);draftTimer=undefined;
       writeDraft();
     }
-    window.addEventListener('pagehide',flushDraft,true);
-    window.addEventListener('nkdb:flush',flushDraft,true);
-    window.addEventListener('hashchange',flushDraft,true);
-    function releaseDraftListeners(){
-      window.removeEventListener('pagehide',flushDraft,true);
-      window.removeEventListener('nkdb:flush',flushDraft,true);
-      window.removeEventListener('hashchange',flushDraft,true);
-
-    }
+    const releaseDraftListeners=bindDraft(flushDraft)
     function loadDraft() {
       const d = DDB.draft && DDB.draft.load('er');
       if (!d || !d.model) return false;
