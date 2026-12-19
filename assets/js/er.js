@@ -664,7 +664,8 @@
     }
 
     /* ---------- 渲染：节点 ---------- */
-    function elFor(id) { return nodesEl.querySelector('[data-node="' + id + '"]'); }
+    const nodeById = new Map();
+    function elFor(id) { return nodeById.get(id); }
 
     /* ---------- 渲染：实体 / 关系 / ISA 节点 ---------- */
     /* 某个实体 / 关系下的主键名（含子属性），按模型顺序 */
@@ -725,6 +726,11 @@
     }
     /* 外部标识关系（标识外键 / 弱实体标识关系）：用于画布上绘制 chiave esterna / chiave composta */
     function externalIdRelIds(ent) {
+      if(!renderIndex||!ent)return collectExternalIds(ent);
+      if(!renderIndex.external.has(ent))renderIndex.external.set(ent,collectExternalIds(ent));
+      return renderIndex.external.get(ent);
+    }
+    function collectExternalIds(ent) {
       if (!ent) return [];
       const byRel = {};
       const order = [];
@@ -988,6 +994,8 @@
       const parts=state.model.entities.map(e=>[e.id,entityNodeHTML(e)]);
       for(const r of state.model.relationships)parts.push([r.id,relNodeHTML(r)]);
       patchLayer(nodesEl,parts,'node');
+      nodeById.clear();
+      for(const element of nodesEl.children)nodeById.set(element.dataset.node,element);
       renderAttrNodes();
       paintSelection();
     }
@@ -996,12 +1004,15 @@
     function ownerKeyStats(rootKind, rootId) {
       const owner = rootKind === 'entity' ? getEntity(rootId) : getRel(rootId);
       if (!owner) return { top: 0, child: 0, total: 0 };
+      if(renderIndex?.keys.has(owner))return renderIndex.keys.get(owner);
       let top = 0, child = 0;
       owner.attributes.forEach(function (a) {
         if (a.key) top++;
         (a.children || []).forEach(function (c) { if (c.key) child++; });
       });
-      return { top: top, child: child, total: top + child };
+      const stats={top,child,total:top+child};
+      renderIndex?.keys.set(owner,stats);
+      return stats;
     }
     function attrNodeHTML(a, ownerKind, ownerId, rootKind, rootId, ownerEnt) {
       const isWeak = ownerEnt && ownerEnt.weak;
@@ -1190,15 +1201,15 @@
         const scale = Math.max(1, need / perimeter);
         const blocked = !isAttrOwner ? (blockedById[id] || []) : [];
         const edgeSig = blocked.map(function (a) { return Math.round(a * 4); }).sort().join(',');
-        const sig = list.map(function (el) { return el.getAttribute('data-attr-id'); }).join(',') +
+        const ids=list.map(el=>el.getAttribute('data-attr-id'));
+        const sig = ids.join(',') +
           '|' + Math.round(owner.w) + 'x' + Math.round(owner.h) + '|' + (scale > 1 ? scale.toFixed(2) : '1') + '|' + edgeSig;
         let cache = attrLayoutCache[k];
-        const ids=list.map(el=>el.getAttribute('data-attr-id'));
         if (!cache || cache.sig !== sig) {
           const append=cache?.ids && cache.ids.length<ids.length && cache.ids.every((v,i)=>ids[i]===v);
           cache = attrLayoutCache[k] = {sig,ids,map:append ? cache.map : {}};
         }
-        const openAngles = !isAttrOwner ? pickOpenSectorAngles(n, blocked, baseRx * scale, baseRy * scale) : [];
+        let openAngles;
         const autoRecs = [];
         list.forEach(function (el, i) {
           const attrId = el.getAttribute('data-attr-id');
@@ -1233,12 +1244,13 @@
             }
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           } else {
+            openAngles ||= pickOpenSectorAngles(n, blocked, baseRx * scale, baseRy * scale);
             const ang = openAngles[i] != null ? openAngles[i] : (-Math.PI / 2 + (i * Math.PI * 2) / n);
             cx = owner.x + Math.cos(ang) * baseRx * scale;
             cy = owner.y + Math.sin(ang) * baseRy * scale;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           }
-          const labelWidth=el.querySelector('.er-attr-name').offsetWidth;
+          const labelWidth=el.firstElementChild.offsetWidth;
           // Place only the newcomer. Earlier siblings retain their offsets.
           if (!manual) {
             const startY = cy;
@@ -1269,8 +1281,9 @@
         let dir = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 'down' : 'up') : (dx >= 0 ? 'right' : 'left');
         /* Keep composite names perpendicular to the child branch. */
         if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
-        el.setAttribute('data-dir', rec.model.labelDir||dir);
-        el.querySelector('.er-attr-name').style.translate=(rec.model.labelX||0)+'px '+(rec.model.labelY||0)+'px';
+        const nextDir=rec.model.labelDir||dir;
+        if(el.dataset.dir!==nextDir)el.dataset.dir=nextDir;
+        el.firstElementChild.style.translate=(rec.model.labelX||0)+'px '+(rec.model.labelY||0)+'px';
         el.style.transform = 'translate(' + Math.round(rec.x - rec.w / 2) + 'px,' + Math.round(rec.y - rec.h / 2) + 'px)';
       });
       return pos;
@@ -1345,13 +1358,14 @@
       layer.appendChild(d);
     }
     // Limit indexes to a synchronous paint. Undo and remote edits replace arrays.
-    function drawEdges(preGeo) {
-      if (state.model.entities.length < 24) return paintEdges(preGeo);
-      const previous = renderIndex;
+    function indexedPaint(paint,arg) {
+      if(renderIndex)return paint(arg);
       renderIndex = {entities:new Map(state.model.entities.map(e=>[e.id,e])),
-                     rels:new Map(state.model.relationships.map(r=>[r.id,r]))};
-      try { return paintEdges(preGeo); } finally { renderIndex = previous; }
+                     rels:new Map(state.model.relationships.map(r=>[r.id,r])),
+                     keys:new Map(),external:new Map()};
+      try { return paint(arg); } finally { renderIndex = null; }
     }
+    function drawEdges(preGeo) {return indexedPaint(paintEdges,preGeo);}
     // Link labels use delegated handlers. Preserve DOM identity (and focus)
     // for unchanged SVG primitives and buttons during pointer updates.
     function patchDrawing(layer, next) {
@@ -2399,7 +2413,8 @@
         console.error(e);
       }
     }
-    function refresh(opts) {
+    function refresh(opts) {return indexedPaint(refreshView,opts);}
+    function refreshView(opts) {
       opts = opts || {};
       normalizeSelection();
       pruneFks();
@@ -2412,7 +2427,7 @@
       if (!opts.keepInspector) renderInspector();
       updateToolbar();
       updateLinkHint();
-      hintEl.style.display = allNodes().length ? 'none' : 'block';
+      hintEl.style.display = (state.model.entities.length||state.model.relationships.length||state.model.isas.length) ? 'none' : 'block';
       saveDraft();
     }
     function updateToolbar() {
@@ -2616,20 +2631,31 @@
     requestAnimationFrame(focusResult);
 
     // Score nearby slots without moving any existing element.
-    function vacant(x,y) {
-      const boxes=Object.values(computeGeo());
+    const placementOffsets=(()=>{
       const candidates=[[0,0]];
       for(let ring=1;ring<=10;ring++) for(let i=-ring;i<=ring;i++) {
         candidates.push([i,ring],[i,-ring]);
         if(Math.abs(i)<ring)candidates.push([ring,i],[-ring,i]);
       }
       candidates.sort((a,b)=>Math.hypot(...a)-Math.hypot(...b));
-      for(const [i,j] of candidates){
-        const cx=x+i*285, cy=y+j*195;
-        if(!boxes.some(b=>Math.abs(cx-b.x)<(b.w||170)/2+155 && Math.abs(cy-b.y)<(b.h||70)/2+116))
-          return {x:cx,y:cy};
+      return candidates;
+    })();
+    function vacant(x,y) {
+      // Mark the small range of candidate centres forbidden by each box.
+      // Keep exactly the prior distance ordering and strict overlap bounds.
+      const blocked=new Uint8Array(21*21);
+      let right=-Infinity;
+      for(const b of Object.values(computeGeo())){
+        right=Math.max(right,b.x);
+        const w=(b.w||170)/2+155,h=(b.h||70)/2+116;
+        const left=Math.max(-10,Math.floor((b.x-x-w)/285)+1);
+        const last=Math.min(10,Math.ceil((b.x-x+w)/285)-1);
+        const top=Math.max(-10,Math.floor((b.y-y-h)/195)+1);
+        const bottom=Math.min(10,Math.ceil((b.y-y+h)/195)-1);
+        for(let i=left;i<=last;i++)for(let j=top;j<=bottom;j++)blocked[(i+10)*21+j+10]=1;
       }
-      return {x:Math.max(...boxes.map(b=>b.x))+350,y};
+      for(const [i,j] of placementOffsets)if(!blocked[(i+10)*21+j+10])return {x:x+i*285,y:y+j*195};
+      return {x:right+350,y};
     }
     function addEntity(opts) {
       opts = opts || {};

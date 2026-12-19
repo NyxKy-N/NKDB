@@ -108,16 +108,14 @@ with subprocess.Popen(
             # The index must not fetch snapshots until a restore is requested.
             x.wait_for_selector('#cloud-state')
             y.wait_for_selector('#cloud-state')
-            x.evaluate("WS.snapshot('Shared test')")
+            with x.expect_response(lambda r:'/nkdbi_' in r.url and r.request.method=='POST' and r.ok):
+                x.evaluate("WS.snapshot('Shared test')")
             requested=[]
             y.on('request',lambda req:requested.append(req.url) if '/nkdbv_' in req.url else None)
             for client in (x,y):
                 client.locator('.ws-active .ws-versions > summary').click()
                 client.locator('.ws-remote-history > summary').click()
                 panel=client.locator('.ws-remote-history')
-                if client==x:
-                    panel.get_by_text('0 / 100',exact=True).wait_for()
-                    panel.get_by_text('Share selected version',exact=True).click()
                 panel.get_by_text('1 / 100',exact=True).wait_for()
             assert not requested
             count=y.evaluate('WS.list().length')
@@ -125,7 +123,11 @@ with subprocess.Popen(
             y.wait_for_function('count=>WS.list().length===count+1',arg=count)
             assert len(requested)==1
             assert y.evaluate('WS.list().some(p=>p.name.includes("Recovered")&&p.id!==WS.id)')
-            print('PASS cross-device history, index-only listing and isolated restore')
+            x.locator('.ws-remote-history').get_by_text('Delete shared version',exact=True).click()
+            x.locator('.ws-remote-history').get_by_text('0 / 100',exact=True).wait_for()
+            assert x.evaluate("WS.pack().then(p=>p.history.some(v=>v.label==='Shared test'))")
+            assert y.evaluate('WS.list().length')==count+1
+            print('PASS automatic history, index-only listing, isolated restore and cloud cleanup')
             x.evaluate("WS.save('notes',{text:'first',owner:'a'})")
             y.wait_for_function("WS.get('notes')?.text==='first'")
             y.reload()

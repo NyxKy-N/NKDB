@@ -25,7 +25,7 @@ const mime = {
 const cache = new Map();
 const roomWrites = new Map();
 async function serialized(req, res, id) {
-  if (!['POST','PUT'].includes(req.method)) return api(req, res, id);
+  if (!['POST','PUT','DELETE'].includes(req.method)) return api(req, res, id);
   const previous = roomWrites.get(id) || Promise.resolve();
   const task = previous.catch(() => {}).then(() => api(req, res, id));
   roomWrites.set(id, task);
@@ -68,6 +68,23 @@ async function api(req, res, id) {
     );
   }
   res.setHeader('X-NKDB-Sync','1');
+  if(req.method==='DELETE'){
+    // Only checkpoints are removable. Never allow deletion of a workspace
+    // or an index, even if an old project happens to use this name.
+    if(!/^nkdbv_[a-f0-9]{32}$/.test(id))return res.writeHead(405).end();
+    const tag=req.headers['if-match'];
+    if(!/^"[^"]+"$/.test(tag||''))return res.writeHead(428).end();
+    if(dav)return dav(req,res,id);
+    const dir=join(data,id);
+    const files=(await fs.readdir(dir)).filter(n=>n.endsWith('.json')).sort();
+    if(!files.length)return res.writeHead(404).end();
+    if(files.length!==1||tag!=='"'+files[0]+'"')return res.writeHead(412).end();
+    const file=join(dir,files[0]);
+    if(JSON.parse(await fs.readFile(file,'utf8')).versionId!==id)return res.writeHead(409).end();
+    await fs.unlink(file);
+    await fs.rmdir(dir).catch(()=>{});
+    return res.writeHead(204).end();
+  }
   if (dav && !id && req.method !== 'GET') return res.writeHead(405).end();
   if (dav && req.method === 'GET') return dav(req, res, id);
   const dir = join(data, id);

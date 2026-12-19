@@ -85,6 +85,20 @@ module.exports = function storage(env) {
       for (const k of ['if-match', 'if-none-match']) {
         if (id && req.headers[k]) headers[k] = req.headers[k];
       }
+      if(req.method==='DELETE'){
+        const target=new URL(id+'.json',folder);
+        const current=await send(target,'GET',{'If-Match':headers['if-match']});
+        if(current.status===404)return res.writeHead(404).end();
+        if(current.status!==200||current.headers.get('etag')!==headers['if-match']){
+          await current.body?.cancel();
+          return res.writeHead(412).end();
+        }
+        if(JSON.parse(await read(current,limit)).versionId!==id)return res.writeHead(409).end();
+        const deleted=await send(target,'DELETE',{'If-Match':headers['if-match']});
+        await deleted.body?.cancel();
+        return res.writeHead([200,204].includes(deleted.status)?204:
+          [404,412,423].includes(deleted.status)?deleted.status:502).end();
+      }
       const request = () => !id
         ? send(folder, 'PROPFIND', { Depth: '1', 'Content-Type': 'application/xml' },
             '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>')

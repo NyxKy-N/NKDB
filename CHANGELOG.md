@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.9](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.9) · 2026-12-19
+
+### EN · Automatic version sync and cleanup
+
+- **Improvements** · New checkpoints sync automatically on linked workspaces. Check usage and remove local or shared versions separately.
+- **UI & UX** · Large ER diagrams reuse node and key lookups and avoid repeated attribute layout calculations.
+
+### IT · Sincronizzazione e pulizia delle versioni
+
+- **Miglioramenti** · I nuovi salvataggi si sincronizzano automaticamente nei workspace collegati. Controlla lo spazio e rimuovi separatamente le versioni locali o condivise.
+- **Interfaccia e usabilità** · I diagrammi ER grandi riutilizzano gli indici di nodi e chiavi e riducono i calcoli di disposizione degli attributi.
+
+### ZH · 版本自动同步与空间清理
+
+- **功能改进** · 已连接的工作区自动同步新版本，可查看空间用量，分别清理本地和共享版本。
+- **界面与交互** · 大型 ER 图复用节点和键索引，减少重复的属性布局计算。
+
 ## [v3.0.8](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.8) · 2026-12-19
 
 ### EN · On-demand version sharing

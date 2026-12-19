@@ -20,6 +20,8 @@ with sync_playwright() as pw:
         headers["access-control-allow-headers"]="authorization, depth, content-type, if-match, if-none-match"
         if req.method=="OPTIONS":
             route.fulfill(status=204,headers=headers)
+        elif req.url.endswith('.nkversion'):
+            route.fulfill(status=404 if req.method=='GET' else 201,headers=headers)
         elif req.method=="PROPFIND":
             route.fulfill(status=207,headers=headers,body='<d:multistatus xmlns:d="DAV:"><d:response><d:href>/files/demo.nkdb</d:href><d:getetag>"1"</d:getetag></d:response></d:multistatus>')
         elif req.method=='GET':

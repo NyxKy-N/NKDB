@@ -38,6 +38,10 @@ const dav = http.createServer(async (req, res) => {
   if(req.method==='GET' && req.headers['if-none-match']===etag)return res.writeHead(304).end();
   if (req.method === 'GET') return items.has(name)
     ? res.writeHead(200, { ETag: etag }).end(items.get(name)) : res.writeHead(404).end();
+  if(req.method==='DELETE'){
+    if(req.headers['if-match']!==etag)return res.writeHead(412).end();
+    items.delete(name);return res.writeHead(204).end();
+  }
   assert.equal(req.method, 'PUT');
   if ((req.headers['if-none-match'] === '*' && items.has(name)) ||
       (req.headers['if-match'] && req.headers['if-match'] !== etag)) return res.writeHead(412).end();
@@ -86,6 +90,8 @@ async function run() {
   });
   assert.equal((await fetch(base+'/api/projects/')).status,401);
   assert.equal((await request('bad','POST','{}')).status,400);
+  assert.equal((await request('office','DELETE',undefined,{'If-Match':'"v1"'})).status,405);
+  assert.equal((await request('nkdbv_'+'f'.repeat(32),'DELETE')).status,428);
   assert.equal((await request('bad%2Fpath')).status,404);
   assert.equal(calls,0);
   assert.deepEqual(await (await request()).json(),[]);

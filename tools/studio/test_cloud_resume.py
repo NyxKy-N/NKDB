@@ -19,8 +19,10 @@ def server(route):
             if req.url not in versions:route.fulfill(status=404,headers=h)
             else:route.fulfill(status=200,headers=h,body=versions[req.url])
         elif req.method=='PUT':
-            assert req.headers.get('if-none-match')=='*'
-            assert req.url not in versions
+            if req.url in versions:
+                assert '/nkdbi_' in req.url and req.headers.get('if-match')==etag
+            else:
+                assert req.headers.get('if-none-match')=='*'
             versions[req.url]=req.post_data
             route.fulfill(status=201,headers=h)
         else:raise AssertionError(req.method)
@@ -60,17 +62,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
         p.locator('.ws-active .ws-versions > summary').click()
         p.locator('.ws-remote-history > summary').click()
         return p.locator('.ws-remote-history')
+    ctx.set_offline(True)
     p.evaluate("WS.snapshot('DAV shared')")
-    host=open_index()
-    host.get_by_text('0 / 100',exact=True).wait_for()
-    host.get_by_text('Share selected version',exact=True).click()
-    host.get_by_text('1 / 100',exact=True).wait_for()
-    assert len(versions)==2 and not version_reads
+    assert not versions
     ctx.close()
     etag='"b"'
     remote['data']['notes']['text']='after restart'
     ctx,p=launch()
     p.wait_for_function("WS.get('notes')?.text==='after restart'")
+    p.wait_for_function("async()=>!(await WS.nextVersion((await WS.file(WS.id+'/dav-v2')).uid))")
     host=open_index()
     host.get_by_text('1 / 100',exact=True).wait_for()
     assert not version_reads

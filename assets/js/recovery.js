@@ -224,7 +224,7 @@
           if(!binding)return dlg.close();
           const summary=[WS.current().name,binding.name,binding.message,
             t('Last success','Ultimo successo','上次成功同步')+' · '+(binding.last?new Date(binding.last).toLocaleString():'—'),
-            binding.pending?pendingText():'',binding.http?'HTTP '+binding.http:'',
+            binding.pending?pendingText():'',binding.historyError,binding.http?'HTTP '+binding.http:'',
             binding.failures?t('Retries','Tentativi','重试次数')+' · '+binding.failures:''].filter(Boolean).join('\n');
           if(info.textContent!==summary)info.textContent=summary;
         };
@@ -248,7 +248,7 @@
       };
     }
     badge.title=binding.message||'WebDAV';
-    badge.textContent='☁ '+(!navigator.onLine?t('Offline','Offline','离线'):binding.blocked?t('Paused','In pausa','暂停'):binding.busy?t('Syncing','Sincronizzo','同步中'):binding.failures?t('Retry','Riprova','重试'):binding.pending?t('Pending','In attesa','待上传'):t('Cloud','Cloud','云端'));
+    badge.textContent='☁ '+(!navigator.onLine?t('Offline','Offline','离线'):binding.historyError?t('History pending','Cronologia in attesa','历史待同步'):binding.blocked?t('Paused','In pausa','暂停'):binding.busy?t('Syncing','Sincronizzo','同步中'):binding.failures?t('Retry','Riprova','重试'):binding.pending?t('Pending','In attesa','待上传'):t('Cloud','Cloud','云端'));
   }
   addEventListener('offline',paintStatus);
   new MutationObserver(paintStatus).observe(document.body,{attributes:true,attributeFilter:['data-route']});
@@ -287,13 +287,16 @@
     }
     if(uid)await lock(async()=>{
       if((await WS.file(privateSlot(WS.id)))?.uid===uid)await WS.file(privateSlot(WS.id),null);
+      await WS.releaseVersions(uid);
     });
   }
   async function stopSync(){
     if(binding?.private)return disconnectPrivate();
+    const uid=binding?.uid;
     detach();
     WS.set(enabled,false);
     await lock(()=>WS.file(slot,null));
+    if(uid)await WS.releaseVersions(uid);
     channel?.postMessage('stop');
     showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'));
   }
@@ -551,6 +554,10 @@
       job.busy=false;paintStatus();
       if(job===binding&&!job.blocked){
         if(job.pending&&!job.failures)schedule(250);
+        if(!job.failures){
+          if(job.scan!==false && !(job.historyRetry>Date.now()))drain(job);
+          else if(!job.historyBusy)historyNotice(job);
+        }
         clearTimeout(refreshTimer);
         refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):job.private?5000:20000);
       }
@@ -823,7 +830,7 @@
   }
   // The head and the history index have independent ETags. Payloads are
   // create-only. Never follow URLs supplied by a remote index.
-  async function versionRequest(job,name,body,tag){
+  async function versionRequest(job,name,body,tag,inspect=false){
     if(binding!==job || (job.private && privateSession()?.uid!==job.uid))throw problem(409);
     const target=new URL(name+(job.private?'':'.nkversion'),job.url);
     const headers={Authorization:job.auth};
@@ -855,22 +862,127 @@
     if(name.startsWith('nkdbv_')){
       if(obj.versionId!==name||obj.history!==undefined)throw problem(422);
       WS.check(obj.data);
-      return obj;
+      return inspect?{obj,tag:res.headers.get('etag')}:obj;
     }
     const rows=obj.versions, etag=res.headers.get('etag');
     if(!strong(etag)||!Array.isArray(rows)||rows.length>100||rows.some(row=>
       typeof row?.id!=='string'||!/^nkdbv_[a-f0-9]{32}$/.test(row.id)||
       !Number.isSafeInteger(row.at)||typeof row.label!=='string'||row.label.length>160))throw problem(422);
+    if(new Set(rows.map(r=>r.id)).size!==rows.length)throw problem(422);
     return {rows,tag:etag};
   }
-  function remoteHistory(body,history){
-    const job=binding;
-    if(!job)return;
+  function historyName(job){
     const url=new URL(job.url);
     const key=b64(bytes(decodeURIComponent(url.pathname.split('/').pop()))).replaceAll('/','_').replaceAll('+','-').replace(/=+$/,'');
     // Keep the storage ID within the Docker API's 120-character limit, even
     // over LAN HTTP without Web Crypto. The complete path is checked on read.
     const indexName='nkdbi_'+(key.length<=110?key:key.slice(0,55)+'__'+key.slice(-55));
+    return indexName;
+  }
+  const newVersionId=()=> 'nkdbv_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const historyEnabled=()=>WS.json('sync-history-'+WS.id,true)!==false;
+  function queueVersion(){
+    return binding?.uid && historyEnabled() ? {id:newVersionId(),uid:binding.uid} : null;
+  }
+  function saveIndex(job,index,rows){
+    return versionRequest(job,historyName(job),{format:'deepDB/2',workspace:new URL(job.url).pathname,data:{},versions:rows},index.tag);
+  }
+  async function publishVersion(job,v,id){
+    const name=historyName(job),workspace=new URL(job.url).pathname;
+    let index=await versionRequest(job,name);
+    if(index.rows.some(r=>r.id===id))return;
+    if(index.rows.length>=100)throw problem(507);
+    const {history:ignored,...snapshot}=v.obj;
+    const payload={...snapshot,workspace,versionId:id};
+    try{await versionRequest(job,id,payload);}
+    catch(err){
+      // A lost response after a successful create leaves the same immutable
+      // payload on the server. Never adopt another writer's content.
+      if(err.status!==412)throw err;
+      const previous=await versionRequest(job,id);
+      if(JSON.stringify(previous)!==JSON.stringify(payload))throw problem(409);
+    }
+    const row={id,label:String(v.label).slice(0,160),at:v.at,auto:v.manual===false&&!v.recovery,
+      size:bytes(JSON.stringify(payload)).length};
+    for(let i=0;i<4;i++){
+      if(index.rows.some(r=>r.id===id))return;
+      if(index.rows.length>=100)throw problem(507);
+      try{return await saveIndex(job,index,[row,...index.rows]);}
+      catch(err){
+        if(err.status!==412||i===3)throw err;
+        index=await versionRequest(job,name);
+      }
+    }
+  }
+  function historyNotice(job){
+    if(job!==binding)return;
+    for(const panel of document.querySelectorAll('.ws-remote-history'))panel.dispatchEvent(new Event('versions'));
+    paintStatus();
+  }
+  async function drain(job){
+    if(job!==binding||job.historyBusy||job.blocked||job.mode!=='normal'||!historyEnabled()||!navigator.onLine)return;
+    job.historyBusy=true;
+    try{
+      while(job===binding && historyEnabled() && !job.blocked){
+        job.scan=false;
+        const v=await WS.nextVersion(job.uid);
+        if(!v){if(job.scan)continue;break;}
+        const key=job.private?privateSlot(WS.id):slot;
+        if((job.private||crypto.subtle)&&(await WS.file(key))?.uid!==job.uid)throw problem(409);
+        await publishVersion(job,v,v.outgoing.id);
+        await WS.ackVersion(v.outgoing.id);
+        job.scan=true;
+      }
+      job.historyError='';job.historyRetry=0;
+    }catch(err){
+      job.scan=true;
+      job.historyRetry=Date.now()+(err.status===507?60000:10000);
+      job.historyError=err.status===507?t('Version storage full','Archivio versioni pieno','版本空间已满'):
+        t('History upload pending','Cronologia in attesa','历史版本待上传')+(err.status?' · HTTP '+err.status:'');
+    }finally{
+      job.historyBusy=false;
+      historyNotice(job);
+    }
+  }
+  addEventListener('nkdb:version',()=>{
+    if(!binding)return;
+    binding.scan=true;
+    if(!binding.busy && !(binding.historyRetry>Date.now()))drain(binding);
+  });
+  async function erasePayload(job,id){
+    let info;
+    try{info=await versionRequest(job,id,null,null,true);}
+    catch(err){if(err.status===404)return;throw err;}
+    if(binding!==job||!strong(info.tag))throw problem(412);
+    const url=new URL(id+(job.private?'':'.nkversion'),job.url);
+    const res=await fetch(url,{method:'DELETE',headers:{Authorization:job.auth,'If-Match':info.tag},
+      cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)});
+    if(![200,204,404].includes(res.status))throw problem(res.status);
+  }
+  async function removeVersions(job,selected){
+    if(!confirm(t('Delete shared versions on all devices? Local copies are kept.',
+      'Eliminare le versioni condivise su tutti i dispositivi? Le copie locali restano.',
+      '从所有设备的共享历史中删除这些版本？本地副本会保留。')+' · '+selected.length))return;
+    const ids=new Set(selected.map(r=>r.id));
+    const name=historyName(job);
+    const index=await versionRequest(job,name);
+    // Keep retryable markers until the payloads are gone, even after a crash.
+    const targets=index.rows.filter(r=>ids.has(r.id));
+    if(!targets.length)return;
+    if(targets.some(r=>!r.removing))await saveIndex(job,index,index.rows.map(r=>ids.has(r.id)?{...r,removing:true}:r));
+    for(const row of targets)await erasePayload(job,row.id);
+    for(let i=0;i<4;i++){
+      const latest=await versionRequest(job,name);
+      try{
+        await saveIndex(job,latest,latest.rows.filter(r=>!ids.has(r.id)||!r.removing));
+        job.scan=true;drain(job);return;
+      }catch(err){if(err.status!==412||i===3)throw err;}
+    }
+  }
+  function remoteHistory(body,history){
+    const job=binding;
+    if(!job)return;
+    const indexName=historyName(job);
     const host=document.createElement('details'),head=document.createElement('summary');
     host.className='ws-remote-history';
     head.textContent=t('Shared versions','Versioni condivise','跨设备版本');
@@ -895,51 +1007,66 @@
     };
     async function refresh(){
       const {rows:list}=await versionRequest(job,indexName);
+      if(!host.isConnected || binding!==job)return;
+      const signature=JSON.stringify(list);
+      const unknown=list.some(r=>!Number.isSafeInteger(r.size));
+      const total=list.reduce((n,r)=>n+(Number.isSafeInteger(r.size)&&r.size>=0?r.size:0),0);
+      space.textContent=(unknown?'≥ ':'')+(total/1048576).toFixed(2)+' MiB · '+t('Shared files','File condivisi','共享版本文件');
+      const count=list.length+' / 100';
+      if(signature===lastList)return count;
+      lastList=signature;
       rows.replaceChildren();
+      const auto=list.filter(r=>r.auto===true);
+      if(auto.length)action(rows,t('Clear shared autosaves','Elimina salvataggi automatici condivisi','清理共享自动版本'),async()=>{
+        await removeVersions(job,auto);return refresh();
+      });
       for(const row of list){
         const line=document.createElement('section');
         line.textContent=row.label+' · '+new Date(row.at).toLocaleString()+' ';
-        action(line,t('Restore as copy','Ripristina copia','恢复为副本'),async()=>{
+        if(Number.isSafeInteger(row.size))line.append(' · '+(row.size/1048576).toFixed(2)+' MiB');
+        if(!row.removing)action(line,t('Restore as copy','Ripristina copia','恢复为副本'),async()=>{
           const obj=await versionRequest(job,row.id);
           await restore(obj);
           body.closest('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
           return t('Copy saved','Copia salvata','已保存副本');
         });
+        action(line,row.removing?t('Retry deletion','Riprova eliminazione','重试删除'):
+          t('Delete shared version','Elimina versione condivisa','删除共享版本'),async()=>{
+            await removeVersions(job,[row]);return refresh();
+          });
         rows.append(line);
       }
-      return list.length+' / 100';
+      return count;
     }
-    host.append(head,status);
+    let lastList='';
+    const space=document.createElement('small'),toggle=document.createElement('input'),label=document.createElement('label');
+    toggle.type='checkbox';toggle.checked=historyEnabled();
+    label.append(toggle,t('Automatically share new versions','Condividi automaticamente le nuove versioni','自动共享新版本'));
+    toggle.onchange=e=>{
+      e.stopPropagation();
+      WS.set('sync-history-'+WS.id,toggle.checked);
+      if(toggle.checked)drain(job);
+    };
+    host.append(head,label,status,space);
     const reload=action(host,t('Refresh list','Aggiorna elenco','刷新列表'),refresh);
     host.ontoggle=()=>{if(host.open)reload.click();};
+    host.addEventListener('versions',()=>{
+      head.textContent=t('Shared versions','Versioni condivise','跨设备版本')+(job.historyError?' · '+job.historyError:'');
+      if(!rows.contains(document.activeElement)&&host.open&&!document.hidden)reload.click();
+    });
+    if(job.historyError)head.append(' · '+job.historyError);
     if(history.length){
       host.append(select);
       action(host,t('Share selected version','Condividi versione scelta','共享所选版本'),async()=>{
         const v=history[Number(select.value)];
         if(!confirm(t('Upload this snapshot as a separate file?','Caricare questa versione come file separato?','将此版本作为独立文件上传？')))return;
-        const name=indexName;
-        const index=await versionRequest(job,name);
-        if(index.rows.length>=100)return t('Index full','Indice pieno','索引已满');
-        const id='nkdbv_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-        const workspace=url.pathname;
-        const {history:ignored,...snapshot}=v.obj;
-        await versionRequest(job,id,{...snapshot,workspace,versionId:id});
-        for(let i=0;i<4;i++){
-          const {tag,rows}=i?await versionRequest(job,name):index;
-          if(rows.some(r=>r.id===id))break;
-          if(rows.length>=100)throw problem(409);
-          try{
-            await versionRequest(job,name,{format:'deepDB/2',workspace,data:{},versions:[
-              {id,label:String(v.label).slice(0,160),at:v.at},...rows]},tag);
-            break;
-          }catch(err){if(err.status!==412||i===3)throw err;}
-        }
+        await publishVersion(job,v,newVersionId());
         return refresh();
       });
     }
     host.append(rows);body.prepend(host);
   }
-  window.NKStorage={remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
+  window.NKStorage={queueVersion,remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
     canPublish:()=>!binding&&!WS.json(enabled,false),
     syncPrivate:async()=>{if(binding?.private){binding.blocked=false;await sync();}else await resume();},cloud,settings,encode,unpack,restore,migrate};
 })();

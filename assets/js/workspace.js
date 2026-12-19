@@ -96,15 +96,51 @@
     }
     return rows;
   }
+  // Sync bookkeeping stays in IndexedDB and never travels in exported projects.
+  function publicHistory(rows) {
+    if(!Array.isArray(rows))return rows;
+    return rows.map(({outgoing,...entry})=>entry);
+  }
+  async function historyTx(pid, change) {
+    const d=await db();
+    return new Promise((resolve,reject)=>{
+      const tx=d.transaction('files','readwrite'), store=tx.objectStore('files');
+      const key=pid+'/history', req=store.get(key);
+      let result,error;
+      req.onsuccess=()=>{
+        try {
+          const rows=expandHistory(req.result||[]);
+          const update=change(rows);
+          result=update.result;
+          if(update.write)store.put(compactHistory(rows),key);
+        }catch(e){error=e;tx.abort();}
+      };
+      tx.oncomplete=()=>resolve(result);
+      tx.onabort=()=>reject(error||tx.error);
+    });
+  }
+  function cleanLocal(pid,selected) {
+    return historyTx(pid,rows=>{
+      // Never delete a replacement that happens to occupy an old list position.
+      const keys=new Set(selected.map(v=>JSON.stringify(v)));
+      let count=0;
+      for(let i=rows.length-1;i>=0;i--){
+        if(!rows[i].outgoing && keys.delete(JSON.stringify(rows[i]))){
+          rows.splice(i,1);count++;
+        }
+      }
+      return {write:!!count,result:count};
+    });
+  }
   async function file(k, value) {
     const history = typeof k==='string' && k.endsWith('/history');
-    if (history && Array.isArray(value)) value = compactHistory(value);
+    if (history && Array.isArray(value)) value = compactHistory(publicHistory(value));
     const d = await db();
     return new Promise((ok, no) => {
       const tx = d.transaction('files', value === undefined ? 'readonly' : 'readwrite'),
         s = tx.objectStore('files');
       const q = value === undefined ? s.get(k) : value === null ? s.delete(k) : s.put(value, k);
-      tx.oncomplete = () => ok(history && value === undefined ? expandHistory(q.result) : q.result);
+      tx.oncomplete = () => ok(history && value === undefined ? publicHistory(expandHistory(q.result)) : q.result);
       tx.onabort = () => no(tx.error);
     });
   }
@@ -150,7 +186,13 @@
       let i = history.length - 1;
       while (i > 0 && (history[i].recovery || (history[i].manual ?? history[i].label !== 'Auto'))) i--;
       if (!i && history[0].manual === false && !history[0].recovery) return history.slice(1);
-      history.splice(i || history.length - 1, 1);
+      if(!i)i=history.length-1;
+      while(i>0 && history[i].outgoing)i--;
+      if(!i){
+        if(!history[0].manual && !history[0].recovery)return history.slice(1);
+        throw Error('Pending history is full');
+      }
+      history.splice(i,1);
     }
     return history;
   }
@@ -239,6 +281,7 @@
       return;
     }
     const savedData = data();
+    const outgoing=(!label||manual) && window.NKStorage?.queueVersion();
     let committed = false;
     const bytes = await file(id + '/db');
     const obj = { format:'deepDB/2', name:current().name, created:new Date().toISOString(),
@@ -253,6 +296,11 @@
       read.onsuccess = () => {
         const history = expandHistory(read.result || []);
         if (!label && history.length) {
+          // A periodic flush, pan or zoom alone must not create another
+          // cloud object. Manual labels and recovery checkpoints stay distinct.
+          const prev=history[0]?.obj;
+          if(prev?.data && prev.name===obj.name && (prev.database||'')===obj.database &&
+             kinds.every(k=>content(prev.data[k])===content(savedData[k])))return;
           const wait = interval - (Date.now() - history[0].at);
           if (wait > 0 && wait <= interval) {
             clearTimeout(timer);
@@ -261,14 +309,21 @@
           }
         }
         committed = true;
-        history.unshift({at:Date.now(),manual,label:label || 'Auto',author:json('nickname','Local'),obj});
-        store.put(compactHistory(retain(history)),key);
+        const row={at:Date.now(),manual,label:label || 'Auto',author:json('nickname','Local'),obj};
+        if(outgoing)row.outgoing=outgoing;
+        history.unshift(row);
+        try{
+          const trimmed=retain(history);
+          committed=trimmed[0]===row;
+          if(committed)store.put(compactHistory(trimmed),key);
+        }catch{tx.abort();}
       };
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
     });
     if (!committed) return;
     snapshot.last = Date.now();
+    if(outgoing)dispatchEvent(new Event('nkdb:version'));
     if (pending) for (const [k, revision] of pending) {
       if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
     }
@@ -729,7 +784,18 @@
     create,
     open,
     file,
-    pack, base64,
+    pack, base64, cleanLocal,
+    nextVersion:uid=>historyTx(id,rows=>({result:rows.slice().reverse().find(v=>v.outgoing?.uid===uid)})),
+    releaseVersions:uid=>historyTx(id,rows=>{
+      let write=false;
+      for(const row of rows)if(uid && row.outgoing?.uid===uid){delete row.outgoing;write=true;}
+      return {write};
+    }),
+    ackVersion:versionId=>historyTx(id,rows=>{
+      const row=rows.find(v=>v.outgoing?.id===versionId);
+      if(row)delete row.outgoing;
+      return {write:!!row};
+    }),
     get writeFailed() { return failed.size > 0; },
     async syncSnapshot() {
       flush();

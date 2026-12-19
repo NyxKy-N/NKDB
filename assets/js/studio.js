@@ -239,6 +239,12 @@
     catch { sessionStorage.removeItem(sessionKey(id)); }
     const endpoint='/api/projects/';
     const versions = new Map();
+    async function clean(pid,selected){
+      if(!confirm(t('Delete local versions only? Pending uploads are kept.','Eliminare solo le versioni locali? Gli invii in attesa restano.','仅删除本地版本？待上传版本将保留。')+' · '+selected.length))return;
+      const n=await WS.cleanLocal(pid,selected);
+      toast(t('Deleted locally','Eliminate in locale','已从本地删除')+' · '+n+' / '+selected.length);
+      draw();
+    }
     const tabs=()=>WS.tabs();
     const tabBar=()=>'<nav class="ws-tabs">'+tabs().map(p=>'<span class="'+(p.id===id?'ws-tab-active':'')+'">'+
       button('open:'+p.id,p.name)+(p.id===id?'':button('untab:'+p.id,'×'))+'</span>').join('')+'</nav>';
@@ -381,14 +387,16 @@
             esc(new Date(at).toLocaleString()) + '</small>' + row(
               button('graph:' + key,t('ER changes','Modifiche ER','图形对比')),
               button('diff:' + key,t('Compare','Confronta','对比')),
-              button('restore:' + key,t('Restore','Ripristina','恢复'))) +
+              button('restore:' + key,t('Restore','Ripristina','恢复')),
+              button('removeVersion:' + key,t('Delete locally','Elimina in locale','删除本地版本'))) +
               '<div data-diff="' + i + '"></div></section>');
         });
         const logicalSize=new Blob([JSON.stringify(history)]).size;
         body.innerHTML = '<small>'+history.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(logicalSize/1048576).toFixed(2)+' MiB</small><strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
           (manual.join('') || '<p>' + t('No saves yet','Nessun salvataggio','暂无手动版本') + '</p>') +
           (automatic.length ? fold(t('Automatic','Automatici','自动保存'),automatic.join('')) : '');
-      if(pid===id)NKStorage.remoteHistory(body,history);
+        if(automatic.length)body.insertAdjacentHTML('beforeend',button('trimVersions:'+pid,t('Clear local autosaves','Elimina salvataggi automatici locali','清理本地自动版本')));
+        if(pid===id)NKStorage.remoteHistory(body,history);
       } catch(err) { body.textContent = '—'; fail(err); }
     }, true);
     NKStorage.cloud(main);
@@ -613,6 +621,8 @@
           await draw();
         }
       },
+      removeVersion: (i,pid)=>clean(pid,[versions.get(pid).history[i]]),
+      trimVersions: pid=>clean(pid,versions.get(pid).history.filter(v=>!v.recovery && !(v.manual??v.label!=='Auto'))),
       restore: async (i,pid) => {
         const {obj,label} = versions.get(pid).history[i];
         if (!confirm(t('Replace this project? A recovery point will be kept.',

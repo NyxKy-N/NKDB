@@ -53,6 +53,37 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.9",
+      "date": "2026-12-19",
+      "title": "Automatic version sync and cleanup",
+      "changes": [
+        {
+          "category": "improvement",
+          "text": "New checkpoints sync automatically on linked workspaces. Check usage and remove local or shared versions separately."
+        },
+        {
+          "category": "ui",
+          "text": "Large ER diagrams reuse node and key lookups and avoid repeated attribute layout calculations."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Sincronizzazione e pulizia delle versioni",
+          "changes": [
+            "I nuovi salvataggi si sincronizzano automaticamente nei workspace collegati. Controlla lo spazio e rimuovi separatamente le versioni locali o condivise.",
+            "I diagrammi ER grandi riutilizzano gli indici di nodi e chiavi e riducono i calcoli di disposizione degli attributi."
+          ]
+        },
+        "zh": {
+          "title": "版本自动同步与空间清理",
+          "changes": [
+            "已连接的工作区自动同步新版本，可查看空间用量，分别清理本地和共享版本。",
+            "大型 ER 图复用节点和键索引，减少重复的属性布局计算。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.8",
       "date": "2026-12-19",
       "title": "On-demand version sharing",
