@@ -1,5 +1,5 @@
 import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync} from 'node:fs'
-import {build} from 'vite'
+import {build,transformWithEsbuild} from 'vite'
 import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
 
@@ -69,6 +69,16 @@ async function prepare(){
     cpSync('../'+name,out+'/'+name,{recursive:true})
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1'; self.NKDB_NEXT=true;\n")
   if (exam) stripExam(out)
+  // Compress only the built styles. Keep the approved landing stylesheet and
+  // theme variables byte-for-byte, and preserve declaration order and licences.
+  for(const name of ['studio','editorial-ui','style','info']){
+    const file=out+'/assets/css/'+name+'.css'
+    const css=await transformWithEsbuild(readFileSync(file,'utf8'),file,{
+      loader:'css',minifyWhitespace:true,legalComments:'inline'
+    })
+    if(css.warnings.length)throw Error('CSS transform failed: '+file)
+    writeFileSync(file,css.code)
+  }
   const layouts=mountViews(out,exam)
   const [result,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
   // One shared runtime for all tools. The landing page does not load it.
