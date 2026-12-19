@@ -14,7 +14,13 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   nodes.before(sheet)
   const grid=attach(host,view)
   const css=document.createElement('style')
-  css.textContent='@media screen {#erCanvas{overflow:clip}#erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}}'
+  // The ER geometry index uses model sizes, not DOM border boxes. Remove
+  // distant markers from screen layout without unmounting Vue edit targets.
+  css.textContent=`@media screen {
+    #erCanvas{overflow:clip}
+    #erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}
+    #erNodes > .ws-marker-off,#erAttrNodes > .ws-marker-off{display:none!important}
+  }`
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0
   type Shape={node:HTMLElement,x:number,y:number,w:number,h:number,rel:boolean}

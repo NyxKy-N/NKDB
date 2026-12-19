@@ -135,7 +135,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   let indices=new WeakMap<Element,number>()
   let vectorDirty=true,cache=new WeakMap<Element,Vector>()
   const style=document.createElement('style')
-  style.textContent='#'+edges.id+'[data-raster]{opacity:0!important}'
+  // Keep the geometry and interaction paths mounted, but skip layout of
+  // attribute strokes once the worker bitmap covers them. Removing the
+  // raster flag immediately restores all strokes during fallback.
+  style.textContent=`#${edges.id}[data-raster]{opacity:0!important}
+    @media screen {#${edges.id}[data-raster]>line.attr{display:none!important}}`
   function fallback(){
     canvas.hidden=true
     edges.removeAttribute('data-raster')

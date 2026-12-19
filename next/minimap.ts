@@ -24,7 +24,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
-  let paintedView='',previous='',dirty=true,lastScan=0,deferred=0
+  let paintedView='',previous='',dirty=true,lastScan=0,lastChange=0,deferred=0
   const changed=new Set<Element>()
   const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
   const shapes=selector+',svg path[d],svg line'
@@ -104,7 +104,12 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     if(changed.size){
       // Many thousands of subpixel strokes should not compete with dragging.
       // Keep camera updates live, and always flush the final batch on idle.
-      const now=performance.now(),delay=(nodes.size>10000?300:125)-(now-lastScan)
+      const now=performance.now()
+      // Wait for a brief pause before redrawing dense minimaps. Bound the
+      // delay during continuous motion and keep camera updates independent.
+      const delay=nodes.size>10000
+        ? Math.min(lastChange+110,lastScan+1000)-now
+        : lastScan+125-now
       if(nodes.size>1000&&changed.size<128&&delay>0&&!drag){
         if(!deferred)deferred=window.setTimeout(()=>{deferred=0;schedule()},delay)
       }else{
@@ -230,6 +235,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       const node=el.closest(selector)
       if(node)changed.add(node)
     }
+    if(changed.size)lastChange=performance.now()
     schedule()
   });
   observer.observe(world,{subtree:true,childList:true,attributes:true,characterData:true,attributeFilter:['class','style','d','transform','x1','y1','x2','y2']});
