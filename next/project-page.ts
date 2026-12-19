@@ -10,7 +10,7 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  file:(name:string)=>Promise<Version[]>,meta:(p:Omit<Partial<Project>,'deletedAt'>&{deletedAt?:number|null},id:string)=>void,
  open:(id:string,page?:string)=>Promise<void>,create:(name:string|null,data?:Archive,route?:null)=>Promise<string>,
  set:(name:string,value:unknown)=>void,json:(name:string,fallback:string)=>string,pack:()=>Promise<Archive>,snapshot:(name:string)=>Promise<void>,
- toast:(s:string)=>void,fail:(e:unknown)=>void,diff:(a:Archive['data'],b:Archive['data'])=>string,
+ toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
 declare const WS:{tabs:()=>Project[],readProject:(id:string)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
@@ -23,7 +23,7 @@ declare const NKStorage:{restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
 async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
- {id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,toast,fail,diff,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
+ {id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
@@ -349,9 +349,8 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         const box = body.querySelector('[data-diff="' + i + '"]')!;
         if (box.childElementCount) return mountView(null,box);
         const old = history[i].obj, now = await WS.readProject(pid);
-        const changes = diff(old.data,now.data);
         if(box.isConnected&&versions.get(pid)?.history===history)
-          compareView(box,changes,(old.database||'')!==(now.database||''),t)
+          compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t)
       },
     });
   }

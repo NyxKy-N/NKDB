@@ -55,25 +55,6 @@ const {t}=WS
     };
     a.click();
   };
-  function diff(a:unknown, b:unknown) {
-    const lines = (o:unknown, path = ''):string[] =>
-      o && typeof o === 'object'
-        ? Object.entries(o).flatMap(([k, v]) => lines(v, path + '/' + k))
-        : [path + ' = ' + String(o)];
-    const A = new Set(lines(a)),
-      B = new Set(lines(b));
-    return (
-      [
-        ...Array.from(A)
-          .filter((x) => !B.has(x))
-          .map((x) => '− ' + x),
-        ...Array.from(B)
-          .filter((x) => !A.has(x))
-          .map((x) => '+ ' + x),
-      ].join('\n') || '✓'
-    );
-  }
-
   const tips:Record<Key,[string,string,string]> = {
     projects: [
       'Open a workspace or create one for your four tools.',
@@ -94,7 +75,7 @@ function show(page:Page,key:Key,docker:boolean){
   const {id,list,current,modules,file,meta,open,create,set,json,pack,snapshot,get,save}=WS
   if(key==='projects')return mountProjects(page,docker,{
     id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,
-    toast,fail,diff,pick,pickER,reportFrom:importReport,dl,go,desktop:'deepdbDesktop' in window
+    toast,fail,pick,pickER,reportFrom:importReport,dl,go,desktop:'deepdbDesktop' in window
   })
   return report({
     model:get('er')?.model,draft:get('report')||{},t,save,current,json,esc,table,pre,pickER,

@@ -1,3 +1,4 @@
+import {differences,type Change} from './history-diff'
 import {Fragment,h,render,type VNode} from 'vue'
 import type {Translate} from './projects'
 
@@ -32,10 +33,53 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
   ]),body)
 }
 
-export function compareView(box:Element,changes:string,databaseChanged:boolean,t:Translate){
-  const suffix=databaseChanged?'\n'+t('Database changed','Database modificato','数据库有变更'):''
-  render(h(Fragment,[
-    h('small',t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目')),
-    h('pre',changes.slice(0,30000)+(changes.length>30000?'…':'')+suffix)
-  ]),box)
+export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate){
+  const rows=differences(saved,now)
+  const tools=new Map([['er','designER'],['translater','translatER'],['noer','noER'],['ra','designQT']])
+  const toolName=(key:string)=>tools.get(key)??key
+  const names:Record<Change['kind'],string>={
+    add:t('Added','Aggiunto','新增'),remove:t('Removed','Rimosso','删除'),
+    edit:t('Changed','Modificato','修改'),move:t('Reordered','Riordinato','顺序变化')
+  }
+  let tool='',kind='',query='',page=0
+  const pageSize=20
+  const select=(title:string,value:string,values:string[],label:(s:string)=>string,set:(s:string)=>void)=>
+    h('select',{'aria-label':title,value,onChange:(e:Event)=>{set((e.target as HTMLSelectElement).value);page=0;draw()}},[
+      h('option',{value:''},title),...values.map(key=>h('option',{value:key},label(key)))
+    ])
+  const draw=()=>{
+    const filtered=rows.filter(row=>(!tool||row.tool===tool)&&(!kind||row.kind===kind)&&
+      (!query||[row.path,row.before,row.after].some(v=>v?.toLowerCase().includes(query))))
+    const start=page*pageSize
+    const visible=filtered.slice(start,start+pageSize)
+    const previous=t('Previous','Precedente','上一页'),next=t('Next','Avanti','下一页')
+    render(h(Fragment,[
+      h('small',t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目')),
+      databaseChanged?h('strong',t('Database changed','Database modificato','数据库有变更')):null,
+      rows.length?h('div',{class:'ws-row'},[
+        select(t('All tools','Tutti gli strumenti','所有工具'),tool,[...new Set(rows.map(r=>r.tool))],toolName,v=>tool=v),
+        select(t('All changes','Tutte le modifiche','所有变更'),kind,Object.keys(names),k=>names[k as Change['kind']],v=>kind=v),
+        h('input',{type:'search',placeholder:t('Field, ID or value','Campo, ID o valore','字段、ID 或值'),
+          'aria-label':t('Filter changes','Filtra modifiche','筛选变更'),onInput:(e:Event)=>{
+            query=(e.target as HTMLInputElement).value.trim().toLowerCase()
+            page=0;draw()
+          }}),
+        h('span',{'aria-live':'polite'},filtered.length+' / '+rows.length)
+      ]):null,
+      ...visible.map(row=>h('div',{'data-change':row.kind},[
+        h('small',{style:{overflowWrap:'anywhere'}},toolName(row.tool)+' · '+names[row.kind]+' · '+row.path),
+        h('pre',[
+          row.before===undefined?null:h('span',{style:{display:'block',textDecoration:'line-through'}},'− '+row.before),
+          row.after===undefined?null:h('strong',{style:{display:'block'}},'+ '+row.after)
+        ])
+      ])),
+      !visible.length?h('pre',rows.length?t('No matches','Nessun risultato','无匹配结果'):databaseChanged?'':t('No changes','Nessuna modifica','无变化')):null,
+      filtered.length>pageSize?h('div',{class:'ws-row'},[
+        h('button',{type:'button',disabled:page===0,onClick:()=>{page--;draw();box.scrollIntoView({block:'nearest'})}},previous),
+        h('span',page+1+' / '+Math.ceil(filtered.length/pageSize)),
+        h('button',{type:'button',disabled:start+pageSize>=filtered.length,onClick:()=>{page++;draw();box.scrollIntoView({block:'nearest'})}},next)
+      ]):null
+    ]),box)
+  }
+  draw()
 }

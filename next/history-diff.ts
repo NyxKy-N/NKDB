@@ -1,0 +1,52 @@
+type Kind='add'|'remove'|'edit'|'move'
+export type Change={tool:string,path:string,kind:Kind,before?:string,after?:string}
+type Row=Record<string,unknown>
+const record=(o:unknown):o is Row=>o!==null&&typeof o==='object'&&!Array.isArray(o)
+const show=(v:unknown)=>v===undefined?undefined:JSON.stringify(v)
+const part=(s:string)=>s.replace(/~/g,'~0').replace(/\//g,'~1')
+
+function ids(rows:unknown[]){
+  const map=new Map<string,Row>()
+  for(const row of rows){
+    if(!record(row)||typeof row.id!=='string'||!row.id||map.has(row.id))return
+    map.set(row.id,row)
+  }
+  return map
+}
+
+/** Use persistent IDs when available. Legacy arrays without unique IDs remain positional. */
+export function differences(saved:Row,current:Row){
+  const result:Change[]=[]
+  for(const tool of new Set([...Object.keys(saved),...Object.keys(current)])){
+    const compare=(a:unknown,b:unknown,path:string,depth:number)=>{
+      if(Object.is(a,b))return
+      if(depth<100){
+        if(record(a)&&record(b)){
+          for(const k of new Set([...Object.keys(a),...Object.keys(b)]))
+            compare(Object.hasOwn(a,k)?a[k]:undefined,Object.hasOwn(b,k)?b[k]:undefined,path+'/'+part(k),depth+1)
+          return
+        }
+        if(Array.isArray(a)&&Array.isArray(b)){
+          const left=ids(a),right=ids(b)
+          if(left&&right){
+            // A new insertion shifts positions but does not reorder existing objects.
+            const order=[...left.keys()].filter(k=>right.has(k))
+            const next=[...right.keys()].filter(k=>left.has(k))
+            if(order.some((id,i)=>next[i]!==id))
+              result.push({tool,path,kind:'move',before:show(order),after:show(next)})
+            for(const id of new Set([...left.keys(),...right.keys()])){
+              const prev=left.get(id),now=right.get(id)
+              const name=now?.name??prev?.name
+              const title=typeof name==='string'&&name?part(name)+' ':''
+              compare(prev,now,path+'/'+title+'['+part(id)+']',depth+1)
+            }
+          }else for(let i=0;i<Math.max(a.length,b.length);i++)compare(a[i],b[i],path+'/'+i,depth+1)
+          return
+        }
+      }
+      result.push({tool,path:path||'/',kind:a===undefined?'add':b===undefined?'remove':'edit',before:show(a),after:show(b)})
+    }
+    compare(Object.hasOwn(saved,tool)?saved[tool]:undefined,Object.hasOwn(current,tool)?current[tool]:undefined,'',0)
+  }
+  return result
+}
