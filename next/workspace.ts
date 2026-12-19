@@ -83,3 +83,5 @@ function dialog(host:HTMLElement,o:Dialog){
   return host.firstElementChild
 }
 Object.assign(window,{nkWorkspace:{workspace,projects,dialog,dismiss:(host:HTMLElement)=>render(null,host)}})
+
+export {projects}

@@ -1,3 +1,4 @@
+import {elementSize} from './dimensions'
 import {resolve} from './hits'
 type Point={x:number,y:number}
 type Shape=Point&{id:string}
@@ -67,7 +68,7 @@ function bind(c:Context){
       const map=elements()
       const bounds=c.list().map(({x,y,id})=>{
         const el=map.get(id)
-        return {x,y,id,w:el?.offsetWidth||150,h:el?.offsetHeight||68}
+        return {x,y,id,...(el?elementSize(el):{w:156,h:48})}
       })
       gesture={id,kind:'box',el,start:point(canvas,state.view,e),original:[...ids],bounds}
       return

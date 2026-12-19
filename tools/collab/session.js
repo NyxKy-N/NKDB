@@ -66,7 +66,7 @@ function editText(text, old, next) {
 const textFields = new Set(['name', 'role', 'cols', 'pred', 'map', 'cond', 'groupBy', 'aggs', 'description']);
 // Lists are maps keyed by persistent ER ids. Only touch fields changed locally
 // since the last render, even when remote edits arrived during a drag or IME.
-function patch(map, before, after) {
+function patch(map, before, after, restoringOrder=false) {
   for (const field of Object.keys(before)) if (!Object.hasOwn(after, field)) map.delete(field);
   for (const [field, value] of Object.entries(after)) {
     const old = before[field];
@@ -84,7 +84,7 @@ function patch(map, before, after) {
     if (field === '_fk' && value && typeof value === 'object') {
       let fk = map.get(field);
       if (!(fk instanceof Y.Map)) map.set(field, (fk = new Y.Map()));
-      patch(fk, old || {}, value);
+      patch(fk, old || {}, value, restoringOrder);
       continue;
     }
     if (!Array.isArray(value)) {
@@ -113,7 +113,11 @@ function patch(map, before, after) {
         list.set(id, (row = new Y.Map()));
         row.set('_order', index);
       }
-      if (row && field !== 'childIds' && !sameSnapshot(prev.get(id),item)) patch(row, prev.get(id) || {}, item);
+      // A restore is an explicit ordered snapshot. Do not renumber ordinary
+      // edits: simultaneous inserts on other peers must remain independent.
+      if (row && restoringOrder && row.get('_order')!==index) row.set('_order',index);
+      if (row && field !== 'childIds' && (restoringOrder || !sameSnapshot(prev.get(id),item)))
+        patch(row, prev.get(id) || {}, item, restoringOrder);
       prev.delete(id);
     });
     for (const id of prev.keys()) list.delete(id);
@@ -539,11 +543,13 @@ window.startCollab = async function (ui, invite) {
     if(size>2400000 || Y.encodeStateAsUpdate(doc).length+size>7500000) return false;
     doc.transact(()=>{
       let used=size;
-      versions().forEach(({id},i)=>{
+      const history=versions();
+      const at=Math.max(Date.now(),(history[0]?.at||0)+1);
+      history.forEach(({id},i)=>{
         used+=enc.encode(log.get(id).raw).length;
         if(i>=9 || used>3000000) log.delete(id);
       });
-      log.set(random(),{raw,at:Date.now(),author:nick(),label:String(label || '').slice(0,80)});
+      log.set(random(),{raw,at,author:nick(),label:String(label || '').slice(0,80)});
     },'version');
     return true;
   }
@@ -585,7 +591,7 @@ window.startCollab = async function (ui, invite) {
     if(revision()!==guarded)throw Error('Concurrent edits');
     const before=currentModels(true);
     doc.transact(()=>{
-      for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k]);
+      for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k],true);
     },'restore');
     deliverTools();
     render();
@@ -1003,24 +1009,30 @@ window.startCollab = async function (ui, invite) {
     if (!restored && !capture(label)) ui.historyFull?.();
     flush();
     const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
-    let resolve, reject, timer;
+    let resolve, reject, timer, retry;
     const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
-    const job = outgoingSave = { nonce, stamp: revision(), waiting, promise, local: false, finish };
+    const job = outgoingSave = { nonce, stamp: revision(), waiting, promise, local: false, finish, cancel };
+    function cancel(){
+      if(outgoingSave!==job)return;
+      clearTimeout(timer);clearTimeout(retry);outgoingSave=null;reject(Error("Room save interrupted"));
+    }
     function finish(timeout = false) {
       if (outgoingSave !== job || !job.local || (!timeout && waiting.size)) return;
-      clearTimeout(timer);
+      clearTimeout(timer);clearTimeout(retry);
       outgoingSave = null;
       resolve({ saved: total - waiting.size, total });
     }
     const request = pack(13, enc.encode(nonce + ':' + revision()));
-    for (const id of waiting) send(id, request);
+    function requestMissing(delay){
+      if(stopped||outgoingSave!==job||!waiting.size)return;
+      for(const id of waiting)send(id,request);
+      if(delay<=3000)retry=setTimeout(()=>requestMissing(delay*2),delay);
+    }
+    requestMissing(750);
     dirty = true;
     save().then(ok => {
-      if (!ok) {
-        outgoingSave = null;
-        reject(Error('Local save failed'));
-        return;
-      }
+      if(outgoingSave!==job)return;
+      if(!ok)return cancel();
       job.local = true;
       timer = setTimeout(() => finish(true), 6000);
       finish();
@@ -1049,34 +1061,39 @@ window.startCollab = async function (ui, invite) {
       }
       return;
     }
-    const previous = inboundSaves.get(id);
-    if (kind === 13) {
-      if (payload.length > 11) return;
-      // Consecutive restores can be faster than 500 ms. A duplicate request
-      // must not write a second checkpoint, but a new nonce needs its own ack.
-      if (previous?.nonce === nonce) {
-        if (previous.committed) reply(16);
+    // A delayed packet for the previous save cannot replace a newer barrier.
+    let requests=inboundSaves.get(id);
+    if(!requests)inboundSaves.set(id,requests=new Map());
+    const now=Date.now();
+    for(const [key,entry] of requests)if(now-entry.at>15000)requests.delete(key);
+    let entry=requests.get(nonce);
+    if(kind===13){
+      if(payload.length>11)return;
+      if(entry){
+        if(entry.committed)reply(16);
+        else if(!entry.writing)reply(14,stateVector());
         return;
       }
-      inboundSaves.set(id, { nonce, at: Date.now() });
-      if (decoder.decode(payload) !== ':' + revision()) {
-        reply(14, stateVector());
+      if(requests.size>=64)requests.delete(requests.keys().next().value);
+      requests.set(nonce,entry={at:now,writing:false,committed:false});
+      if(decoder.decode(payload)!==':'+revision()){
+        reply(14,stateVector());
         return;
       }
-    } else {
-      if (previous?.nonce !== nonce || previous.done || Date.now() - previous.at > 6000) return;
-      Y.applyUpdate(doc, payload, id);
+    }else{
+      if(!entry||entry.writing||entry.committed||now-entry.at>6000)return;
+      Y.applyUpdate(doc,payload,id);
     }
-    inboundSaves.get(id).done = true;
-    dirty = true;
-    save().then(ok => {
-      if (stopped) return;
-      const committed = ok && !doc.store.pendingStructs && !doc.store.pendingDs;
-      if (committed) {
-        const job = inboundSaves.get(id);
-        if (job?.nonce === nonce) job.committed = true;
+    entry.writing=true;
+    dirty=true;
+    save().then(ok=>{
+      if(stopped||inboundSaves.get(id)!==requests||requests.get(nonce)!==entry)return;
+      const committed=ok&&!doc.store.pendingStructs&&!doc.store.pendingDs;
+      entry.writing=false;
+      if(committed){
+        entry.committed=true;
         reply(16);
-      }
+      }else requests.delete(nonce);
       ui.saved?.(names.get(id) || id.slice(0, 5), committed);
     });
   }
@@ -1496,6 +1513,7 @@ window.startCollab = async function (ui, invite) {
     occupied,
     link: link.href,
     saveTogether, versions, versionData, restoreVersion, grant,
+    get viewsPending(){return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering)},
     currentER:()=>read(model,0,false),
     events:()=>events.slice(),
     get admin(){return admins.has(me);},
@@ -1553,6 +1571,7 @@ window.startCollab = async function (ui, invite) {
       save();
       persist();
       stopped = true;
+      outgoingSave?.cancel();
       if(cursorFrame)cancelAnimationFrame(cursorFrame);
       if(cursorTimer)clearTimeout(cursorTimer);
       if(incomingFrame)cancelAnimationFrame(incomingFrame);

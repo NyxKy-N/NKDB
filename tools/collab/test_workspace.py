@@ -2,6 +2,20 @@ import os
 from playwright.sync_api import sync_playwright
 
 base = os.environ["TEST_URL"]
+# Drop one acknowledgement before transport. Only the test browser gets this bundle.
+fault_script = None
+if os.getenv('NKDB_DROP_ACK'):
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent
+    source = (root / 'session.js').read_text(encoding='utf8')
+    anchor = 'async function send(to, bytes) {'
+    assert source.count(anchor)==1
+    source = source.replace(anchor,anchor+' if(bytes[0]===16 && window.dropAck){window.dropAck=false;return}')
+    fault_script = subprocess.check_output(['node','-e',
+        "process.stdout.write(require('esbuild').buildSync({stdin:{contents:require('fs').readFileSync(0,'utf8'),resolveDir:process.cwd()},bundle:true,write:false,platform:'browser',minify:true}).outputFiles[0].text)"],
+        input=source.encode(), cwd=root)
+
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
     errors = []
@@ -33,6 +47,8 @@ with sync_playwright() as pw:
                   return ui.set(...a)}
               },...args)})
             }})""")
+        if fault_script:
+            p.route('**/sync.min.js*',lambda route:route.fulfill(body=fault_script,content_type='application/javascript'))
         p.goto(link)
         return p
 
@@ -96,6 +112,8 @@ with sync_playwright() as pw:
     h.locator(".nk-discussion button", has_text="Close").click()
     h.evaluate("delete window.prompt")
     print("comment and reply OK")
+    if fault_script:
+        h.evaluate('window.dropAck=true')
     a.wait_for_function("document.querySelector('[data-act=live]').textContent.includes('4')")
     assert a.evaluate('''async () => {
       WS.save('er', {model:{name:'Personal', entities:[],relationships:[],isas:[]}});
@@ -107,6 +125,9 @@ with sync_playwright() as pw:
         return await result;
       } finally { DDB.room.saveTogether = save; }
     }''') == {"saved": 4, "total": 4}
+    if fault_script:
+        assert h.evaluate('window.dropAck===false')
+        print('PASS one dropped save acknowledgement')
     assert a.evaluate("WS.get('er').model.name") == "Personal"
     for peer in (h, c, d):
         peer.locator(".toast").filter(has_text="Ari ·").first.wait_for(timeout=3000)
@@ -148,14 +169,14 @@ with sync_playwright() as pw:
     panel.locator('[data-version-action=compare]').first.click()
     h.locator('.ws-compare button').click()
     if os.getenv('NKDB_RESTORE_ROUNDS'):
-        a.evaluate("window.failTool='translater';window.failER=true;window.injected=0")
+        for peer in (a,h):peer.evaluate("window.failTool='translater';window.failER=true;window.injected=0")
     panel.locator('[data-version-action=restore]').first.click()
     a.wait_for_function("DDB.room.currentER().entities.length===1 && document.querySelectorAll('#trSrc .tr-src-block').length===2" , timeout=8000)
     c.wait_for_function("!document.querySelector('.noer-node')", timeout=8000)
     panel.locator('[data-log=versions] > div > div').filter(has_text='↶').first.locator('[data-version-action=restore]').click(timeout=10000)
     a.wait_for_function("DDB.room.currentER().entities.length===2 && document.querySelectorAll('#trSrc .tr-src-block').length===3", timeout=8000)
     if os.getenv('NKDB_RESTORE_ROUNDS'):
-        assert a.evaluate("window.injected") == 2
+        assert all(peer.evaluate("window.injected")==2 for peer in (a,h))
         if os.getenv('NKDB_JOIN_RETRY'):
             assert all(p.evaluate('window.retryFirstPaint===false') for p in (a,c,d))
         for _ in range(int(os.environ['NKDB_RESTORE_ROUNDS'])):

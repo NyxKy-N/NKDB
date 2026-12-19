@@ -36,7 +36,7 @@ function measure(node:HTMLElement,s:number):Card|undefined{
         text:text.nodeValue,font:style.fontWeight+' '+style.fontSize+' '+style.fontFamily,color:style.color})
     }
   }
-  return {x:node.offsetLeft,y:node.offsetTop,w:origin.width/s,h:origin.height/s,boxes,runs}
+  return {x:parseFloat(node.style.left)||0,y:parseFloat(node.style.top)||0,w:origin.width/s,h:origin.height/s,boxes,runs}
 }
 function paint(ctx:CanvasRenderingContext2D,card:Card){
   ctx.save()
@@ -100,7 +100,9 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     for(const node of nodes.children){
       if(!(node instanceof HTMLElement)||node.classList.length>1)continue
       const left=parseFloat(node.style.left),top=parseFloat(node.style.top)
-      if(left*s+x>w||top*s+y>h||(left+node.offsetWidth)*s+x<0||(top+node.offsetHeight)*s+y<0)continue
+      if(left*s+x>w||top*s+y>h)continue
+      const cached=cache.get(node)
+      if(cached&&((left+cached.w)*s+x<0||(top+cached.h)*s+y<0))continue
       if(node.matches(':hover,:focus-within')||node.querySelector('.selected,.f-sel,[contenteditable=true]'))continue
       if(!cache.has(node))cache.set(node,measure(node,s))
       const card=cache.get(node)

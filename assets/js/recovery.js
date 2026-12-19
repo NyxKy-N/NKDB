@@ -266,12 +266,15 @@
     catch{return null;}
   }
   const occupied=()=>t('Disconnect the other sync service first.','Scollega prima l’altro servizio di sincronizzazione.','请先断开另一项同步服务。');
-  async function connectPrivate(pid,form,url,tag,source){
+  async function connectPrivate(pid,form,url,tag,source,signal){
     if(pid===WS.id && (binding||WS.json(enabled,false)))throw Error(occupied());
     if(!strong(tag))throw problem(428);
     const uid=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     const ancestor={data:source.data,database:source.database||''};
-    await WS.file(privateSlot(pid),{uid,ancestor,tag,last:Date.now(),mode:'normal',base:await fingerprint(source)});
+    const base=await fingerprint(source);
+    signal?.throwIfAborted();
+    await WS.file(privateSlot(pid),{uid,ancestor,tag,last:Date.now(),mode:'normal',base});
+    signal?.throwIfAborted();
     sessionStorage.setItem(privateKey(pid),JSON.stringify({...form,url,uid,linked:true}));
     if(pid===WS.id)await resume();
   }

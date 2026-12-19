@@ -54,10 +54,41 @@ with sync_playwright() as pw:
     model = json.loads(download('[data-act=export-json]'))
     assert model['entities'][0]['name'] == 'Child'
     assert model['isas'][0]['totality'] == 'p'
+    # Export must not consume modified screen markup or measure live node boxes.
+    page.evaluate("""()=>{
+      const svg=document.querySelector('#erEdges')
+      Object.defineProperty(svg,'innerHTML',{configurable:true,get(){throw Error('screen SVG read')}})
+      for(const node of document.querySelectorAll('#erNodes [data-node]'))
+        for(const key of ['offsetWidth','offsetHeight'])
+          Object.defineProperty(node,key,{configurable:true,get(){throw Error('live node read')}})
+    }""")
     svg = ET.fromstring(download('[data-act=export-svg]'))
     assert any(n.attrib.get('class') == 'e-isa-tri' for n in svg.iter())
     assert 'Test & 1' in ''.join(svg.itertext())
     assert download('[data-act=export-png]').startswith(bytes.fromhex('89504e470d0a1a0a'))
+    # Export an independent fixture with an escaped role and a displaced child.
+    page.evaluate("""()=>{
+      const entities=[{id:'owner',name:'Company',x:10,y:15,attributes:[{id:'addr',name:'Address',
+        composite:true,children:[{id:'city',name:'City & district',labelX:800,min:1,multi:true,nocard:false}]}]}]
+      const relationships=[{id:'r',name:'Employs',x:450,y:140,participants:[
+        {id:'p',entityId:'owner',min:1,max:'N',role:'A & B',bendX:1600,labelX:-1600}],attributes:[]}]
+      WS.save('er',{model:{name:'Check',entities,relationships,isas:[]},view:{x:0,y:0,s:1}})
+    }""")
+    page.reload()
+    page.wait_for_selector('#erNodes [data-node=owner]')
+    vector = ET.fromstring(download('[data-act=export-svg]'))
+    text = ''.join(vector.itertext())
+    assert all(value in text for value in ('A & B','City & district','(1,N)','Employs'))
+    x, y, w, h = map(float,vector.attrib['viewBox'].split())
+    import re
+    curves=[n.attrib['d'] for n in vector.iter() if n.tag.endswith('path') and ' L' in n.attrib.get('d','')]
+    assert len(curves)>=2 and x+w>1600
+    for curve in curves:
+        coords=list(map(float,re.findall(r'-?[0-9]+(?:[.][0-9]+)?',curve)))
+        assert all(x<=cx<=x+w for cx in coords[::2])
+        assert all(y<=cy<=y+h for cy in coords[1::2])
+    label=next(n for n in vector.iter() if (n.text or '').startswith('City & district'))
+    assert x < float(label.attrib['x']) < x+w
     for tool,act,key in [('noer','add-col','collections'),('ra','add-op','root')]:
         page.goto(os.environ['TEST_URL']+'#/tools/'+tool)
         page.wait_for_selector('body[data-route='+tool+'] .view-tool')

@@ -19,6 +19,14 @@ with sync_playwright() as pw:
     p.route("**/api/projects/**", server)
     p.goto(os.environ["TEST_URL"] + "#/tools/projects")
     p.locator("#token").wait_for(state="attached")
+    assert p.evaluate("""async () => {
+      const pid='cancel-test', ctl=new AbortController();
+      const pending=NKStorage.connectPrivate(pid,{},'/api/projects/', '"1"',await WS.syncSnapshot(),ctl.signal);
+      ctl.abort();
+      try { await pending; return false; }
+      catch(e) { return e.name==='AbortError' && !sessionStorage.getItem('nkdb:private:'+pid)
+        && !await WS.file(pid+'/private-base'); }
+    }""")
     p.select_option("#card-view", "list")
     p.wait_for_selector(".ws-cards.ws-list")
     size = p.evaluate("""async () => {

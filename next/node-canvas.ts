@@ -1,3 +1,4 @@
+import {elementSize} from './dimensions'
 import {attach} from './hits'
 // Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
@@ -27,7 +28,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     for(const n of nodes.children){
       if(!(n instanceof HTMLElement)||!n.matches('.er-node'))continue
       const matrix=new DOMMatrixReadOnly(n.style.transform)
-      shapes.push({node:n,x:matrix.e,y:matrix.f,w:n.offsetWidth,h:n.offsetHeight,rel:n.classList.contains('er-rel')})
+      shapes.push({node:n,x:matrix.e,y:matrix.f,...elementSize(n),rel:n.classList.contains('er-rel')})
     }
     for(const shape of shapes)index.set(shape.node,shape)
     dirty=false

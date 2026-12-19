@@ -32,6 +32,7 @@ window.DDB.room = (() => {
       value = buffers.get(k);
     if (!adapter || !session || !buffers.has(k)) return;
     clearTimeout(timers.get(k));
+    timers.delete(k);
     if (adapter.composing || adapter.busy() || adapter.until > Date.now()) {
       timers.set(
         k,
@@ -414,7 +415,18 @@ window.DDB.room = (() => {
       if (!session) return;
       try {
         if(!restored)for (const k of editors.keys()) change(k);
-        const result = session.saveTogether(label,restored);
+        const room=session;
+        if(restored){
+          // The CRDT checkpoint is durable before all editor adapters have
+          // necessarily redrawn. Never flush a stale adapter into local history.
+          const deadline=performance.now()+4000;
+          while(room.viewsPending||timers.size||viewErrors.size){
+            if(room!==session||performance.now()>=deadline)throw Error('Editors not ready');
+            await new Promise(resolve=>setTimeout(resolve,30));
+          }
+          if(room!==session)throw Error('Room changed');
+        }
+        const result = room.saveTogether(label,restored);
         const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
         const { saved, total } = await result;
         if (!guest && !await history) throw Error("Checkpoint failed");

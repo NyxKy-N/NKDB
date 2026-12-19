@@ -48,4 +48,4 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
   }
   render(h(Fragment,null,items.length?items.map(card):[h('p','—')]),host)
 }
-Object.assign(window,{nkProjects:{tabs,cards}})
+export {tabs,cards,type Project,type Translate}

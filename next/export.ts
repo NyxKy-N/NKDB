@@ -3,23 +3,67 @@ type Entity={id:string,name:string,weak?:boolean,x:number,y:number,attributes:Fi
 type Note={name:string,x:number,y:number,target:string,parentId?:string,resolved?:boolean}
 type Geo=Record<string,{x:number,y:number,w:number,h:number}>
 type Drawing={svg:string,width:number,height:number}
+type Label={x:number,y:number,text:string,total?:boolean,role?:string,isa?:boolean}
+type Tag='path'|'line'|'circle'|'polygon'
+class Primitive {
+  readonly attrs=new Map<string,string>()
+  readonly dataset:Record<string,string>={}
+  constructor(readonly tag:Tag){}
+  setAttribute(name:string,value:string|number){this.attrs.set(name,String(value))}
+  bounds(include:(x:number,y:number,u:number,v:number)=>void){
+    const num=(key:string)=>Number(this.attrs.get(key))
+    if(this.tag==='circle'){
+      const x=num('cx'),y=num('cy'),r=num('r')
+      include(x-r,y-r,x+r,y+r)
+    }else if(this.tag==='line'){
+      const x=num('x1'),y=num('y1'),u=num('x2'),v=num('y2')
+      include(Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v))
+    }else{
+      // All emitted path commands are absolute M, L, Q or C. Control points
+      // enclose each segment even when its label has been dragged elsewhere.
+      const d=this.attrs.get(this.tag==='polygon'?'points':'d')||''
+      const nums=d.match(/[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:e[-+]?[0-9]+)?/gi)||[]
+      for(let i=1;i<nums.length;i+=2){
+        const x=Number(nums[i-1]),y=Number(nums[i])
+        if(Number.isFinite(x)&&Number.isFinite(y))include(x,y,x,y)
+      }
+    }
+  }
+  serialize(esc:(v:string)=>string){
+    if(this.attrs.get('class')==='e-keyhit')return ''
+    let out='<'+this.tag
+    for(const [key,value] of this.attrs)if(/^(?:[xy][12]|c[xy]|r|class|fill|stroke|stroke-width|stroke-linecap|points|d)$/.test(key))
+      out+=' '+key+'="'+esc(value)+'"'
+    return out+'/>'
+  }
+}
+function recording(){
+  const children:Primitive[]=[],labels:Label[]=[]
+  return {labels,children,childNodes:children,get childElementCount(){return children.length},
+    appendChild:(shape:Primitive)=>children.push(shape),
+    createElementNS:(_:string,tag:Tag)=>new Primitive(tag),
+    serialize:(esc:(v:string)=>string)=>children.map(shape=>shape.serialize(esc)).join('')}
+}
 type ExportContext={
   state:{model:{entities:Entity[],relationships:Entity[],annotations?:Note[]}},
-  board:{config:{transparent:boolean}},edgesEl:SVGSVGElement,overlayEl:HTMLElement,
-  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Record<string,{el:HTMLElement,x:number,y:number,comp?:boolean}>,
+  board:{config:{transparent:boolean}},trace:(geo:Geo,pos:unknown,target:ReturnType<typeof recording>)=>void,
+  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Record<string,{labelWidth:number,direction:string,x:number,y:number,comp?:boolean,model:Field}>,
   ownerKeyStats:(kind:string,id:string)=>{total:number},externalIdRelIds:(owner:Entity)=>string[],
   esc:(value:string)=>string,clipLabel:(value:string,max:number)=>string,
   allNodes:()=>{node:{id:string,x?:number,y?:number}}[]
 }
-function build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes}:ExportContext):Drawing{
+function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes}:ExportContext):Drawing{
 
   const geo = computeGeo();
   const pos = layoutAttrs(geo);
+  const scene=recording()
+  trace(geo,pos,scene)
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const expand = function (x1:number,y1:number,x2:number,y2:number) {
     minX = Math.min(minX, x1); minY = Math.min(minY, y1);
     maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
   };
+  for(const primitive of scene.children)primitive.bounds(expand)
   state.model.entities.forEach(function (ent) {
     const g = geo[ent.id];
     if (g) expand(ent.x, ent.y, ent.x + g.w, ent.y + g.h);
@@ -30,12 +74,12 @@ function build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeySta
   });
   Object.keys(pos).forEach(function (aid) {
     const p = pos[aid];
-    const pad = Math.max(84, (p.el.querySelector<HTMLElement>('.er-attr-name')?.offsetWidth||0) + 62);
-    expand(p.x - pad, p.y - 38, p.x + pad, p.y + 38);
+    const pad = Math.max(84, (p.labelWidth||0) + 62);
+    const dx=p.model.labelX||0,dy=p.model.labelY||0
+    expand(p.x+Math.min(0,dx)-pad,p.y+Math.min(0,dy)-38,p.x+Math.max(0,dx)+pad,p.y+Math.max(0,dy)+38)
   });
-  Array.prototype.forEach.call(overlayEl.children, function (el:HTMLElement) {
-    const lx = parseFloat(el.style.left), ly = parseFloat(el.style.top);
-    if (isFinite(lx) && isFinite(ly)) expand(lx - 36, ly - 20, lx + 36, ly + 20);
+  scene.labels.forEach(({x:lx,y:ly,text:txt,role='',isa,total:isTotal})=>{
+    if (isFinite(lx) && isFinite(ly)) {const pad=Math.max(36,role.length*7,txt.length*5);expand(lx-pad,ly-24,lx+pad,ly+24)}
   });
   const targets=new Map(allNodes().map(({node})=>[node.id,node]))
   for(const note of state.model.annotations||[]){
@@ -80,7 +124,7 @@ function build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeySta
     '.isa-txt{font-size:10.5px;font-weight:700;fill:#3c4356;}' +
     '</style>');
   if(!board.config.transparent)parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#fafafc"/>');
-  parts.push('<g>' + edgesEl.innerHTML + '</g>');
+  parts.push('<g>' + scene.serialize(esc) + '</g>');
   state.model.entities.forEach(function (ent) {
     const g = geo[ent.id];
     if (!g) return;
@@ -129,7 +173,7 @@ function build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeySta
         parts.push('<circle fill="none" stroke="' + (singleKey ? '#ffffff' : '#3c4356') + '" stroke-width="1.2" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + Math.max(3, r - 3) + '"/>');
       }
     }
-    const dir = (p.el && p.el.getAttribute('data-dir')) || 'up';
+    const dir = p.direction || 'up';
     const card = a.nocard ? '' : (' (' + (a.multi ? String(a.min || 0) + ',N' : '0,1') + ')');
     const label = esc(a.name) + (card ? '<tspan class="attr-card">' + esc(card) + '</tspan>' : '');
     const txtCls = 'attr-txt' + (a.key ? ' key' : '');
@@ -155,21 +199,14 @@ function build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeySta
       (a.children || []).forEach(function (c) { drawSvgAttr(c, 'attr', 'relationship', rel.id, null); });
     });
   });
-  Array.prototype.forEach.call(overlayEl.children, function (el:HTMLElement) {
-    const lx = parseFloat(el.style.left), ly = parseFloat(el.style.top);
+  scene.labels.forEach(({x:lx,y:ly,text:txt,role='',isa,total:isTotal})=>{
     if (!isFinite(lx) || !isFinite(ly)) return;
-    if (el.classList.contains('isa-label')) {
-      const txt = el.textContent?.trim()||'';
+    if (isa) {
       const bw = Math.max(38, txt.length * 7.5 + 12);
       parts.push('<g><rect class="isa-box" x="' + (lx - bw / 2) + '" y="' + (ly - 10) + '" width="' + bw + '" height="20" rx="6" ry="6"/>' +
         '<text class="isa-txt mono" x="' + lx + '" y="' + (ly + 3.5) + '" text-anchor="middle">' + esc(txt) + '</text></g>');
       return;
     }
-    const cardEl = el.querySelector('.card');
-    const roleEl = el.querySelector('.role');
-    const txt = cardEl ? cardEl.textContent?.trim()||'' : '';
-    const role = roleEl ? roleEl.textContent?.trim()||'' : '';
-    const isTotal = el.classList.contains('total');
     const bw = Math.max(34, txt.length * 7 + 10);
     parts.push('<g><rect class="card-box' + (isTotal ? ' total' : '') + '" x="' + (lx - bw / 2) + '" y="' + (ly - 9) + '" width="' + bw + '" height="18" rx="5" ry="5"/>' +
       '<text class="card-txt mono' + (isTotal ? ' total' : '') + '" x="' + lx + '" y="' + (ly + 3.5) + '" text-anchor="middle">' + esc(txt) + '</text>' +

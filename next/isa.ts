@@ -4,7 +4,8 @@ type Line=(x:number,y:number,u:number,v:number,kind:string)=>SVGLineElement
 function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e')}
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
-  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line){
+  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement}){
+  const factory=record||document
   isas.forEach(function (isa) {
     const first=batch.childNodes.length
     if (!isa.parentId) return;
@@ -21,7 +22,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     const ax = par.x + (vertical ? 0 : sign * (par.w / 2 + 1));
     const ay = par.y + (vertical ? sign * (par.h / 2 + 1) : 0);
     const TW = 8.5, TD = 15;
-    const tri = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    const tri = factory.createElementNS('http://www.w3.org/2000/svg', 'polygon');
     tri.setAttribute('points', [
       ax + ',' + ay,
       (ax + ux * TD + px * TW) + ',' + (ay + uy * TD + py * TW),
@@ -85,7 +86,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
           const sDir = d.t > 0 ? -1 : 1;
           const pStart = { x: jx + px * sDir * d.r, y: jy + py * sDir * d.r };
           const pEnd = { x: jx + ux * d.r, y: jy + uy * d.r };
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          const path = factory.createElementNS('http://www.w3.org/2000/svg', 'path');
           path.setAttribute('d', 'M' + pStart.x.toFixed(1) + ',' + pStart.y.toFixed(1) +
             ' Q' + jx.toFixed(1) + ',' + jy.toFixed(1) + ' ' + pEnd.x.toFixed(1) + ',' + pEnd.y.toFixed(1) +
             ' L' + d.x.toFixed(1) + ',' + d.y.toFixed(1));
@@ -101,7 +102,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
         const c1y = vertical ? by : (d.ty + d.sideSign * 16);
         const c2x = vertical ? c1x : d.tx;
         const c2y = vertical ? d.ty : c1y;
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        const path = factory.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', 'M' + bx.toFixed(1) + ',' + by.toFixed(1) +
           ' L' + c1x.toFixed(1) + ',' + c1y.toFixed(1) +
           ' L' + c2x.toFixed(1) + ',' + c2y.toFixed(1) +
@@ -113,6 +114,9 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     }
     // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
     const selected = selectedNode && selectedNode.ntype === 'isa' && selectedNode.id === isa.id;
+    const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
+    const x=Math.round(ax+ux*trunkMid+px*24),y=Math.round(ay+uy*trunkMid+py*24)
+    if(record){record.labels.push({x,y,text:'('+constraint(isa)+')',isa:true});return}
     const lab = document.createElement('button');
     lab.type = 'button';
     lab.className = 'isa-label' + (selected ? ' selected' : '');
@@ -120,9 +124,8 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     lab.setAttribute('data-ntype', 'isa');
     lab.setAttribute('aria-label', '选择泛化约束 ' + constraint(isa));
     lab.textContent = '(' + constraint(isa) + ')';
-    const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
-    lab.style.left = Math.round(ax + ux * trunkMid + px * 24) + 'px';
-    lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
+    lab.style.left=x+'px'
+    lab.style.top=y+'px'
     labels.appendChild(lab);
     for(let i=first;i<batch.childNodes.length;i++){
       (batch.childNodes[i] as SVGElement).dataset.isa=isa.id

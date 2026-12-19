@@ -1,3 +1,4 @@
+import {elementSize} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
 type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
 function captions(el:HTMLElement,s:number){
@@ -62,7 +63,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
           paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth)}
           palette.set(kind,paint)
         }
-        const w=mark.w||=el.offsetWidth,h=mark.h||=el.offsetHeight
+        const {w,h}=elementSize(el)
         if(!paint.border||w< h||h<=paint.border)continue
         let labels=cache.get(el)
         if(!labels){labels=captions(el,s);cache.set(el,labels)}

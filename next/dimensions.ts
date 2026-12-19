@@ -1,0 +1,55 @@
+type Node={id:string,x:number,y:number,name:string}
+type Entry={ntype:string,node:Node}
+const sizes=new Map<string,number>()
+let ctx:CanvasRenderingContext2D|null
+function textWidth(text:string,font:string){
+  const key=font+'|'+text
+  let value=sizes.get(key)
+  if(value!==undefined)return value
+  ctx??=document.createElement('canvas').getContext('2d')
+  if(!ctx)return text.length*8
+  ctx.font=font
+  value=Math.ceil(ctx.measureText(text).width)
+  if(sizes.size>=4096)sizes.clear()
+  sizes.set(key,value)
+  return value
+}
+document.fonts?.addEventListener('loadingdone',()=>sizes.clear())
+const family='"Space Grotesk",Inter,"PingFang SC","Microsoft YaHei",system-ui,sans-serif'
+function size(kind:string,label:string){
+  if(kind==='entity')return {w:Math.max(156,Math.min(280,textWidth(label,'700 14px '+family)+34)),h:48}
+  if(kind==='relationship'){
+    let width=68
+    for(const ch of label)width+=/[一-鿿]/.test(ch)?13:7.6
+    return {w:Math.max(160,Math.min(340,Math.round(width))),h:92}
+  }
+  return {w:0,h:0}
+}
+function geometry(items:Entry[],clip:(name:string,n:number)=>string){
+  const geo:Record<string,{x:number,y:number,w:number,h:number,ntype:string}>=Object.create(null)
+  for(const {node,ntype} of items){
+    const {w,h}=size(ntype,clip(node.name,14))
+    geo[node.id]={x:node.x+w/2,y:node.y+h/2,w,h,ntype}
+  }
+  return geo
+}
+function elementSize(el:HTMLElement){
+  if(el.hasAttribute('data-attr-node')){
+    const h=el.dataset.ownerKind==='attr'?12:18
+    return {w:el.classList.contains('is-composite')?34:h,h}
+  }
+  return {w:parseFloat(el.style.width)||156,h:parseFloat(el.style.height)||48}
+}
+const attributeWidth=(s:string)=>textWidth(s,'600 12px '+family)
+// Variable-height cards include wrapped text, badges and translated labels.
+// Resolve their border boxes once per Vue layout pass. The canvas reuses
+// its measured card during pan/zoom instead of forcing synchronous reflow.
+function card(el:HTMLElement){
+  const style=getComputedStyle(el)
+  const w=parseFloat(style.width),h=parseFloat(style.height)
+  if(Number.isFinite(w)&&Number.isFinite(h)&&style.boxSizing==='border-box')
+    return {w:Math.round(w),h:Math.round(h)}
+  return {w:el.offsetWidth,h:el.offsetHeight}
+}
+Object.assign(window,{nkSize:{size,geometry,elementSize,attributeWidth,card}})
+export {size,elementSize}

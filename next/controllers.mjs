@@ -60,7 +60,9 @@ export function mountViews(out,exam){
         nkMenus.node(${menu},ntype,id,anchor||null,!!getNode(ntype,id))`,
       isaConstraint:'return nkIsa.constraint(isa)',
       exportJson:"nkExport.json(io,fileBaseName(),state.model);ui.toast('已导出 JSON','ok')",
-      buildStandaloneSvg:'return nkExport.build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})',
+      computeGeo:'return nkSize.geometry(allNodes(),clipLabel)',
+      relWidth:"return nkSize.size('relationship',name).w",
+      buildStandaloneSvg:'return nkExport.build({state,board,trace:(geo,pos,target)=>indexedPaint(()=>paintEdges(geo,target,pos)),computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})',
       exportSvg:"return nkExport.image('svg',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,board.config)",
       exportPng:"return nkExport.image('png',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,board.config)",
       normalizeSelection:'nkRecords.normalize(state,getNode)',
@@ -174,16 +176,44 @@ export function mountViews(out,exam){
     if(file==='er'){
       source=source.replace('let selectedElement,selectedAttribute;','').replace(/let (menu|edge)CloseTimer = 0;/g,'')
       source=source.replace('board=window.boardTools({','board=window.boardTools({occupied:()=>!!(drag||attrDrag||pan),')
-        .replace('nodeSheet?.destroy();','board?.destroy();nodeSheet?.destroy();')
+        .replace('nodeSheet?.destroy();','document.fonts?.removeEventListener("loadingdone",updateFontGeometry);board?.destroy();nodeSheet?.destroy();')
+        .replace('const nodeSheet=window.nkNodeCanvas',`function updateFontGeometry(){
+          if(!state.model||root.querySelector('[contenteditable=true]'))return
+          attrLayoutCache={};renderNodes();drawEdges()
+        }
+        document.fonts?.addEventListener('loadingdone',updateFontGeometry)
+        const nodeSheet=window.nkNodeCanvas`)
       source=source.replace('function onClick(e) {',`function onClick(e) {
         if(!state.linking&&canvasEl.contains(e.target)){
           const special=nkHits.special(canvasEl,e);
           if(special){if(special.classList.contains('isa-label'))special.click();else toggleCpkPop(special);return}
         }`)
+      source=source.replaceAll('list[i].firstElementChild.offsetWidth','nkSize.attributeWidth(list[i].firstElementChild.textContent)')
+        .replaceAll('el.firstElementChild.offsetWidth','nkSize.attributeWidth(el.firstElementChild.textContent)')
+        .replaceAll('el.offsetWidth','nkSize.elementSize(el).w').replaceAll('el.offsetHeight','nkSize.elementSize(el).h')
+        .replace('const nextDir=rec.model.labelDir||dir;', 'const nextDir=rec.model.labelDir||dir;rec.direction=nextDir;')
       const a=source.indexOf('state.model.isas.forEach(function (isa)',source.indexOf("drawKeyChains(rel, 'relationship'"))
       const b=source.indexOf('patchDrawing(edgesEl,batch,cursor)',a)
       if(a<0||b<0)throw Error('Missing ISA renderer')
-      source=source.slice(0,a)+'nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,svgLine);\n'+source.slice(b)
+      source=source.slice(0,a)+'nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(record)return;\n'+source.slice(b)
+      const paint=source.indexOf('    function paintEdges(preGeo)')
+      const limit=source.indexOf('patchDrawing(edgesEl,batch,cursor)',paint)
+      if(paint<0||limit<0)throw Error('Missing edge tracing boundaries')
+      const body=source.slice(paint,limit).replaceAll('svgLine(', 'makeLine(')
+        .replace('paintEdges(preGeo) {',`paintEdges(preGeo,record,positions) {
+          const factory=record||document
+          const makeLine=(...args)=>svgLine(...args,factory)`)
+        .replace('const pos = layoutAttrs(geo);','const pos = positions||layoutAttrs(geo);')
+        .replace('board?.paint();','if(!record)board?.paint();')
+        .replaceAll('document.createDocumentFragment()', 'record||document.createDocumentFragment()')
+        .replaceAll('document.createElementNS(', 'factory.createElementNS(')
+        .replace('let cursor = edgesEl.firstChild;', 'let cursor=record?null:edgesEl.firstChild;')
+      source=(source.slice(0,paint)+body+source.slice(limit))
+        .replace('function svgLine(x1, y1, x2, y2, cls) {','function svgLine(x1,y1,x2,y2,cls,factory=document){')
+        .replace('const l = document.createElementNS(', 'const l = factory.createElementNS(')
+        .replace('function addCardLabel(layer, x, y, text, total, relId, pid, role) {',
+          'function addCardLabel(layer,x,y,text,total,relId,pid,role){if(layer.labels){layer.labels.push({x,y,text,total,role});return}')
+
     }
     if(file==='translater'){
       const menuStart=source.indexOf("menuEl.addEventListener('click', function (e)")
@@ -206,6 +236,9 @@ export function mountViews(out,exam){
       source=source.replace(hook,hook+"window."+method+"('blur', pointerUp);")
     }
     if(file==='ra'||file==='noer'){
+      source=source.replace('{ w: el.offsetWidth, h: el.offsetHeight }','nkSize.card(el)')
+        .replace('w:el.offsetWidth,h:el.offsetHeight','...nkSize.card(el)')
+        .replace('const gw = g.offsetWidth, gh = g.offsetHeight;', 'const {w:gw,h:gh}=geo[g.dataset.node]||nkSize.card(g);')
       const tree=file==='ra',drag=tree?'nodeDrag':'drag'
       const begin=source.indexOf("canvasEl.addEventListener('pointerdown', function (e)")
       const stop=source.indexOf("window.addEventListener('pointermove', onPointerMove);",begin)
@@ -276,8 +309,11 @@ export function mountViews(out,exam){
   replaceView('      root.innerHTML =','      const main = root.querySelector',
     `      nkWorkspace.workspace(root,k,Object.entries(modules)${exam?'':'.filter(([key])=>!blocked(key))'}.map(([id,f])=>[id,f()]),
         current().name,t('Workspace','Spazio di lavoro','工作区'),t(...tips[k]),DEEPDB_VERSION);`)
-  replaceView('    main.innerHTML =\n      row(', '    const render = () => {',
-    '    nkWorkspace.projects(main,t,endpoint,dockerDAV,!!window.deepdbDesktop);')
+  replaceView('  pages.projects =',exam?'  function diagram(m)':'  function ddl(model)',`
+    pages.projects=page=>{
+      const dockerDAV = false; // Docker capability
+      return nkProjectPage(page,dockerDAV,{id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,esc,row,button,fold,toast,fail,pre,diff,pick,pickER,reportFrom,dl,go,desktop:!!window.deepdbDesktop})
+    }`)
   replaceView('  async function reportFrom(file, parsed)', '  const pickER =', `
     function reportFrom(file,parsed){
       return nkReport.reportFrom(file,parsed,{t,load,check:WS.check,parse:raw=>DDB_ER_IMPORT(raw),create})

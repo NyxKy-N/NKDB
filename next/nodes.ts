@@ -1,3 +1,4 @@
+import {size} from './dimensions'
 import {h, render, Fragment, type VNode} from 'vue'
 type Node={id:string,name:string,x:number,y:number,weak?:boolean}
 type Translate=(en:string,it:string,zh:string)=>string
@@ -7,11 +8,11 @@ function layer(host:HTMLElement, children:VNode[]){
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,width:(s:string)=>number){
   const node=(n:Node,entity:boolean)=>{
     const label=clip(n.name,14)
-    const w=entity?0:width(label)
+    const {w,h:height}=size(entity?'entity':'relationship',label)
     const title={title:n.name,'data-edit-name':''}
     return h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
-      style:{transform:'translate('+Math.round(n.x)+'px,'+Math.round(n.y)+'px)',width:w?w+'px':undefined}
+      style:{transform:'translate('+Math.round(n.x)+'px,'+Math.round(n.y)+'px)',width:w+'px',height:height+'px'}
     },entity?[h('div',{class:'er-entity-head'},[h('span',{...title,class:'er-entity-name'},label)])]:[
       h('svg',{class:'er-diamond',width:w,height:92,viewBox:'0 0 160 92',preserveAspectRatio:'none','aria-hidden':'true'},
         [h('polygon',{points:'80,6 154,46 80,86 6,46'})]),
