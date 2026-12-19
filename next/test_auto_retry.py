@@ -1,5 +1,6 @@
 """Simulate a quota failure during auto-checkpoint without using a real project."""
 import os
+from time import monotonic
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
@@ -26,7 +27,16 @@ with sync_playwright() as pw:
     page.wait_for_timeout(1450)
     assert page.evaluate("alerts===1 && WS.get('notes').text==='retry'")
     page.evaluate("window.allowWrites=true")
-    page.wait_for_function("async()=> (await WS.file(WS.id+'/history'))?.length===1")
+    # Resolve each IndexedDB request before testing its value. A pending
+    # Promise is truthy in browser pollers that evaluate a predicate synchronously.
+    until=monotonic()+12
+    while not page.evaluate("async()=> (await WS.file(WS.id+'/history'))?.length===1"):
+        assert monotonic()<until, "automatic retry did not persist a checkpoint"
+        page.wait_for_timeout(100)
+    assert page.evaluate("""async()=>{
+      const [row]=await WS.file(WS.id+'/history')
+      return !row.manual && row.obj.data.notes.text==='retry'
+    }""")
     assert page.evaluate("""async()=>{
       if(!await WS.manualSave())return false
       const rows=await WS.file(WS.id+'/history')
