@@ -95,7 +95,6 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       const geo = preGeo || computeGeo();
       const pos = positions||layoutAttrs(geo);
-      if(!record)board?.paint();
 
       const attrStems:Record<string,Stem> = Object.create(null);
       const relStems:Record<string,Link[]> = Object.create(null);
@@ -578,6 +577,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
       patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
+      // Index the complete frame once, including freshly reconciled cardinalities.
+      // Painting before labels arrive invalidates the index on the next camera event.
+      board.paint();
       hooks.setScene?.(keyHits,isaPaths)
       board.stemLayer(native?attrStems:null)
       if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
