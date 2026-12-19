@@ -647,7 +647,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function drawEdges(preGeo?:Geometry) {return indexedPaint(paintEdges,preGeo);}
     // Link labels use delegated handlers. Preserve DOM identity (and focus)
     // for unchanged SVG primitives and buttons during pointer updates.
-    const paintEdges=createConnections({state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel});
+    const paintEdges=createConnections({state,edgesEl,overlayEl,setScene:nodeSheet?.setScene,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel});
     function isaConstraint(isa:Isa) {return nkIsa.constraint(isa)}
 
     /* ---------- 渲染：左侧结构树 ---------- */
@@ -1280,8 +1280,16 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function onClick(e:MouseEvent) {
       if(!(e.target instanceof Element))return;
         if(!state.linking&&canvasEl.contains(e.target)){
-          const special=nkHits.special(canvasEl,e);
-          if(special instanceof HTMLElement||special instanceof SVGElement){if(special.classList.contains('isa-label'))special.dispatchEvent(new MouseEvent("click",{bubbles:true}));else toggleCpkPop(special);return}
+          const hit=nkHits.resolve(canvasEl,e)
+          if(hit?.kind==='isa'&&hit.isaId){
+            select('isa',hit.isaId,null)
+            showIsaMenu(hit.isaId,new DOMRect(e.clientX,e.clientY,1,1))
+            return
+          }
+          if(hit?.kind==='key'&&hit.el instanceof SVGElement){
+            toggleCpkPop(hit.el)
+            return
+          }
         }
       if (menuEl && !menuEl.hidden && !e.target.closest<HTMLElement>('#erMenu') && !e.target.closest<HTMLElement>('[data-node]') && !e.target.closest<HTMLElement>('.isa-label')) {
         hideNodeMenu(true);

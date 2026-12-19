@@ -5,9 +5,28 @@ function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
   batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement}){
+  const scene:{id:string,d:string,filled:boolean}[]=[]
   const factory=record||document
   isas.forEach(function (isa) {
-    const first=batch.childNodes.length
+    function line(x:number,y:number,u:number,v:number,kind:string){
+      const shape=svgLine(x,y,u,v,kind)
+      if(!record){
+        shape.dataset.isa=isa.id
+        scene.push({id:isa.id,d:'M'+x+','+y+'L'+u+','+v,filled:false})
+      }
+      batch.appendChild(shape)
+    }
+    function curve(d:string){
+      const path=factory.createElementNS('http://www.w3.org/2000/svg','path')
+      path.setAttribute('d',d)
+      path.setAttribute('class','e-line isa')
+      path.setAttribute('fill','none')
+      if(!record){
+        path.dataset.isa=isa.id
+        scene.push({id:isa.id,d,filled:false})
+      }
+      batch.appendChild(path)
+    }
     if (!isa.parentId) return;
     const par = geo[isa.parentId];
     if (!par) return;
@@ -23,11 +42,13 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     const ay = par.y + (vertical ? sign * (par.h / 2 + 1) : 0);
     const TW = 8.5, TD = 15;
     const tri = factory.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-    tri.setAttribute('points', [
+    const points=[
       ax + ',' + ay,
       (ax + ux * TD + px * TW) + ',' + (ay + uy * TD + py * TW),
       (ax + ux * TD - px * TW) + ',' + (ay + uy * TD - py * TW)
-    ].join(' '));
+    ].join(' ')
+    tri.setAttribute('points',points)
+    if(!record)scene.push({id:isa.id,d:'M'+points+'Z',filled:true})
     tri.setAttribute('class', 'e-isa-tri');
     tri.dataset.isa=isa.id;
     batch.appendChild(tri);
@@ -48,7 +69,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
       busDist = clamp(Math.round((TD + minNear) * 0.48), TD + 18, 128);
     }
     const bx = ax + ux * busDist, by = ay + uy * busDist;
-    batch.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'isa'));
+    line(ax + ux * TD, ay + uy * TD, bx, by, 'isa');
     if (projs.length) {
       const forwardDrops: {t:number,x:number,y:number,r:number}[] = [];
       const sideDrops: {tx:number,ty:number,sideSign:number}[] = [];
@@ -78,7 +99,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
       const trimMin = (minDrop && tMin < 0) ? minDrop.r : 0;
       const trimMax = (maxDrop && tMax > 0) ? maxDrop.r : 0;
       if ((tMax - trimMax) - (tMin + trimMin) > 0.5) {
-        batch.appendChild(svgLine(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa'));
+        line(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa');
       }
       forwardDrops.forEach(function (d) {
         const jx = bx + px * d.t, jy = by + py * d.t;
@@ -86,15 +107,11 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
           const sDir = d.t > 0 ? -1 : 1;
           const pStart = { x: jx + px * sDir * d.r, y: jy + py * sDir * d.r };
           const pEnd = { x: jx + ux * d.r, y: jy + uy * d.r };
-          const path = factory.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute('d', 'M' + pStart.x.toFixed(1) + ',' + pStart.y.toFixed(1) +
+          curve('M' + pStart.x.toFixed(1) + ',' + pStart.y.toFixed(1) +
             ' Q' + jx.toFixed(1) + ',' + jy.toFixed(1) + ' ' + pEnd.x.toFixed(1) + ',' + pEnd.y.toFixed(1) +
             ' L' + d.x.toFixed(1) + ',' + d.y.toFixed(1));
-          path.setAttribute('class', 'e-line isa');
-          path.setAttribute('fill', 'none');
-          batch.appendChild(path);
         } else {
-          batch.appendChild(svgLine(jx, jy, d.x, d.y, 'isa'));
+          line(jx, jy, d.x, d.y, 'isa');
         }
       });
       sideDrops.forEach(function (d) {
@@ -102,14 +119,10 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
         const c1y = vertical ? by : (d.ty + d.sideSign * 16);
         const c2x = vertical ? c1x : d.tx;
         const c2y = vertical ? d.ty : c1y;
-        const path = factory.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', 'M' + bx.toFixed(1) + ',' + by.toFixed(1) +
+        curve('M' + bx.toFixed(1) + ',' + by.toFixed(1) +
           ' L' + c1x.toFixed(1) + ',' + c1y.toFixed(1) +
           ' L' + c2x.toFixed(1) + ',' + c2y.toFixed(1) +
           ' L' + d.tx.toFixed(1) + ',' + d.ty.toFixed(1));
-        path.setAttribute('class', 'e-line isa');
-        path.setAttribute('fill', 'none');
-        batch.appendChild(path);
       });
     }
     // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
@@ -127,10 +140,8 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     lab.style.left=x+'px'
     lab.style.top=y+'px'
     labels.appendChild(lab);
-    for(let i=first;i<batch.childNodes.length;i++){
-      (batch.childNodes[i] as SVGElement).dataset.isa=isa.id
-    }
   });
+  return scene
 }
 const nkIsa={draw,constraint}
 export type { nkIsa }

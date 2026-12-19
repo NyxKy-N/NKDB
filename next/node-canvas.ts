@@ -152,7 +152,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   document.fonts.addEventListener('loadingdone',invalidate)
   host.addEventListener('transitionend',schedule)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
-  return {view:schedule,destroy(){
+  return {view:schedule,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
     attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',schedule)

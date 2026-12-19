@@ -15,10 +15,12 @@ type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
 type Layer=Recording|DocumentFragment
 type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
-declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>void}
+declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>IsaPath[]}
+type IsaPath={id:string,d:string,filled:boolean}
+type KeyHit={x:number,y:number,r:number,el:SVGElement}
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
-  edgesEl:SVGElement,overlayEl:HTMLElement,
+  edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
   board:{stemLayer:(rows:Record<string,Stem>|null)=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>)=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
@@ -50,6 +52,7 @@ function addCardLabel(layer:Layer,x:number,y:number,text:string,total:boolean,re
 }
 export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>){
   const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
+    const keyAnchors=new WeakMap<Node,KeyHit>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
       let current=start;
@@ -62,7 +65,11 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           node.setAttribute('data-er-culled','')
         }
         if(!current.isEqualNode(node))current.replaceWith(node);
-        else node.remove();
+        else {
+          const key=keyAnchors.get(node)
+          if(key&&current instanceof SVGElement)key.el=current
+          node.remove()
+        }
         current=after;
         node=following;
       }
@@ -72,6 +79,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
     const stemGeometry = new WeakMap<ChildNode,Stem>();
     const sameShape = (a:Shape,b:Shape) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
     function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo){
+      const keyHits:KeyHit[]=[]
       const batch=record||document.createDocumentFragment()
       const labels=record||document.createDocumentFragment()
       let participantIds:{from:string,to:string}|undefined
@@ -402,6 +410,11 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           hit.setAttribute('data-keys', JSON.stringify(allKeyNames));
           hit.setAttribute('data-composite', isComposite ? '1' : '0');
           hit.setAttribute('title', allKeyNames.join(' + '));
+          if(hit instanceof SVGElement){
+            const key={x:Number(x.toFixed(1)),y:Number(y.toFixed(1)),r:10,el:hit}
+            keyHits.push(key)
+            keyAnchors.set(hit,key)
+          }
           emit(hit);
         };
         const addCross = function (pt:Point) {
@@ -579,9 +592,10 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
       state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
-      nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
-patchDrawing(edgesEl,batch,cursor);
+      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
+      patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
+      hooks.setScene?.(keyHits,isaPaths)
       board.stemLayer(native?attrStems:null)
       if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
       lastStemCount=stemCount;
