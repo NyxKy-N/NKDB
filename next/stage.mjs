@@ -67,7 +67,7 @@ async function install(from,to){
 async function prepare(){
   for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
     cpSync('../'+name,out+'/'+name,{recursive:true})
-  writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
+  writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1'; self.NKDB_NEXT=true;\n")
   if (exam) stripExam(out)
   const layouts=mountViews(out,exam)
   const [result,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
@@ -75,9 +75,7 @@ async function prepare(){
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
   writeFileSync(out+'/assets/js/router.js',router[0].output[0].code)
   writeFileSync(out+'/assets/js/minimap.js',minimap[0].output[0].code)
-  const sw=out+'/sw.js'
   unlinkSync(out+'/assets/js/board.js')
-  writeFileSync(sw,readFileSync(sw,'utf8').replace("'minimap', 'board',","'minimap',").replace("'version', 'changelog'","'version', 'next', 'changelog'"))
 
   // On desktop the router must not read drafts until migration is verified.
   for(const name of ['workspace','app','site-update']){

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import {cleanScript} from './clean-script.mjs';
 export function stripExam(dest) {
-fs.appendFileSync(dest+'/assets/js/version.js','\nself.NKDB_EXAM=true;\n');
 for (const file of ['app','core','er-schema','er','noer','ra','studio','translater','workspace','live','i18n-dict']) {
   const path = dest + '/assets/js/' + file + '.js';
   if(file==='er-schema'){fs.unlinkSync(path);continue;}
@@ -16,8 +15,8 @@ for (const name of ['studio','editorial-ui']) {
     .replace(", [data-tr='sample']", '');
   fs.writeFileSync(path, css);
 }
-for(const name of ['index.html','sw.js']){
- const path=dest+'/'+name;
+{
+ const path=dest+'/index.html';
  fs.writeFileSync(path,fs.readFileSync(path,'utf8').replace("'er-schema',",""));
 }
 fs.appendFileSync(dest+'/assets/js/version.js',"self.NKDB_EDITION='exam';\n");

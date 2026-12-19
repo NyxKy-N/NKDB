@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v12';
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v13-' + (self.NKDB_EDITION || 'standard');
 const shell = [
   './',
   './index.html',
@@ -19,11 +19,11 @@ const shell = [
     'network',
     'peerjs.min',
     'sync.min',
-    'minimap', 'board',
+    'minimap', self.NKDB_NEXT ? 'next' : 'board',
     'core',
     'live',
     'er',
-    'er-schema',
+    ...(self.NKDB_EDITION==='exam'?[]:['er-schema']),
     'ra',
     'noer',
     'translater',

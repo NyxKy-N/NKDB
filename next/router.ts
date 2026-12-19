@@ -4,12 +4,12 @@ declare const __NEXT__:boolean
 declare const __EXAM__:boolean
 type Route={key:string,nav:string,title:string,scripts:string[]}
 type Runtime=Window & {
-  DDB_HOMEALT?:unknown, boardTools?:unknown, nkMap?:unknown,mountChangelog?:unknown,
+  NKDB_EDITION?:string,DDB_HOMEALT?:unknown, boardTools?:unknown, nkMap?:unknown,mountChangelog?:unknown,
   DDB?:{tools?:Record<string,unknown>}
 }
 export function createRouter(modules:Record<string,()=>string>){
   const runtime=window as Runtime
-  const exam=__NEXT__?__EXAM__:'NKDB_EXAM' in runtime
+  const exam=__NEXT__?__EXAM__:runtime.NKDB_EDITION==='exam'
   const routes=new Map<string,Route>()
   const register=(key:string,title:string,scripts:string[],tool=false)=>{
     routes.set(tool?'tools/'+key:key==='home'?'':key,{

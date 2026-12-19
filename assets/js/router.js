@@ -3,7 +3,7 @@
   // router.ts
   function createRouter(modules) {
     const runtime = window;
-    const exam = false ? __EXAM__ : "NKDB_EXAM" in runtime;
+    const exam = false ? __EXAM__ : runtime.NKDB_EDITION === "exam";
     const routes = /* @__PURE__ */ new Map();
     const register = (key, title, scripts2, tool = false) => {
       routes.set(tool ? "tools/" + key : key === "home" ? "" : key, {
