@@ -24,8 +24,6 @@ declare const DDB:{
 }
 const esc=(x:unknown)=>DDB.util.esc(String(x??''))
 const pre=(x:unknown)=>'<pre>'+esc(x)+'</pre>'
-const row=(...values:string[])=>'<div class="ws-row">'+values.join('')+'</div>'
-const button=(key:string,label:string)=>'<button data-do="'+esc(key)+'">'+esc(label)+'</button>'
 const toast=(text:string)=>DDB.ui.toast(text)
 const fail=(error:unknown)=>toast(error instanceof Error?error.message:String(error))
 const dl=(name:string,value:unknown)=>DDB.io.download(name,typeof value==='string'?value:JSON.stringify(value,null,2),'text/plain')
@@ -88,8 +86,6 @@ const {t}=WS
       '预览项目报告，通过打印保存 PDF。',
     ],
   };
-  const fold = (title:string, body:string) =>
-    '<details class="ws-fold"><summary>' + esc(title) + '</summary>' + body + '</details>';
 const importReport=(file:File,parsed?:unknown)=>reportFrom(file,parsed,{
   t,load:WS.load,check:WS.check,parse:raw=>DDB_ER_IMPORT(raw),create:WS.create
 })
@@ -97,8 +93,8 @@ const pickER=()=>pick('.er,.json,.nkdb,.deepdb',file=>importReport(file))
 function show(page:Page,key:Key,docker:boolean){
   const {id,list,current,modules,file,meta,open,create,set,json,pack,snapshot,get,save}=WS
   if(key==='projects')return mountProjects(page,docker,{
-    id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,esc,row,button,fold,
-    toast,fail,pre,diff,pick,pickER,reportFrom:importReport,dl,go,desktop:'deepdbDesktop' in window
+    id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,
+    toast,fail,diff,pick,pickER,reportFrom:importReport,dl,go,desktop:'deepdbDesktop' in window
   })
   return report({
     model:get('er')?.model,draft:get('report')||{},t,save,current,json,esc,table,pre,pickER,

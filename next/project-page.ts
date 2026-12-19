@@ -1,3 +1,5 @@
+import {render as mountView} from 'vue'
+import {historyView,compareView} from './history-view'
 import {tabs as projectTabs,cards,type Project,type Translate} from './projects'
 import {projects} from './workspace'
 type Archive={name:string,format:string,data:Record<string,{model?:{entities?:unknown[],relationships?:unknown[]}}>,database?:string}
@@ -8,8 +10,7 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  file:(name:string)=>Promise<Version[]>,meta:(p:Omit<Partial<Project>,'deletedAt'>&{deletedAt?:number|null},id:string)=>void,
  open:(id:string,page?:string)=>Promise<void>,create:(name:string|null,data?:Archive,route?:null)=>Promise<string>,
  set:(name:string,value:unknown)=>void,json:(name:string,fallback:string)=>string,pack:()=>Promise<Archive>,snapshot:(name:string)=>Promise<void>,
- esc:(v:unknown)=>string,row:(...values:string[])=>string,button:(id:string,name:string)=>string,fold:(title:string,html:string)=>string,
- toast:(s:string)=>void,fail:(e:unknown)=>void,pre:(s:string)=>string,diff:(a:Archive['data'],b:Archive['data'])=>string,
+ toast:(s:string)=>void,fail:(e:unknown)=>void,diff:(a:Archive['data'],b:Archive['data'])=>string,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
 declare const WS:{tabs:()=>Project[],readProject:(id:string)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
@@ -22,7 +23,7 @@ declare const NKStorage:{restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
 async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
- {id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,esc,row,button,fold,toast,fail,pre,diff,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
+ {id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,toast,fail,diff,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
@@ -86,29 +87,14 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       const pid = box.dataset.project!, body = box.lastElementChild as HTMLElement;
       const token=Symbol()
       reads.set(box,token)
-      if (!box.open) { versions.delete(pid); body.replaceChildren(); return; }
+      if (!box.open) { versions.delete(pid); mountView(null,body);body.replaceChildren(); return; }
       body.textContent = '…';
       try {
         const history = await file(pid + '/history') || [];
         if (!box.open || !box.isConnected || reads.get(box)!==token) return;
         versions.set(pid, {history,body});
-        const manual:string[] = [], automatic:string[] = [];
-        history.forEach(({label, at, author, manual:saved, recovery}, i) => {
-          const key = i + ':' + pid;
-          const target = recovery || (saved ?? (label !== 'Auto')) ? manual : automatic;
-          target.push('<section><b>' + esc(label) + '</b><small>' + esc(author) + ' · ' +
-            esc(new Date(at).toLocaleString()) + '</small>' + row(
-              button('graph:' + key,t('ER changes','Modifiche ER','图形对比')),
-              button('diff:' + key,t('Compare','Confronta','对比')),
-              button('restore:' + key,t('Restore','Ripristina','恢复')),
-              button('removeVersion:' + key,t('Delete locally','Elimina in locale','删除本地版本'))) +
-              '<div data-diff="' + i + '"></div></section>');
-        });
-        const logicalSize=new Blob([JSON.stringify(history)]).size;
-        body.innerHTML = '<small>'+history.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(logicalSize/1048576).toFixed(2)+' MiB</small><strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
-          (manual.join('') || '<p>' + t('No saves yet','Nessun salvataggio','暂无手动版本') + '</p>') +
-          (automatic.length ? fold(t('Automatic','Automatici','自动保存'),automatic.join('')) : '');
-        if(automatic.length)body.insertAdjacentHTML('beforeend',button('trimVersions:'+pid,t('Clear local autosaves','Elimina salvataggi automatici locali','清理本地自动版本')));
+        body.replaceChildren()
+        historyView(body,pid,history,t)
         if(pid===id)NKStorage.remoteHistory(body,history);
       } catch(err) { if(reads.get(box)===token&&box.isConnected){body.textContent='—';fail(err)} }
     }, true);
@@ -361,12 +347,11 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       diff: async (i:number,pid:string) => {
         const {history,body} = versions.get(pid)!;
         const box = body.querySelector('[data-diff="' + i + '"]')!;
-        if (box.childElementCount) return box.replaceChildren();
+        if (box.childElementCount) return mountView(null,box);
         const old = history[i].obj, now = await WS.readProject(pid);
         const changes = diff(old.data,now.data);
-        box.innerHTML = '<small>' + t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目') +
-          '</small>' + pre(changes.slice(0,30000) + (changes.length > 30000 ? '…' : '') +
-            ((old.database || '') !== now.database ? '\n' + t('Database changed','Database modificato','数据库有变更') : ''));
+        if(box.isConnected&&versions.get(pid)?.history===history)
+          compareView(box,changes,(old.database||'')!==(now.database||''),t)
       },
     });
   }
