@@ -1,0 +1,550 @@
+type Point={x:number,y:number}
+type Shape=Point&{w:number,h:number,ntype?:string}
+type Geo=Record<string,Shape>
+type Attribute={id:string,key?:boolean,children?:Attribute[]}
+type Owner={id:string,attributes:Attribute[]}
+type Participant={id:string,entityId:string,min:number,max:number|string,role?:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
+type Link={pa:Point,pb:Point,lbl:Point,ctrl:Point|null}
+type Key={p:Point,u:Point,pb?:Point,lbl?:Point,isExternal:boolean}
+type Primitive={setAttribute:(name:string,value:string)=>void,dataset:{[key:string]:string|undefined}}
+type Tag='line'|'path'|'circle'|'polygon'
+type Recording={createElementNS:(namespace:string,tag:Tag)=>Primitive,appendChild:(item:Primitive)=>void,labels:(Point&{text:string,total?:boolean,role?:string,isa?:boolean})[]}
+type Stem={cls:string,parent:Shape,attr:Shape,line:Primitive,p1:Point,p2:Point}
+type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
+type Layer=Recording|DocumentFragment
+type Isa={id:string,parentId:string|null,childIds:string[]}
+type Selection={id:string,ntype:string}|null
+declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>void}
+type Hooks<Entry extends {fk:unknown}>={
+  state:{model:{entities:Owner[],relationships:(Owner&{participants:Participant[]})[],isas:Isa[]},selected:Selection}
+  edgesEl:SVGElement,overlayEl:HTMLElement,
+  board:{paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  raster?:{update:(stems:Record<string,Stem>)=>void},
+  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
+  externalIdRelIds:(o:Owner)=>{relId:string,labels:string[]}[],
+  keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Owner)=>Entry[],
+  fkIsIdentifying:(o:Owner,fk:Entry['fk'])=>boolean,fkLabel:(entry:Entry)=>string
+}
+function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
+function addCardLabel(layer:Layer,x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
+  if('labels' in layer){layer.labels.push({x,y,text,total,role});return}
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='er-edge-label er-card'+(total?' total':'')
+  button.style.left=x+'px'
+  button.style.top=y+'px'
+  Object.assign(button.dataset,{act:'edit-card',relId,pid})
+  button.title='点击修改基数'
+  const card=document.createElement('span')
+  card.className='card'+(total?' total':'')
+  card.textContent=text
+  button.append(card)
+  if(role){
+    const detail=document.createElement('span')
+    detail.className='role'
+    detail.textContent=role
+    button.append(detail)
+  }
+  layer.append(button)
+}
+export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>){
+  const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
+    function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
+      if (!layer.firstChild) { layer.append(next); return; }
+      let current=start;
+      for(let node=next.firstChild;node;){
+        if(!current){layer.append(next);break;}
+        const after=current.nextSibling, following=node.nextSibling;
+        if(!current.isEqualNode(node))current.replaceWith(node);
+        else node.remove();
+        current=after;
+        node=following;
+      }
+      while(current){const after=current.nextSibling;current.remove();current=after;}
+    }
+    let lastStemCount = -1;
+    const stemGeometry = new WeakMap<ChildNode,Stem>();
+    const sameShape = (a:Shape,b:Shape) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
+    function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo){
+      const batch=record||document.createDocumentFragment()
+      const labels=record||document.createDocumentFragment()
+      let participantIds:{from:string,to:string}|undefined
+      function emit(item:Primitive){
+        if(participantIds)Object.assign(item.dataset,participantIds)
+        if(batch instanceof DocumentFragment){
+          if(!(item instanceof SVGElement))throw Error('Missing SVG primitive')
+          batch.append(item)
+        }else batch.appendChild(item)
+      }
+      const create=(tag:Tag):Primitive=>record?record.createElementNS('http://www.w3.org/2000/svg',tag):document.createElementNS('http://www.w3.org/2000/svg',tag)
+      const makeLine:MakeLine=(x,y,u,v,cls)=>{
+        const line=create('line')
+        line.setAttribute('x1',String(x));line.setAttribute('y1',String(y))
+        line.setAttribute('x2',String(u));line.setAttribute('y2',String(v))
+        line.setAttribute('class','e-line '+cls)
+        return line
+      }
+      const geo = preGeo || computeGeo();
+      const pos = positions||layoutAttrs(geo);
+      if(!record)board?.paint();
+
+      const attrStems:Record<string,Stem> = Object.create(null);
+      const relStems:Record<string,Link[]> = Object.create(null);
+      // Stems form a contiguous prefix. Reconcile curves from its end.
+      let stemCount=0, changed=false;
+      let cursor=record?null:edgesEl.firstChild;
+      function attrLink(parentShape:Shape,attrId:string,cls:string) {
+        const ap = pos[attrId];
+        if (!ap || !parentShape) return;
+        stemCount++;
+        const old = cursor && stemGeometry.get(cursor);
+        const line = old && cursor instanceof SVGLineElement ? cursor : null;
+        if (line) cursor = line.nextSibling;
+        if (old && old.cls===cls && sameShape(old.parent,parentShape) && sameShape(old.attr,ap)) {
+          attrStems[attrId] = old;
+          return;
+        }
+        changed=true;
+        const p1 = edgePoint(parentShape, ap, parentShape);
+        const p2 = edgePoint(ap, parentShape, ap);
+        const ln = line || makeLine(p1.x, p1.y, p2.x, p2.y, cls);
+        if (line) {
+          ln.setAttribute('x1',String(p1.x)); ln.setAttribute('y1',String(p1.y));
+          ln.setAttribute('x2',String(p2.x)); ln.setAttribute('y2',String(p2.y));
+          if (old?.cls!==cls) ln.setAttribute('class','e-line '+cls);
+        } else {
+          ln.setAttribute('stroke-linecap', 'round');
+          emit(ln);
+        }
+        attrStems[attrId] = {p1,p2,cls,parent:parentShape,attr:ap,line:ln};
+        if(ln instanceof SVGLineElement)stemGeometry.set(ln, attrStems[attrId]);
+      }
+      // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
+      state.model.entities.forEach(function (ent) {
+        const g = geo[ent.id];
+        if (!g) return;
+        ent.attributes.forEach(function (a) {
+          attrLink(g, a.id, 'attr');
+          (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
+        });
+      });
+      state.model.relationships.forEach(function (rel) {
+        const g = geo[rel.id];
+        if (!g) return;
+        rel.attributes.forEach(function (a) {
+          attrLink(g, a.id, 'attr');
+          (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
+        });
+      });
+      function svgCurve(x1:number,y1:number,cx:number,cy:number,x2:number,y2:number,cls:string) {
+        const p = create('path');
+        p.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + cx.toFixed(1) + ',' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
+        p.setAttribute('class', 'e-line ' + (cls || ''));
+        p.setAttribute('fill', 'none');
+        return p;
+      }
+      const drawnSegments:[Point,Point][]=[];
+      function segment(start:Point,end:Point,total:boolean) {
+        const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
+        if(len<0.1)return;
+        const hits=[];
+        if(board.config.bridges)for(const [a,b] of drawnSegments){
+          const ex=b.x-a.x,ey=b.y-a.y,det=dx*ey-dy*ex;
+          if(Math.abs(det)<.01)continue;
+          const x=a.x-start.x,y=a.y-start.y;
+          const s=(x*ey-y*ex)/det,u=(x*dy-y*dx)/det;
+          if(s*len>9&&(1-s)*len>9&&u>.05&&u<.95)hits.push(s*len);
+        }
+        drawnSegments.push([start,end]);
+        const path=create('path');
+        const pt=(s:number,o=0)=>(start.x+(dx*s-dy*o)/len)+','+(start.y+(dy*s+dx*o)/len);
+        let d='M'+pt(0),last=-16;
+        for(const h of hits.sort((a,b)=>a-b)){
+          if(h-last<15)continue;
+          d+=' L'+pt(h-6)+' Q'+pt(h,11)+' '+pt(h+6);last=h;
+        }
+        path.setAttribute('d',d+' L'+pt(len));path.setAttribute('fill','none');path.setAttribute('class','e-line '+(total?'total':''));
+        emit(path);
+      }
+      function drawRelationLink(pa:Point,pb:Point,double:boolean,curveOffset:number,participant:Participant,relId:string) {
+        const dx = pb.x - pa.x, dy = pb.y - pa.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        if(participant.bendX||participant.bendY){
+          const corner={x:(pa.x+pb.x)/2+(participant.bendX||0),y:(pa.y+pb.y)/2+(participant.bendY||0)};
+          segment(pa,corner,double);segment(corner,pb,double);
+          return {x:corner.x+12,y:corner.y-12,ctrl:null};
+        }
+        if(!curveOffset&&board.config.lines==='avoid'){
+          const obstacles=Object.entries(geo).filter(([id])=>id!==relId&&id!==participant.entityId).map(([,g])=>g);
+          const blocked=(s:Point,e:Point)=>obstacles.some(g=>{
+            const x=g.w/2+12,y=g.h/2+12;
+            const tx=(e.x-s.x)||1e-8,ty=(e.y-s.y)||1e-8;
+            const u=[(g.x-x-s.x)/tx,(g.x+x-s.x)/tx],v=[(g.y-y-s.y)/ty,(g.y+y-s.y)/ty];
+            return Math.max(0,Math.min(...u),Math.min(...v))<=Math.min(1,Math.max(...u),Math.max(...v));
+          });
+          if(blocked(pa,pb))for(let i=1;i<=16;i++){
+            const mid={x:(pa.x+pb.x)/2+nx*Math.ceil(i/2)*62*(i%2?1:-1),y:(pa.y+pb.y)/2+ny*Math.ceil(i/2)*62*(i%2?1:-1)};
+            if(blocked(pa,mid)||blocked(mid,pb))continue;
+            segment(pa,mid,double);segment(mid,pb,double);
+            return {x:mid.x+8,y:mid.y-12,ctrl:null};
+          }
+        }
+        if (!curveOffset && board.config.lines==='elbow') {
+          const mx=(pa.x+pb.x)/2;
+          for(const [x,y,u,v] of [[pa.x,pa.y,mx,pa.y],[mx,pa.y,mx,pb.y],[mx,pb.y,pb.x,pb.y]])segment({x,y},{x:u,y:v},double);
+          return {x:mx+16,y:(pa.y+pb.y)/2-12,ctrl:null};
+        }
+        if(!curveOffset && board.config.lines==='curve')curveOffset=54;
+        if (!curveOffset) {
+          segment(pa,pb,double);
+          const t = 0.58;
+          const mx = pa.x + dx * t, my = pa.y + dy * t;
+          return { x: mx + nx * 14, y: my + ny * 14, ctrl: null };
+        }
+        const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
+        const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
+        emit(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, double ? 'total' : ''));
+        const t = 0.5, mt = 0.5;
+        const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
+        const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
+        const sign = curveOffset >= 0 ? 1 : -1;
+        return { x: qx + nx * sign * 14, y: qy + ny * sign * 14, ctrl: { x: cx, y: cy } };
+      }
+      state.model.relationships.forEach(function (rel) {
+        const a = geo[rel.id];
+        if (!a) return;
+        const counts:Record<string,number> = Object.create(null);
+        rel.participants.forEach(function (p) { counts[p.entityId] = (counts[p.entityId] || 0) + 1; });
+        const seen:Record<string,number> = Object.create(null);
+        rel.participants.forEach(function (p) {
+          const b = geo[p.entityId];
+          if (!b) return;
+          const totalOcc = counts[p.entityId] || 1;
+          const idxOcc = seen[p.entityId] || 0;
+          seen[p.entityId] = idxOcc + 1;
+          const curveOffset = totalOcc > 1 ? (idxOcc - (totalOcc - 1) / 2) * 56 : 0;
+          const pa = edgePoint(a, b, a);
+          const pb = edgePoint(b, a, b);
+          participantIds={from:rel.id,to:p.entityId};
+          const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
+          participantIds=undefined
+          addCardLabel(labels,lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
+          const stemKey = rel.id + ':' + p.entityId;
+          if (!relStems[stemKey]) relStems[stemKey] = [];
+          relStems[stemKey].push({ pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl });
+        });
+      });
+      // chiave composta（多键弧线 + 交叉小圆点 + 端头实心黑圆）与 chiave esterna（外部标识横杠 + 实心黑圆）
+      function sampleRelStem(rs:Link,targetDist:number) {
+        if (!rs.ctrl) {
+          const dx = rs.pa.x - rs.pb.x, dy = rs.pa.y - rs.pb.y;
+          const fullLen = Math.hypot(dx, dy) || 1;
+          const d = clamp(targetDist, 12, Math.min(26, Math.max(12, fullLen * 0.34)));
+          const ux = dx / fullLen, uy = dy / fullLen;
+          return {
+            p: { x: rs.pb.x + ux * d, y: rs.pb.y + uy * d },
+            u: { x: ux, y: uy },
+            fullLen: fullLen
+          };
+        }
+        const P0 = rs.pb, P1 = rs.ctrl, P2 = rs.pa;
+        const approxLen = Math.hypot(P1.x - P0.x, P1.y - P0.y) + Math.hypot(P2.x - P1.x, P2.y - P1.y);
+        const goal = clamp(targetDist, 12, Math.min(26, Math.max(12, approxLen * 0.30)));
+        let acc = 0, prevX = P0.x, prevY = P0.y, bestT = 0.22;
+        const STEPS = 32;
+        for (let s = 1; s <= STEPS; s += 1) {
+          const t = s / STEPS, mt = 1 - t;
+          const x = mt * mt * P0.x + 2 * mt * t * P1.x + t * t * P2.x;
+          const y = mt * mt * P0.y + 2 * mt * t * P1.y + t * t * P2.y;
+          acc += Math.hypot(x - prevX, y - prevY);
+          prevX = x; prevY = y;
+          if (acc >= goal) { bestT = t; break; }
+        }
+        const mt = 1 - bestT;
+        const px = mt * mt * P0.x + 2 * mt * bestT * P1.x + bestT * bestT * P2.x;
+        const py = mt * mt * P0.y + 2 * mt * bestT * P1.y + bestT * bestT * P2.y;
+        const tx = 2 * mt * (P1.x - P0.x) + 2 * bestT * (P2.x - P1.x);
+        const ty = 2 * mt * (P1.y - P0.y) + 2 * bestT * (P2.y - P1.y);
+        const tl = Math.hypot(tx, ty) || 1;
+        return { p: { x: px, y: py }, u: { x: tx / tl, y: ty / tl }, fullLen: approxLen };
+      }
+      function drawKeyChains(owner:Owner,rootKind:string,rootId:string) {
+        const g = geo[rootId];
+        if (!g) return;
+        const cx = g.x, cy = g.y;
+        const unit = function (ax:number,ay:number,bx:number,by:number) {
+          const dx = bx - ax, dy = by - ay;
+          const l = Math.hypot(dx, dy) || 1;
+          return { x: dx / l, y: dy / l, len: l };
+        };
+        const boxMargin = {
+          left: cx - g.w / 2 - 7,
+          right: cx + g.w / 2 + 7,
+          top: cy - g.h / 2 - 7,
+          bottom: cy + g.h / 2 + 7
+        };
+        const safeBox = {
+          left: cx - g.w / 2 - 11,
+          right: cx + g.w / 2 + 11,
+          top: cy - g.h / 2 - 11,
+          bottom: cy + g.h / 2 + 11
+        };
+        const ptInside = function (pt:Point,rect:typeof boxMargin) {
+          return pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+        };
+        const pushOut = function (pt:Point,fallback:Point) {
+          if (!ptInside(pt, safeBox)) return pt;
+          let d:Point = unit(cx, cy, pt.x, pt.y);
+          if (Math.hypot(pt.x - cx, pt.y - cy) < 2 && fallback) d = fallback;
+          let tx = Infinity, ty = Infinity;
+          if (d.x > 1e-5) tx = (safeBox.right - pt.x) / d.x;
+          else if (d.x < -1e-5) tx = (safeBox.left - pt.x) / d.x;
+          if (d.y > 1e-5) ty = (safeBox.bottom - pt.y) / d.y;
+          else if (d.y < -1e-5) ty = (safeBox.top - pt.y) / d.y;
+          const tExit = Math.min(tx, ty);
+          if (!isFinite(tExit) || tExit < 0) return pt;
+          return { x: pt.x + d.x * (tExit + 2), y: pt.y + d.y * (tExit + 2) };
+        };
+        const stems:Key[]=[];
+        const usedAttrStems:Record<string,boolean> = Object.create(null);
+        (owner.attributes || []).forEach(function (a) {
+          if (a.key && attrStems[a.id]) {
+            const st = attrStems[a.id];
+            const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
+            const d = Math.min(22, Math.max(12, u.len * 0.46), Math.max(8, u.len - 6));
+            stems.push({
+              p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
+              u: { x: u.x, y: u.y },
+              isExternal: false
+            });
+            usedAttrStems[a.id] = true;
+          }
+          (a.children || []).forEach(function (c) {
+            if (!c.key) return;
+            const st = attrStems[c.id] || (!usedAttrStems[a.id] && attrStems[a.id]);
+            if (!st) return;
+            const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
+            const d = Math.min(22, Math.max(12, u.len * 0.46), Math.max(8, u.len - 6));
+            stems.push({
+              p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
+              u: { x: u.x, y: u.y },
+              isExternal: false
+            });
+            usedAttrStems[a.id] = true;
+          });
+        });
+        const extList = rootKind === 'entity' ? externalIdRelIds(owner) : [];
+        extList.forEach(function (item) {
+          const rsList = relStems[item.relId + ':' + owner.id];
+          const rs = rsList && rsList[0];
+          if (!rs) return;
+          const approx = Math.hypot(rs.pa.x - rs.pb.x, rs.pa.y - rs.pb.y);
+          const samp = sampleRelStem(rs, approx * 0.22);
+          stems.push({
+            p: samp.p,
+            u: samp.u,
+            pb: rs.pb,
+            isExternal: true,
+            lbl: rs.lbl
+          });
+        });
+        if (!stems.length) return;
+        const ownNames = keyNamesOf(owner);
+        const fkNames = rootKind === 'entity' ? fkEntries(owner).filter(function (e) { return fkIsIdentifying(owner, e.fk); }).map(fkLabel) : [];
+        const allKeyNames = ownNames.concat(fkNames.length ? fkNames : extList.reduce<string[]>(function (acc, it) { return acc.concat(it.labels); }, []));
+        const addHit = function (x:number,y:number,isComposite:boolean) {
+          if (!allKeyNames.length) return;
+          const hit = create('circle');
+          hit.setAttribute('cx', x.toFixed(1));
+          hit.setAttribute('cy', y.toFixed(1));
+          hit.setAttribute('r',String(10));
+          hit.setAttribute('class', 'e-keyhit');
+          hit.setAttribute('data-keys', JSON.stringify(allKeyNames));
+          hit.setAttribute('data-composite', isComposite ? '1' : '0');
+          hit.setAttribute('title', allKeyNames.join(' + '));
+          emit(hit);
+        };
+        const addCross = function (pt:Point) {
+          const dot = create('circle');
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          dot.setAttribute('r',String(2.6));
+          dot.setAttribute('class', 'e-keycross');
+          emit(dot);
+        };
+        const addMainDot = function (pt:Point,isComposite:boolean) {
+          const dot = create('circle');
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          dot.setAttribute('r',String(5.2));
+          dot.setAttribute('class', 'e-keydot');
+          emit(dot);
+          addHit(pt.x, pt.y, isComposite);
+        };
+
+        // Case A: chiave esterna（单外部标识关系，无自有键）
+        if (stems.length === 1 && stems[0].isExternal && ownNames.length === 0) {
+          const st = stems[0];
+          const P = st.p;
+          const pb = st.pb || P;
+          // Align bar cleanly with entity face when stem exits top/bottom/side edges
+          let bx = -st.u.y, by = st.u.x;
+          if (Math.abs(pb.y - cy) >= g.h / 2 - 3 && Math.abs(st.u.y) > 0.35) {
+            bx = 1; by = 0;
+          } else if (Math.abs(pb.x - cx) >= g.w / 2 - 3 && Math.abs(st.u.x) > 0.35) {
+            bx = 0; by = 1;
+          }
+          const scoreSide = function (sx:number,sy:number) {
+            const tip = { x: P.x + sx * 25, y: P.y + sy * 25 };
+            const mid = { x: P.x + sx * 12, y: P.y + sy * 12 };
+            let score = 0;
+            if (ptInside(tip, boxMargin) || ptInside(mid, boxMargin)) score -= 1000;
+            if (st.lbl) score += Math.hypot(tip.x - st.lbl.x, tip.y - st.lbl.y);
+            score += (-sx * 3 - sy * 4);
+            return score;
+          };
+          if (scoreSide(-bx, -by) > scoreSide(bx, by)) { bx = -bx; by = -by; }
+          let S = { x: P.x + bx * 25, y: P.y + by * 25 };
+          if (ptInside(S, boxMargin)) {
+            S = { x: S.x + st.u.x * 7, y: S.y + st.u.y * 7 };
+          }
+          const Q = { x: P.x - bx * 7, y: P.y - by * 7 };
+          const E = { x: P.x - bx * 13 - st.u.x * 4.5, y: P.y - by * 13 - st.u.y * 4.5 };
+          const bar = create('path');
+          bar.setAttribute('d', 'M' + S.x.toFixed(1) + ',' + S.y.toFixed(1) +
+            ' L' + P.x.toFixed(1) + ',' + P.y.toFixed(1) +
+            ' Q' + Q.x.toFixed(1) + ',' + Q.y.toFixed(1) + ' ' + E.x.toFixed(1) + ',' + E.y.toFixed(1));
+          bar.setAttribute('class', 'e-line keychain');
+          bar.setAttribute('fill', 'none');
+          emit(bar);
+          addCross(P);
+          addMainDot(S, false);
+          return;
+        }
+        if (stems.length < 2) return;
+
+        // Case B: chiave composta（按角度排序，C1 平滑贝塞尔走线，对边绕开矩形边界）
+        const ordered = stems.map(function (st) {
+          return { st: st, p: st.p, ang: Math.atan2(st.p.y - cy, st.p.x - cx) };
+        }).sort(function (a, b) { return a.ang - b.ang; });
+        let maxGap = -1, gapIdx = 0;
+        for (let i = 0; i < ordered.length; i += 1) {
+          const nextIdx = (i + 1) % ordered.length;
+          let gap = ordered[nextIdx].ang - ordered[i].ang;
+          if (gap <= 0) gap += Math.PI * 2;
+          if (gap > maxGap) { maxGap = gap; gapIdx = i; }
+        }
+        const seq = [];
+        for (let i = 0; i < ordered.length; i += 1) {
+          seq.push(ordered[(gapIdx + 1 + i) % ordered.length]);
+        }
+        const quadCtrl = function (A:Point,B:Point,mode:string) {
+          const dx = B.x - A.x, dy = B.y - A.y;
+          const chord = Math.hypot(dx, dy) || 1;
+          const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+          let ox = dy / chord, oy = -dx / chord;
+          const rdx = mx - cx, rdy = my - cy;
+          const dist = Math.hypot(rdx, rdy);
+          if (mode === 'narrow') {
+            const push = clamp(chord * 0.24, 11, 20);
+            const raw = { x: mx + ox * push, y: my + oy * push };
+            return ptInside(raw, safeBox) ? pushOut(raw, unit(cx, cy, mx, my)) : raw;
+          }
+          if (dist > 6) {
+            if (ox * rdx + oy * rdy < 0) { ox = rdx / dist; oy = rdy / dist; }
+            else { ox = (ox + rdx / dist) * 0.5; oy = (oy + rdy / dist) * 0.5; const l = Math.hypot(ox, oy) || 1; ox /= l; oy /= l; }
+          }
+          const boxR = 1 / (Math.abs(ox) / (g.w / 2 + 16) + Math.abs(oy) / (g.h / 2 + 16));
+          const needed = Math.max(14, (boxR + 6) - dist);
+          const push = clamp(needed * 1.85, 16, 62);
+          const raw = { x: mx + ox * push, y: my + oy * push };
+          return ptInside(raw, safeBox) ? pushOut(raw, unit(cx, cy, mx, my)) : raw;
+        };
+        const segs:{h1:Point,h2:Point,end:Point}[]=[];
+        for (let i = 0; i < seq.length - 1; i += 1) {
+          const A = seq[i].p, B = seq[i + 1].p;
+          let dAng = seq[i + 1].ang - seq[i].ang;
+          if (dAng <= 0) dAng += Math.PI * 2;
+          if (dAng <= 2.35) {
+            const c = quadCtrl(A, B, dAng < 1.05 ? 'narrow' : 'corner');
+            segs.push({
+              h1: { x: A.x + (2 / 3) * (c.x - A.x), y: A.y + (2 / 3) * (c.y - A.y) },
+              h2: { x: B.x + (2 / 3) * (c.x - B.x), y: B.y + (2 / 3) * (c.y - B.y) },
+              end: B
+            });
+          } else {
+            // Wide / opposite-face span: two C1-continuous cubic arcs smoothly wrapping a padded side tangent
+            const midAng = seq[i].ang + dAng / 2;
+            const W = {
+              x: cx + (g.w / 2 + 24) * Math.cos(midAng),
+              y: cy + (g.h / 2 + 24) * Math.sin(midAng)
+            };
+            const tW = { x: -Math.sin(midAng), y: Math.cos(midAng) };
+            const d1 = Math.hypot(W.x - A.x, W.y - A.y);
+            const d2 = Math.hypot(B.x - W.x, B.y - W.y);
+            const hLen1 = clamp(d1 * 0.42, 16, 44);
+            const hLen2 = clamp(d2 * 0.42, 16, 44);
+            const projCorner = function (P:Point) {
+              if (Math.abs(tW.y) >= Math.abs(tW.x)) return { x: W.x, y: P.y };
+              return { x: P.x, y: W.y };
+            };
+            const cAW = projCorner(A), cWB = projCorner(B);
+            segs.push({
+              h1: { x: A.x + (cAW.x - A.x) * 0.56, y: A.y + (cAW.y - A.y) * 0.56 },
+              h2: { x: W.x - tW.x * hLen1, y: W.y - tW.y * hLen1 },
+              end: W
+            });
+            segs.push({
+              h1: { x: W.x + tW.x * hLen2, y: W.y + tW.y * hLen2 },
+              h2: { x: B.x + (cWB.x - B.x) * 0.56, y: B.y + (cWB.y - B.y) * 0.56 },
+              end: B
+            });
+          }
+        }
+        const firstSeg = segs[0];
+        const lastSeg = segs[segs.length - 1];
+        const startOut = unit(cx, cy, seq[0].p.x, seq[0].p.y);
+        const t0 = unit(seq[0].p.x, seq[0].p.y, firstSeg.h1.x, firstSeg.h1.y);
+        const startPt = pushOut({ x: seq[0].p.x - t0.x * 6, y: seq[0].p.y - t0.y * 6 }, startOut);
+        const t1 = unit(lastSeg.h2.x, lastSeg.h2.y, lastSeg.end.x, lastSeg.end.y);
+        const outDir = unit(cx, cy, lastSeg.end.x, lastSeg.end.y);
+        const rawDot = { x: lastSeg.end.x + t1.x * 11, y: lastSeg.end.y + t1.y * 11 };
+        let dotPt, endCmd;
+        if (!ptInside(rawDot, safeBox)) {
+          dotPt = rawDot;
+          endCmd = 'L' + dotPt.x.toFixed(1) + ',' + dotPt.y.toFixed(1);
+        } else {
+          const bend = unit(0, 0, t1.x * 0.45 + outDir.x * 0.85, t1.y * 0.45 + outDir.y * 0.85);
+          dotPt = pushOut({ x: lastSeg.end.x + bend.x * 11, y: lastSeg.end.y + bend.y * 11 }, outDir);
+          const ctrlEnd = { x: lastSeg.end.x + t1.x * 5, y: lastSeg.end.y + t1.y * 5 };
+          endCmd = 'Q' + ctrlEnd.x.toFixed(1) + ',' + ctrlEnd.y.toFixed(1) + ' ' + dotPt.x.toFixed(1) + ',' + dotPt.y.toFixed(1);
+        }
+        const dParts = [
+          'M' + startPt.x.toFixed(1) + ',' + startPt.y.toFixed(1),
+          'L' + seq[0].p.x.toFixed(1) + ',' + seq[0].p.y.toFixed(1)
+        ];
+        segs.forEach(function (s) {
+          dParts.push('C' + s.h1.x.toFixed(1) + ',' + s.h1.y.toFixed(1) + ' ' +
+            s.h2.x.toFixed(1) + ',' + s.h2.y.toFixed(1) + ' ' +
+            s.end.x.toFixed(1) + ',' + s.end.y.toFixed(1));
+        });
+        dParts.push(endCmd);
+        const arc = create('path');
+        arc.setAttribute('d', dParts.join(' '));
+        arc.setAttribute('class', 'e-line keychain');
+        arc.setAttribute('fill', 'none');
+        emit(arc);
+        seq.forEach(function (item) { addCross(item.p); });
+        addMainDot(dotPt, true);
+      }
+      state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
+      state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
+      nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
+patchDrawing(edgesEl,batch,cursor);
+      patchDrawing(overlayEl,labels);
+      if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
+      lastStemCount=stemCount;
+    }
+    return paintEdges
+}
