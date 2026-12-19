@@ -510,15 +510,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if (animate && ui.popFrom && pop) ui.popFrom(pop, ("_popAnchor" in pop && pop._popAnchor) || null, 'close', remove, CPK_POP);
       else remove();
     }
-    function showCpkPop(chip:HTMLElement|SVGElement) {hideCpkPop(false);cpkPop=nkMenus.keys(chip,cpkTexts,ui,CPK_POP)}
-    function toggleCpkPop(chip:HTMLElement|SVGElement) {
-      if (cpkPop && cpkPop.chip === chip) { hideCpkPop(true); return; }
+    function showCpkPop(chip:HTMLElement|import('./hits').LocatedKey) {hideCpkPop(false);cpkPop=nkMenus.keys(chip,cpkTexts,ui,CPK_POP)}
+    function toggleCpkPop(chip:HTMLElement|import('./hits').LocatedKey) {
+      if (cpkPop && cpkPop.chip === (chip instanceof HTMLElement?chip:chip.source)) { hideCpkPop(true); return; }
       showCpkPop(chip);
     }
     function onCpkPointerDown(e:PointerEvent) {
       if (!cpkPop) return;
       if(!(e.target instanceof Element))return;
-      if (e.target.closest<HTMLElement>('#cpkPop') || e.target.closest<HTMLElement>('.er-cpk, .er-fk, .e-keyhit')) return;
+      if (e.target.closest<HTMLElement>('#cpkPop') || e.target.closest<HTMLElement>('.er-cpk, .er-fk') || (canvasEl.contains(e.target)&&nkHits.resolve(canvasEl,e)?.kind==='key')) return;
       hideCpkPop(true);
     }
     function onCpkKeyDown(e:KeyboardEvent) {
@@ -532,14 +532,6 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     document.addEventListener('pointerdown', onCpkPointerDown, true);
     document.addEventListener('keydown', onCpkKeyDown);
     window.addEventListener('wheel', onCpkWheel, { passive: true, capture: true });
-    edgesEl.addEventListener('click', function (e) {
-      if(!(e.target instanceof Element))return;
-      const hit = e.target.closest<SVGElement>('.e-keyhit');
-      if (!hit || state.linking) return;
-      e.preventDefault();
-      e.stopPropagation();
-      toggleCpkPop(hit);
-    });
     nodesEl.addEventListener('click', function (e) {
       if(!(e.target instanceof Element))return;
       const chip = e.target.closest<HTMLElement>('.er-cpk, .er-fk');
@@ -1308,8 +1300,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
             showIsaMenu(hit.isaId,new DOMRect(e.clientX,e.clientY,1,1))
             return
           }
-          if(hit?.kind==='key'&&hit.el instanceof SVGElement){
-            toggleCpkPop(hit.el)
+          if(hit?.kind==='key'&&hit.anchor){
+            toggleCpkPop(hit.anchor)
             return
           }
         }

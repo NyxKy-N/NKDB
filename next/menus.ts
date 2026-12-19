@@ -91,18 +91,22 @@ function chip(menu:Menu,table:{attrs:Field[]},a:Field,anchor:HTMLElement,ui:UI,o
   menu._anchor=anchor
   open(menu,items,anchor,ui,options)
 }
-function keys(anchor:SVGElement|HTMLElement,describe:(multi:boolean,n:number)=>{title:string,count:string},ui:UI,options:unknown){
+function keys(anchor:HTMLElement|import('./hits').LocatedKey,describe:(multi:boolean,n:number)=>{title:string,count:string},ui:UI,options:unknown){
   let names:unknown
-  try{names=JSON.parse(anchor.dataset.keys||'[]')}catch{return null}
+  const chip=anchor instanceof HTMLElement?anchor:anchor.source
+  if(anchor instanceof HTMLElement){
+    try{names=JSON.parse(anchor.dataset.keys||'[]')}catch{return null}
+  }else names=anchor.source.names
   if(!Array.isArray(names)||!names.length)return null
-  const info=describe(anchor.classList.contains('er-cpk')||anchor.dataset.composite==='1',names.length)
+  const multi=anchor instanceof HTMLElement?anchor.classList.contains('er-cpk')||anchor.dataset.composite==='1':anchor.source.composite
+  const info=describe(multi,names.length)
   const pop=document.createElement('div')
   pop.className='cpk-pop';pop.id='cpkPop'
   pop.setAttribute('role','dialog');pop.setAttribute('aria-label',info.title)
   document.body.appendChild(pop)
   open(pop,[h('div',{class:'cpk-pop-head'},[h('span',{class:'cpk-pop-title'},info.title),h('span',{class:'cpk-pop-count'},info.count)]),
-    h('ul',{class:'cpk-pop-list'},names.map((name,i)=>h('li',[h('span',{class:'cpk-pop-idx'},String(i+1)),h('span',{class:'cpk-pop-name'},String(name))])))],anchor,ui,options)
-  return {chip:anchor,pop}
+    h('ul',{class:'cpk-pop-list'},names.map((name,i)=>h('li',[h('span',{class:'cpk-pop-idx'},String(i+1)),h('span',{class:'cpk-pop-name'},String(name))])))],anchor instanceof HTMLElement?anchor:anchor.rect,ui,options)
+  return {chip,pop}
 }
 const nkMenus={hide,place,node,card,isa,chip,keys}
 export type { nkMenus }

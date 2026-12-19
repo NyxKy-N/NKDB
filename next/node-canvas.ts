@@ -8,12 +8,15 @@ type View={x:number,y:number,s:number}
 export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const sheet=document.createElement('canvas')
   const ctx=sheet.getContext('2d')
-  if(!ctx||!ctx.roundRect)return
+  const grid=attach(host,view)
+  if(!ctx||!ctx.roundRect){
+    return {view:grid.rebuild,destroy:grid.destroy,
+      setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
+  }
   sheet.setAttribute('aria-hidden','true')
   sheet.className='nk-node-sheet'
   sheet.style.cssText='position:absolute;left:0;top:0;pointer-events:none;z-index:2;transform-origin:0 0'
   nodes.before(sheet)
-  const grid=attach(host,view)
   const css=document.createElement('style')
   // The ER geometry index uses model sizes, not DOM border boxes. Remove
   // distant markers from screen layout without unmounting Vue edit targets.

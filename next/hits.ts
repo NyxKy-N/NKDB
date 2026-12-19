@@ -1,6 +1,8 @@
 import {commandBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
-type Shape={el:Element,x:number,y:number,w:number,h:number,kind:'box'|'diamond'|'pill'|'key'|'isa',path?:Path2D,isaId?:string,filled?:boolean}
+export type KeyHit={x:number,y:number,r:number,names:string[],composite:boolean}
+export type LocatedKey={source:KeyHit,rect:DOMRect}
+type Shape={el:Element,key?:KeyHit,x:number,y:number,w:number,h:number,kind:'box'|'diamond'|'pill'|'key'|'isa',path?:Path2D,isaId?:string,filled?:boolean}
 const cell=160
 const grids=new WeakMap<HTMLElement,ReturnType<typeof grid>>()
 function grid(host:HTMLElement,getView:()=>View){
@@ -20,10 +22,40 @@ function grid(host:HTMLElement,getView:()=>View){
     }
   }
   let staticShapes:Shape[]=[]
+  let hasKeys=false
+  const halo=document.createElement('span')
+  halo.setAttribute('aria-hidden','true')
+  halo.style.cssText='position:absolute;pointer-events:none;border-radius:50%;background:color-mix(in srgb,var(--accent) 18%,transparent);z-index:3;'
+  const events=new AbortController()
+  let oldCursor='',oldTitle:string|null=null
+  function resetHover(){
+    if(!halo.parentNode)return
+    halo.remove()
+    host.style.cursor=oldCursor
+    if(oldTitle===null)host.removeAttribute('title')
+    else host.title=oldTitle
+  }
+  host.addEventListener('pointermove',e=>{
+    if(!hasKeys||e.buttons||e.pointerType==='touch')return resetHover()
+    const result=resolve(host,e)
+    if(!result?.key)return resetHover()
+    const {x,y,r,names}=result.key,v=getView()
+    if(!halo.parentNode){
+      oldCursor=host.style.cursor;oldTitle=host.getAttribute('title')
+      host.append(halo)
+    }
+    host.style.cursor='pointer'
+    host.title=names.join(' + ')
+    Object.assign(halo.style,{left:v.x+(x-r)*v.s+'px',top:v.y+(y-r)*v.s+'px',width:2*r*v.s+'px',height:2*r*v.s+'px'})
+  },{signal:events.signal,passive:true})
+  for(const name of ['pointerleave','pointerdown','wheel'])host.addEventListener(name,resetHover,{signal:events.signal,passive:true})
+
   // Receive the exact paths produced by the model router. SVG remains an
   // output target, never the source of coordinates or selection identity.
-  function setScene(keys:{el:SVGElement,x:number,y:number,r:number}[],isas:{id:string,d:string,filled:boolean}[]){
-    staticShapes=keys.map(({el,x,y,r})=>({kind:'key',el,x:x-r,y:y-r,w:2*r,h:2*r}))
+  function setScene(keys:KeyHit[],isas:{id:string,d:string,filled:boolean}[]){
+    hasKeys=keys.length>0
+    resetHover()
+    staticShapes=keys.map(key=>({kind:'key',key,el:host,x:key.x-key.r,y:key.y-key.r,w:2*key.r,h:2*key.r}))
     for(const {id,d,filled} of isas){
       const box=commandBounds(d)
       staticShapes.push({kind:'isa',isaId:id,filled,path:new Path2D(d),el:host,x:box.x,y:box.y,w:box.width,h:box.height})
@@ -37,7 +69,7 @@ function grid(host:HTMLElement,getView:()=>View){
       else add({...shape,x:shape.x-margin,y:shape.y-margin,w:shape.w+2*margin,h:shape.h+2*margin})
     }
   }
-  function hit(e:MouseEvent){
+  function hit(e:MouseEvent):(Shape&{anchor?:LocatedKey})|undefined{
     const r=host.getBoundingClientRect(),v=getView()
     const x=(e.clientX-r.left-host.clientLeft+host.scrollLeft-v.x)/v.s,y=(e.clientY-r.top-host.clientTop+host.scrollTop-v.y)/v.s
     const bucket=cells.get(Math.floor(x/cell)+','+Math.floor(y/cell))
@@ -55,10 +87,14 @@ function grid(host:HTMLElement,getView:()=>View){
         const radius=b.h/2
         if(Math.hypot(dx-Math.max(radius,Math.min(b.w-radius,dx)),dy-radius)>radius)continue
       }
+      if(b.key){
+        const rect=new DOMRect(e.clientX+(b.x-x)*v.s,e.clientY+(b.y-y)*v.s,b.w*v.s,b.h*v.s)
+        return {...b,anchor:{source:b.key,rect}}
+      }
       return b
     }
   }
-  return {add,setScene,rebuild,hit,destroy:()=>{staticShapes=[];cells.clear();grids.delete(host)},clear:()=>cells.clear()}
+  return {add,setScene,rebuild,hit,destroy:()=>{resetHover();events.abort();staticShapes=[];cells.clear();grids.delete(host)},clear:()=>cells.clear()}
 }
 export function attach(host:HTMLElement,getView:()=>View){
   const index=grid(host,getView)

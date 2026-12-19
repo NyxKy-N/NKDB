@@ -17,7 +17,7 @@ type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
 declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>IsaPath[]}
 type IsaPath={id:string,d:string,filled:boolean}
-type KeyHit={x:number,y:number,r:number,el:SVGElement}
+import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
@@ -52,7 +52,6 @@ function addCardLabel(layer:Layer,x:number,y:number,text:string,total:boolean,re
 }
 export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>){
   const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
-    const keyAnchors=new WeakMap<Node,KeyHit>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
       let current=start;
@@ -65,11 +64,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           node.setAttribute('data-er-culled','')
         }
         if(!current.isEqualNode(node))current.replaceWith(node);
-        else {
-          const key=keyAnchors.get(node)
-          if(key&&current instanceof SVGElement)key.el=current
-          node.remove()
-        }
+        else node.remove()
         current=after;
         node=following;
       }
@@ -401,21 +396,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         const fkNames = rootKind === 'entity' && 'fks' in owner ? fkEntries(owner).filter(function (e) { return fkIsIdentifying(owner, e.fk); }).map(fkLabel) : [];
         const allKeyNames = ownNames.concat(fkNames.length ? fkNames : extList.reduce<string[]>(function (acc, it) { return acc.concat(it.labels); }, []));
         const addHit = function (x:number,y:number,isComposite:boolean) {
-          if (!allKeyNames.length) return;
-          const hit = create('circle');
-          hit.setAttribute('cx', x.toFixed(1));
-          hit.setAttribute('cy', y.toFixed(1));
-          hit.setAttribute('r',String(10));
-          hit.setAttribute('class', 'e-keyhit');
-          hit.setAttribute('data-keys', JSON.stringify(allKeyNames));
-          hit.setAttribute('data-composite', isComposite ? '1' : '0');
-          hit.setAttribute('title', allKeyNames.join(' + '));
-          if(hit instanceof SVGElement){
-            const key={x:Number(x.toFixed(1)),y:Number(y.toFixed(1)),r:10,el:hit}
-            keyHits.push(key)
-            keyAnchors.set(hit,key)
+          if (!record && allKeyNames.length) {
+            keyHits.push({x:Number(x.toFixed(1)),y:Number(y.toFixed(1)),r:10,names:allKeyNames,composite:isComposite})
           }
-          emit(hit);
         };
         const addCross = function (pt:Point) {
           const dot = create('circle');

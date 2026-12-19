@@ -31,7 +31,6 @@ class Primitive {
     }
   }
   serialize(esc:(v:string)=>string){
-    if(this.attrs.get('class')==='e-keyhit')return ''
     let out='<'+this.tag
     for(const [key,value] of this.attrs)if(/^(?:[xy][12]|c[xy]|r|class|fill|stroke|stroke-width|stroke-linecap|points|d)$/.test(key))
       out+=' '+key+'="'+esc(value)+'"'
@@ -108,7 +107,6 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
     '.e-line.attr.child{stroke-dasharray:5 4;stroke:#93a3c4;stroke-width:1.6;}' +
     '.e-line.keychain{stroke:#17140f;stroke-width:1.9;stroke-linecap:round;fill:none;}' +
     '.e-keydot,.e-keycross{fill:#17140f;}' +
-    '.e-keyhit{fill:none;stroke:none;}' +
     '.e-isa-tri{fill:#ffffff;stroke:#2b2720;stroke-width:1.9;stroke-linejoin:round;}' +
     '.ent-box{fill:#ffffff;stroke:#3c4356;stroke-width:2;}' +
     '.ent-weak{fill:none;stroke:#3c4356;stroke-width:1.4;}' +

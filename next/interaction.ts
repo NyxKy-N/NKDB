@@ -132,7 +132,7 @@ function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:
     else c.hideNodeMenu(false)
   }
   if(c.edgeMenuEl&&!c.edgeMenuEl.hidden&&!target.closest('#erEdgeMenu,[data-act="edit-card"],.isa-label'))c.hideEdgeMenu(false)
-  if(e.button===0&&!c.state.linking&&target.closest('.er-cpk,.er-fk,.e-keyhit'))return
+  if(e.button===0&&!c.state.linking&&target.closest('.er-cpk,.er-fk'))return
   if(target.closest('[contenteditable],[data-act],button,a,input,select,textarea'))return
   const kind=node?.dataset.ntype,id=node?.dataset.node
   if(c.state.linking&&e.button===0){
