@@ -4,6 +4,7 @@ import mqtt from 'mqtt-packet';
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 8000100 });
 server.on('listening', () => console.log(server.address().port));
 const faults = process.env.NKDB_TEST_NETWORK === 'jitter'
+let subscriptions=0
 const counts = { delivered:0, delayed:0, duplicated:0, dropped:0, reordered:0 }
 server.on('connection', (client) => {
   let last=0
@@ -37,6 +38,16 @@ server.on('connection', (client) => {
   parser.on('packet', (p) => {
     if (p.cmd === 'connect') send({ cmd: 'connack', returnCode: 0 });
     if (p.cmd === 'subscribe') {
+      // Fault only the first guest, so a reconnect can recover.
+      if (++subscriptions===2 && process.env.NKDB_TEST_NETWORK==='partial-suback') {
+        const granted=p.subscriptions.map(({topic})=>{
+          if(!topic.endsWith('/room/+'))return 128
+          sub.add(topic)
+          return 0
+        })
+        send({cmd:'suback',messageId:p.messageId,granted})
+        return
+      }
       for (const s of p.subscriptions) sub.add(s.topic);
       send({ cmd: 'suback', messageId: p.messageId, granted: p.subscriptions.map(() => 0) });
     }

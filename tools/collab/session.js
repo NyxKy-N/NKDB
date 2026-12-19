@@ -1412,6 +1412,7 @@ window.startCollab = async function (ui, invite) {
   relay = mqtt.connect(relayAddress(), {
     reconnectPeriod: 2500,
     connectTimeout: 7000,
+    resubscribe: false,
     queueQoSZero: false,
     keepalive: 10,
   });
@@ -1429,8 +1430,24 @@ window.startCollab = async function (ui, invite) {
   });
   relay.on('connect', () => {
     brokerSeen = Date.now();
-    if (relay.options) relay.options.reconnectPeriod = 1500;
-    relay.subscribe([address + '/+', topic + 'room/+'], () => {
+    if(stopped)return;
+    const stream=relay.stream;
+    const topics=[address + '/+', topic + 'room/+'];
+    // Room echoes keep the heartbeat healthy even when the private
+    // inbox is denied. Initial SYNC requires both subscriptions.
+    function retry(){
+      if(stopped || stream!==relay.stream)return;
+      life.note('SUBSCRIBE_FAILED');
+      offline();
+    }
+    const timer=setTimeout(retry,4000);
+    relay.once('close',()=>clearTimeout(timer));
+    relay.subscribe(topics, (error,granted) => {
+      clearTimeout(timer);
+      if(stopped || stream!==relay.stream || !relay.connected)return;
+      if(error || !topics.every(t=>granted?.some(g=>g.topic===t && [0,1,2].includes(g.qos))))return retry();
+      life.note('SUBSCRIBED');
+      relay.options.reconnectPeriod = 1500;
       announce();
       hello('room');
     });
