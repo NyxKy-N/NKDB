@@ -695,6 +695,12 @@ window.startCollab = async function (ui, invite) {
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
+    // A structural command is already a complete transaction. Start
+    // encryption before the editor paints instead of waiting behind other
+    // clients' paints. Keep batching text, coordinate and gesture updates.
+    if (!isTyping && batch.length && (base.entities?.length !== next.entities?.length ||
+        base.relationships?.length !== next.relationships?.length ||
+        base.isas?.length !== next.isas?.length)) flush();
     const removed = base.entities?.length > next.entities?.length;
     base = next;
     if (removed && !pending) pending = setTimeout(render, 16);
@@ -975,7 +981,9 @@ window.startCollab = async function (ui, invite) {
       pending = setTimeout(() => {
         pending = null;
         render();
-      }, document.hidden ? 16 : 8);
+      // Bound the wait from the FIRST update. In busy rooms allow a
+      // single frame for concurrent senders to land before repainting.
+      }, document.hidden || members.size >= 5 ? 16 : 8);
   });
   const hello = (id) => send(id, pack(HELLO, stateVector()));
   const presence = (id, order, serial) =>

@@ -845,7 +845,7 @@ window.DDB.liveShare = function (button, editor) {
       );
     }
     let previousCount = null,
-      previousConnection;
+      previousConnection, previousStatus;
     const token = ++generation;
     joining = true;
     button.textContent = 'P2P …';
@@ -925,6 +925,12 @@ window.DDB.liveShare = function (button, editor) {
                 }, 0);
               }
             }
+            // Presence and edit packets often carry identical visible
+            // status. Avoid rewriting the toolbar for every member.
+            const signature = [ready,count,direct,relay,isHost,turns,syncing,navigator.onLine,
+              document.documentElement.lang].join('|');
+            if (previousStatus === signature) return;
+            previousStatus = signature;
             button.dataset.host = String(isHost);
             const text = !ready ? 'P2P …' : (isHost ? '★ ' : '● ') + 'P2P · ' + (count + 1);
             if (button.textContent !== text) button.textContent = text;
