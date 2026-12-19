@@ -1,3 +1,4 @@
+import {peerColor} from './room-types'
 import {guides as createGuides,type Snap} from './er-guides'
 declare const __EXAM__:boolean
 import {ViewportIndex} from './viewport-index'
@@ -576,7 +577,6 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
 }
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
-declare const peerColor:(id:string)=>string
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
 function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid

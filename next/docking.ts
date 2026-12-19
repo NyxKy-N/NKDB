@@ -45,7 +45,7 @@ const stylesheet=`
 .nk-layout-menu button{display:block;width:100%;margin:5px 0}
 `
 
-function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:()=>void){
+export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:()=>void){
   if(!document.getElementById('nk-dock-style')){
     const style=document.createElement('style')
     style.id='nk-dock-style'
@@ -199,4 +199,3 @@ function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:()=>voi
     }
   }
 }
-Object.assign(window,{nkDock:mount})

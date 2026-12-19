@@ -69,9 +69,9 @@ async function prepare(){
     cpSync('../'+name,out+'/'+name,{recursive:true})
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1'; self.NKDB_NEXT=true;\n")
   const editors=['er','translater','ra','noer']
-  if (exam) stripExam(out,new Set([...editors,'studio','workspace']))
-  await Promise.all(editors.map(async name=>{
-    const [bundle]=await compile(name+'-controller.ts',[],true)
+  if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app']))
+  await Promise.all([...editors,"live","app"].map(async name=>{
+    const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
   // Compress only the built styles. Keep the approved landing stylesheet and
