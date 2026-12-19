@@ -346,10 +346,12 @@
     }
 
     /* ---------------- 视图 ---------------- */
+    const cards = window.nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
     function applyView() {
       raster?.view();
+      cards?.view();
       updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       const z = $('#noerZoom');
@@ -1375,6 +1377,7 @@
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      cards?.destroy();
       raster?.destroy();
       root.innerHTML = '';
     };

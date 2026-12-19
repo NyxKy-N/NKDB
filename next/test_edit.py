@@ -8,6 +8,8 @@ with sync_playwright() as pw:
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
     page.goto(os.environ['TEST_URL']+'#/tools/er')
+    page.locator('#erCanvas').dblclick(position={'x':40,'y':60})
+    assert page.locator('#erNodes [data-node]').count()==0
     page.locator('[data-act=add-entity]').first.click()
     add=page.locator('[data-act=add-attr-sel]').first
     add.click()
@@ -31,6 +33,9 @@ with sync_playwright() as pw:
     page.wait_for_selector('#erEdges[data-raster]',state='attached')
     page.locator('#erCanvas').click(position={'x':40,'y':60})
     page.wait_for_selector('#erNodes [data-raster]',state='attached')
+    page.wait_for_selector('#erAttrNodes [data-raster]',state='attached')
+    assert page.locator('#erTabInsp > .insp').count()==1
+    assert page.locator('#erTabInsp input').count()==0
     assert page.evaluate("""()=>{
       const c=document.querySelector('.nk-node-sheet'), r=c.getBoundingClientRect()
       const n=document.querySelector('.er-entity').getBoundingClientRect()

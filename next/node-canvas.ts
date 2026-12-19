@@ -1,4 +1,5 @@
 // Vue owns hit targets and editable text. Only idle, visible shapes are rasterized.
+import {attributes} from './attribute-canvas'
 type View={x:number,y:number,s:number}
 export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const sheet=document.createElement('canvas')
@@ -9,10 +10,12 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   sheet.style.cssText='position:absolute;left:0;top:0;pointer-events:none;z-index:2;transform-origin:0 0'
   nodes.before(sheet)
   const css=document.createElement('style')
-  css.textContent='@media screen {#erNodes > [data-raster]{opacity:0!important}}'
+  css.textContent='@media screen {#erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}}'
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0
   type Shape={node:HTMLElement,x:number,y:number,w:number,h:number,rel:boolean}
+  const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
+  const attrs=attrHost?attributes(attrHost,schedule):undefined
   let shapes:Shape[]=[]
   let dirty=true
   function measure(){
@@ -77,13 +80,14 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       c.fillStyle=p.ink;c.fillText(label,a+w/2,b+h/2)
       next.add(n)
     }
+    attrs?.draw(c,x,y,s,width,height,next)
     for(const n of painted)if(!next.has(n))n.removeAttribute('data-raster')
     for(const n of next)if(!painted.has(n))n.setAttribute('data-raster','')
     painted=next
     sheet.hidden=false
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{try{draw()}catch{clear()}})}
-  function invalidate(){dirty=true;schedule()}
+  function invalidate(){attrs?.reset();dirty=true;schedule()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
     if(!dirty&&records.every(r=>r.attributeName==='style'&&r.target.parentNode===nodes)){
@@ -93,17 +97,20 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         shape.x=m.e;shape.y=m.f
       }
       schedule()
-    }else invalidate()
+    }else if(records.every(r=>r.attributeName==='class'))schedule()
+    else invalidate()
   })
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']})
   const size=new ResizeObserver(invalidate)
   size.observe(host)
   document.fonts.addEventListener('loadingdone',invalidate)
+  host.addEventListener('transitionend',schedule)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
   return {view:schedule,destroy(){
-    observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
+    attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
+    host.removeEventListener('transitionend',schedule)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
     clear();sheet.remove();css.remove()
   }}

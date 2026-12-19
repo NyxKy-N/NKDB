@@ -50,6 +50,16 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
     {
         return Err("workspace already migrated".into());
     }
+    // When importing into an existing installation, keep previous versions
+    // of the catalog and indexes in the same transaction as the import.
+    if changes
+        .iter()
+        .any(|e| e.key == "deepdb:2:electron-import-v1")
+        && !migration
+    {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS before_electron AS SELECT key,revision,value FROM records WHERE key='deepdb:2:projects' OR key LIKE 'designerdb:v1:index:%';")
+            .map_err(|_| "cannot preserve catalog")?;
+    }
     for Entry {
         key,
         revision,
@@ -59,6 +69,7 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         if key.len() > 1024
             || !(key.starts_with("designerdb:v1:")
                 || key == "deepdb:2:projects"
+                || key == "deepdb:2:electron-import-v1"
                 || (key.starts_with("file:")
                     && (key.ends_with("/history") || key.ends_with("/db"))))
         {
@@ -119,6 +130,30 @@ mod tests {
             revision: rev,
             value: Some(data.into()),
         }
+    }
+    #[test]
+    fn import_is_atomic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut db = connect(tmp.path()).unwrap();
+        let mut item = entry("index:er", 0, "old");
+        let done = Entry {
+            key: "deepdb:2:electron-import-v1".into(),
+            value: Some("1".into()),
+            revision: 0,
+        };
+        commit(&mut db, vec![item.clone()], false).unwrap();
+        item.value = Some("merged".into());
+        assert!(commit(&mut db, vec![done.clone(), item.clone()], false).is_err());
+        assert_eq!(load(&db).unwrap().len(), 1);
+        item.revision = 1;
+        commit(&mut db, vec![done.clone(), item.clone()], false).unwrap();
+        assert_eq!(
+            db.query_row("SELECT value FROM before_electron", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "old"
+        );
+        assert!(commit(&mut db, vec![done], false).is_err());
     }
     #[test]
     fn restart_and_conflict() {

@@ -74,6 +74,7 @@ export function cleanScript(file, source) {
   if(file==='app') s=s.replaceAll("'assets/js/er-schema.js',",'');
   if(file==='studio') omit("            '<h2>' +\n            '02' +","          : '') +","            ''\n");
   if(file==='er') {
+    s=s.replace('isFull?ERSCHEMA.checks(state.model).length:null','null');
     omit('    if (typeof ERSCHEMA', '  function convertItemsModel', "    return '';\n  }\n");
     omit("        (isFull ? '<div class=\"kv\"><span class=\"k\">检查", "\n");
     s=s.replace(", '#erTabChecks'",'').replace("name === 'checks' ? panels[1] : panels[0]","panels[0]");

@@ -44,7 +44,7 @@ fn copy_tree(from: &Path, to: &Path, locks: &mut Vec<fs::File>) -> std::io::Resu
     }
     Ok(())
 }
-fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Entry>> {
+fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<Entry>>> {
     let tmp = tempfile::Builder::new().prefix("nkdb-import-").tempdir()?;
     let mut locks = Vec::new();
     for name in ["Local Storage", "IndexedDB"] {
@@ -66,36 +66,38 @@ fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Entr
         tmp.path().join("snapshot.json"),
     )?)?)
 }
-fn profile(id: &str) -> &'static str {
+fn profiles(id: &str) -> [&'static str; 2] {
     if id.split('.').any(|part| part == "exam") {
-        "NKDB Exam"
+        ["NKDB Exam", "deepDB Clean"]
     } else {
-        "NKDB"
+        ["NKDB", "deepDB"]
     }
 }
 #[test]
 fn isolated() {
-    assert_eq!(profile("app.nkdb.exam.preview"), "NKDB Exam");
-    assert_eq!(profile("app.nkdb.preview"), "NKDB");
+    assert_eq!(
+        profiles("app.nkdb.exam.preview"),
+        ["NKDB Exam", "deepDB Clean"]
+    );
+    assert_eq!(profiles("app.nkdb.preview"), ["NKDB", "deepDB"]);
 }
 #[tauri::command]
-pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Entry>, String> {
+pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>, String> {
     use tauri::Manager;
     let id = &app.config().identifier;
-    let source = if id.starts_with("app.nkdb.smoke.") {
-        app.path()
+    let sources = if id.starts_with("app.nkdb.smoke.") {
+        let root = app
+            .path()
             .app_local_data_dir()
-            .map_err(|_| "isolated path")?
-            .join("nkdb-import-test")
+            .map_err(|_| "isolated path")?;
+        [root.join("nkdb-import-test"), root.join("nkdb-import-old")]
     } else {
-        app.path()
+        let base = app
+            .path()
             .data_dir()
-            .map_err(|_| "missing application data")?
-            .join(profile(id))
+            .map_err(|_| "missing application data")?;
+        profiles(id).map(|name| base.join(name))
     };
-    if !source.try_exists().map_err(|_| "profile inaccessible")? {
-        return Ok(vec![]);
-    }
     let bin = if cfg!(target_os = "windows") {
         "electron.exe"
     } else if cfg!(target_os = "macos") {
@@ -119,7 +121,22 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Entry>, Str
             .map_err(|_| "reader unavailable")?;
         fs::write(script.path(), include_bytes!("../../electron-reader.cjs"))
             .map_err(|_| "reader unavailable")?;
-        extract(&source, &exe, script.path()).map_err(|_| "legacy import failed".into())
+        let mut results = Vec::new();
+        for source in sources {
+            if !source.try_exists().map_err(|_| "profile inaccessible")? {
+                continue;
+            }
+            if !source
+                .symlink_metadata()
+                .map_err(|_| "profile inaccessible")?
+                .is_dir()
+            {
+                return Err(String::from("invalid profile"));
+            }
+            let rows = extract(&source, &exe, script.path()).map_err(|_| "legacy import failed")?;
+            results.extend(rows);
+        }
+        Ok(results)
     })
     .await
     .map_err(|_| "reader interrupted")?
@@ -134,20 +151,23 @@ fn import_copy() {
         .prefix("nkdb-import-")
         .tempdir()
         .unwrap();
-    assert!(Command::new(&exe)
-        .arg(&script)
-        .arg("--fixture")
-        .arg(tmp.path())
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new(&exe)
+            .arg(&script)
+            .arg("--fixture")
+            .arg(tmp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     let lock = fs::File::open(tmp.path().join("Local Storage/leveldb/LOCK")).unwrap();
     lock.try_lock().unwrap();
     assert!(extract(tmp.path(), &exe, &script).is_err());
     drop(lock);
     let expected = fs::read(tmp.path().join("snapshot.json")).unwrap();
     let rows = extract(tmp.path(), &exe, &script).unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.len() == 3));
     assert_eq!(
         serde_json::to_value(rows).unwrap(),
         serde_json::from_slice::<serde_json::Value>(&expected).unwrap()

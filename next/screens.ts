@@ -1,5 +1,13 @@
 import {defineComponent,h,KeepAlive,onBeforeUnmount,onMounted,render,shallowRef} from 'vue'
 
+import layouts from 'virtual:layouts'
+const components=Object.fromEntries(Object.entries(layouts).map(([name,view])=>[
+  name,defineComponent({name:'Workspace'+name,props:{isFull:Boolean},render:view})
+]))
+function layout(host:HTMLElement,key:string,isFull:boolean){
+  render(h(components[key],{isFull}),host)
+}
+Object.assign(window,{nkLayout:layout})
 type Setup=(element:HTMLElement)=>unknown
 const shell=document.createElement('div')
 shell.style.display='contents'

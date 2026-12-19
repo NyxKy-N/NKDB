@@ -649,13 +649,18 @@ window.startCollab = async function (ui, invite) {
       const ids = new Map(value.entities.map((e) => [e.id, e]));
       for (const r of value.relationships || [])
         if (r.participants) r.participants = r.participants.filter((p) => !p.entityId || ids.has(p.entityId));
+      const targets=new Map();
+      function hasAttribute(id,attr){
+        if(!targets.has(id))targets.set(id,new Set((ids.get(id).attributes||[]).map(a=>a.id)));
+        return targets.get(id).has(attr);
+      }
       for (const e of ids.values())
-        if (e.fks)
+        if (e.fks?.length)
           e.fks = e.fks.filter(
             (f) =>
               !f.refEntityId ||
               (ids.has(f.refEntityId) &&
-                (!f.refAttrId || ids.get(f.refEntityId).attributes.some((a) => a.id === f.refAttrId))),
+                (!f.refAttrId || hasAttribute(f.refEntityId,f.refAttrId))),
           );
       for (const i of value.isas || []) {
         if (!ids.has(i.parentId)) i.parentId = null;

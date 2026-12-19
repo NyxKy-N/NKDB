@@ -320,10 +320,12 @@
     function redo() { const shared=DDB.room.history('ra');if(shared){shared.redo();updateToolbar();return;} if (history.redo()) { state.sel = null; refresh(); } }
 
     /* ---------- 视图 ---------- */
+    const cards = window.nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = window.nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
     function applyView() {
       raster?.view();
+      cards?.view();
       updateMap();
       worldEl.style.transform = 'translate(' + state.view.x + 'px, ' + state.view.y + 'px) scale(' + state.view.s + ')';
       worldEl.style.transformOrigin = '0 0';
@@ -1218,6 +1220,7 @@
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      cards?.destroy();
       raster?.destroy();
       root.innerHTML = '';
     };

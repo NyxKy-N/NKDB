@@ -1,0 +1,141 @@
+type View={x:number,y:number,s:number}
+type Shape={x:number,y:number,w:number,h:number,bg:string,r:number,line:string,width:number,
+            top?:string,bottom?:string,dash:boolean}
+type TextRun={x:number,y:number,w:number,text:string,font:string,color:string}
+type Card={x:number,y:number,w:number,h:number,boxes:Shape[],runs:TextRun[]}
+
+// Capture layout once per changed Vue card. Keep its original DOM for
+// accessibility, hit testing, drag, text editing, and rich/multiline content.
+function measure(node:HTMLElement,s:number):Card|undefined{
+  const origin=node.getBoundingClientRect()
+  if(!origin.width||!origin.height)return
+  const boxes:Shape[]=[],runs:TextRun[]=[]
+  const range=new Range()
+  for(const item of [node,...node.querySelectorAll<HTMLElement>('*')]){
+    const rect=item.getBoundingClientRect()
+    if(!rect.width||!rect.height)continue
+    const style=getComputedStyle(item)
+    if(style.backgroundImage!=='none'||style.visibility!=='visible'||style.textDecorationLine!=='none')return
+    const width=parseFloat(style.borderLeftWidth)
+    const w=rect.width/s,h=rect.height/s
+    const r=style.borderTopLeftRadius.includes('%')?Math.min(w,h)/2:parseFloat(style.borderTopLeftRadius)
+    if(width||style.backgroundColor!=='rgba(0, 0, 0, 0)'||parseFloat(style.borderTopWidth)||parseFloat(style.borderBottomWidth)){
+      boxes.push({x:(rect.left-origin.left)/s,y:(rect.top-origin.top)/s,w,h,r,
+        bg:style.backgroundColor,width,line:style.borderLeftColor,
+        top:!width&&parseFloat(style.borderTopWidth)?style.borderTopColor:undefined,
+        bottom:!width&&parseFloat(style.borderBottomWidth)?style.borderBottomColor:undefined,
+        dash:style.borderTopStyle==='dashed'||style.borderLeftStyle==='dashed'})
+    }
+    for(const text of item.childNodes){
+      if(text.nodeType!==Node.TEXT_NODE||!text.nodeValue?.trim())continue
+      range.selectNodeContents(text)
+      const bounds=range.getClientRects()
+      if(bounds.length!==1||bounds[0].width>rect.width+1)return
+      const line=bounds[0]
+      runs.push({x:(line.left-origin.left)/s,y:(line.top+line.height/2-origin.top)/s,w:line.width/s,
+        text:text.nodeValue,font:style.fontWeight+' '+style.fontSize+' '+style.fontFamily,color:style.color})
+    }
+  }
+  return {x:node.offsetLeft,y:node.offsetTop,w:origin.width/s,h:origin.height/s,boxes,runs}
+}
+function paint(ctx:CanvasRenderingContext2D,card:Card){
+  ctx.save()
+  ctx.translate(card.x,card.y)
+  for(const box of card.boxes){
+    const {x,y,w,h,r,bg,line,width,top,bottom}=box
+    const d=width/2
+    ctx.beginPath()
+    ctx.roundRect(x+d,y+d,w-width,h-width,r)
+    ctx.fillStyle=bg
+    ctx.fill()
+    ctx.setLineDash(box.dash?[3,3]:[])
+    if(width){
+      ctx.strokeStyle=line;ctx.lineWidth=width;ctx.stroke()
+    }else if(top||bottom){
+      ctx.strokeStyle=(top||bottom)!;ctx.lineWidth=1;ctx.beginPath()
+      const yy=top?y+.5:y+h-.5
+      ctx.moveTo(x,yy);ctx.lineTo(x+w,yy);ctx.stroke()
+    }
+  }
+  ctx.textBaseline='middle'
+  for(const {text,x,y,w,font,color} of card.runs){
+    ctx.fillStyle=color
+    ctx.font=font
+    ctx.fillText(text,x,y,w)
+  }
+  ctx.restore()
+}
+
+function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
+  const sheet=document.createElement('canvas'),ctx=sheet.getContext('2d')
+  if(!ctx||!ctx.roundRect)return
+  sheet.setAttribute('aria-hidden','true')
+  sheet.className='nk-card-sheet'
+  sheet.style.cssText='position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;z-index:1'
+  nodes.before(sheet)
+  const css=document.createElement('style')
+  css.textContent='@media screen {#noerNodes>[data-raster],#raNodes>[data-raster]{opacity:0!important}}'
+  host.append(css)
+  let cache=new WeakMap<HTMLElement,Card|undefined>(),frame=0
+  let drawn=new Set<HTMLElement>()
+  function reveal(){
+    for(const n of drawn)n.removeAttribute('data-raster')
+    drawn.clear()
+    sheet.hidden=true
+  }
+  function draw(){
+    const w=host.clientWidth,h=host.clientHeight
+    if(!w||!h)return reveal()
+    const {x,y,s}=view(),ratio=Math.min(devicePixelRatio,2,4096/w,4096/h)
+    const a=Math.ceil(w*ratio),b=Math.ceil(h*ratio)
+    if(sheet.width!==a||sheet.height!==b){
+      sheet.width=a;sheet.height=b
+    }
+    sheet.style.width=w+'px';sheet.style.height=h+'px'
+    sheet.style.transform='translate('+(-x/s)+'px,'+(-y/s)+'px) scale('+1/s+')'
+    const c=ctx!
+    c.resetTransform();c.clearRect(0,0,a,b)
+    c.setTransform(ratio*s,0,0,ratio*s,x*ratio,y*ratio)
+    const now=new Set<HTMLElement>()
+    for(const node of nodes.children){
+      if(!(node instanceof HTMLElement)||node.classList.length>1)continue
+      const left=parseFloat(node.style.left),top=parseFloat(node.style.top)
+      if(left*s+x>w||top*s+y>h||(left+node.offsetWidth)*s+x<0||(top+node.offsetHeight)*s+y<0)continue
+      if(node.matches(':hover,:focus-within')||node.querySelector('.selected,.f-sel,[contenteditable=true]'))continue
+      if(!cache.has(node))cache.set(node,measure(node,s))
+      const card=cache.get(node)
+      if(!card)continue
+      card.x=left;card.y=top
+      paint(c,card);now.add(node)
+    }
+    for(const n of drawn)if(!now.has(n))n.removeAttribute('data-raster')
+    for(const n of now)if(!drawn.has(n))n.setAttribute('data-raster','')
+    drawn=now;sheet.hidden=false
+  }
+  function schedule(){
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;try{draw()}catch{reveal()}})
+  }
+  function reset(){cache=new WeakMap();schedule()}
+  const observer=new MutationObserver(records=>{
+    for(const rec of records){
+      const target=rec.target instanceof Element?rec.target:rec.target.parentElement
+      const n=target?.closest<HTMLElement>('.noer-node,.ra-node')
+      if(n&&!(n===target&&rec.attributeName==='style'))cache.delete(n)
+    }
+    schedule()
+  })
+  observer.observe(nodes,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','contenteditable']})
+  const theme=new MutationObserver(reset)
+  theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme','lang']})
+  const size=new ResizeObserver(reset)
+  size.observe(host)
+  document.fonts.addEventListener('loadingdone',reset)
+  for(const type of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(type,schedule)
+  return {view:schedule,destroy(){
+    observer.disconnect();theme.disconnect();size.disconnect();cancelAnimationFrame(frame)
+    document.fonts.removeEventListener('loadingdone',reset)
+    for(const type of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(type,schedule)
+    reveal();sheet.remove();css.remove()
+  }}
+}
+Object.assign(window,{nkCardCanvas:mount})

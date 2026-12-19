@@ -7,7 +7,7 @@ app.setPath('userData',root)
 app.disableHardwareAcceleration()
 const seed=process.argv.includes('--fixture')
 async function read(seed){
-  if(seed)localStorage.setItem('designerdb:v1:draft:notes',JSON.stringify({kind:'notes',data:{text:'旧项目'}}))
+  if(seed)localStorage.setItem('designerdb:v1:draft:notes',JSON.stringify({kind:'notes',data:{text:location.port==='17874'?'旧项目':'第二份'}}))
   const rows=[]
   for(const key of Object.keys(localStorage)){
     if(key==='deepdb:2:projects'||/^designerdb:v1:(draft|index|er|noer|ra|translater|sql|nf|documents|study|notes|layout|report):/.test(key))
@@ -66,12 +66,11 @@ app.whenReady().then(async()=>{
   const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
   let result=[]
   for(let port=17872;port<=17892;port++){
-    if(seed&&port!==17874)continue
+    if(seed&&port!==17874&&port!==17875)continue
     await w.loadURL('http://127.0.0.1:'+port+'/index.html')
     const rows=await w.webContents.executeJavaScript('('+read+')('+seed+')')
     if(!rows.length)continue
-    if(result.length)throw Error('Multiple origins')
-    result=rows
+    result.push(rows)
   }
   s.flushStorageData()
   fs.writeFileSync(path.join(root,'snapshot.json'),JSON.stringify(result))

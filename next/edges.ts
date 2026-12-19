@@ -10,13 +10,17 @@ type Job={vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:numbe
 function rasterWorker(){
   let vectors:(Vector&{shape:Path2D})[]=[]
   let lines:Float64Array=new Float64Array(0)
+  let surface:OffscreenCanvas|undefined
+  const arrow=new Path2D('M-9,-5 L1,0 L-9,5 Z')
   self.onmessage=({data}:MessageEvent<Job>)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
     if(data.lines) lines=data.lines
     if(data.vectors)vectors=data.vectors.map(v=>({...v,shape:new Path2D(v.path)}))
-    const surface=new OffscreenCanvas(Math.ceil(w*ratio),Math.ceil(h*ratio))
+    const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
+    if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
     const ctx=surface.getContext('2d')!
     ctx.setTransform(s*ratio,0,0,s*ratio,x*ratio,y*ratio)
+    ctx.setLineDash([])
     ctx.lineCap='round'
     const left=(-x-4)/s,right=(w-x+4)/s,top=(-y-4)/s,bottom=(h-y+4)/s
     const paths=[new Path2D(),new Path2D()]
@@ -54,7 +58,7 @@ function rasterWorker(){
           ctx.rotate(a)
           ctx.scale(.7*v.width,.7*v.width)
           ctx.fillStyle=v.stroke
-          ctx.fill(new Path2D('M-9,-5 L1,0 L-9,5 Z'))
+          ctx.fill(arrow)
           ctx.restore()
         }
       }
@@ -131,8 +135,9 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         worker.onmessage=({data:{seq:id,bitmap}})=>{
           busy=false
           if(id===seq&&active&&!disabled){
-            canvas.width=bitmap.width
-            canvas.height=bitmap.height
+            if(canvas.width!==bitmap.width)canvas.width=bitmap.width
+            if(canvas.height!==bitmap.height)canvas.height=bitmap.height
+            ctx!.clearRect(0,0,canvas.width,canvas.height)
             ctx!.drawImage(bitmap,0,0)
             canvas.hidden=false
             edges.setAttribute('data-raster','')

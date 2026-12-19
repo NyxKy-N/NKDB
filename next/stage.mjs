@@ -1,22 +1,25 @@
 import {rmSync, cpSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs'
 import {build} from 'vite'
+import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
 
 process.chdir(import.meta.dirname)
 const exam = process.argv.includes('--exam')
 const out = exam ? 'dist-exam' : 'dist'
-const compile = entry => build({
+const compile = (entry,plugins=[]) => build({
+  plugins,
   publicDir:false,
   define:{__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
   build:{write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
 })
-const [result,disk] = await Promise.all(['main.ts','disk.ts'].map(compile))
 rmSync(out,{force:true,recursive:true})
 mkdirSync(out,{recursive:true})
 for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
   cpSync('../'+name,out+'/'+name,{recursive:true})
 writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
 if (exam) stripExam(out)
+const layouts=mountViews(out,exam)
+const [result,disk]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts")])
 // One shared runtime for all tools. The landing page does not load it.
 writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
 const app=out+'/assets/js/app.js'

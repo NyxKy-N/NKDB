@@ -1,3 +1,4 @@
+import {imported,mergeWorkspaces} from './import-workspaces'
 import {invoke,isTauri} from '@tauri-apps/api/core'
 type Entry={key:string,revision:number,value:string|null}
 const raw=window.localStorage
@@ -80,24 +81,28 @@ async function hydrate(db:IDBDatabase,rows:Entry[]){
 async function init(){
   const load=()=>invoke<Entry[]>('workspace_load')
   let rows=await load()
-  if(!rows.length){
-    const legacy=await openDB('deepDB-studio')
+  if(!rows.some(r=>r.key===imported)){
     const changes:Entry[]=[]
-    try{
-      for(const k of Object.keys(raw).filter(isProject))changes.push({key:k,revision:0,value:raw.getItem(k)})
-      for(const [k,v] of await files(legacy))changes.push({key:'file:'+k,revision:0,value:encode(k,v)})
-    }finally{legacy.close()}
-    if(!changes.length){
-      const imported=await invoke<Entry[]>('workspace_electron')
-      for(const row of imported){
-        if(row.revision!==0||row.value===null)throw Error('Invalid Electron data')
-        if(row.key.startsWith('file:')&&isFile(row.key.slice(5)))decode(row.key,row.value)
-        else if(!isProject(row.key))throw Error('Unknown Electron entry')
-        changes.push(row)
-      }
+    if(!rows.length){
+      const legacy=await openDB('deepDB-studio')
+      try{
+        for(const k of Object.keys(raw).filter(isProject))changes.push({key:k,revision:0,value:raw.getItem(k)})
+        for(const [k,v] of await files(legacy))changes.push({key:'file:'+k,revision:0,value:encode(k,v)})
+      }finally{legacy.close()}
+    }
+    const sources=await invoke<Entry[][]>('workspace_electron')
+    for(const source of sources)for(const row of source){
+      if(row.revision!==0||row.value===null)throw Error('Invalid Electron data')
+      if(row.key.startsWith('file:')&&isFile(row.key.slice(5)))decode(row.key,row.value)
+      else if(!isProject(row.key))throw Error('Unknown Electron entry')
+    }
+    if(sources.length){
+      const merged=mergeWorkspaces([...rows,...changes],sources)
+      const overridden=new Set(merged.map(r=>r.key))
+      changes.splice(0,changes.length,...changes.filter(r=>!overridden.has(r.key)),...merged)
     }
     if(changes.length){
-      await invoke('workspace_commit',{changes,migration:true})
+      await invoke('workspace_commit',{changes,migration:!rows.length})
       rows=await load()
       const check=new Map(rows.map(r=>[r.key,r.value]))
       if(changes.some(c=>check.get(c.key)!==c.value))throw Error('Migration verification failed')

@@ -7,10 +7,34 @@ type Issue={level:string,msg:string,target?:Target}
 type Translate=(en:string,it:string,zh:string)=>string
 
 function mountPanels(root:HTMLElement,t:Translate){
+  let showingOverview=false
   const tree=root.querySelector<HTMLElement>('#erOutline')!
   const checks=root.querySelector<HTMLElement>('#erTabChecks')!
   const locate=({ntype,id}:Target)=>({'data-act':'locate','data-ntype':ntype,'data-id':id})
   return {
+    overview(box:HTMLElement,m:Model&{name:string},count:number|null){
+      if(!showingOverview)box.replaceChildren()
+      showingOverview=true
+      const data=[
+        [t('Model name','Nome modello','模型名'),m.name],
+        [t('Entities','Entità','实体'),m.entities.length],
+        [t('Relationships','Associazioni','关系'),m.relationships.length],
+        ['ISA',m.isas.length]
+      ]
+      if(count!==null)data.push([t('Checks','Controlli','检查'),count])
+      render(h('div',{class:'insp'},[
+        h('div',{class:'insp-empty'},t('Select a diagram element to edit it.','Seleziona un elemento per modificarlo.','点击画布元素编辑属性。')),
+        h('div',{class:'insp-section'},[
+          h('div',{class:'insp-title'},t('Current model','Modello corrente','当前模型')),
+          h('div',{class:'kv-list'},data.map(([key,value])=>h('div',{class:'kv'},[h('span',{class:'k'},key),h('span',{class:'v'},value)])))
+        ]),
+        h('div',{class:'insp-section'},[
+          h('div',{class:'insp-title'},t('Editing','Modifica','编辑')),
+          h('div',{class:'hint'},t('Use the toolbar to add entities. Double-click a name to rename it.','Usa la barra per aggiungere entità. Fai doppio clic su un nome per modificarlo.','通过工具栏添加实体，双击名称即可修改。'))
+        ])
+      ]),box)
+    },
+    clearOverview(box:HTMLElement){if(showingOverview)render(null,box);showingOverview=false},
     outline(m:Model,selection?:Target){
       const row=(item:Item,ntype:string,name:string,count:string)=>h('button',{
         ...locate({ntype,id:item.id}),key:ntype+':'+item.id,

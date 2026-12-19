@@ -17,7 +17,7 @@ window.DDB.room = (() => {
     source = null,
     entry = null;
   const clone = structuredClone;
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const same = (a, b) => window.nkSameSnapshot ? window.nkSameSnapshot(a,b) : JSON.stringify(a) === JSON.stringify(b);
   function initial(k) {
     if (session && guest && buffers.has(k)) return clone(buffers.get(k));
     if (editors.has(k)) return editors.get(k).read();
@@ -46,6 +46,7 @@ window.DDB.room = (() => {
           (k) => adapter.root.contains(active) && active.hasAttribute(k),
         );
         const start = attr && active.selectionStart;
+        const oldLength = attr ? active.value.length : 0;
         adapter.write(clone(value));
         if (attr) {
           const input = Array.from(adapter.root.querySelectorAll('input[' + attr + ']')).find(
@@ -53,7 +54,7 @@ window.DDB.room = (() => {
           );
           if (input && start != null) {
             input.focus({ preventScroll: true });
-            const offset = Math.max(0, start + input.value.length - active.value.length);
+            const offset = Math.max(0, start + input.value.length - oldLength);
             input.setSelectionRange(offset, offset);
           }
         }
@@ -83,8 +84,8 @@ window.DDB.room = (() => {
     const next = a.read();
     if (same(a.local, next)) return;
     const prev = a.local;
-    a.local = clone(next);
-    a.last = clone(next);
+    // All three room adapters return detached snapshots. Share this immutable baseline.
+    a.local = a.last = next;
     const merged = session.toolEdit(k, prev, next);
     if (merged !== undefined) {
       buffers.set(k, merged);

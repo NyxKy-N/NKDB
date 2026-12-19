@@ -190,10 +190,14 @@ window.DDB = (function () {
     modal(opts) {
       const o = opts || {};
       const host = document.getElementById('modalHost');
-      host.innerHTML = '';
+      const vue=window.nkWorkspace;
+      if(!vue)host.replaceChildren();
       const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
-      const back = document.createElement('div');
+      let back;
+      if(vue)back=vue.dialog(host,o);
+      else {
+      back = document.createElement('div');
       back.className = 'modal-backdrop';
       const actions = (o.actions || []).map(function (a, i) {
         return '<button class="btn ' + (a.primary ? 'btn--primary' : '') + (a.danger ? 'btn--danger' : '') + '" data-act="' + i + '">' + util.esc(a.label) + '</button>';
@@ -205,6 +209,7 @@ window.DDB = (function () {
           (actions ? '<div class="modal-foot">' + actions + '</div>' : '') +
         '</div>';
       host.appendChild(back);
+      }
 
       /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
       let originRect = null;
@@ -265,7 +270,11 @@ window.DDB = (function () {
         const finish = function () {
           if (finished) return;
           finished = true;
-          host.innerHTML = '';
+          // A newly opened dialog can replace this one during its exit animation.
+          if(back.parentNode===host){
+            if(vue)vue.dismiss(host);
+            else back.remove();
+          }
           if (o.onDismiss) o.onDismiss();
           document.dispatchEvent(new CustomEvent('ddb:modal-close'));
         };

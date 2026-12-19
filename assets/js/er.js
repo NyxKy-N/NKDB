@@ -492,9 +492,11 @@
       }
     });
     board=window.boardTools({resetCache:()=>{attrLayoutCache={}},root,canvas:canvasEl,world:worldEl,state,all:allNodes,select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
-    function saveDraft() {
-      live.update();
-      if (live.undo) updateToolbar();
+    function saveDraft(syncModel=true) {
+      if(syncModel){
+        live.update();
+        if (live.undo) updateToolbar();
+      }
       clearTimeout(draftTimer);draftTimer=null;
       if (live.guest) return;
       draftTimer = setTimeout(writeDraft, 200);
@@ -591,7 +593,8 @@
       const z = $('#erZoom');
       if (zoomControl) zoomControl.update(state.view.s);
       else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
-      saveDraft();
+      // Pan and zoom are local, and never require a CRDT model comparison.
+      saveDraft(false);
     }
     function viewCenter() {
       const r = canvasEl.getBoundingClientRect();
@@ -1093,7 +1096,9 @@
         if (!groups.has(key)) groups.set(key,[]);
         groups.get(key).push(el);
       }
-      attrGroups = [...groups].sort(([a],[b]) => Number(a.startsWith('attr:')) - Number(b.startsWith('attr:')));
+      for (const key of Object.keys(attrLayoutCache)) if (!groups.has(key)) delete attrLayoutCache[key];
+      attrGroups = [...groups].sort(([a],[b]) => Number(a.startsWith('attr:')) - Number(b.startsWith('attr:')))
+        .map(([key,els])=>[key,els,els.map(el=>el.dataset.attrId)]);
     }
 
     /* 找到属性（含子属性）的模型对象 */
@@ -1126,7 +1131,7 @@
     function ownerCentre(kind, id) {
       const num = function (m, i) { return m ? parseFloat(m[i]) : 0; };
       if (kind === 'attr') {
-        const el = attrNodesEl.querySelector('[data-attr-node][data-attr-id="' + id + '"]');
+        const el = attrElements.get(id);
         if (!el) return { x: 0, y: 0 };
         const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(el.style.transform || '');
         const hs = attrHalfSize(el);
@@ -1169,7 +1174,7 @@
       let d = Math.abs(a - b) % (Math.PI * 2);
       return d > Math.PI ? Math.PI * 2 - d : d;
     }
-    function pickOpenSectorAngles(n, blocked, rx, ry) {
+    function pickOpenSectorAngles(n, blocked) {
       if (!n) return [];
       const SAMPLES = 48;
       const cands = [];
@@ -1181,17 +1186,15 @@
         }
         // Mild bias for cardinal top/bottom/side positions over corners
         const cardBias = 0.08 * (Math.cos(ang * 2) * Math.cos(ang * 2) - 0.5);
-        cands.push({ ang: ang, blockScore: minBlock, bias: cardBias });
+        cands.push({ ang, blockScore:minBlock, bias:cardBias, distance:Math.PI });
       }
       const chosen = [];
       for (let i = 0; i < n; i += 1) {
         let best = null, bestScore = -1e9;
         for (let j = 0; j < cands.length; j += 1) {
           const c = cands[j];
-          let minSelf = Math.PI;
-          for (let k = 0; k < chosen.length; k += 1) {
-            minSelf = Math.min(minSelf, angDiff(c.ang, chosen[k]));
-          }
+          if (i) c.distance = Math.min(c.distance,angDiff(c.ang,chosen[i-1]));
+          const minSelf=c.distance;
           const blockPenalty = c.blockScore < 0.44 ? -500 * (0.44 - c.blockScore) : Math.min(c.blockScore, 1.05) * 4;
           const arcDist = chosen.length ? minSelf * 10 : 0;
           const score = blockPenalty + arcDist + c.bias;
@@ -1199,7 +1202,7 @@
         }
         chosen.push(best != null ? best : (-Math.PI / 2 + (i * Math.PI * 2) / n));
       }
-      chosen.sort(function (a, b) { return a - b; });
+      // Preserve the greedy order so adding a sibling never changes earlier angles.
       return chosen;
     }
     const drawnAttrs = new WeakMap();
@@ -1208,7 +1211,7 @@
       const geo = preGeo || computeGeo();
       if (!attrGroups.length) return pos;
       const blockedById = edgeAnglesByOwner(geo);
-      const placed = {};
+      const changed = [];
       const index=new Map();
       for(const owner of [...state.model.entities,...state.model.relationships]){
         for(const a of owner.attributes){
@@ -1217,10 +1220,10 @@
         }
       }
       function ownerBox(kind, id) {
-        if (kind === 'attr' && placed[id]) return placed[id];
+        if (kind === 'attr' && pos[id]) return pos[id];
         return geo[id] || null;
       }
-      attrGroups.forEach(function ([k,list]) {
+      attrGroups.forEach(function ([k,list,ids]) {
         const kind = k.split(':')[0];
         const id = k.slice(kind.length + 1);
         const owner = ownerBox(kind, id);
@@ -1231,26 +1234,44 @@
         const n = list.length;
         const baseRx = halfW + (isAttrOwner ? 30 : 54);
         const baseRy = halfH + (isAttrOwner ? 26 : 46);
-        const need = n * 84;
-        const perimeter = Math.PI * (baseRx + baseRy);
-        const scale = Math.max(1, need / perimeter);
         const blocked = !isAttrOwner ? (blockedById[id] || []) : [];
         const edgeSig = blocked.map(function (a) { return Math.round(a * 4); }).sort().join(',');
-        const ids=list.map(el=>el.getAttribute('data-attr-id'));
-        const sig = ids.join(',') +
-          '|' + Math.round(owner.w) + 'x' + Math.round(owner.h) + '|' + (scale > 1 ? scale.toFixed(2) : '1') + '|' + edgeSig;
+        const root = isAttrOwner && geo[list[0].dataset.nid];
+        const branch = root ? Math.atan2(owner.y-root.y,owner.x-root.x) : 0;
+        const sig = [owner.w,owner.h,edgeSig,board.config.fan,Math.round(branch*32)].join('|');
         let cache = attrLayoutCache[k];
-        if (!cache || cache.sig !== sig) {
-          const append=cache?.ids && cache.ids.length<ids.length && cache.ids.every((v,i)=>ids[i]===v);
-          cache = attrLayoutCache[k] = {sig,ids,map:append ? cache.map : {}};
+        // Check just the inputs affecting placement. During a drag most owners
+        // keep the same centers and never need a DOM measurement or write.
+        const valid = cache && cache.sig===sig && cache.rows.length===n && cache.rows.every((rec,i)=>{
+          const a=index.get(ids[i]);
+          return a && rec.el===list[i] && rec.attrId===a.id && rec.name===a.name &&
+            rec.mx===a.x && rec.my===a.y && rec.ox===a.ox && rec.oy===a.oy &&
+            rec.dir===a.labelDir && rec.lx===a.labelX && rec.ly===a.labelY &&
+            rec.comp===!!a.children?.length && rec.flags===list[i].className;
+        });
+        if (valid && cache.x===owner.x && cache.y===owner.y) {
+          for(const rec of cache.rows){
+            rec.model=index.get(rec.attrId);
+            pos[rec.attrId]=rec;
+          }
+          return;
         }
+        cache=attrLayoutCache[k]={sig,x:owner.x,y:owner.y,rows:[],map:valid?cache.map:Object.create(null)};
         let openAngles;
         const autoRecs = [];
+        // Manual positions win even when their attribute follows an automatic one.
+        if(!valid)for(let i=0;i<ids.length;i++){
+          const a=index.get(ids[i]);
+          if(a?.x==null||a.y==null)continue;
+          autoRecs.push({x:a.x+owner.x-(a.ox??owner.x),y:a.y+owner.y-(a.oy??owner.y),
+                         labelWidth:list[i].firstElementChild.offsetWidth});
+        }
         list.forEach(function (el, i) {
-          const attrId = el.getAttribute('data-attr-id');
+          const attrId = ids[i];
           const a = index.get(attrId);
           const comp = !!(a && a.children && a.children.length);
           const w = comp ? 34 : (isAttrOwner ? 12 : 18);
+          const retained=cache.map[attrId];
           let cx, cy, manual = false;
           if (a && a.x != null && a.y != null) {
             /* 手动拖过的属性：坐标以「拖动时所属元素的中心」为锚点，元素移动时同步位移 */
@@ -1269,45 +1290,49 @@
             const ol = Math.hypot(ox, oy) || 1;
             ox /= ol; oy /= ol;
             const px = -oy, py = ox;
-            const dist = board.config.fan ? 65+12*Math.floor(i/6) : 34 + i * 20;
-            const side = (i % 2 === 0 ? 1 : -1) * (15 + Math.floor(i / 2) * 16);
-            cx = owner.x + ox * dist + px * side;
-            cy = owner.y + oy * dist + py * side;
+            const pair=Math.floor(i/2), side=i%2===0?1:-1;
+            const dist=board.config.fan?84+Math.floor(i/5)*96:72;
+            const spread=(pair+.5)*54*side;
+            cx = owner.x + ox * dist + px * spread;
+            cy = owner.y + oy * dist + py * spread;
             if(board.config.fan){
-              const theta=Math.atan2(oy,ox)+(i-(n-1)/2)*Math.min(.67,2.4/Math.max(1,n-1));
+              const theta=branch+[0,-.58,.58,-1.16,1.16][i%5];
               cx=owner.x+Math.cos(theta)*dist;cy=owner.y+Math.sin(theta)*dist;
             }
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           } else {
-            openAngles ||= pickOpenSectorAngles(n, blocked, baseRx * scale, baseRy * scale);
+            openAngles ||= pickOpenSectorAngles(n, blocked);
             const ang = openAngles[i] != null ? openAngles[i] : (-Math.PI / 2 + (i * Math.PI * 2) / n);
+            const scale=Math.max(1,(i+1)*84/(Math.PI*(baseRx+baseRy)));
             cx = owner.x + Math.cos(ang) * baseRx * scale;
             cy = owner.y + Math.sin(ang) * baseRy * scale;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           }
-          const labelWidth=el.firstElementChild.offsetWidth;
+          const labelWidth=retained?.labelWidth??el.firstElementChild.offsetWidth;
           // Place only the newcomer. Earlier siblings retain their offsets.
-          if (!manual) {
-            const startY = cy;
+          if (!manual && !retained) {
+            const startX=cx,startY=cy,angle=Math.atan2(cy-owner.y,cx-owner.x);
             for (let step = 0; step < 2 * n; step++) {
               const clash = autoRecs.some(function (prev) {
                 const gap = Math.max(70, (labelWidth + prev.labelWidth) / 2 + 38);
                 return Math.abs(prev.x - cx) < gap && Math.abs(prev.y - cy) < 38;
               });
               if (!clash) break;
-              cy = startY + (step % 2 ? -1 : 1) * (1 + Math.floor(step / 2)) * 40 * (startY < owner.y ? -1 : 1);
+              const radius=44*(step+1);
+              cx=startX+Math.cos(angle)*radius;
+              cy=startY+Math.sin(angle)*radius;
             }
-            cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
+            cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y, labelWidth };
           }
-          const rec = { ntype: 'attr', x: cx, y: cy, w: w, h: isAttrOwner ? 12 : 18, comp: comp, manual: manual, attrId: attrId, el: el, model: a };
+          const rec = { ntype: 'attr', x: cx, y: cy, w, h: isAttrOwner ? 12 : 18, comp, manual, attrId, el, model:a,
+            name:a.name,mx:a.x,my:a.y,ox:a.ox,oy:a.oy,dir:a.labelDir,lx:a.labelX,ly:a.labelY,flags:el.className,labelWidth };
           pos[attrId] = rec;
-          placed[attrId] = rec;
-          rec.labelWidth=labelWidth;
-          autoRecs.push(rec);
+          changed.push(rec);
+          cache.rows.push(rec);
+          if(!manual)autoRecs.push(rec);
         });
       });
-      Object.keys(placed).forEach(function (attrId) {
-        const rec = placed[attrId];
+      changed.forEach(function (rec) {
         const el = rec.el;
         const owner = el.getAttribute('data-owner-kind');
         const oid = el.getAttribute('data-owner-id');
@@ -2217,6 +2242,11 @@
       const box = $('#erTabInsp');
       state.inspScroll = box.scrollTop;
       const sel = state.selected;
+      if (!sel && panels) {
+        panels.overview(box,state.model,isFull?ERSCHEMA.checks(state.model).length:null);
+        box.scrollTop=0;return;
+      }
+      panels?.clearOverview(box);
       if (!sel) { box.innerHTML = inspEmpty(); box.scrollTop = 0; return; }
       let html = '<div class="insp">';
       if (sel.ntype === 'entity') {
@@ -2776,7 +2806,8 @@
       setTimeout(function () {
         const list = root.querySelectorAll('#erTabInsp input[data-bind]');
         for (let i = 0; i < list.length; i += 1) {
-          if (list[i].getAttribute('data-bind').indexOf('"f":"name"') >= 0) {
+          const binding=JSON.parse(list[i].getAttribute('data-bind'));
+          if (binding.f==='name' && (!state.selectedAttr || (binding.childId || binding.attrId)===state.selectedAttr)) {
             list[i].focus();
             list[i].select();
             return;
@@ -2785,26 +2816,11 @@
       }, 20);
     }
 
-    function preserveOffsets(kind, id, list) {
-      const cache = attrLayoutCache[kind + ':' + id];
-      if (!cache) return;
-      const origin = kind === 'attr' ? layoutAttrs()[id] : computeGeo()[id];
-      if (!origin) return;
-      list.forEach(a => {
-        const offset = cache.map[a.id];
-        if (!offset || a.x != null) return;
-        a.ox = origin.x;
-        a.oy = origin.y;
-        a.x = origin.x + offset.dx;
-        a.y = origin.y + offset.dy;
-      });
-    }
     function addAttribute(ownerKind, ownerId) {
       const owner = ownerKind === 'entity' ? getEntity(ownerId) : getRel(ownerId);
       if (!owner) return;
       const names = owner.attributes.map(function (a) { return a.name; });
       const attr = newAttr(util.uniqueName('attr' + live.suffix, names));
-      preserveOffsets(ownerKind, ownerId, owner.attributes);
       owner.attributes.push(attr);
       state.selectedAttr = attr.id;
       dirty = true;
@@ -3736,7 +3752,6 @@
         const anchor = ownerCentre(ownKind, ownId);
         if(!live.lease(attrId))return ui.toast(WS.t('In use','In uso','其他成员正在拖动'));
         const original={x:a.x,y:a.y,ox:a.ox,oy:a.oy};
-        a.ox = anchor.x; a.oy = anchor.y;
         attrDrag = {original,
           el: attrEl, attrId: attrId, sx: e.clientX, sy: e.clientY,
           ox: cx, oy: cy, ax: anchor.x, ay: anchor.y, moved: false,
@@ -3766,6 +3781,7 @@
         const dx = (e.clientX - attrDrag.sx) / state.view.s;
         const dy = (e.clientY - attrDrag.sy) / state.view.s;
         if (Math.abs(e.clientX - attrDrag.sx) > 3 || Math.abs(e.clientY - attrDrag.sy) > 3) attrDrag.moved = true;
+        if (!attrDrag.moved) return;
         const a = findAttrModel(attrDrag.attrId);
         if (!a) return;
         const cx = Math.round(attrDrag.ox + dx), cy = Math.round(attrDrag.oy + dy);
@@ -3782,6 +3798,7 @@
         const dx = (e.clientX - drag.sx) / state.view.s;
         const dy = (e.clientY - drag.sy) / state.view.s;
         if (Math.abs(e.clientX - drag.sx) > 3 || Math.abs(e.clientY - drag.sy) > 3) drag.moved = true;
+        if (!drag.moved) return;
         const n = getNode(drag.ntype, drag.id);
         if (!n) return;
         const unit = document.documentElement.classList.contains('ws-grid') ? 16 : 1;
@@ -3891,16 +3908,7 @@
       span.addEventListener('blur', function () { finish(true); }, { once: true });
     }
     function dblClick(e) {
-      if (!e.defaultPrevented && !state.linking && !e.shiftKey && !e.altKey &&
-          !document.documentElement.classList.contains('ws-focus') &&
-          [canvasEl,worldEl,nodesEl,attrNodesEl,overlayEl].includes(e.target)) {
-        const rect=canvasEl.getBoundingClientRect();
-        addEntity({focusName:true,center:{
-          x:(e.clientX-rect.left-state.view.x)/state.view.s,
-          y:(e.clientY-rect.top-state.view.y)/state.view.s
-        }});
-        return;
-      }
+      if(e.defaultPrevented||state.linking||e.target.closest('[contenteditable=true]'))return;
       const attrEl = e.target.closest('[data-attr-node]');
       if (attrEl) {
         const a = findAttrModel(attrEl.dataset.attrId);
@@ -4246,12 +4254,12 @@
       if (!owner) return;
       const a = owner.attributes.find(function (x) { return x.id === attrId; });
       if (!a) return;
-      preserveOffsets('attr', a.id, a.children);
+      const firstChild = !a.children.length;
       a.children.push({ id: uid('c'), nocard: true, min: 1, multi: false, name: util.uniqueName('child' + live.suffix, a.children.map(function (c) { return c.name; })), type: 'AUTO' });
       a.composite = true; // 属性上再加属性 → 自动复合
       state.selectedAttr = a.id;
       dirty = true; pushNow(); refresh();
-      ui.toast('已添加子属性，「' + a.name + '」现在是复合属性');
+      if(firstChild)ui.toast('已添加子属性，「' + a.name + '」现在是复合属性');
     }
     function delChild(ownerKind, ownerId, attrId, childId) {
       const owner = ownerKind === 'entity' ? getEntity(ownerId) : getRel(ownerId);

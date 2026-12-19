@@ -41,6 +41,14 @@ addEventListener('DOMContentLoaded',async()=>{
     if((await WS.file('local/db')).join(',')!=='0,127,255')throw Error()
     if(!(await WS.file('local/history')).some(r=>r.label==='Legacy'&&r.obj.database==='AH//'))throw Error()
     if(!window.electronFixture&&!localStorage.getItem('designerdb:v1:draft:notes'))throw Error()
+    if(window.electronFixture){
+      const other=WS.list().find(p=>p.id!=='local')
+      if(!other||WS.list().length!==2)throw Error()
+      const key='designerdb:v1:draft:notes:'+other.id
+      if(JSON.parse(nkDisk.storage.getItem(key)).data.text!=='第二份')throw Error()
+      if((await WS.file(other.id+'/db')).join(',')!=='0,127,255')throw Error()
+      if(!(await WS.file(other.id+'/history')).some(r=>r.label==='Legacy'))throw Error()
+    }
     stage="mount"
     location.hash='#/tools/er'
     const wait=async selector=>{

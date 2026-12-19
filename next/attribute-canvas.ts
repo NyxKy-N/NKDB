@@ -1,0 +1,79 @@
+type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
+type Caption={x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
+function captions(el:HTMLElement,s:number){
+  const origin=el.getBoundingClientRect()
+  const labels:Caption[]=[]
+  for(const label of el.children){
+    const r=label.getBoundingClientRect()
+    if(!r.width||!r.height)continue
+    const style=getComputedStyle(label)
+    const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
+    if(r.height/s>parseFloat(style.lineHeight)+6||style.textDecorationLine!=='none')return []
+    labels.push({text:label.textContent||'',font,ink:style.color,bg:style.backgroundColor,
+      x:(r.x-origin.x)/s,y:(r.y-origin.y)/s,w:r.width/s,h:r.height/s})
+  }
+  return labels
+}
+export function attributes(host:HTMLElement,schedule:()=>void){
+  const marks=new Map<HTMLElement,Mark>()
+  let cache=new WeakMap<HTMLElement,Caption[]>()
+  function update(el:HTMLElement){
+    if(el.parentElement!==host||!el.hasAttribute('data-attr-node'))return
+    const m=new DOMMatrixReadOnly(el.style.transform)
+    const old=marks.get(el)
+    marks.set(el,{el,x:m.e,y:m.f,w:old?.w||0,h:old?.h||0})
+  }
+  const observer=new MutationObserver(records=>{
+    for(const r of records){
+      if(r.target===host){
+        for(const n of r.removedNodes)if(n instanceof HTMLElement)marks.delete(n)
+        for(const n of r.addedNodes)if(n instanceof HTMLElement)update(n)
+      }else{
+        const target=r.target instanceof Element?r.target:r.target.parentElement
+        const n=target?.closest<HTMLElement>('[data-attr-node]')
+        if(!n)continue
+        if(r.attributeName!=='style'||n!==target)cache.delete(n)
+        if(r.attributeName==='class')marks.delete(n)
+        update(n)
+      }
+    }
+    schedule()
+  })
+  observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','data-dir','contenteditable']})
+  for(const n of host.children)if(n instanceof HTMLElement)update(n)
+  for(const type of ['pointerover','pointerout','focusin','focusout'])host.addEventListener(type,schedule)
+  return {
+    reset(){cache=new WeakMap()},
+    destroy(){
+      observer.disconnect()
+      for(const type of ['pointerover','pointerout','focusin','focusout'])host.removeEventListener(type,schedule)
+    },
+    draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>){
+      const palette=new Map<string,{line:string,bg:string,border:number}>()
+      for(const mark of marks.values()){
+        const {el,x:a,y:b}=mark
+        if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
+        if(el.className!=='er-attr-node'||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
+        const kind=el.dataset.ownerKind||''
+        let paint=palette.get(kind)
+        if(!paint){
+          const style=getComputedStyle(el)
+          paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth)}
+          palette.set(kind,paint)
+        }
+        const w=mark.w||=el.offsetWidth,h=mark.h||=el.offsetHeight
+        if(!paint.border||w!==h||w<=paint.border)continue
+        let labels=cache.get(el)
+        if(!labels){labels=captions(el,s);cache.set(el,labels)}
+        if(!labels.length)continue
+        c.beginPath();c.arc(a+w/2,b+h/2,(w-paint.border)/2,0,Math.PI*2)
+        c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill();c.stroke()
+        for(const l of labels){
+          c.font=l.font;c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
+          c.fillStyle=l.ink;c.fillText(l.text,a+l.x+l.w/2,b+l.y+l.h/2,l.w)
+        }
+        next.add(el)
+      }
+    }
+  }
+}
