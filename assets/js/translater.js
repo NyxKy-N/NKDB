@@ -656,7 +656,7 @@
         tab.setAttribute('aria-selected', on ? 'true' : 'false');
       });
     }
-    function clear() { state.issues = []; state.checked = false; doneEl.innerHTML = ''; }
+    function clear() { state.issues = []; state.checked = false; /* standard:start */ if(window.nkTools)nkTools.validation(doneEl,null,WS.t);else doneEl.innerHTML = ''; /* standard:end */ }
 
     function validate() {
       var iss = [], seen = {}, idx = names();
@@ -700,6 +700,7 @@
     }
 
     function renderDone() {
+      if(window.nkTools)return nkTools.validation(doneEl,state.checked?state.issues:null,WS.t);
       if (!state.checked) { doneEl.innerHTML = ''; return; }
       var errs = state.issues.filter(function (x) { return x.lv === 'err'; }).length;
       var warns = state.issues.filter(function (x) { return x.lv === 'warn'; }).length;

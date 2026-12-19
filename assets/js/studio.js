@@ -246,7 +246,7 @@
       draw();
     }
     const tabs=()=>WS.tabs();
-    const tabBar=()=>'<nav class="ws-tabs">'+tabs().map(p=>'<span class="'+(p.id===id?'ws-tab-active':'')+'">'+
+    const tabBar=()=>window.nkProjects?'<nav class="ws-tabs"></nav>':'<nav class="ws-tabs">'+tabs().map(p=>'<span class="'+(p.id===id?'ws-tab-active':'')+'">'+
       button('open:'+p.id,p.name)+(p.id===id?'':button('untab:'+p.id,'×'))+'</span>').join('')+'</nav>';
     const active = current();
     const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
@@ -326,6 +326,11 @@
             [p.name, p.folder,p.tags,p.description].join(' ').toLowerCase().includes(v('query').toLowerCase()),
         )
         .sort((x, y) => Number(!!y.pinned)-Number(!!x.pinned)||(mode === 'A–Z' ? x.name.localeCompare(y.name) : y.updated - x.updated));
+      if(window.nkProjects){
+        window.nkProjects.tabs($('.ws-tabs'),tabs(),id);
+        window.nkProjects.cards($('.ws-cards'),items,id,t,modules.report());
+        return;
+      }
       $('.ws-cards').innerHTML =
         items
           .map((p) => {
@@ -588,7 +593,8 @@
       tab: (pid) => {
         set('tabs',[...new Set([...tabs().map(p=>p.id),pid])]);
         WS.header();
-        $('.ws-tabs').outerHTML=tabBar();
+        if(window.nkProjects)window.nkProjects.tabs($('.ws-tabs'),tabs(),id);
+        else $('.ws-tabs').outerHTML=tabBar();
         if(window.deepdbDesktop) return open(pid);
         const url = new URL(location.href);
         url.searchParams.set('project', pid);

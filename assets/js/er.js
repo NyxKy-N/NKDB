@@ -578,10 +578,13 @@
     }
 
     /* ---------- 视图 ---------- */
+    const panels = window.nkPanels?.(root,window.WS.t);
+    const raster = window.nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const zoomControl = window.nkZoom?.(root.querySelector('#erZoom'), scale => zoomAt(scale/state.view.s));
     function applyView() {
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       board?.paint();
+      raster?.view();
       const z = $('#erZoom');
       if (zoomControl) zoomControl.update(state.view.s);
       else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
@@ -1170,6 +1173,7 @@
       chosen.sort(function (a, b) { return a - b; });
       return chosen;
     }
+    const drawnAttrs = new WeakMap();
     function layoutAttrs(preGeo) {
       const pos = {};
       const geo = preGeo || computeGeo();
@@ -1285,8 +1289,15 @@
         if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
         const nextDir=rec.model.labelDir||dir;
         if(el.dataset.dir!==nextDir)el.dataset.dir=nextDir;
-        el.firstElementChild.style.translate=(rec.model.labelX||0)+'px '+(rec.model.labelY||0)+'px';
-        el.style.transform = 'translate(' + Math.round(rec.x - rec.w / 2) + 'px,' + Math.round(rec.y - rec.h / 2) + 'px)';
+        const lx=rec.model.labelX||0, ly=rec.model.labelY||0;
+        const x=Math.round(rec.x-rec.w/2), y=Math.round(rec.y-rec.h/2);
+        const prev=drawnAttrs.get(el);
+        if(!prev || prev.lx!==lx || prev.ly!==ly)
+          el.firstElementChild.style.translate=lx+'px '+ly+'px';
+        if(!prev || prev.x!==x || prev.y!==y)
+          el.style.transform='translate('+x+'px,'+y+'px)';
+        if(!prev || prev.x!==x || prev.y!==y || prev.lx!==lx || prev.ly!==ly)
+          drawnAttrs.set(el,{x,y,lx,ly});
       });
       return pos;
     }
@@ -1383,6 +1394,7 @@
       }
       while(current){const after=current.nextSibling;current.remove();current=after;}
     }
+    let lastStemCount = -1;
     const stemGeometry = new WeakMap();
     const sameShape = (a,b) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
     function paintEdges(preGeo) {
@@ -1394,10 +1406,12 @@
       const attrStems = {};
       const relStems = {};
       // Stems form a contiguous prefix. Reconcile curves from its end.
+      let stemCount=0, changed=false;
       let cursor = edgesEl.firstChild;
       function attrLink(parentShape, attrId, cls) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
+        stemCount++;
         const old = cursor && stemGeometry.get(cursor);
         const line = old ? cursor : null;
         if (line) cursor = line.nextSibling;
@@ -1405,6 +1419,7 @@
           attrStems[attrId] = old;
           return;
         }
+        changed=true;
         const p1 = edgePoint(parentShape, ap, parentShape);
         const p2 = edgePoint(ap, parentShape, ap);
         const ln = line || svgLine(p1.x, p1.y, p2.x, p2.y, cls);
@@ -1962,6 +1977,8 @@
       });
       patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
+      if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
+      lastStemCount=stemCount;
     }
     function isaConstraint(isa) {
       return (isa.totality || 't') + ',' + (isa.exclusivity || 'e');
@@ -1969,6 +1986,12 @@
 
     /* ---------- 渲染：左侧结构树 ---------- */
     function renderOutline() {
+      if(panels){
+        panels.outline(state.model,state.selected);
+        const cnt=$('#erCount');
+        if(cnt)cnt.textContent=state.model.entities.length+WS.t(' entities',' entità',' 个实体')+' · '+state.model.relationships.length+WS.t(' relationships',' relazioni',' 个关系');
+        return;
+      }
       const box = $('#erOutline');
       const items = [], ids=[];
       state.model.entities.forEach(function (ent) {
@@ -2312,7 +2335,7 @@
       }
       html += '</div>';
       box.innerHTML = html;
-      box.scrollTop = state.inspScroll;
+      if (state.inspScroll) box.scrollTop = state.inspScroll;
     }
 
     function cardHint(rel) {
@@ -2340,6 +2363,7 @@
         cnt.style.color = issues.length ? 'var(--danger)' : 'var(--muted)';
       }
       if(state.tab!=='checks')return;
+      if(panels)return panels.checks(state.model,checks,state.schema?.tables?.length||0);
       let html = '<div class="insp">';
       html += '<div class="insp-section"><div class="insp-title">模型检查 <span class="hint">' + checks.length + '</span></div>';
       if (!checks.length) {
@@ -2692,8 +2716,9 @@
       state.model.entities.push(ent);
       dirty = true;
       pushNow();
+      state.selected = {ntype:'entity',id:ent.id,attrOnly:false};
+      state.selectedAttr = null;
       refresh();
-      select('entity', ent.id);
       if (opts.focusName) focusInspectorName();
       return ent;
     }
@@ -2710,8 +2735,9 @@
       state.model.relationships.push(rel);
       dirty = true;
       pushNow();
+      state.selected = {ntype:'relationship',id:rel.id,attrOnly:false};
+      state.selectedAttr = null;
       refresh();
-      select('relationship', rel.id);
       return rel;
     }
 
@@ -3713,6 +3739,7 @@
         if (!a) return;
         const cx = Math.round(attrDrag.ox + dx), cy = Math.round(attrDrag.oy + dy);
         a.x = cx; a.y = cy; a.ox = attrDrag.ax; a.oy = attrDrag.ay;
+        drawnAttrs.delete(attrDrag.el);
         attrDrag.el.style.transform = 'translate(' + (cx - attrDrag.hw) + 'px,' + (cy - attrDrag.hh) + 'px)';
         if (!pendingFrame) {
           pendingFrame = true;
@@ -4414,6 +4441,8 @@
       window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);
       live.stop();
+      raster?.destroy();
+      panels?.destroy();
       zoomControl?.destroy();
       if (removePinch) removePinch();
       hideCpkPop(false);

@@ -323,6 +323,7 @@
     });
     if (!committed) return;
     snapshot.last = Date.now();
+    if(window.nkStore)await window.nkStore(id,obj);
     if(outgoing)dispatchEvent(new Event('nkdb:version'));
     if (pending) for (const [k, revision] of pending) {
       if (unconfirmed.get(k) === revision) unconfirmed.delete(k);

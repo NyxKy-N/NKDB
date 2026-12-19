@@ -503,11 +503,13 @@
         else if (n.kind === 'rename') label = 'ρ ' + (n.map || '…');
         else if (n.kind === 'join') label = '⋈ ' + (n.cond || '…');
         else if (n.kind === 'group') label = 'γ ' + (n.groupBy || '…');
-        rows.push('<div class="outline-item' + (state.sel === n.id ? ' active' : '') + '" data-act="locate" data-id="' + n.id + '" style="padding-left:' + (8 + depth * 12) + 'px">' +
+        if(window.nkTools)rows.push({id:n.id,depth,text:def.sym+' '+label});
+        else rows.push('<div class="outline-item' + (state.sel === n.id ? ' active' : '') + '" data-act="locate" data-id="' + n.id + '" style="padding-left:' + (8 + depth * 12) + 'px">' +
           '<span class="oi-name" data-i18n="1">' + def.sym + ' ' + util.esc(label) + '</span></div>');
         n.children.forEach(function (c) { walk(c, depth + 1); });
       }
       if (state.model.root) walk(state.model.root, 0);
+      if(window.nkTools)return nkTools.algebra(box,rows,state.sel,WS.t);
       box.innerHTML = rows.join('') || '<div class="store-empty">还没有节点</div>';
     }
 

@@ -228,7 +228,8 @@ window.DDB.room = (() => {
     nav.className = 'room-switch';
     nav.dataset.i18nSkip = '';
     nav.setAttribute('aria-label', WS.t('Shared tools', 'Strumenti condivisi', '共享工具'));
-    for (const [key, name] of Object.entries(tools)) {
+    if(window.nkTools)nkTools.room(nav,tools,k);
+    else for (const [key, name] of Object.entries(tools)) {
       const link = document.createElement('a');
       link.href = '#/tools/' + key;
       link.textContent = name;

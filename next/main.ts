@@ -17,3 +17,6 @@ function mountZoom(host: HTMLElement, zoom: (scale:number)=>void) {
   return {update:(s:number)=>{scale.value=Math.round(s*100)}, destroy:()=>app.unmount()}
 }
 Object.assign(window,{nkZoom:mountZoom})
+import './panels'
+import './projects'
+import './native'

@@ -19,12 +19,37 @@ with sync_playwright() as pw:
       location.hash='#/tools/er'
     }""")
     page.wait_for_function("document.querySelectorAll('line.e-line.attr').length===900")
+    page.wait_for_selector('#erEdges[data-raster]', state='attached')
+    assert page.evaluate("""() => {
+      const c=document.querySelector('#erCanvas > canvas')
+      return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x)
+    }""")
     page.locator('#erZoom select').select_option('75')
     page.wait_for_function("document.querySelector('#erZoom select').value==='75'")
     page.evaluate("window.beforeLines=[...document.querySelectorAll('line.e-line.attr')]")
     page.locator('[data-act="add-entity"]').first.click()
     assert page.evaluate("beforeLines.every(el=>el.isConnected)")
     assert page.locator('#erNodes [data-node]').count()==181
+    page.wait_for_selector('#erEdges[data-raster]', state='attached')
+    assert page.locator('#erOutline .outline-item').count()==181
+    page.locator('[data-tab="checks"]').click()
+    page.wait_for_selector('#erTabChecks .insp')
+    page.evaluate("document.documentElement.dataset.theme='dark'")
+    page.set_viewport_size({'width':990,'height':680})
+    page.wait_for_function("""()=>{
+      const c=document.querySelector('#erCanvas > canvas')
+      return c && !c.hidden && c.width===Math.ceil(c.parentElement.clientWidth*devicePixelRatio)
+    }""")
+    page.evaluate("location.hash='#/tools/projects'")
+    page.wait_for_selector('.ws-tabs')
+    assert not page.locator('#erCanvas > canvas').count()
+    page.add_init_script("Object.defineProperty(window,'OffscreenCanvas',{value:undefined})")
+    page.reload()
+    page.wait_for_selector('.ws-tabs')
+    page.evaluate("location.hash='#/tools/er'")
+    page.wait_for_selector('line.e-line.attr',state='attached')
+    assert page.locator('line.e-line.attr').count()==900
+    assert page.evaluate("getComputedStyle(document.querySelector('line.e-line.attr')).visibility==='visible'")
     assert not errors, errors
     print('PASS 180 entities, 900 retained attribute lines, Vue zoom and insertion')
     browser.close()

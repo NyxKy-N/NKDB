@@ -1,3 +1,4 @@
+import {sameSnapshot} from './snapshot.ts';
 import { checkpoint, frames, assembly, network } from './transport.js';
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
@@ -112,7 +113,7 @@ function patch(map, before, after) {
         list.set(id, (row = new Y.Map()));
         row.set('_order', index);
       }
-      if (row && field !== 'childIds') patch(row, prev.get(id) || {}, item);
+      if (row && field !== 'childIds' && !sameSnapshot(prev.get(id),item)) patch(row, prev.get(id) || {}, item);
       prev.delete(id);
     });
     for (const id of prev.keys()) list.delete(id);
@@ -617,7 +618,7 @@ window.startCollab = async function (ui, invite) {
   function update(isTyping = false) {
     if (!ready || rendering || stopped) return;
     const next = readEditor();
-    if (JSON.stringify(base) === JSON.stringify(next)) return;
+    if (sameSnapshot(base,next)) return;
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
@@ -722,9 +723,12 @@ window.startCollab = async function (ui, invite) {
       if (!stopped) ui.networkError?.();
     }
   }
+  let lastCursor, lastCursorAt=0;
   async function transmit(to, bytes) {
     const conn = direct.get(to);
     if (!conn?.open && !relay?.connected) return;
+    // Presence is transient. Do not spend encryption work on a saturated link.
+    if (bytes[0]===6 && conn?.open && conn.dataChannel?.bufferedAmount>262144) return;
     const target = topic + to + '/' + me;
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const cipher = await crypto.subtle.encrypt(
@@ -1400,7 +1404,12 @@ window.startCollab = async function (ui, invite) {
       viewerKeys.clear();
     },
     cursor(p) {
-      if (ready && !stopped) broadcast(pack(6, enc.encode(JSON.stringify(p))));
+      if (!ready || stopped || !peers.size) return;
+      const text=JSON.stringify(p), now=performance.now();
+      if(text===lastCursor && now-lastCursorAt<500)return;
+      lastCursor=text;
+      lastCursorAt=now;
+      broadcast(pack(6,enc.encode(text)));
     },
     roster() {
       return [...members.keys()].map((id) => ({

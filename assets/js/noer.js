@@ -505,6 +505,7 @@
       const cs = state.model.collections;
       const cnt = $('#noerCount');
       if (cnt) cnt.textContent = cs.length + ' 个集合';
+      if(window.nkTools)return nkTools.collections(box,cs,state.sel?.cid,WS.t);
       if (!cs.length) { box.innerHTML = '<div class="hint" style="padding:8px">还没有集合</div>'; return; }
       box.innerHTML = cs.map(function (c) {
         const active = state.sel && state.sel.cid === c.id;
