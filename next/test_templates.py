@@ -28,6 +28,9 @@ with sync_playwright() as pw:
     assert len(model['relationships'])==2 and all(q['entityId'] in ids for rel in model['relationships'] for q in rel['participants'])
     p.evaluate("location.hash='#/tools/projects'")
     launch.click()
+    # Leaving the editor materializes defaults for optional diagram fields.
+    normalized = p.evaluate("WS.get('er').model")
+    assert {n['id'] for n in normalized['entities']} == ids
     box.locator('[data-template=save]').click()
     box.locator('summary').filter(has_text='Example').first.wait_for()
     p.reload()
@@ -40,6 +43,17 @@ with sync_playwright() as pw:
         box.locator('[data-template=import]').click()
     picker.value.set_files(downloaded.value.path())
     box.locator('summary').first.wait_for()
-    assert p.evaluate("WS.get('er').model.entities.length") == 3
+    p.reload()
+    launch.click()
+    box.locator('input[type=checkbox]').check()
+    box.locator('summary').filter(has_text='Library').wait_for()
+    assert box.locator('summary').count() == 1
+    box.locator('input[type=checkbox]').uncheck()
+    box.locator('input[type=search]').fill('Example')
+    box.locator('summary').first.click()
+    assert box.locator('.ws-preview span').all_text_contents() == [
+        e['name'] for e in original['data']['er']['model']['entities']
+    ]
+    assert p.evaluate("WS.get('er').model") == normalized
     b.close()
     print('PASS 12 templates, fresh IDs and references, local library, export and import')

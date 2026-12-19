@@ -21,6 +21,9 @@ with sync_playwright() as pw:
         p.evaluate("k=>location.hash='#/tools/'+k", k)
         p.wait_for_selector("body[data-route=" + k + "]")
         p.wait_for_timeout(500)
+        if k == "projects":
+            p.wait_for_selector(".ws-tabs")
+            assert p.locator("[data-do=templates],.nk-templates").count() == 0
         assert not errors, errors
         assert (
             p.locator(
