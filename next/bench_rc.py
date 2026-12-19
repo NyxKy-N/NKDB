@@ -1,5 +1,5 @@
 """Run per build in a fresh Chrome context. JSON lines are safe to archive."""
-import os, functools, http.server, json, statistics, sys, threading
+import math, os, functools, http.server, json, statistics, sys, threading
 from playwright.sync_api import sync_playwright
 
 class Static(http.server.SimpleHTTPRequestHandler):
@@ -28,7 +28,10 @@ def measure(page, url, size):
       location.hash='#/tools/er'
     }""", [size,os.getenv("NKDB_BENCH_LINKS")=="1"])
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
-    stats=page.evaluate("""async () => {
+    frames=int(os.getenv("NKDB_BENCH_FRAMES","30"))
+    if not 30<=frames<=3600:
+        raise ValueError("Choose 30 to 3600 drag frames")
+    stats=page.evaluate("""async frames => {
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())));
       await frame();
       const render=await frame()-renderStart;
@@ -44,8 +47,8 @@ def measure(page, url, size):
       fire('pointerdown',0);
       const samples=[],heap=[];
       let prev=await frame();
-      for(let i=1;i<=30;i++){
-        fire('pointermove',i*2);
+      for(let i=1;i<=frames;i++){
+        fire('pointermove',i===frames?60:2*(60-Math.abs(i%120-60)));
         const now=await frame();
         samples.push(now-prev);prev=now;heap.push(performance.memory.usedJSHeapSize);
       }
@@ -57,7 +60,7 @@ def measure(page, url, size):
       return {render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
         load:performance.getEntriesByType('navigation')[0].loadEventEnd,
         requests:performance.getEntriesByType('resource').length,heapMiB:Math.max(...heap)/1048576,samples}
-    }""")
+    }""",frames)
     times=stats.pop('samples')
     cdp=page.context.new_cdp_session(page)
     cdp.send('Performance.enable')
@@ -66,7 +69,7 @@ def measure(page, url, size):
     page.wait_for_timeout(800)
     start=task()
     page.wait_for_timeout(1000)
-    stats.update(taskPct=(task()-start)*100,fps=1000/statistics.mean(times),p95=sorted(times)[28],drag=statistics.median(times))
+    stats.update(taskPct=(task()-start)*100,fps=1000/statistics.mean(times),frames=len(times),p95=sorted(times)[math.ceil(.95*len(times))-1],slowPct=100*sum(t>1000/30 for t in times)/len(times),drag=statistics.median(times))
     assert not errors,errors
     return dict(size=size,**{k:round(v,2) for k,v in stats.items()})
 
