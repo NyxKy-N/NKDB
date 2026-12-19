@@ -5,3 +5,4 @@ src-tauri/icons/android/
 src-tauri/icons/ios/
 public/
 index.html
+__pycache__/
