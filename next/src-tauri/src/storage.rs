@@ -77,14 +77,14 @@ pub async fn list_projects(app: tauri::AppHandle) -> Result<Vec<(String, String,
         else {
             continue;
         };
-        if let Ok(raw) = fs::read_to_string(file(&root, id)?) {
-            if let Ok(obj) = validate(&raw) {
-                result.push((
-                    id.to_string(),
-                    obj["name"].as_str().unwrap_or("").into(),
-                    obj["created"].as_str().unwrap_or("").into(),
-                ));
-            }
+        if let Ok(raw) = fs::read_to_string(file(&root, id)?)
+            && let Ok(obj) = validate(&raw)
+        {
+            result.push((
+                id.to_string(),
+                obj["name"].as_str().unwrap_or("").into(),
+                obj["created"].as_str().unwrap_or("").into(),
+            ));
         }
     }
     result.sort_by(|a, b| b.2.cmp(&a.2));

@@ -12,13 +12,41 @@ pub struct Entry {
 }
 fn connect(root: &Path) -> Result<Connection> {
     std::fs::create_dir_all(root).map_err(|_| "storage unavailable")?;
-    let db =
+    let mut db =
         Connection::open(root.join("workspace.sqlite3")).map_err(|_| "cannot open workspace")?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-        CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,revision INTEGER NOT NULL,value TEXT);
-        CREATE TABLE IF NOT EXISTS migration(key TEXT PRIMARY KEY,value TEXT NOT NULL);")
-        .map_err(|_|"cannot initialize workspace")?;
+    db.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|_| "cannot configure workspace")?;
+    if schema(&db)? == 0 {
+        db.execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(|_| "cannot configure journal")?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "workspace busy")?;
+        // A concurrent first launch may have upgraded the database while we waited.
+        if schema(&tx)? == 0 {
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY,revision INTEGER NOT NULL,value TEXT);
+                CREATE TABLE IF NOT EXISTS migration(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                CREATE TABLE before_schema_v1 AS SELECT key,revision,value FROM records;
+                PRAGMA user_version=1;").map_err(|_| "cannot upgrade workspace")?;
+            let check: String = tx
+                .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+                .map_err(|_| "workspace check failed")?;
+            if check != "ok" {
+                return Err("invalid workspace".into());
+            }
+        }
+        tx.commit().map_err(|_| "upgrade interrupted")?;
+    }
+    db.execute_batch("PRAGMA synchronous=FULL;")
+        .map_err(|_| "cannot configure workspace")?;
     Ok(db)
+}
+fn schema(db: &Connection) -> Result<i64> {
+    match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)) {
+        Ok(v @ 0..=1) => Ok(v),
+        Ok(_) => Err("unsupported workspace schema".into()),
+        Err(_) => Err("cannot read schema".into()),
+    }
 }
 fn load(db: &Connection) -> Result<Vec<Entry>> {
     let mut stmt = db
@@ -52,11 +80,10 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
     }
     // When importing into an existing installation, keep previous versions
     // of the catalog and indexes in the same transaction as the import.
-    if changes
+    let importing = changes
         .iter()
-        .any(|e| e.key == "deepdb:2:electron-import-v1")
-        && !migration
-    {
+        .any(|e| e.key == "deepdb:2:electron-import-v1");
+    if importing && !migration {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS before_electron AS SELECT key,revision,value FROM records WHERE key='deepdb:2:projects' OR key LIKE 'designerdb:v1:index:%';")
             .map_err(|_| "cannot preserve catalog")?;
     }
@@ -94,6 +121,19 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         if written != 1 {
             return Err("revision conflict".into());
         }
+        // A failed import must never leave the completed marker behind.
+        if migration || importing {
+            let actual: (i64, Option<String>) = tx
+                .query_row(
+                    "SELECT revision,value FROM records WHERE key=?1",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|_| "cannot verify import")?;
+            if actual.0 != revision + 1 || actual.1 != value {
+                return Err("migration mismatch".into());
+            }
+        }
     }
     tx.commit().map_err(|_| "commit failed".into())
 }
@@ -130,6 +170,47 @@ mod tests {
             revision: rev,
             value: Some(data.into()),
         }
+    }
+    #[test]
+    fn upgrade_once_and_reject_future_schema() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Connection::open(d.path().join("workspace.sqlite3")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE records(key TEXT PRIMARY KEY,revision INTEGER NOT NULL,value TEXT);
+            INSERT INTO records VALUES('designerdb:v1:draft:er',1,'旧模型');",
+        )
+        .unwrap();
+        drop(db);
+        let mut first = connect(d.path()).unwrap();
+        let mut second = connect(d.path()).unwrap();
+        commit(&mut first, vec![entry("draft:er", 1, "new")], false).unwrap();
+        assert_eq!(
+            commit(&mut second, vec![entry("draft:er", 1, "stale")], false).unwrap_err(),
+            "revision conflict"
+        );
+        assert_eq!(
+            second
+                .query_row("SELECT value FROM before_schema_v1", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "旧模型"
+        );
+        second.execute_batch("PRAGMA user_version=2").unwrap();
+        assert!(connect(d.path()).is_err());
+        assert_eq!(load(&first).unwrap()[0].value.as_deref(), Some("new"));
+    }
+    #[test]
+    fn verify_before_committing_import() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        db.execute_batch("CREATE TRIGGER mismatch AFTER INSERT ON records BEGIN UPDATE records SET value=NULL; END;").unwrap();
+        assert_eq!(
+            commit(&mut db, vec![entry("draft:er", 0, "old")], true).unwrap_err(),
+            "migration mismatch"
+        );
+        assert!(load(&db).unwrap().is_empty());
+        db.execute_batch("DROP TRIGGER mismatch").unwrap();
+        commit(&mut db, vec![entry("draft:er", 0, "old")], true).unwrap();
     }
     #[test]
     fn import_is_atomic() {
