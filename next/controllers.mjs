@@ -23,7 +23,32 @@ export function mountViews(out,exam){
   }
   const updates={
     er:{
+      newAttr:'return nkFields.attribute(name,uid)',
+      ...Object.fromEntries(['addAttribute','delAttribute','addChild','delChild'].map(action=>{
+        const adding=action.startsWith('add')
+        return [action,`const change=nkFields.editAttribute(state.model,ownerKind,ownerId,${action==='addAttribute'?'undefined':'attrId'},${action==='delChild'?'childId':'undefined'},${adding},live.suffix,uid,util.uniqueName)
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+          ${action==='addAttribute'?'focusInspectorName()':''}
+          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')`]
+      })),
       command:commands.er,
+      normalize:'return nkModels.er(m,uid)',labelStyle:null,normalizeAttr:null,numOrNull:null,
+      isaWouldCycle:'return nkMutations.cycle(state.model.isas,childId,parentId)',
+      addEntity:`const c=opts?.center||viewCenter(),n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();if(opts?.focusName)focusInspectorName();return n`,
+      addRelationship:`const c=viewCenter(),n=nkMutations.insert(state.model,'relationship',vacant(c.x,c.y),uid,uniqueFrom)
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();return n`,
+      delNode:`const n=getNode(ntype,id);if(!n)return
+        const del=()=>{if(getNode(ntype,id)!==n)return
+          nkMutations.remove(state.model,ntype,id);state.selected=null;state.selectedAttr=null;dirty=true;pushNow();refresh()
+          if(ntype==='entity')ui.toast('已删除实体 '+n.name,'ok')}
+        const count=ntype==='entity'&&state.model.relationships.filter(r=>r.participants.some(p=>p.entityId===id)).length
+        if(count)ui.confirm({title:'删除实体',message:'删除「'+n.name+'」会同时移除它在 '+count+' 个关系中的参与端。确定继续？',okLabel:'删除',danger:true}).then(ok=>{if(ok)del()})
+        else del()`,
+      addParticipant:`const rel=getRel(relId);if(!rel)return
+        const occ=nkMutations.participate(state.model.entities,rel,uid)
+        if(occ<0)return ui.toast('没有可添加的实体了','warn')
+        commitChange();refresh();if(occ===1)ui.toast('已添加自反参与端，建议在右侧设置角色名')`,
       ...(exam?{}:{schemaGroupKey:null,schemaGroupByFk:null,schemaTextOf:'return nkSchemaExport.schemaTextOf(schema)',schemaSqlOf:'return nkSchemaExport.schemaSqlOf(schema)'}),
       hideNodeMenu:'nkMenus.hide(menuEl,animate,ui,EDGE_POP)',
       hideEdgeMenu:'nkMenus.hide(edgeMenuEl,animate,ui,EDGE_POP)',
@@ -84,13 +109,36 @@ export function mountViews(out,exam){
         if(!state.selectedAttr)host.scrollTop=top;`
     },
     noer:{
-      command:commands.noer,
+      newCollection:'return nkFields.collection(name,x,y,util.uid)',
+      newField:'return nkFields.field(name,type,false,util.uid)',
+      newChild:'return nkFields.field(name,type,true,util.uid)',
+      deleteField:`const result=nkFields.deleteField(state,cid,fid,chid)
+        if(result===false)ui.toast('集合至少保留一个字段，可通过删除集合来移除它','warn')
+        if(result){dirty=true;pushNow();refresh()}`,
+      addField:`const c=getCol(cid);if(!c)return
+        const nf=nkFields.addField(c.fields,newField,util.uniqueName,false,f)
+        state.sel={cid,fid:nf.id,chid:null};dirty=true;pushNow();refresh();ui.toast('已添加字段 '+nf.name,'ok')`,
+      addChild:`const f=findField(cid,fid);if(!f)return
+        const ch=nkFields.addField(f.children??=[],newChild,util.uniqueName,true)
+        state.sel={cid,fid,chid:ch.id};dirty=true;pushNow();refresh()`,
+      deleteCollection:`const c=getCol(cid);if(!c)return
+        const count=allRefs().filter(r=>r.target===cid).length
+        const message='删除集合「'+c.name+'」会同时删除它的 '+c.fields.length+' 个字段。'+(count?'另有 '+count+' 个引用字段指向它，删除后这些引用将失效。':'')
+        ui.confirm({title:'删除集合',message,okLabel:'删除',danger:true}).then(ok=>{
+          if(!ok||getCol(cid)!==c)return
+          nkFields.removeCollection(state.model,cid);if(state.sel?.cid===cid)state.sel=null
+          dirty=true;pushNow();refresh();ui.toast('已删除集合 '+c.name,'ok')})`,
+      command:commands.noer,normalize:"return nkModels.noer(model,emptyModel,util.uid)",normField:null,normChild:null,
       exportJSON:"nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model);ui.toast('已导出模型 JSON','ok')",
       selectOptions:null,bind:null,fieldRowHTML:null,
       renderInspector:`nkInspector.noer($('#noerTabInsp'),state.model.collections,state.sel,state.refMode,TYPES,ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);`
     },
     ra:{
-      command:commands.ra,
+      collectSlots:null,findNode:'return nkFields.findNode(n,id,parent)',
+      addOp:`const result=nkFields.operation(state,kind,state.sel,mkNode,KINDS)
+        if(result===true){pushNow();refresh()}else if(result)ui.toast(result,'warn')`,
+      deleteNode:`if(nkFields.operation(state,null,id,mkNode,KINDS)){pushNow();refresh()}`,
+      command:commands.ra,normalize:"return nkModels.ra(model,emptyModel,uid,mkNode,KINDS)",
       exportJSON:"nkExport.json(DDB.io,slug(state.model.name||'relational-algebra')+'.ra',state.model)",
       ...(exam?{}:{exportExpr:"DDB.io.download(slug(state.model.name||'relational-algebra')+'.txt',exprOf(state.model.root)+'\\n','text/plain');ui.toast('已下载表达式文本','ok')"}),
       fieldRow:null,
@@ -99,7 +147,7 @@ export function mountViews(out,exam){
         const selected=state.sel && findNode(state.model.root,state.sel);
         nkInspector.ra(host,selected?.node,KINDS${exam?'':', selected?undefined:exprOf(state.model.root),selected?schemaNames(selected.node):undefined'});`
     },
-    translater:{
+    translater:{norm:"return nkModels.source(m)",
       safeFileBase:'return nkSchemaExport.safeFileBase(name)',
       sqlName:'return nkSchemaExport.sqlName(name)',
       fkGroupKey:'return nkSchemaExport.fkGroupKey(a)',
@@ -218,25 +266,37 @@ export function mountViews(out,exam){
     if(!modules.has('virtual:layout-'+file))throw Error('Missing layout for '+file)
     writeFileSync(path,source)
   }
-  const boardPath=out+'/assets/js/board.js'
-  let board=readFileSync(boardPath,'utf8').replaceAll('\r\n','\n')
-  function boardSection(start,end,body){
-    const from=board.indexOf(start),to=board.indexOf(end,from)
-    if(from<0||to<0)throw Error('Missing board section '+start)
-    board=board.slice(0,from)+body+'\n'+board.slice(to)
+  const projectPath=out+'/assets/js/workspace.js'
+  let projectSource=readFileSync(projectPath,'utf8').replaceAll('\r\n','\n')
+  function projectPart(start,end,body){
+    const a=projectSource.indexOf(start),b=projectSource.indexOf(end,a)
+    if(a<0||b<0)throw Error('Missing project section '+start)
+    projectSource=projectSource.slice(0,a)+body+'\n'+projectSource.slice(b)
   }
-  board=board.replace('window.boardTools = function ({','window.boardTools = function ({occupied,')
-  boardSection('    dragBox,','    follow = null,','')
-  boardSection('  const point = (e)', '  const list =', '  const point=e=>nkBoard.point(canvas,state.view,e);')
-  boardSection('  function stop(e)', '  function cursor(id, p)', `
-    const gestures=nkBoard.bind({root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
-      paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
-      inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
-      busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
-  `)
-  boardSection('    yieldDrag(id) {','  };\n};','    ...gestures,')
-  parse(board,{ecmaVersion:'latest'})
-  writeFileSync(boardPath,board)
+  projectPart('  function durable(', '  const t = (en', '')
+  projectPart('  async function purge(pid)', '  const requested =', '')
+  projectPart('  async function replaceVersion(', '  async function snapshot(label', `
+  function replaceVersion(pid,obj,expected,valid){
+    return restore(pid,obj,expected,valid,{
+      busy:()=>!!(DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
+      replacing:v=>{replacing=v},complete(){
+        clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
+        if(!expected)dispatchEvent(new Event('nkdb:changed'))
+      }
+    })
+  }`)
+  projectPart('  let connection;', '  const get = (k)', `  const {purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});`)
+  projectPart('  async function readProject(pid)', '  const data = () =>', '')
+  projectPart('  function base64(bytes)', '  async function manualSave(label)', '')
+  projectPart('    let committed = false;', '    snapshot.last = Date.now();', `
+    const bytes=await file(id+'/db')
+    const obj={format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes):''}
+    const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,content)
+    if(delay>0){clearTimeout(timer);timer=setTimeout(()=>snapshot().catch(()=>{}),delay+20)}
+    if(delay!==0)return;`)
+  projectPart('  function check(o, depth = 0)', '  async function create(name', '')
+  parse(projectSource,{ecmaVersion:'latest'})
+  writeFileSync(projectPath,projectSource)
   const studio=out+'/assets/js/studio.js'
   let ws=readFileSync(studio,'utf8').replaceAll('\r\n','\n')
   function replaceView(start,stop,view){

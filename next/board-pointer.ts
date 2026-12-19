@@ -188,4 +188,4 @@ function bind(c:Context){
     destroy(){controller.abort();cancelAnimationFrame(frame);finish(true)}
   }
 }
-Object.assign(window,{nkBoard:{bind,point}})
+export {bind,point,type Context}

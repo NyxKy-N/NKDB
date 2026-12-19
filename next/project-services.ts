@@ -1,0 +1,255 @@
+type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
+type Disk={db:IDBDatabase,flush:(keys:string[])=>Promise<void>}
+type Translate=(en:string,it:string,zh:string)=>string
+type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
+type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
+type RestoreHooks={busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void}
+type Services={key:string,author:()=>string,meta:(value:{updated:number,preview:string[]},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
+  list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
+function compactHistory(rows:HistoryRow[]){
+  const pool=new Map<string,{value:string}>()
+  return rows.map(row=>{
+    const db=row?.obj?.database
+    if(!db||typeof db!=='string')return row
+    if(!pool.has(db))pool.set(db,{value:db})
+    return {...row,obj:{...row.obj,database:pool.get(db)}}
+  })
+}
+function expandHistory(rows:HistoryRow[]){
+  if(!Array.isArray(rows))return rows
+  for(const row of rows){
+    const value=row?.obj?.database
+    if(row?.obj&&value&&typeof value==='object'&&typeof value.value==='string')row.obj.database=value.value
+  }
+  return rows
+}
+function publicHistory(rows:HistoryRow[]){
+  return Array.isArray(rows)?rows.map(({outgoing,...entry})=>entry):rows
+}
+function retain(history:HistoryRow[]){
+  while(history.length>30){
+    let i=history.length-1
+    while(i>0&&(history[i].outgoing||history[i].recovery||(history[i].manual??history[i].label!=='Auto')))i--
+    if(!i&&!history[0].outgoing&&history[0].manual===false&&!history[0].recovery)return history.slice(1)
+    if(!i)i=history.length-1
+    while(i>0&&history[i].outgoing)i--
+    if(!i){
+      if(!history[0].manual&&!history[0].recovery&&!history[0].outgoing)return history.slice(1)
+      throw Error('Pending history is full')
+    }
+    history.splice(i,1)
+  }
+  return history
+}
+function base64(bytes:Uint8Array){
+  const parts:string[]=[]
+  for(let i=0;i<bytes.length;i+=16000)parts.push(String.fromCharCode(...bytes.slice(i,i+16000)))
+  return btoa(parts.join(''))
+}
+function services({key,author,meta,disk,storage,id,original,kinds,list,current,data,t}:Services){
+  let connection:Promise<IDBDatabase>|undefined
+  function db(){
+    if(!connection){
+      const opening=new Promise<IDBDatabase>((resolve,reject)=>{
+        const req=indexedDB.open('deepDB-studio',1)
+        req.onupgradeneeded=()=>req.result.createObjectStore('files')
+        req.onerror=()=>reject(req.error)
+        req.onsuccess=()=>{
+          const d=req.result
+          d.onversionchange=()=>{d.close();connection=undefined}
+          d.onclose=()=>{if(connection===opening)connection=undefined}
+          resolve(d)
+        }
+      })
+      connection=opening
+      opening.catch(()=>{if(connection===opening)connection=undefined})
+    }
+    return connection
+  }
+  async function historyTx<T>(pid:string,change:(rows:HistoryRow[])=>{result?:T,write?:boolean}){
+    const d=disk?.db||await db(),key=pid+'/history'
+    const result=await new Promise<{result?:T,write?:boolean}>((ok,no)=>{
+      const tx=d.transaction('files','readwrite'),store=tx.objectStore('files'),req=store.get(key)
+      let update:{result?:T,write?:boolean},error:unknown
+      req.onsuccess=()=>{
+        try{
+          const rows=expandHistory(req.result||[])
+          update=change(rows)
+          if(update.write)store.put(compactHistory(rows),key)
+        }catch(e){error=e;tx.abort()}
+      }
+      tx.oncomplete=()=>ok(update)
+      tx.onabort=()=>no(error||tx.error)
+    })
+    if(result.write&&disk)await disk.flush([key])
+    return result.result
+  }
+  async function checkpoint(row:HistoryRow,automatic:boolean,interval:number,content:(value:unknown)=>string){
+    return historyTx<number>(id,rows=>{
+      const prev=rows[0],obj=row.obj!
+      if(automatic&&prev){
+        const old=prev.obj
+        if(old?.data&&old.name===obj.name&&(old.database||'')===obj.database&&
+          kinds.every(k=>content(old.data![k])===content(obj.data![k])))return {result:-1}
+        const wait=interval-(Date.now()-(prev.at||0))
+        if(wait>0&&wait<=interval)return {result:wait}
+      }
+      row.at=Date.now()
+      rows.unshift(row)
+      if(retain(rows)[0]!==row)return {result:-1}
+      return {write:true,result:0}
+    })
+  }
+  function cleanLocal(pid:string,selected:HistoryRow[]){
+    const keys=new Set(selected.map(v=>JSON.stringify(v)))
+    return historyTx(pid,rows=>{
+      let count=0
+      for(let i=rows.length-1;i>=0;i--){
+        if(!rows[i].outgoing&&keys.delete(JSON.stringify(rows[i]))){rows.splice(i,1);count++}
+      }
+      return {write:!!count,result:count}
+    })
+  }
+  async function file(k:string,value?:unknown){
+    const history=k.endsWith('/history'),write=value!==undefined
+    if(history&&Array.isArray(value))value=compactHistory(publicHistory(value))
+    const native=disk&&(history||k.endsWith('/db'))
+    const d=native?disk.db:await db()
+    const result=await new Promise<unknown>((ok,no)=>{
+      const tx=d.transaction('files',write?'readwrite':'readonly'),store=tx.objectStore('files')
+      const q=!write?store.get(k):value===null?store.delete(k):store.put(value,k)
+      tx.oncomplete=()=>ok(q.result)
+      tx.onabort=()=>no(tx.error)
+    })
+    if(native&&write)await disk.flush([k])
+    return history&&!write?publicHistory(expandHistory(result as HistoryRow[])):result
+  }
+  async function snapshot(pid:string,includeHistory:boolean){
+    const [bytes,history]=await Promise.all([file(pid+'/db'),includeHistory?file(pid+'/history'):undefined])
+    return {database:bytes?base64(bytes as Uint8Array):'',...(includeHistory?{history:history||[]}:{})}
+  }
+  async function pack({includeHistory=true}={}){
+    const saved=await snapshot(id,includeHistory)
+    return {format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:data(),...saved}
+  }
+  async function readProject(pid:string){
+    if(pid===id)return pack()
+    const content:Record<string,unknown>={}
+    for(const k of kinds){
+      const rec=JSON.parse(storage.getItem(original(k)+(pid==='local'?'':':'+pid))||'null')
+      if(rec?.data)content[k]=rec.data
+    }
+    return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,true)}
+  }
+  function check(o:unknown,depth=0){
+    if(depth>100)throw Error(t('Project nesting is too deep.','Troppi livelli nel progetto.','项目嵌套过深。'))
+    if(!o||typeof o!=='object')return
+    for(const [k,v] of Object.entries(o)){
+      if(['__proto__','prototype','constructor'].includes(k))throw Error(t('Invalid project field.','Campo del progetto non valido.','项目字段无效。'))
+      if(/^(id|\w+Id)$/.test(k)&&v&&(!/^[\w.:-]{1,160}$/.test(v)||v in Object.prototype))
+        throw Error(t('Invalid element ID.','ID elemento non valido.','元素标识无效。'))
+      check(v,depth+1)
+    }
+  }
+  async function replaceVersion(pid:string, obj:Archive, expected:Archive|undefined, valid:()=>boolean, hooks:RestoreHooks) {
+    if (hooks.busy()) throw Error(t('Leave the room before restoring.', 'Esci dalla stanza prima del ripristino.', '恢复前请先退出协作。'));
+    if (!list().some(p => p.id === pid && !p.deleted) || obj?.format !== 'deepDB/2' ||
+        !obj.data || Array.isArray(obj.data) || typeof obj.data !== 'object' ||
+        Object.entries(obj.data).some(([k,v]) => !kinds.includes(k) || !v || typeof v !== 'object'))
+      throw Error(t('Invalid version','Versione non valida','无效版本'));
+    check(obj);
+    hooks.flush();
+    if (hooks.failed()) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
+    const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;
+    const d = disk?.db||await db();
+    const prefix = pid === 'local' ? '' : ':' + pid;
+    const keys = kinds.map(k => original(k) + prefix);
+    const at = Date.now();
+    const next = kinds.map(k => obj.data[k] ? JSON.stringify({kind:k,data:obj.data[k],savedAt:at}) : null);
+    const put = (k:string,v:string|null) => v == null ? storage.removeItem(k) : storage.setItem(k,v);
+    await new Promise<void>((resolve,reject) => {
+      const tx = d.transaction('files','readwrite'), store = tx.objectStore('files');
+      const history = store.get(pid + '/history'), database = store.get(pid + '/db');
+      const writes:[string,string|null,string|null][] = [];
+      let error:unknown;
+      database.onsuccess = () => {
+        try {
+          const old = keys.map(k => storage.getItem(k));
+          const data:Record<string,unknown> = {};
+          old.forEach((v,i) => { if (v) data[kinds[i]] = JSON.parse(v).data; });
+          const project = list().find(p => p.id === pid && !p.deleted);
+          if(!project || hooks.busy())throw Error('Project unavailable')
+          const before = {format:'deepDB/2', name:project.name, data, created:new Date().toISOString(),
+            database:database.result ? base64(database.result) : ''};
+          if(expected && (!valid() || hooks.busy() || hooks.failed() ||
+            before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
+            throw Object.assign(Error('Draft changed'),{status:412});
+          // Never let an old editor's pagehide handler re-save its stale model.
+          if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route||'')) hooks.replacing(true);
+          const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
+            author:author(), obj:before};
+          store.put(compactHistory(retain([rollback,...expandHistory(history.result || [])])),pid + '/history');
+          if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
+          keys.forEach((k,i) => {
+            if (old[i] === next[i]) return;
+            put(k,next[i]);
+            writes.push([k,old[i],next[i]]);
+          });
+          const previous = storage.getItem(key+'projects');
+          meta({updated:at, preview:obj.data.er?.model?.entities?.slice(0,8).map(e => e.name) || []},pid);
+          writes.push([key+'projects',previous,storage.getItem(key+'projects')]);
+        } catch(e) { error=e; tx.abort(); }
+      };
+      tx.onabort = () => {
+        hooks.replacing(false);
+        try {
+          for (const [k,v,written] of writes.reverse()) if (storage.getItem(k) === written) put(k,v);
+        } finally { reject(error || tx.error); }
+      };
+      tx.oncomplete = ()=>resolve();
+    });
+    if(disk)await disk.flush([pid+'/db',pid+'/history'])
+    if(pid===id)hooks.complete()
+  }
+  async function purge(pid:string){
+    const expired=()=>list().some(p=>p.id===pid&&p.deleted&&p.deletedAt&&Date.now()-p.deletedAt>=30*86400000)
+    if(pid===id||!expired())throw Error('Protected project')
+    const d=disk?.db||await db()
+    const files=['db','history','dav-v2','private-base'].map(name=>pid+'/'+name)
+    await new Promise<void>((ok,no)=>{
+      const tx=d.transaction('files','readwrite')
+      const writes:[string,string|null,string|null][]=[]
+      function write(k:string,v:string|null){
+        const previous=storage.getItem(k)
+        if(v===null)storage.removeItem(k)
+        else storage.setItem(k,v)
+        writes.push([k,previous,v])
+      }
+      let error:unknown
+      tx.oncomplete=()=>ok()
+      tx.onabort=()=>{
+        try{
+          for(const [k,v,after] of writes.reverse()){
+            if(storage.getItem(k)!==after)continue
+            if(v===null)storage.removeItem(k)
+            else storage.setItem(k,v)
+          }
+        }finally{no(error||tx.error||Error('Project changed'))}
+      }
+      try{
+        if(!expired())return tx.abort()
+        for(const path of files)tx.objectStore('files').delete(path)
+        write(key+'projects',JSON.stringify(list().filter(p=>p.id!==pid)))
+        for(const kind of kinds)write(original(kind)+(pid==='local'?'':':'+pid),null)
+        write(key+'dav-active-'+pid,null)
+      }catch(e){error=e;tx.abort()}
+    })
+    if(disk){
+      await disk.flush(files.slice(0,2))
+      await Promise.all(files.slice(2).map(k=>file(k,null)))
+    }
+  }
+  return {purge,restore:replaceVersion,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}
+}
+Object.assign(window,{nkProjectServices:services})
+export {}

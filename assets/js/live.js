@@ -743,12 +743,13 @@ window.DDB.liveShare = function (button, editor) {
     };
     const versions=section('versions',t('共享版本 · 四个工具','Shared versions · Four tools','Versioni condivise · Quattro strumenti'));
     const timeline=section('activity',t('本次会话动态','Session activity','Attività della sessione'));
+    let restoringVersion=false;
     function logs(){
       for(const box of [versions,timeline]){
         if(!box.open) continue;
         const body=box.lastChild, history=box===versions;
         const rows=history ? active.versions() : active.events();
-        const key=JSON.stringify([active.host,rows]);
+        const key=JSON.stringify([active.host,history&&restoringVersion,rows]);
         if(body.key===key) continue;
         body.key=key;
         body.textContent=rows.length ? '' : history ? t('全员保存后在这里查看版本','Save for everyone to create a version','Salva per tutti per creare una versione') : '—';
@@ -761,6 +762,7 @@ window.DDB.liveShare = function (button, editor) {
             const b=document.createElement('button');
             b.className='btn btn--sm';
             b.dataset.versionAction=key;
+            if(key==='restore')b.disabled=restoringVersion;
             b.textContent=label;
             b.onclick=async()=>{
               b.disabled=true;
@@ -772,10 +774,18 @@ window.DDB.liveShare = function (button, editor) {
           }
           control('compare',t('图形对比','Compare ER','Confronta ER'),()=>WS.compareER(active.versionData(entry.id).er,active.currentER(),entry.author));
           if(active.host) control('restore',t('恢复','Restore','Ripristina'),async()=>{
+            if(restoringVersion)return;
             if(!confirm(t('为所有人恢复四个工具？将保留恢复点。','Restore all four tools for everyone? A recovery point will be kept.','Ripristinare i quattro strumenti per tutti? Verrà salvato un punto di recupero.')))return;
-            if(!await active.restoreVersion(entry.id)) throw Error();
-            await DDB.room.saveTogether(t('恢复','Restore','Ripristino'),true);
-            logs();
+            const room=active;
+            restoringVersion=true;
+            for(const button of versions.querySelectorAll('[data-version-action=restore]'))button.disabled=true;
+            try {
+              if(!await room.restoreVersion(entry.id)||room!==active)throw Error();
+              await DDB.room.saveTogether(t('恢复','Restore','Ripristino'),true);
+            } finally {
+              restoringVersion=false;
+              if(active===room&&panel?.isConnected){versions.lastChild.key=null;logs()}
+            }
           });
         }
       }

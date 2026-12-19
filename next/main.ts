@@ -39,5 +39,7 @@ import './commands'
 import './menus'
 import './export'
 import './isa'
-import './board-pointer'
 import './schema-export'
+
+import './models'
+import './board'

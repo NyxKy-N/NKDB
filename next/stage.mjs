@@ -70,22 +70,23 @@ async function prepare(){
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
   if (exam) stripExam(out)
   const layouts=mountViews(out,exam)
-  const [result,disk]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts")])
+  const [result,disk,services]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("project-services.ts")])
   // One shared runtime for all tools. The landing page does not load it.
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
   const app=out+'/assets/js/app.js'
   const hook='const list = (route && route.scripts) || [];'
-  const source=readFileSync(app,'utf8')
+  const source=readFileSync(app,'utf8').replace("'assets/js/board.js',",'')
   if(!source.includes(hook))throw Error('Missing tool loader')
   writeFileSync(app,source.replace(hook,hook.replace('const','let')+
     " if(list.some(x=>/\\/(studio|er|ra|noer|translater)\\.js$/.test(x)))list=['assets/js/next.js',...list];"))
   const sw=out+'/sw.js'
-  writeFileSync(sw,readFileSync(sw,'utf8').replace("'version', 'changelog'","'version', 'next', 'changelog'"))
+  unlinkSync(out+'/assets/js/board.js')
+  writeFileSync(sw,readFileSync(sw,'utf8').replace("'minimap', 'board',","'minimap',").replace("'version', 'changelog'","'version', 'next', 'changelog'"))
 
   // On desktop the router must not read drafts until migration is verified.
   for(const name of ['workspace','app','site-update']){
     const path=out+'/assets/js/'+name+'.js'
-    const prefix=name==='workspace'?'if(window.isTauri){'+disk[0].output[0].code+'}\n':''
+    const prefix=name==='workspace'?services[0].output[0].code+';if(window.isTauri){'+disk[0].output[0].code+'}\n':''
     const failed=name==='workspace'?"document.getElementById('view').textContent='Cannot open local projects. Original data preserved. / Impossibile aprire i progetti. Dati originali conservati. / 本机项目无法打开，原数据已保留。'":''
     writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+readFileSync(path,'utf8')+'\n});\n')
   }

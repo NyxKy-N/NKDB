@@ -309,6 +309,40 @@ window.startCollab = async function (ui, invite) {
     doc.transact(() => patch(map, flatten(k, prev), flatten(k, next)), 'tool');
     return toolValue(k);
   }
+  // Never run editor lifecycle callbacks while Yjs is still dispatching
+  // observers. A restore may change every tool in the same transaction.
+  const changedTools = new Set();
+  const retriesByTool = new Map();
+  let delivering = false;
+  function deliverTool(k) {
+    if (stopped || !ready) return;
+    const previous = retriesByTool.get(k);
+    clearTimeout(previous?.timer);
+    try {
+      ui.receive(k, toolValue(k));
+      retriesByTool.delete(k);
+    } catch {
+      const attempt = (previous?.attempt || 0) + 1;
+      if (attempt === 1) ui.networkError?.();
+      // Re-read the latest committed version, never replay a stale snapshot.
+      const timer = setTimeout(() => deliverTool(k), Math.min(3000, 25 * 2 ** Math.min(attempt, 7)));
+      retriesByTool.set(k, { attempt, timer });
+    }
+  }
+  function deliverTools() {
+    delivering = false;
+    if (stopped) return;
+    const keys = [...changedTools];
+    changedTools.clear();
+    for (const k of keys) deliverTool(k);
+  }
+  function scheduleTool(k) {
+    changedTools.add(k);
+    if (!delivering) {
+      delivering = true;
+      queueMicrotask(deliverTools);
+    }
+  }
   for (const k of ['translater', 'noer', 'ra']) {
     const map = doc.getMap('workspace-' + k);
     channels.set(k, map);
@@ -326,11 +360,7 @@ window.startCollab = async function (ui, invite) {
     histories.set(k, new Y.UndoManager(map, { trackedOrigins: new Set(['tool']) }));
     map.observeDeep((_, tx) => {
       if (tx.origin === 'tool' || !ready || stopped) return;
-      try {
-        ui.receive(k, toolValue(k));
-      } catch {
-        ui.fail();
-      }
+      scheduleTool(k);
     });
   }
   let erChanged = false;
@@ -518,7 +548,16 @@ window.startCollab = async function (ui, invite) {
        !Array.isArray(data.ra?.nodes)) throw Error('Invalid version');
     return data;
   }
+  let restoring = false;
   async function restoreVersion(id) {
+    if (restoring) throw Error('Restore already running');
+    restoring = true;
+    try {
+      if (outgoingSave) await outgoingSave.promise;
+      return await applyVersion(id);
+    } finally { restoring = false; }
+  }
+  async function applyVersion(id) {
     if(leader!==me || stopped || !ready || ui.busy()) throw Error('Host unavailable');
     const target=versionData(id);
     const scratch=new Y.Doc();
@@ -539,8 +578,10 @@ window.startCollab = async function (ui, invite) {
     doc.transact(()=>{
       for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k]);
     },'restore');
+    deliverTools();
     render();
     flush();
+    // The transaction has committed. Persist it independently of transient view errors.
     return save();
   }
   for(const [tool,map] of [['designER',model],...channels]) {
@@ -616,9 +657,9 @@ window.startCollab = async function (ui, invite) {
       !!pending || !!batchTimer || [...members.values()].some((m) => m.stamp !== revision()),
     );
   }
-  let typing = false;
+  let typing = false, renderFailures = 0;
   function update(isTyping = false) {
-    if (!ready || rendering || stopped) return false;
+    if (!ready || rendering || stopped || renderFailures) return false;
     // During camera motion and remote renders compare the borrowed view first.
     // Only the detached snapshot below may become the next CRDT baseline.
     if(ui.peek && sameSnapshot(base,{annotations:[],locked:[],...ui.peek()}))return false;
@@ -668,6 +709,7 @@ window.startCollab = async function (ui, invite) {
       }
       ui.set(value, first);
       base = readEditor();
+      renderFailures = 0;
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
         // A checkpoint can open before discovery on a slow network. Its owner
@@ -680,9 +722,16 @@ window.startCollab = async function (ui, invite) {
       if (dirty && !localTimer) save();
       status();
     } catch (e) {
-      dirty = vaultDirty = false;
-      console.warn('Invalid remote model');
-      ui.fail();
+      if (!ready) {
+        ui.fail();
+        return;
+      }
+      // A transient paint failure must not end the session or put a
+      // partially rendered model back into the authoritative document.
+      renderFailures++;
+      if (renderFailures === 1) ui.networkError?.();
+      clearTimeout(pending);
+      pending = setTimeout(render, Math.min(3000, 25 * 2 ** Math.min(renderFailures, 7)));
     } finally {
       rendering = false;
     }
@@ -932,7 +981,10 @@ window.startCollab = async function (ui, invite) {
   const inboundSaves = new Map();
   let outgoingSave;
   function saveTogether(label, restored=false) {
-    if (outgoingSave) return outgoingSave.promise;
+    if (outgoingSave) {
+      if (outgoingSave.stamp === revision() && !restored) return outgoingSave.promise;
+      return outgoingSave.promise.then(() => saveTogether(label, restored));
+    }
     if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
     update();
     flush();
@@ -941,7 +993,7 @@ window.startCollab = async function (ui, invite) {
     const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
     let resolve, reject, timer;
     const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
-    const job = outgoingSave = { nonce, waiting, promise, local: false, finish };
+    const job = outgoingSave = { nonce, stamp: revision(), waiting, promise, local: false, finish };
     function finish(timeout = false) {
       if (outgoingSave !== job || !job.local || (!timeout && waiting.size)) return;
       clearTimeout(timer);
@@ -987,7 +1039,13 @@ window.startCollab = async function (ui, invite) {
     }
     const previous = inboundSaves.get(id);
     if (kind === 13) {
-      if (payload.length > 11 || (previous && Date.now() - previous.at < 500)) return;
+      if (payload.length > 11) return;
+      // Consecutive restores can be faster than 500 ms. A duplicate request
+      // must not write a second checkpoint, but a new nonce needs its own ack.
+      if (previous?.nonce === nonce) {
+        if (previous.committed) reply(16);
+        return;
+      }
       inboundSaves.set(id, { nonce, at: Date.now() });
       if (decoder.decode(payload) !== ':' + revision()) {
         reply(14, stateVector());
@@ -1002,7 +1060,11 @@ window.startCollab = async function (ui, invite) {
     save().then(ok => {
       if (stopped) return;
       const committed = ok && !doc.store.pendingStructs && !doc.store.pendingDs;
-      if (committed) reply(16);
+      if (committed) {
+        const job = inboundSaves.get(id);
+        if (job?.nonce === nonce) job.committed = true;
+        reply(16);
+      }
       ui.saved?.(names.get(id) || id.slice(0, 5), committed);
     });
   }
@@ -1441,7 +1503,7 @@ window.startCollab = async function (ui, invite) {
       if (ready && !stopped) return writeTool(k, prev, next);
     },
     initTools() {
-      if (ready) for (const k of channels.keys()) ui.receive(k, toolValue(k));
+      if (ready) for (const k of channels.keys()) deliverTool(k);
     },
     update,
     undo,
@@ -1501,6 +1563,9 @@ window.startCollab = async function (ui, invite) {
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);
       clearTimeout(pending);
+      for (const retry of retriesByTool.values()) clearTimeout(retry.timer);
+      retriesByTool.clear();
+      changedTools.clear();
       const leave = pack(LEAVE, enc.encode(me));
       broadcast(leave);
       send('room', leave);
