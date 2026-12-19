@@ -478,7 +478,13 @@ declare const window:Window & typeof globalThis & {
     nextVersion:(uid:string)=>historyTx(id,rows=>({result:rows.slice().reverse().find(v=>v.outgoing?.uid===uid)})),
     releaseVersions:(uid:string)=>historyTx(id,rows=>{
       let write=false;
-      for(const row of rows)if(uid && row.outgoing?.uid===uid){delete row.outgoing;write=true;}
+      // Disconnecting cancels delivery, but is not an upload acknowledgement.
+      // Keep these snapshots until an explicit local cleanup.
+      for(const row of rows)if(uid && row.outgoing?.uid===uid){
+        delete row.outgoing;
+        row.unconfirmed=true;
+        write=true;
+      }
       return {write};
     }),
     ackVersion:(versionId:string)=>historyTx(id,rows=>{

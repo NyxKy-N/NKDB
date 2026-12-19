@@ -1,4 +1,4 @@
-type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
+type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
 type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
@@ -24,17 +24,17 @@ function expandHistory(rows:HistoryRow[]){
   return rows
 }
 function publicHistory(rows:HistoryRow[]){
-  return Array.isArray(rows)?rows.map(({outgoing,...entry})=>entry):rows
+  return Array.isArray(rows)?rows.map(({outgoing,unconfirmed,...entry})=>entry):rows
 }
 function retain(history:HistoryRow[]){
   while(history.length>30){
     let i=history.length-1
-    while(i>0&&(history[i].outgoing||history[i].recovery||(history[i].manual??history[i].label!=='Auto')))i--
-    if(!i&&!history[0].outgoing&&history[0].manual===false&&!history[0].recovery)return history.slice(1)
+    while(i>0&&(history[i].outgoing||history[i].unconfirmed||history[i].recovery||(history[i].manual??history[i].label!=='Auto')))i--
+    if(!i&&!history[0].unconfirmed&&!history[0].outgoing&&history[0].manual===false&&!history[0].recovery)return history.slice(1)
     if(!i)i=history.length-1
-    while(i>0&&history[i].outgoing)i--
+    while(i>0&&(history[i].outgoing||history[i].unconfirmed))i--
     if(!i){
-      if(!history[0].manual&&!history[0].recovery&&!history[0].outgoing)return history.slice(1)
+      if(!history[0].manual&&!history[0].recovery&&!history[0].unconfirmed&&!history[0].outgoing)return history.slice(1)
       throw Error('Pending history is full')
     }
     history.splice(i,1)
@@ -105,7 +105,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     return historyTx(pid,rows=>{
       let count=0
       for(let i=rows.length-1;i>=0;i--){
-        if(!rows[i].outgoing&&keys.delete(JSON.stringify(rows[i]))){rows.splice(i,1);count++}
+        if(!rows[i].outgoing&&keys.delete(JSON.stringify(publicHistory([rows[i]])[0]))){rows.splice(i,1);count++}
       }
       return {write:!!count,result:count}
     })
