@@ -1402,13 +1402,16 @@ patchDrawing(edgesEl,batch,cursor);
       }
     }
 
+    let inspectorHadSelection=false;
     function renderInspector() {
         const host=$('#erTabInsp');
         if(!state.selected){
           panels.overview(host,state.model,!__EXAM__ && isFull?ERSCHEMA.checks(state.model).length:null);
-          if(host.scrollTop)host.scrollTop=0;
+          if(inspectorHadSelection)host.scrollTop=0;
+          inspectorHadSelection=false;
           return;
         }
+        inspectorHadSelection=true;
         const top=host.scrollTop;
         panels.clearOverview(host);
         nkInspector.er(host,state.model,state.selected,state.selectedAttr,state.linking,TYPES,{

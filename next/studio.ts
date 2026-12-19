@@ -111,9 +111,14 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
   })
   if(header)observer?.observe(header)
   root.dataset.i18nSkip=''
+  let lastProject:string|undefined
   function draw(){
     if(lifetime.signal.aborted)return
     const old=root.querySelector('main')
+    // A background sync can refresh Projects while the user is reviewing
+    // a conflict. Retain disclosure state only, never form credentials.
+    const reopenCloud=key==='projects' && lastProject===WS.id && old?.querySelector('details.nk-section[open]')
+    lastProject=WS.id
     if(old)render(null,old)
     workspace(root,key,Object.entries(WS.modules).map(([id,f])=>[id,f()]),
       WS.current().name,t('Workspace','Spazio di lavoro','工作区'),t(...tips[key]),DEEPDB_VERSION)
@@ -134,7 +139,12 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
       }catch(error){fail(error)}
     }
     try{
-      Promise.resolve(show(page,key,docker)).catch(error=>{
+      const pending=show(page,key,docker)
+      if(reopenCloud){
+        const cloud=main.querySelector<HTMLDetailsElement>('details.nk-section')
+        if(cloud)cloud.open=true
+      }
+      Promise.resolve(pending).catch(error=>{
         if(root.contains(main))render(h('pre',String(error)),main)
       })
     }catch(error){render(h('pre',String(error)),main)}
