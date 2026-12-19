@@ -24,7 +24,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
-  let previous='',dirty=true
+  let previous='',dirty=true,lastScan=0,deferred=0
   const changed=new Set<Element>()
   const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
   const shapes=selector+',svg path[d],svg line'
@@ -101,7 +101,17 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       return
     }
     if(box.hidden&&!changed.size&&!nodes.size)collect(world)
-    if(changed.size)scan();
+    if(changed.size){
+      // Many thousands of subpixel strokes should not compete with dragging.
+      // Keep camera updates live, and always flush the final batch on idle.
+      const now=performance.now(),delay=125-(now-lastScan)
+      if(nodes.size>1000&&changed.size<128&&delay>0&&!drag){
+        if(!deferred)deferred=window.setTimeout(()=>{deferred=0;schedule()},delay)
+      }else{
+        clearTimeout(deferred);deferred=0
+        scan();lastScan=now
+      }
+    }
     box.hidden=!nodes.size;
     if(box.hidden||prefs.collapsed)return;
     const w=map.clientWidth,h=map.clientHeight,d=devicePixelRatio||1;
@@ -207,7 +217,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
       resize.observe(canvas);resize.observe(map);collect(world);dirty=true;schedule();
     }else{
-      theme.disconnect();resize.disconnect();cancelAnimationFrame(frame);frame=0;drag=null;
+      theme.disconnect();resize.disconnect();clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0;drag=null;
     }
   });
   lifecycle.observe(document.getElementById('view')!,{childList:true});
@@ -215,7 +225,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   configure();
   return Object.assign(schedule,{destroy(){
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
-    cancelAnimationFrame(frame);frame=0
+    clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()
     layer.width=layer.height=0
     box.remove()

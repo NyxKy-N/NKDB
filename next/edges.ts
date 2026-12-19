@@ -1,11 +1,18 @@
 import {pathBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
-type Stem={p1:Point,p2:Point,cls:string}
+type Box=Point&{w:number,h:number}
+type Field={id:string,key?:boolean,children?:Field[],x?:number,y?:number}
+type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
+type Drag={ntype:string,id:string,model:Entity}
+type Model={entities:Entity[],relationships:{participants:{entityId:string}[]}[],isas:{parentId:string,childIds:string[]}[]}
+type Row=Box&{attrId:string,el:HTMLElement,model:Field}
+type Layout=Point&{rows:Row[]}
+type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Row,line:SVGLineElement}
 type Ink={stroke:string,width:number,alpha:number}
 type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
-type Job={vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
+type Job={patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // This function is serialized into an isolated worker, so it has no external dependencies.
 function rasterWorker(){
@@ -16,6 +23,10 @@ function rasterWorker(){
   self.onmessage=({data}:MessageEvent<Job>)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
     if(data.lines) lines=data.lines
+    if(data.patch){
+      const patch=data.patch
+      for(let i=0;i<patch.length;i+=6)lines.set(patch.subarray(i+1,i+6),patch[i])
+    }
     if(data.vectors)vectors=data.vectors
     const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
     if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
@@ -110,6 +121,9 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!ctx)return
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
+  // Slot ownership changes only when the stem set changes. Coalesce multiple
+  // pointer moves while a worker job is in flight.
+  const slots=new Map<string,number>(), pending=new Set<string>()
   let ink:Ink[]|undefined
   let vectorDirty=true,cache=new WeakMap<Element,Vector>()
   const style=document.createElement('style')
@@ -132,6 +146,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     fallback()
     if(!busy&&!frame)frame=requestAnimationFrame(draw)
   }
+  function patchFrame(){
+    // Keep the last bitmap while a single stem group is moving. Re-enabling
+    // thousands of hidden SVG lines between consecutive frames forces a repaint.
+    if(!disabled&&active&&!busy&&!frame)frame=requestAnimationFrame(draw)
+  }
   function draw(){
     frame=0
     if(!active||disabled||!host.isConnected)return
@@ -148,7 +167,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
             ctx!.clearRect(0,0,canvas.width,canvas.height)
             ctx!.drawImage(bitmap,0,0)
             canvas.hidden=false
-            edges.setAttribute('data-raster','')
+            if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
+            if(pending.size)patchFrame()
           }else schedule()
           bitmap.close()
         }
@@ -169,18 +189,28 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){job.vectors=vectorsFor(edges,cache);vectorDirty=false}
       if(dirty){
-        const values=Object.values(stems)
-        job.lines=new Float64Array(values.length*5)
-        let i=0
-        for(const {p1,p2,cls} of values){
-          job.lines[i++]=p1.x; job.lines[i++]=p1.y
-          job.lines[i++]=p2.x; job.lines[i++]=p2.y
-          job.lines[i++]=Number(cls==='attr child')
+        const keys=Object.keys(stems)
+        slots.clear()
+        job.lines=new Float64Array(keys.length*5)
+        for(const [index,key] of keys.entries()){
+          const {p1,p2,cls}=stems[key]
+          slots.set(key,index*5)
+          job.lines.set([p1.x,p1.y,p2.x,p2.y,Number(cls==='attr child')],index*5)
         }
         dirty=false
+      }else if(pending.size){
+        job.patch=new Float64Array(pending.size*6)
+        let offset=0
+        for(const key of pending){
+          const {p1,p2,cls}=stems[key]
+          job.patch.set([slots.get(key)!,p1.x,p1.y,p2.x,p2.y,Number(cls==='attr child')],offset)
+          offset+=6
+        }
       }
+      pending.clear()
       busy=true
-      worker.postMessage(job,job.lines?[job.lines.buffer]:[])
+      const transfer=job.lines||job.patch
+      worker.postMessage(job,transfer?[transfer.buffer]:[])
     }catch{stop()}
   }
   const resize=new ResizeObserver(schedule)
@@ -192,6 +222,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     else {seq++;fallback()}
   }
   const changes=new MutationObserver(records=>{
+    if(records.every(r=>r.type==='attributes'&&r.target instanceof SVGLineElement&&
+      r.target.classList.contains('attr')&&['x1','x2','y1','y2'].includes(r.attributeName!)))return
     for(const r of records)if(r.type==='attributes')cache.delete(r.target as Element)
     geometry()
   })
@@ -199,10 +231,52 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   const theme=new MutationObserver(()=>{cache=new WeakMap();vectorDirty=true;schedule()})
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']})
   return {
+    // A disconnected entity with automatic fields is a rigid group. Translate
+    // its existing geometry and leave routing, layout and other owners alone.
+    // Complex keys, manual anchors and relationships need the general layout.
+    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>){
+      const entity=drag.model
+      if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
+         !model.entities.includes(entity)||entity.fks?.length||
+         model.relationships.some(r=>r.participants.some(p=>p.entityId===entity.id))||
+         model.isas.some(i=>i.parentId===entity.id||i.childIds.includes(entity.id)))return false
+      const group=layout['entity:'+entity.id]
+      if(!group||!group.rows.length||group.rows.length!==entity.attributes.length)return false
+      for(const [i,row] of group.rows.entries()){
+        const a=entity.attributes[i],stem=stems[row.attrId]
+        if(row.model!==a||a.key||a.children?.length||a.x!=null||a.y!=null||
+          !stem||stem.attr!==row||!stem.line.isConnected||!row.el.isConnected)return false
+      }
+      const box=stems[group.rows[0].attrId].parent
+      const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
+      group.x+=dx;group.y+=dy
+      for(const row of group.rows){
+        const stem=stems[row.attrId]
+        stem.parent.x=group.x;stem.parent.y=group.y
+        row.x+=dx;row.y+=dy
+        const x=Math.round(row.x-row.w/2),y=Math.round(row.y-row.h/2)
+        row.el.style.transform='translate('+x+'px,'+y+'px)'
+        drawn.delete(row.el)
+        for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
+        const line=stem.line
+        line.setAttribute('x1',String(stem.p1.x));line.setAttribute('y1',String(stem.p1.y))
+        line.setAttribute('x2',String(stem.p2.x));line.setAttribute('y2',String(stem.p2.y))
+        pending.add(row.attrId)
+      }
+      patchFrame()
+      return true
+    },
     update(next:Record<string,Stem>){
+      const keys=Object.keys(next)
+      if(!dirty&&keys.length===slots.size){
+        for(const key of keys){
+          if(!slots.has(key)){dirty=true;break}
+          if(next[key]!==stems[key])pending.add(key)
+        }
+      }else dirty=true
       stems=next
-      dirty=true
-      geometry()
+      if(dirty||!active)geometry()
+      else if(pending.size)schedule()
     },
     view:schedule,
     destroy(){changes.disconnect();resize.disconnect();theme.disconnect();stop()}

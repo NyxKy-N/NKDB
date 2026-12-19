@@ -91,7 +91,11 @@ export function mountViews(out,exam){
       pointerMove:`if(!nkPointer.owns(e,drag||attrDrag||pan))return;
         if(nkInteraction.move(e,state.view,drag,attrDrag,pan,markup,drawnAttrs,applyView)&&!pendingFrame){
         pendingFrame=true;
-        requestAnimationFrame(()=>{pendingFrame=false;drawEdges()});
+        requestAnimationFrame(()=>{
+          pendingFrame=false;
+          if(drag&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs))board.paint();
+          else drawEdges()
+        });
       }`,
       inlineRename:'nkInteraction.rename(span,old,apply,markup,live,()=>{dirty=true;pushNow();refresh()});',
       angDiff:null,pickOpenSectorAngles:"return nkGeometry.angles(n,blocked)",edgePoint:"return nkGeometry.edgePoint(from,to,shape)",

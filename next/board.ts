@@ -387,7 +387,7 @@ type Options=Pick<Board,'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Co
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const peerColor:(id:string)=>string
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>()=>void
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{destroy:()=>void}
 function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
@@ -446,6 +446,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
   // only the viewport, so it must not parse every DOM transform again.
   const markers=new Map<HTMLElement,XY>()
   const pendingMarkers=new Set<HTMLElement>()
+  let lastCamera=""
   let refreshMarkers=true,markedSelection=false
   function invalidateMarkers(records:MutationRecord[]){
     for(const r of records){
@@ -480,12 +481,18 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
         if(tr)markers.set(el,{x:+tr[1],y:+tr[2]})
         else {markers.delete(el);el.classList.remove('ws-marker-off')}
       }
-      pendingMarkers.clear()
       const box=rect(),pad=350*Math.max(1,v.s)
-      for(const [el,p] of markers){
+      const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
+      // Camera changes affect every marker. A drag changes only observed targets.
+      for(const el of camera===lastCamera?pendingMarkers:markers.keys()){
+        const p=markers.get(el)
+        if(!p)continue
         const x=p.x*v.s+v.x,y=p.y*v.s+v.y
-        el.classList.toggle('ws-marker-off',x < -pad||x>box.width+pad||y < -pad||y>box.height+pad)
+        const outside=x < -pad||x>box.width+pad||y < -pad||y>box.height+pad
+        if(el.classList.contains('ws-marker-off')!==outside)el.classList.toggle('ws-marker-off',outside)
       }
+      lastCamera=camera
+      pendingMarkers.clear()
     }else pendingMarkers.clear()
     const lockedIds=new Set((state.model.locked||[]).map(n=>n.id))
     if(ids.size||lockedIds.size||markedSelection){
@@ -566,7 +573,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){observer.disconnect();markers.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){updateMap.destroy();observer.disconnect();markers.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

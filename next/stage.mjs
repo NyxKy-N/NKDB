@@ -70,10 +70,11 @@ async function prepare(){
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
   if (exam) stripExam(out)
   const layouts=mountViews(out,exam)
-  const [result,disk,services,router]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts")])
+  const [result,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
   // One shared runtime for all tools. The landing page does not load it.
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
   writeFileSync(out+'/assets/js/router.js',router[0].output[0].code)
+  writeFileSync(out+'/assets/js/minimap.js',minimap[0].output[0].code)
   const sw=out+'/sw.js'
   unlinkSync(out+'/assets/js/board.js')
   writeFileSync(sw,readFileSync(sw,'utf8').replace("'minimap', 'board',","'minimap',").replace("'version', 'changelog'","'version', 'next', 'changelog'"))

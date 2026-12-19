@@ -1485,7 +1485,7 @@
           ln.setAttribute('stroke-linecap', 'round');
           batch.appendChild(ln);
         }
-        attrStems[attrId] = {p1,p2,cls,parent:parentShape,attr:ap};
+        attrStems[attrId] = {p1,p2,cls,parent:parentShape,attr:ap,line:ln};
         stemGeometry.set(ln, attrStems[attrId]);
       }
       // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
