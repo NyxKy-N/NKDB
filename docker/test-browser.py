@@ -126,7 +126,11 @@ with subprocess.Popen(
             assert y.evaluate("WS.get('notes').text==='mine'")
             y.locator('[data-conflict] button').first.click()
             y.locator('.ws-compare button').click()
-            y.locator('[data-choices] button').nth(1).click()
+            if local:
+                y.get_by_text('Replace local project',exact=True).click()
+            else:
+                y.locator('.ws-conflicts select').select_option('r')
+                y.locator('.ws-conflicts button').click()
             y.wait_for_function("WS.get('notes').text==='theirs'")
             y.click('[data-do=unlink]')
             y.evaluate("WS.save('notes',{text:'detached'})")

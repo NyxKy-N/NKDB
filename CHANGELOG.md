@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.7](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.7) · 2026-12-19
+
+### EN · Reliable saves and lighter sync
+
+- **Improvements** · Sync checks draft writes, sends only the current workspace and preserves concurrent insert positions. Export a full backup to include local history.
+- **UI & UX** · Switch between cards and a list, check ER integrity and review individual conflicting values.
+
+### IT · Salvataggi affidabili e sincronizzazione leggera
+
+- **Miglioramenti** · La sincronizzazione verifica le bozze, invia solo il workspace attuale e conserva le posizioni degli inserimenti simultanei. Esporta un backup completo per includere la cronologia locale.
+- **Interfaccia e usabilità** · Passa dalle schede alla lista, verifica il modello ER e scegli i singoli valori in conflitto.
+
+### ZH · 保存可靠性与轻量同步
+
+- **功能改进** · 同步前检查草稿写入，仅发送当前工作区，保留并发插入的位置。完整备份可包含本地历史。
+- **界面与交互** · 支持项目卡片和列表切换、ER 完整性检查和字段冲突选择。
+
 ## [v3.0.6](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.6) · 2026-12-18
 
 ### EN · Interactive home page

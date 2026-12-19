@@ -404,7 +404,7 @@ window.DDB.room = (() => {
         const result = session.saveTogether(label,restored);
         const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
         const { saved, total } = await result;
-        await history;
+        if (!guest && !await history) throw Error("Checkpoint failed");
         const count = saved + '/' + total;
         DDB.ui.toast(WS.t('Confirmed saves: ', 'Salvataggi confermati: ', '已确认保存：') + count,
           saved === total ? 'ok' : 'warn');

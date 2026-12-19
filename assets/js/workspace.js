@@ -77,13 +77,34 @@
       q.onerror = () => { connection = null; reject(q.error); };
     }));
   }
+  // IndexedDB structured clone preserves shared object references. Keep one
+  // copy of each database across checkpoints, expand only at the API boundary.
+  function compactHistory(rows) {
+    const pool = new Map();
+    return rows.map(row => {
+      const db = row?.obj?.database;
+      if (!db || typeof db !== 'string') return row;
+      if (!pool.has(db)) pool.set(db, {value:db});
+      return {...row, obj:{...row.obj, database:pool.get(db)}};
+    });
+  }
+  function expandHistory(rows) {
+    if (!Array.isArray(rows)) return rows;
+    for (const row of rows) {
+      const db = row?.obj?.database;
+      if (typeof db?.value === 'string') row.obj.database = db.value;
+    }
+    return rows;
+  }
   async function file(k, value) {
+    const history = typeof k==='string' && k.endsWith('/history');
+    if (history && Array.isArray(value)) value = compactHistory(value);
     const d = await db();
     return new Promise((ok, no) => {
       const tx = d.transaction('files', value === undefined ? 'readonly' : 'readwrite'),
         s = tx.objectStore('files');
       const q = value === undefined ? s.get(k) : value === null ? s.delete(k) : s.put(value, k);
-      tx.oncomplete = () => ok(q.result);
+      tx.oncomplete = () => ok(history && value === undefined ? expandHistory(q.result) : q.result);
       tx.onabort = () => no(tx.error);
     });
   }
@@ -112,7 +133,7 @@
     for (let i = 0; i < bytes.length; i += 16000) s += String.fromCharCode(...bytes.slice(i, i + 16000));
     return btoa(s);
   }
-  async function pack() {
+  async function pack({includeHistory=true} = {}) {
     const bytes = await file(id + '/db');
     return {
       format: 'deepDB/2',
@@ -120,7 +141,7 @@
       created: new Date().toISOString(),
       data: data(),
       database: bytes ? base64(bytes) : '',
-      history: (await file(id + '/history')) || [],
+      ...(includeHistory ? {history: (await file(id + '/history')) || []} : {}),
     };
   }
   function retain(history) {
@@ -134,8 +155,9 @@
     return history;
   }
   async function manualSave(label) {
-    try { await snapshot(label, true); }
+    try { await snapshot(label, true); return true; }
     catch {
+      unconfirmed.set('checkpoint', Symbol());
       DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
     }
   }
@@ -176,7 +198,7 @@
           if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route)) replacing=true;
           const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:json('nickname','Local'), obj:before};
-          store.put(retain([rollback,...(history.result || [])]),pid + '/history');
+          store.put(compactHistory(retain([rollback,...expandHistory(history.result || [])])),pid + '/history');
           if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
           keys.forEach((k,i) => {
             if (old[i] === next[i]) return;
@@ -208,12 +230,16 @@
     if (label) flush();
     const pending = label ? new Map(unconfirmed) : null;
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
-    if (!label && Date.now() - (snapshot.last || 0) < 60000) {
+    if (failed.size) return;
+    const minutes = json('backupMinutes',1);
+    const interval = ([1,5,15].includes(minutes) ? minutes : 1)*60000;
+    if (!label && Date.now() - (snapshot.last || 0) < interval) {
       clearTimeout(timer);
-      timer = setTimeout(() => snapshot().catch(() => {}),60020 - (Date.now() - snapshot.last));
+      timer = setTimeout(() => snapshot().catch(() => {}),interval+20 - (Date.now() - snapshot.last));
       return;
     }
     const savedData = data();
+    let committed = false;
     const bytes = await file(id + '/db');
     const obj = { format:'deepDB/2', name:current().name, created:new Date().toISOString(),
       data:savedData, database:bytes ? base64(bytes) : '' };
@@ -225,15 +251,23 @@
       const key = id + '/history';
       const read = store.get(key);
       read.onsuccess = () => {
-        const history = read.result || [];
-        if (!label && history.length && Date.now() - history[0].at < 60000) return;
+        const history = expandHistory(read.result || []);
+        if (!label && history.length) {
+          const wait = interval - (Date.now() - history[0].at);
+          if (wait > 0 && wait <= interval) {
+            clearTimeout(timer);
+            timer = setTimeout(() => snapshot().catch(() => {}),wait+20);
+            return;
+          }
+        }
+        committed = true;
         history.unshift({at:Date.now(),manual,label:label || 'Auto',author:json('nickname','Local'),obj});
-        store.put(retain(history),key);
+        store.put(compactHistory(retain(history)),key);
       };
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error);
     });
-    if(label) dispatchEvent(new Event('nkdb:changed'));
+    if (!committed) return;
     snapshot.last = Date.now();
     if (pending) for (const [k, revision] of pending) {
       if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
@@ -321,6 +355,8 @@
       if (!DDB.room?.guest && (!draft || content(draft) !== content({model:args[1]}))) {
         if (!DDB.draft.save(k, {...draft, model:args[1]})) return false;
       }
+      // A named local copy is synchronous. The checkpoint remains a separate
+      // operation, and manualSave re-arms the close warning on failure.
       if (!DDB.room?.guest) unconfirmed.delete(k);
       if (DDB.room?.active) DDB.room.saveTogether(args[0]);
       else manualSave(args[0]);
@@ -351,6 +387,7 @@
     } catch { ok = false; }
     if (!ok) {
       failed.add(k);
+      dispatchEvent(new Event('nkdb:write-failed'));
       DDB.ui.toast(
         t(
           'Draft not saved. Export a copy.',
@@ -692,7 +729,18 @@
     create,
     open,
     file,
-    pack,
+    pack, base64,
+    get writeFailed() { return failed.size > 0; },
+    async syncSnapshot() {
+      flush();
+      const ensure = () => {
+        if (failed.size || DDB.room?.saveFailed) throw Object.assign(Error('Draft write failed'),{draftFailed:true});
+      };
+      ensure();
+      const snapshot = await pack({includeHistory:false});
+      ensure();
+      return snapshot;
+    },
     data,
     get,
     save: (k, v) => DDB.draft.save(k, v),

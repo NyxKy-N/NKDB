@@ -53,6 +53,37 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.7",
+      "date": "2026-12-19",
+      "title": "Reliable saves and lighter sync",
+      "changes": [
+        {
+          "category": "improvement",
+          "text": "Sync checks draft writes, sends only the current workspace and preserves concurrent insert positions. Export a full backup to include local history."
+        },
+        {
+          "category": "ui",
+          "text": "Switch between cards and a list, check ER integrity and review individual conflicting values."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Salvataggi affidabili e sincronizzazione leggera",
+          "changes": [
+            "La sincronizzazione verifica le bozze, invia solo il workspace attuale e conserva le posizioni degli inserimenti simultanei. Esporta un backup completo per includere la cronologia locale.",
+            "Passa dalle schede alla lista, verifica il modello ER e scegli i singoli valori in conflitto."
+          ]
+        },
+        "zh": {
+          "title": "保存可靠性与轻量同步",
+          "changes": [
+            "同步前检查草稿写入，仅发送当前工作区，保留并发插入的位置。完整备份可包含本地历史。",
+            "支持项目卡片和列表切换、ER 完整性检查和字段冲突选择。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.6",
       "date": "2026-12-18",
       "title": "Interactive home page",

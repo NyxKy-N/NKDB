@@ -281,13 +281,14 @@
       ) +
       tabBar()+erImport() + row(
         input('query', '', t('Search name or folder', 'Cerca nome o cartella', '搜索名称或文件夹')),
+        '<select id="card-view" aria-label="'+t('Project view','Vista progetti','项目视图')+'"><option value="cards">'+t('Cards','Schede','卡片')+'</option><option value="list">'+t('List','Elenco','列表')+'</option></select>',
         '<select id="sort"><option value="recent">' +
           t('Recent', 'Recenti', '最近') +
           '</option><option>A–Z</option><option>★</option><option value="trash">' +
           t('Trash', 'Cestino', '回收站') +
           '</option></select>',
+        button('showtrash',t('Trash','Cestino','回收站')),
       ) +
-      button('showtrash',t('Trash','Cestino','回收站')) +
       '<div id="trash-info"></div><div class="ws-cards"></div>' +
       fold(
         t('Private server', 'Server privato', '私人服务器'),
@@ -383,12 +384,18 @@
               button('restore:' + key,t('Restore','Ripristina','恢复'))) +
               '<div data-diff="' + i + '"></div></section>');
         });
-        body.innerHTML = '<strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
+        const logicalSize=new Blob([JSON.stringify(history)]).size;
+        body.innerHTML = '<small>'+history.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(logicalSize/1048576).toFixed(2)+' MiB</small><strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
           (manual.join('') || '<p>' + t('No saves yet','Nessun salvataggio','暂无手动版本') + '</p>') +
           (automatic.length ? fold(t('Automatic','Automatici','自动保存'),automatic.join('')) : '');
       } catch(err) { body.textContent = '—'; fail(err); }
     }, true);
     NKStorage.cloud(main);
+    const view=$('#card-view');
+    const applyView=()=>$('.ws-cards').classList.toggle('ws-list',view.value==='list');
+    view.value=json('projectView','cards')==='list'?'list':'cards';
+    applyView();
+    view.onchange=()=>{set('projectView',view.value);applyView();};
     $('#sort').onchange = $('#query').oninput = render;
     render();
     main.ondragover = (e) => e.preventDefault();
@@ -416,7 +423,7 @@
       if($('#davFiles'))$('#davFiles').disabled=linked||!!request;
       panel.querySelector('[data-do="push"]').textContent=linked?t('Sync now','Sincronizza ora','立即同步'):t('Create on server','Crea sul server','在服务器创建');
       status.textContent=linked
-        ?NKStorage.privateMessage()||t('Two-way sync active','Sincronizzazione bidirezionale attiva','双向同步已开启')
+        ?NKStorage.privateMessage()||t('Checking server…','Verifica del server…','正在检查服务器…')
         :t('Connect to an existing workspace or create a new one. Changes sync automatically in this tab.','Collega un workspace esistente o creane uno sul server. Le modifiche si sincronizzano in questa scheda.','连接已有工作区或在服务器创建新工作区。当前标签页会自动双向同步。');
     }
     for(const field of fields){
@@ -479,7 +486,7 @@
           if(check.status!==404)throw Error('HTTP '+check.status);
           if(check.headers.get('X-NKDB-Sync')!=='1')throw Error(unsupported);
           dispatchEvent(new Event('nkdb:flush'));
-          snapshot=await pack();
+          snapshot=await WS.syncSnapshot();
         }
         const res=await fetch(url,{
           headers:{Authorization:auth,...(push?{'Content-Type':'application/json','If-None-Match':'*'}:{})},

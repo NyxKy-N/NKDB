@@ -342,7 +342,7 @@ const ROUTES = {
   let menuCloseTimer = 0;
   let menuDrawer = null;
   let hdrPinned = false;
-  let menuBound = false;
+
 
   function buildMenuDrawer() {
     if (menuDrawer) return menuDrawer;

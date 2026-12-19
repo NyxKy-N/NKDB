@@ -267,7 +267,7 @@
   }
 
   function mount(root) {
-    var body = document.body;
+
     var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     function still() { return motion.matches || document.documentElement.dataset.motion === 'off'; }
     var compact = window.matchMedia('(max-width: 860px), (pointer: coarse)');
@@ -279,7 +279,7 @@
     var raf = 0;
     var clockTimer = 0;
     var io = null;
-    var deskStop = null;
+
 
     var hero = root.querySelector('.ah-hero');
     var heroBg = root.querySelector('.ah-hero-bg');
@@ -500,7 +500,7 @@
       if (!raf) raf = requestAnimationFrame(paint);
     }
 
-    function pad(n) { return ('00' + n).slice(-3); }
+    function pad(n) { return String(Math.round(n)).padStart(3,'0'); }
     var pointer;
     function onMove(e) {
       if (still() || compact.matches || e.pointerType==='touch') return;

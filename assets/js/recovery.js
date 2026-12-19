@@ -2,11 +2,7 @@
 (() => {
   const {t, pack, create, list} = WS;
   const bytes = s => new TextEncoder().encode(s);
-  function b64(data) {
-    const a=new Uint8Array(data); let result='';
-    for(let i=0;i<a.length;i+=8192)result+=String.fromCharCode(...a.subarray(i,i+8192));
-    return btoa(result);
-  }
+  const b64=data=>WS.base64(new Uint8Array(data));
   const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
   const digest=async s=>b64(await crypto.subtle.digest('SHA-256',bytes(s)));
   async function key(password,salt){
@@ -83,8 +79,21 @@
   function settings(main){
     const {field,button,box,status}=section(main,t('Storage and recovery','Archiviazione e ripristino','存储与恢复'));
     const pw=field(t('Optional backup password. Keep it safe.','Password facoltativa. Conservala al sicuro.','可选备份密码，请妥善保管。'),'password');
+    const interval=document.createElement('select');
+    const policy=document.createElement('label');
+    policy.textContent=t('Automatic version interval (minutes)','Intervallo versioni automatiche (minuti)','自动版本间隔（分钟）');
+    for(const n of [1,5,15])interval.add(new Option(String(n),String(n)));
+    interval.value=String(WS.json('backupMinutes',1));
+    interval.onchange=()=>WS.set('backupMinutes',Number(interval.value));
+    policy.append(interval);box.querySelector('div').append(policy);
+    const includeHistory=field(t('Include local history','Includi cronologia locale','包含本地历史'),'checkbox');
+    includeHistory.checked=true;
     button(t('Back up current project','Backup del progetto corrente','备份当前项目'),async()=>{
-      const data=await encode(await pack(),pw.value);
+      const project=await WS.syncSnapshot();
+      if(includeHistory.checked)project.history=await WS.file(WS.id+'/history')||[];
+      const data=await encode(project,pw.value);
+      if(new Blob([JSON.stringify(data)]).size>64*1024*1024)
+        return t('Over 64 MiB. Exclude history and retry.','Oltre 64 MiB. Escludi la cronologia e riprova.','超过 64 MiB，请取消包含历史后重试。');
       DDB.io.download('NKDB-backup.nkdb',JSON.stringify(data),'application/json');pw.value='';
     });
     const input=field(t('Backup file','File di backup','备份文件'),'file');input.accept='.nkdb,.deepdb,.json';
@@ -93,6 +102,23 @@
       const data=await unpack(JSON.parse(await file.text()),pw.value);pw.value='';
       await restore(data);
       return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');
+    });
+    button(t('Check ER integrity','Controlla integrità ER','检查 ER 完整性'),async()=>{
+      const project=await WS.syncSnapshot();
+      WS.check(project.data);
+      const model=project.data.er?.model;
+      if(!model)return t('No ER model','Nessun modello ER','没有 ER 模型');
+      const ids=new Set(), entities=new Set(model.entities.map(e=>e.id));
+      let duplicates=0,broken=0;
+      function visit(el){
+        if(!el.id||ids.has(el.id))duplicates++;
+        ids.add(el.id);
+        for(const child of el.attributes||el.children||[])visit(child);
+      }
+      for(const el of [...model.entities,...model.relationships])visit(el);
+      for(const rel of model.relationships)for(const edge of rel.participants||[])if(!entities.has(edge.entityId))broken++;
+      return t('Missing or duplicate IDs','ID mancanti o duplicati','缺失或重复 ID')+' · '+duplicates+' / '+
+        t('Broken relationship links','Collegamenti non validi','失效的关系引用')+' · '+broken;
     });
     box.ontoggle=async()=>{
       if(!box.open){pw.value='';return}
@@ -150,7 +176,17 @@
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+slot):null;
   let binding, timer, refreshTimer, generation=0;
   const conflict=t('Cloud conflict. Changes paused. Compare both copies.', 'Conflitto cloud. Confronta le due copie.', '云端冲突，已暂停同步，请核对本机和云端副本。');
-  const label=()=>t('Synced','Sincronizzato','已同步')+' · '+binding.name+' · '+new Date().toLocaleTimeString();
+  const pendingText=()=>t('Local edits pending','Modifiche locali in attesa','有待上传的本地修改');
+  const writeError=()=>t('Not synced · local write failed. Retry saving or export the model.','Non sincronizzato · salvataggio locale fallito. Riprova o esporta il modello.','未同步 · 本地写入失败，请重新保存或导出模型。');
+  const reconnect=()=>t('Disconnect and reconnect this workspace.','Scollega e ricollega questo workspace.','请断开并重新连接此工作区。');
+  let privateError='';
+  function invalidatePrivate(){
+    detach();
+    privateError=reconnect();
+    const host=document.querySelector('#server-status');
+    if(host)host.textContent=privateError;
+  }
+  const label=()=>WS.writeFailed || DDB.room?.saveFailed ? writeError() : binding.pending ? pendingText() : t('Synced','Sincronizzato','已同步')+' · '+binding.name+' · '+new Date().toLocaleTimeString();
   function showSync(message,warn=false){
     const status=document.querySelector('[data-sync-state]');
     if(binding?.private){
@@ -181,13 +217,16 @@
         const dlg=document.createElement('dialog');
         dlg.className='ws-dialog';
         const info=document.createElement('p');
+        info.style.whiteSpace='pre-line';
         info.setAttribute('role','status');
         dlg.append(info);
         const refresh=()=>{
           if(!binding)return dlg.close();
-          info.textContent=[WS.current().name,binding.name,binding.message,
+          const summary=[WS.current().name,binding.name,binding.message,
             t('Last success','Ultimo successo','上次成功同步')+' · '+(binding.last?new Date(binding.last).toLocaleString():'—'),
-            binding.pending?t('Local edits pending','Modifiche locali in attesa','有待上传的本地修改'):''].filter(Boolean).join(' · ');
+            binding.pending?pendingText():'',binding.http?'HTTP '+binding.http:'',
+            binding.failures?t('Retries','Tentativi','重试次数')+' · '+binding.failures:''].filter(Boolean).join('\n');
+          if(info.textContent!==summary)info.textContent=summary;
         };
         function action(title,fn){
           const el=document.createElement('button');el.className='btn';el.textContent=title;
@@ -222,7 +261,10 @@
   }
   const privateKey=pid=>'nkdb:private:'+pid;
   const privateSlot=pid=>pid+'/private-base';
-  const privateSession=()=>JSON.parse(sessionStorage.getItem(privateKey(WS.id))||'null');
+  function privateSession(){
+    try{return JSON.parse(sessionStorage.getItem(privateKey(WS.id))||'null');}
+    catch{return null;}
+  }
   const occupied=()=>t('Disconnect the other sync service first.','Scollega prima l’altro servizio di sincronizzazione.','请先断开另一项同步服务。');
   async function connectPrivate(pid,form,url,tag,source){
     if(pid===WS.id && (binding||WS.json(enabled,false)))throw Error(occupied());
@@ -272,14 +314,14 @@
     schedule(0);
   }
   async function resume(){
-    detach();
+    detach();privateError='';
     const token=generation;
     try {
       const session=privateSession();
       if(session?.uid && session.linked){
         const row=await WS.file(privateSlot(WS.id));
         if(token!==generation)return;
-        if(!row||row.uid!==session.uid||WS.json(enabled,false))throw Error();
+        if(!row||row.uid!==session.uid||WS.json(enabled,false))return invalidatePrivate();
         binding={...row,private:true,url:session.url,name:session.room,auth:'Bearer '+session.token.trim()};
         showSync(t('Checking server…','Verifica del server…','正在检查服务器…'));
         schedule(250);
@@ -293,7 +335,7 @@
       if(token!==generation)return;
       binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode};
       schedule(300);
-    } catch {showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
+    } catch {if(token!==generation)return;if(privateSession()?.uid)return invalidatePrivate();showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
   }
   if(channel) channel.onmessage=e=>{
     if(e.data==='stop'&&!binding?.private)detach();
@@ -313,10 +355,10 @@
 
   // Collections merge by stable identity. Ambiguous order, edits versus
   // deletion and competing scalar changes require a human decision.
-  function mergeProject(base,local,remote){
+  function mergeProject(base,local,remote,choose){
     const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     const object=x=>x && typeof x==='object' && !Array.isArray(x);
-    function merge(b,l,r,depth=0){
+    function merge(b,l,r,depth=0,path=[]){
       if(depth>60)throw problem(412);
       if(same(l,r)||same(b,r))return l;
       if(same(b,l))return r;
@@ -324,7 +366,7 @@
         const result={};
         for(const k of new Set([...Object.keys(l),...Object.keys(r)])){
           if(['__proto__','constructor','prototype'].includes(k))throw problem(412);
-          const val=merge(Object.hasOwn(b,k)?b[k]:undefined,Object.hasOwn(l,k)?l[k]:undefined,Object.hasOwn(r,k)?r[k]:undefined,depth+1);
+          const val=merge(Object.hasOwn(b,k)?b[k]:undefined,Object.hasOwn(l,k)?l[k]:undefined,Object.hasOwn(r,k)?r[k]:undefined,depth+1,[...path,k]);
           if(val!==undefined)result[k]=val;
         }
         return result;
@@ -339,12 +381,43 @@
         for(const side of [L,R]){
           if(!same([...side.keys()].filter(k=>B.has(k)),[...B.keys()].filter(k=>side.has(k))))throw problem(412);
         }
-        return [...new Set([...L.keys(),...R.keys()])].map(k=>merge(B.get(k),L.get(k),R.get(k),depth+1)).filter(Boolean);
+        // Respect both insertion sequences and the original anchors. Ties
+        // use stable ids, never the caller's local/remote orientation.
+        const keys=new Set([...B.keys(),...L.keys(),...R.keys()]);
+        const edges=new Map(), degree=new Map();
+        for(const k of keys){edges.set(k,new Set());degree.set(k,0);}
+        for(const side of [B,L,R]){
+          let prev;
+          for(const k of side.keys()){
+            if(prev!==undefined&&!edges.get(prev).has(k)){
+              edges.get(prev).add(k);
+              degree.set(k,degree.get(k)+1);
+            }
+            prev=k;
+          }
+        }
+        const ready=[...keys].filter(k=>!degree.get(k)), rows=[];
+        let count=0;
+        while(ready.length){
+          const k=ready.sort().shift();
+          count++;
+          const row=merge(B.get(k),L.get(k),R.get(k),depth+1,[...path,k]);
+          if(row!==undefined)rows.push(row);
+          for(const next of edges.get(k)){
+            degree.set(next,degree.get(next)-1);
+            if(!degree.get(next))ready.push(next);
+          }
+        }
+        if(count!==keys.size)throw problem(412);
+        return rows;
+      }
+      if(choose && [l,r].every(x=>x===null||['number','string','boolean'].includes(typeof x))){
+        return choose(path,l,r);
       }
       throw problem(412);
     }
     const data=merge(base.data,local.data,remote.data);
-    const database=merge(base.database||'',local.database||'',remote.database||'');
+    const database=merge(base.database||'',local.database||'',remote.database||'',0,['database']);
     const er=data.er?.model;
     if(er){
       const ids=new Set(er.entities.map(x=>x.id));
@@ -377,9 +450,9 @@
   async function sync(){
     const job=binding;
     if(!job||job.busy||job.blocked)return;
-    if(!navigator.onLine){showSync(t('Offline · saved locally','Offline · salvato in locale','离线 · 已保存到本机'));return;}
+    if(!navigator.onLine){showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return;}
     if(WS.current().deleted)return stopSync();
-    job.busy=true;paintStatus();
+    job.busy=true;job.http=0;paintStatus();
     job.ctl=new AbortController();
     const timeout=setTimeout(()=>job.ctl.abort(),45000);
     try {
@@ -387,13 +460,14 @@
         if(job!==binding)return;
         if(job.private||crypto.subtle){
           const row=await WS.file(job.private?privateSlot(WS.id):slot);
-          if(row?.uid!==job.uid)return detach();
+          if(row?.uid!==job.uid)return job.private?invalidatePrivate():detach();
           Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode});
         }
         job.pending=false;job.flushing=true;
-        dispatchEvent(new Event('nkdb:flush'));
-        job.flushing=false;
-        const snapshot=await pack(), local=await fingerprint(snapshot);
+        let snapshot;
+        try {snapshot=await WS.syncSnapshot();} finally {job.flushing=false;}
+        const local=await fingerprint(snapshot);
+        if(WS.writeFailed)throw Object.assign(Error(),{draftFailed:true});
         if(job.private&&job.mode==='push'&&job.base!==local)throw problem(412);
         if(job!==binding)return;
         let concurrent=false;
@@ -460,7 +534,12 @@
       });
     } catch(err){
       if(job!==binding)return;
-      if(err.status>=400 && err.status<500 && err.status!==429 || err instanceof SyntaxError){
+      job.http=err.status||0;
+      if(err.draftFailed){
+        job.pending=true;
+        job.failures=(job.failures||0)+1;
+        showSync(writeError());
+      }else if(err.status>=400 && err.status<500 && err.status!==429 || err instanceof SyntaxError){
         job.blocked=true;
         showSync(err.status===412 ? conflict : t('Sync paused. Check credentials, project format and ETag.','Sincronizzazione sospesa. Verifica credenziali, formato ed ETag.','同步暂停，请检查授权、项目格式和 ETag。'),true);
       }else{
@@ -480,7 +559,16 @@
   window.addEventListener('online',()=>schedule(50));
   window.addEventListener('focus',()=>schedule(500));
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(100);});
-  window.addEventListener('nkdb:changed',()=>{if(binding&&!binding.flushing){binding.pending=true;paintStatus();schedule();}});
+  window.addEventListener('nkdb:write-failed',()=>{
+    if(binding){binding.pending=true;showSync(writeError());}
+  });
+  window.addEventListener('nkdb:changed',()=>{
+    if(binding&&!binding.flushing){
+      binding.pending=true;
+      if(!binding.blocked)showSync(WS.writeFailed?writeError():pendingText());
+      schedule();
+    }
+  });
   resume();
   function cloud(main){
     const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
@@ -569,14 +657,14 @@
             if(!confirm(action+'\n'+WS.current().name+' · '+start+file+'\n'+keep))return;
             const auth='Basic '+b64(bytes(user.value+':'+pw.value));
             dispatchEvent(new Event('nkdb:flush'));
-            const initial=await fingerprint(await pack());
+            const initial=await fingerprint(await WS.syncSnapshot());
             await bind({url:start+encodeURIComponent(file),tag:etag,name:file,auth,mode,uid:unique(),base:initial});
           }
           button(t('Auto-sync','Sincronizza','自动同步')+' · '+file,()=>attach('push'),remote);
           button(t('Start from cloud','Parti dal cloud','从云端开始')+' · '+file,()=>attach('pull'),remote);
           button(t('Replace','Sostituisci','替换') + ' · ' + file, async()=>{
             if (!confirm(t('Replace this cloud file with the current project?', 'Sostituire il file cloud con il progetto corrente?', '用当前项目替换云端文件？') + '\n' + file)) return;
-            const data=await pack();
+            const data=await WS.syncSnapshot();
             if(base()!==start)throw Error();
             await request('PUT',encodeURIComponent(file),JSON.stringify(data),etag);
             return browse();
@@ -598,7 +686,7 @@
     });
     button(t('Create folder','Crea cartella','创建文件夹'),async()=>{if(!folder.value.trim())throw Error();await request('MKCOL')});
     button(t('Upload new copy','Carica una copia','上传新副本'),async()=>{
-      const data=await pack();
+      const data=await WS.syncSnapshot();
       await request('PUT',encodeURIComponent(data.name+'-'+unique()+'.nkdb'),JSON.stringify(data));
       return browse();
     });
@@ -625,13 +713,59 @@
       choices.dataset.choices='';
       resolve.append(choices);
       button(t('Download cloud copy','Scarica copia cloud','下载云端副本'),()=>DDB.io.download(job.name,JSON.stringify(obj),'application/json'),choices);
+      // A resolution is valid only for this exact pair of revisions.
+      if(job.ancestor && job.mode==='normal' && job.blocked){
+        const local=await WS.syncSnapshot();
+        const fields=[];
+        try{
+          mergeProject(job.ancestor,local,obj,(path,l,r)=>{
+            if(fields.length>=80 || path[0]==='database')throw problem(412);
+            fields.push({path,l,r});
+            return l;
+          });
+        }catch{fields.length=0;}
+        if(fields.length){
+          const group=document.createElement('fieldset');
+          group.className='ws-conflicts';
+          const title=document.createElement('legend');
+          title.textContent=t('Choose each value','Scegli ogni valore','逐项选择保留的值');
+          group.append(title);choices.append(group);
+          for(const field of fields){
+            const label=document.createElement('label');
+            label.textContent=field.path.join(' / ');
+            const select=document.createElement('select');
+            select.add(new Option('—',''));
+            select.add(new Option(t('Local','Locale','本机')+' · '+JSON.stringify(field.l),'l'));
+            select.add(new Option(t('Cloud','Cloud','云端')+' · '+JSON.stringify(field.r),'r'));
+            field.select=select; label.append(select);group.append(label);
+          }
+          button(t('Save merged version','Salva versione unita','保存合并版本'),async()=>{
+            const missing=fields.find(f=>!f.select.value);
+            if(missing){missing.select.focus();throw Error();}
+            await lock(async()=>{
+              if(binding!==job||!job.blocked||job.busy)throw problem(412);
+              const row=await WS.file(job.private?privateSlot(WS.id):slot);
+              if(row?.uid!==job.uid||row.tag!==job.tag)throw problem(412);
+              const verify=await fetch(job.url,{headers:{Authorization:job.auth,'If-None-Match':tag},credentials:'omit',
+                redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
+              if(verify.status!==304)throw problem(412);
+              let i=0;
+              const merged=mergeProject(job.ancestor,local,obj,()=>{const f=fields[i++];return f[f.select.value];});
+              await WS.replaceVersion(WS.id,merged,local,()=>binding===job&&job.blocked);
+              await saveTag(job,tag,await fingerprint(obj),obj);
+              job.blocked=false;job.pending=true;showSync(pendingText());
+              channel?.postMessage('changed');choices.remove();schedule(50);
+            });
+          },group);
+        }
+      }
       for(const [mode,question] of [
         ['pull',t('Replace local project','Sostituisci progetto locale','替换本机项目')],
         ['push',t('Replace cloud file','Sostituisci file cloud','替换云端文件')]]){
         button(question,async()=>{
           if(binding!==job||!confirm(question+'? '+job.name))return;
           dispatchEvent(new Event('nkdb:flush'));
-          const base=await fingerprint(await pack());
+          const base=await fingerprint(await WS.syncSnapshot());
           if(job.private){
             if(job.busy||!job.blocked)return;
             const key=privateSlot(WS.id);
@@ -687,7 +821,7 @@
     };
     body.append(remote);
   }
-  window.NKStorage={connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:'',
+  window.NKStorage={connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
     canPublish:()=>!binding&&!WS.json(enabled,false),
     syncPrivate:async()=>{if(binding?.private){binding.blocked=false;await sync();}else await resume();},cloud,settings,encode,unpack,restore,migrate};
 })();

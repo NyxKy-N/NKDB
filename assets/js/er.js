@@ -549,8 +549,9 @@
     }
 
     /* ---------- 查找 ---------- */
-    function getEntity(id) { return state.model.entities.find(function (e) { return e.id === id; }); }
-    function getRel(id) { return state.model.relationships.find(function (r) { return r.id === id; }); }
+    let renderIndex;
+    function getEntity(id) { return renderIndex ? renderIndex.entities.get(id) : state.model.entities.find(function (e) { return e.id === id; }); }
+    function getRel(id) { return renderIndex ? renderIndex.rels.get(id) : state.model.relationships.find(function (r) { return r.id === id; }); }
     function getIsa(id) { return state.model.isas.find(function (i) { return i.id === id; }); }
     function getNode(ntype, id) {
       if (ntype === 'entity') return getEntity(id);
@@ -1314,7 +1315,15 @@
         (role ? '<span class="role">' + esc(role) + '</span>' : '');
       overlayEl.appendChild(d);
     }
+    // Limit indexes to a synchronous paint. Undo and remote edits replace arrays.
     function drawEdges(preGeo) {
+      if (state.model.entities.length < 24) return paintEdges(preGeo);
+      const previous = renderIndex;
+      renderIndex = {entities:new Map(state.model.entities.map(e=>[e.id,e])),
+                     rels:new Map(state.model.relationships.map(r=>[r.id,r]))};
+      try { return paintEdges(preGeo); } finally { renderIndex = previous; }
+    }
+    function paintEdges(preGeo) {
       const geo = preGeo || computeGeo();
       const pos = layoutAttrs(geo);
       board?.paint();
@@ -2571,12 +2580,11 @@
     }
     function addEntity(opts) {
       opts = opts || {};
-      const c = viewCenter();
+      const c = opts.center || viewCenter();
       const name = uniqueFrom(state.model.entities, 'Entity');
       const ent = {
         id: uid('ent'), type: 'entity', name: name,
-        x: Math.round(c.x - 100 + (state.model.entities.length % 4) * 18),
-        y: Math.round(c.y - 60 + (state.model.entities.length % 4) * 14),
+        x: 0, y: 0,
         weak: false,
         attributes: []
       };
@@ -3724,6 +3732,16 @@
       span.addEventListener('blur', function () { finish(true); }, { once: true });
     }
     function dblClick(e) {
+      if (!e.defaultPrevented && !state.linking && !e.shiftKey && !e.altKey &&
+          !document.documentElement.classList.contains('ws-focus') &&
+          [canvasEl,worldEl,nodesEl,attrNodesEl,overlayEl].includes(e.target)) {
+        const rect=canvasEl.getBoundingClientRect();
+        addEntity({focusName:true,center:{
+          x:(e.clientX-rect.left-state.view.x)/state.view.s,
+          y:(e.clientY-rect.top-state.view.y)/state.view.s
+        }});
+        return;
+      }
       const attrEl = e.target.closest('[data-attr-node]');
       if (attrEl) {
         const a = findAttrModel(attrEl.dataset.attrId);

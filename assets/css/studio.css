@@ -1349,3 +1349,17 @@ body[data-route=home] #ws-tab-switch, #ws-tab-switch[hidden] {display:none;}
   .workspace-prefs .ws-toggle { width:100%; min-height:38px; margin:0; }
   .workspace-prefs .ws-table { max-width:100%; overflow:auto; }
 }
+
+.ws-shell .ws-cards.ws-list {grid-template-columns: minmax(0,1fr)}
+.ws-list .ws-preview {display:none}
+.ws-shell .ws-cards.ws-list article h2 {margin-block:4px}
+.ws-conflicts {min-width:0;border:1px solid var(--line);border-radius:12px}
+.ws-conflicts label {display:grid;gap:6px;margin-block:12px;overflow-wrap:anywhere}
+.ws-conflicts select {width:100%;min-width:0}
+.ws-shell :is(button,select,summary):focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+@media (prefers-reduced-motion:no-preference) {
+  .ws-shell button, #cloud-state {transition:background-color .12s,border-color .12s,transform .09s}
+  .ws-shell button:active:not(:disabled) {transform:scale(.98)}
+  .ws-dialog[open],.ws-versions[open]>div {animation:ws-enter .16s ease-out}
+  @keyframes ws-enter {from{opacity:0;transform:translateY(4px)}}
+}
