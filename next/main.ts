@@ -18,6 +18,7 @@ function mountZoom(host: HTMLElement, zoom: (scale:number)=>void) {
 }
 Object.assign(window,{nkZoom:mountZoom})
 import './panels'
+import './docking'
 import './projects'
 import './native'
 import './screens'

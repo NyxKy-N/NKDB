@@ -624,7 +624,8 @@
   }
 
   function setupSideResize(body,side,split=false){
-    const left=side==='left',direction=left?1:-1;
+    const left=side==='left';
+    const direction=()=>left!==body.classList.contains('nk-swapped')?1:-1;
     const panel=body.querySelector(split?'.tr-src':'.tool-'+side);
     if(!panel)return;
     const {desktop,handles}=panelState.get(body);
@@ -682,7 +683,7 @@
       e.preventDefault();
     });
     grip.addEventListener('pointermove',e=>{
-      if(drag&&e.pointerId===drag.id)draw(drag.width+direction*(e.clientX-drag.x));
+      if(drag&&e.pointerId===drag.id)draw(drag.width+direction()*(e.clientX-drag.x));
     });
     grip.addEventListener('pointerup',e=>end(e,true));
     for(const name of ['pointercancel','lostpointercapture'])grip.addEventListener(name,e=>end(e,false));
@@ -693,7 +694,7 @@
       if(e.key==='Enter')save(null);
       else if(e.key==='Home')save(min);
       else if(e.key==='End')save(max());
-      else save(Number(grip.getAttribute('aria-valuenow'))+direction*(e.key==='ArrowRight'?1:-1)*(e.shiftKey?32:8));
+      else save(Number(grip.getAttribute('aria-valuenow'))+direction()*(e.key==='ArrowRight'?1:-1)*(e.shiftKey?32:8));
     });
   }
 
@@ -771,6 +772,8 @@
     if(split&&!panelState.has(split)){
       initPanels(split,key);
       setupSideResize(split,'left',true);
+      const state=panelState.get(split);
+      window.nkDock?.(split,state,()=>{writePanels(split);applyPanels(split)});
       applyPanels(split);
     }
     const body = box.querySelector('.tool-body');
@@ -788,6 +791,8 @@
     buildQuickBar(box);
     setupSideResize(body,'left');
     setupSideResize(body,'right');
+    const state=panelState.get(body);
+    window.nkDock?.(body,state,()=>{writePanels(body);applyPanels(body)});
     applyPanels(body);
     setupSheetGrips(box, body);
     wrap.addEventListener('click', function (e) {
