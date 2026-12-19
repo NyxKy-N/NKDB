@@ -1,7 +1,7 @@
 /*!
  * app.js · 路由 + 首页 + 设置（语言 / 强调色）
  * 纯静态、无构建，hash 路由：#/ · #/tools/er · #/tools/noer · #/tools/ra · #/tools/translater · #/about
- * 工具脚本按路由懒加载（见 ROUTES.scripts / ensureRoute）
+ * 工具脚本按路由懒加载（见 router.ts / ensureRoute）
  */
 (function () {
   'use strict';
@@ -14,19 +14,7 @@
   const nav = document.getElementById('appNav');
 
 
-const ROUTES = {
-    '': { key: 'home', nav: 'home', title: 'NKDB · Database design teaching tools', scripts: ['assets/js/home-alt.js'] },
-    'tools/er': { key: 'er', nav: 'er', title: 'designER · Relational design', scripts: ['assets/js/minimap.js','assets/js/board.js','assets/js/er-schema.js', 'assets/js/er.js'] },
-    'tools/noer': { key: 'noer', nav: 'noer', title: 'noER · Document database design', scripts: ['assets/js/minimap.js','assets/js/noer.js'] },
-    'tools/ra': { key: 'ra', nav: 'ra', title: 'designQT basic · Relational algebra', scripts: ['assets/js/minimap.js','assets/js/ra.js'] },
-    'tools/translater': { key: 'translater', nav: 'translater', title: 'translatER · ER → relational schema', scripts: ['assets/js/er-schema.js', 'assets/js/er.js', 'assets/js/translater.js'] }
-  };
-
-  Object.entries(WS.modules).forEach(([key,label]) => {
-    ROUTES['tools/'+key] = { key, nav:key, title:label()+' · NKDB', scripts:['assets/js/er-schema.js','assets/js/recovery.js','assets/js/studio.js'] };
-  });
-  ROUTES.changelog = {key:'changelog', nav:'', title:'Changelog · NKDB', scripts:['assets/js/changelog.js']};
-  ROUTES['about'] = { key: 'about', nav: '', title: 'About · NKDB' };
+  const {parseRoute,routeReady,ensureRoute,loadStudio,loadRecovery,retry}=window.createNkRouter(WS.modules);
 
   /* ---------------- 界面（单一浅色主题） ---------------- */
   /* ---------------- 强调色（实现见 boot.js） ---------------- */
@@ -217,19 +205,21 @@ const ROUTES = {
       }
     });
     wireDesktopUpdate(m);
-    Promise.all([loadScript('assets/js/recovery.js'),loadScript('assets/js/studio.js')]).then(() => {
-      if (m.isConnected) WS.mountPreferences(m.querySelector('.workspace-prefs'));
-    }).catch(err => DDB.ui.toast(err.message, 'err'));
+    const area=m.querySelector('.workspace-prefs');
+    function mountSettings(){
+      area.replaceChildren();
+      loadStudio().then(() => {
+        if (m.isConnected) WS.mountPreferences(area);
+      }).catch(() => {
+        if(!m.isConnected)return;
+        DDB.ui.toast(WS.t('Could not load preferences','Impossibile caricare le preferenze','无法加载偏好设置'),'err');
+        retry(area,WS.t('Retry','Riprova','重试'),mountSettings);
+      });
+    }
+    mountSettings();
   }
 
   /* ---------------- 首页 ---------------- */
-
-  function parseRoute() {
-    const raw = String(location.hash || '').split('?join=')[0].replace(/^#\/?/, '').replace(/\/+$/, '');
-    if(/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)) return ROUTES['tools/projects'];
-    if (/^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)) return ROUTES.changelog;
-    return ROUTES[raw] || ROUTES[''];
-  }
 
   function syncPillActive(route) {
     const pill = document.querySelector('.app-header .header-right [data-nav-pill]');
@@ -251,34 +241,7 @@ const ROUTES = {
   let altUnmount = null;
 
   /* ---------------- 按路由懒加载工具脚本 ---------------- */
-  const SCRIPT_CACHE = {};
-  function loadScript(src) {
-    if (!SCRIPT_CACHE[src]) {
-      SCRIPT_CACHE[src] = new Promise(function (resolve, reject) {
-        const el = document.createElement('script');
-        el.src = src;
-        el.async = false;
-        el.onload = function () { resolve(src); };
-        el.onerror = function () { delete SCRIPT_CACHE[src]; el.remove(); reject(new Error('load failed: ' + src)); };
-        document.head.appendChild(el);
-      });
-    }
-    return SCRIPT_CACHE[src];
-  }
-  if (WS.json('dav-active-'+WS.id,false)||sessionStorage.getItem('nkdb:private:'+WS.id)) loadScript('assets/js/recovery.js').catch(()=>{});
-  function ensureRoute(route) {
-    const list = (route && route.scripts) || [];
-    // Dynamic classic scripts with async=false execute in insertion order.
-    return Promise.all(list.filter(src=>src!=='assets/js/er.js'||!DDB.tools?.er).map(loadScript));
-  }
-  function routeReady(route) {
-    // translatER and report import also register designER, without its canvas.
-    if (route.key==='er' && (!window.boardTools || !window.nkMap)) return false;
-    if (route.key === 'home') return !!window.DDB_HOMEALT;
-    if (route.key === 'about') return true;
-    if (route.key === 'changelog') return !!(window.mountChangelog);
-    return !!(DDB.tools && DDB.tools[route.key]);
-  }
+  if (WS.json('dav-active-'+WS.id,false)||sessionStorage.getItem('nkdb:private:'+WS.id)) loadRecovery().catch(()=>{});
 
   function showHome() {
     if (!window.DDB_HOMEALT) {
@@ -868,9 +831,9 @@ const ROUTES = {
       view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
       ensureRoute(route).then(() => { if (ticket === revision) renderNow(); }, function (err) {
         if (ticket !== revision) return;
-        for (const src of route.scripts || []) delete SCRIPT_CACHE[src];
         console.error('[NKDB] route load failed', err);
         view.innerHTML = '<div class="home"><div class="err-note">' + WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。') + '</div></div>';
+        retry(view.querySelector('.err-note'),WS.t('Retry','Riprova','重试'),render);
       });
       return;
     }

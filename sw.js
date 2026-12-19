@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v11';
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v12';
 const shell = [
   './',
   './index.html',
@@ -14,7 +14,7 @@ const shell = [
   ...[
     'version', 'changelog', 'workspace',
     'studio','recovery',
-    'app', 'site-update',
+    'router', 'app', 'site-update',
     'boot',
     'network',
     'peerjs.min',

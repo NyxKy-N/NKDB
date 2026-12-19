@@ -9,7 +9,7 @@ const destination = exam ? 'dist-exam' : 'dist'
 const compile = (entry,plugins=[]) => build({
   plugins,
   publicDir:false,
-  define:{__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
+  define:{__NEXT__:'true',__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
   build:{write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
 })
 // Keep serving the last successful preview while both bundles compile.
@@ -70,15 +70,10 @@ async function prepare(){
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
   if (exam) stripExam(out)
   const layouts=mountViews(out,exam)
-  const [result,disk,services]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts")])
+  const [result,disk,services,router]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts")])
   // One shared runtime for all tools. The landing page does not load it.
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
-  const app=out+'/assets/js/app.js'
-  const hook='const list = (route && route.scripts) || [];'
-  const source=readFileSync(app,'utf8').replace("'assets/js/board.js',",'')
-  if(!source.includes(hook))throw Error('Missing tool loader')
-  writeFileSync(app,source.replace(hook,hook.replace('const','let')+
-    " if(list.some(x=>/\\/(studio|er|ra|noer|translater)\\.js$/.test(x)))list=['assets/js/next.js',...list];"))
+  writeFileSync(out+'/assets/js/router.js',router[0].output[0].code)
   const sw=out+'/sw.js'
   unlinkSync(out+'/assets/js/board.js')
   writeFileSync(sw,readFileSync(sw,'utf8').replace("'minimap', 'board',","'minimap',").replace("'version', 'changelog'","'version', 'next', 'changelog'"))
