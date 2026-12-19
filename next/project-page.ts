@@ -15,7 +15,7 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
-declare const WS:{tabs:()=>Project[],readProject:(id:string)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
+declare const WS:{focusResult:object,tabs:()=>Project[],readProject:(id:string)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
  cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string)=>Promise<string|null>,
  purge:(id:string)=>Promise<void>,syncSnapshot:()=>Promise<Archive>,header:()=>void,install:Task,kinds:string[],
  replaceVersion:(pid:string,o:Archive)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
@@ -96,7 +96,12 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         if (!box.open || !box.isConnected || reads.get(box)!==token) return;
         versions.set(pid, {history,body});
         body.replaceChildren()
-        historyView(body,pid,history,t)
+        historyView(body,pid,history,t,(a,b,graph,output)=>{
+          const left=history[a],right=history[b]
+          const title='− '+left.label+' / + '+right.label
+          if(graph)WS.compareER(left.obj.data.er?.model,right.obj.data.er?.model,title)
+          else compareView(output,left.obj.data,right.obj.data,(left.obj.database||'')!==(right.obj.database||''),t,title)
+        })
         if(pid===id)NKStorage.remoteHistory(body,history);
       } catch(err) { if(reads.get(box)===token&&box.isConnected){body.textContent='—';fail(err)} }
     }, true);
@@ -353,7 +358,8 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         if (box.childElementCount) return mountView(null,box);
         const old = history[i].obj, now = await WS.readProject(pid);
         if(box.isConnected&&versions.get(pid)?.history===history)
-          compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t)
+          compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t,undefined,
+            pid===id?target=>{WS.focusResult=target;go('er')}:undefined)
       },
     });
   }

@@ -1,3 +1,4 @@
+import {compareDiagram} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
@@ -313,55 +314,7 @@ declare const window:Window & typeof globalThis & {
     DDB_BOOT.theme(p);
   }
   function compareER(before:Model, after:Model, title:string) {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'ws-dialog ws-compare';
-    dlg.dataset.i18nSkip = '';
-    const esc = (x:unknown) => DDB.util.esc(String(x ?? ''));
-    const index = (m:Model) => new Map([...(m?.entities || []), ...(m?.relationships || [])].map(n => [n.id,n]));
-    const prev = index(before), now = index(after), union = new Map([...prev,...now]);
-    const labels = [t('Added','Aggiunti','新增'),t('Removed','Rimossi','删除'),t('Changed','Modificati','修改')];
-    const colors = ['#13764d','#ba3449','#6840bd','#626779'];
-    const entries = [], shapes = [], lines = [];
-    const points = new Map();
-    const attrs = (n?:Entity):string[] => (n?.attributes || n?.children || []).flatMap(a => [a.name,...attrs(a)]);
-    const coord = (v:number) => Number.isFinite(+v) ? +v : 0;
-    let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
-    for (const [id,n] of union) {
-      const old = prev.get(id), next = now.get(id);
-      const state = !old ? 0 : !next ? 1 : JSON.stringify(old)!==JSON.stringify(next) ? 2 : 3;
-      const mark = ['+','−','Δ',''][state], color = colors[state];
-      const x = coord(n.x)+85, y = coord(n.y)+32;
-      points.set(id,{x,y,color});
-      left=Math.min(left,x); top=Math.min(top,y); right=Math.max(right,x); bottom=Math.max(bottom,y);
-      if(old && next && (old.x!==next.x || old.y!==next.y)){
-        const ox=coord(old.x)+85,oy=coord(old.y)+32;
-        left=Math.min(left,ox);top=Math.min(top,oy);right=Math.max(right,ox);bottom=Math.max(bottom,oy);
-        lines.push('<circle cx="'+ox+'" cy="'+oy+'" r="7" stroke="'+color+'" fill="none"/><line x1="'+ox+'" y1="'+oy+'" x2="'+x+'" y2="'+y+'" stroke="'+color+'" stroke-dasharray="6 4" stroke-width="2"/>');
-        entries.push('<li>'+t('Moved','Spostato','移动')+' · '+esc(n.name)+' ('+(ox-85)+', '+(oy-32)+') → ('+(x-85)+', '+(y-32)+')</li>');
-      }
-      const label = mark+' '+String(n.name || id);
-      const shape = n.participants ? '<polygon points="-98,0 0,-42 98,0 0,42"/>' : '<rect x="-89" y="-30" width="178" height="60" rx="9"/>';
-      shapes.push('<g transform="translate('+x+' '+y+')" stroke="'+color+'" stroke-width="3" fill="var(--panel,#fff)"><title>'+esc(label)+'</title>'+shape+
-        '<text text-anchor="middle" y="5" stroke="none" fill="currentColor" font-size="14">'+esc(label.slice(0,19))+'</text></g>');
-      if (state < 3) {
-        const describe = (row?:Entity) => row ? [row.name,...attrs(row)].join(' · ') : '';
-        entries.push('<li><b style="border-left:5px solid '+color+'">'+esc(mark+' '+labels[state])+'</b> '+esc([describe(old),describe(next)].filter(Boolean).join(' → '))+'</li>');
-      }
-    }
-    for (const [id,n] of union) {
-      const a=points.get(id);
-      for (const p of n.participants || []) {
-        const b=points.get(p.entityId);
-        if (b) lines.push('<line x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="'+a.color+'" stroke-width="2"/>');
-      }
-    }
-    dlg.innerHTML='<header><b>'+esc(title)+'</b><button class="btn">'+t('Close','Chiudi','关闭')+'</button></header>'+
-      (points.size ? '<div class="ws-graph"><svg role="img" viewBox="'+[left-118,top-65,right-left+236,bottom-top+130].join(' ')+'" style="width:'+Math.max(480,right-left+236)+'px">'+lines.join('')+shapes.join('')+'</svg></div>' : '')+
-      (entries.length ? '<ul>'+entries.join('')+'</ul>' : '<p>'+t('No ER changes','Nessuna modifica ER','ER 图无变化')+'</p>');
-    dlg.querySelector('button')!.onclick=()=>dlg.close();
-    dlg.onclose=()=>dlg.remove();
-    document.body.append(dlg);
-    dlg.showModal();
+    compareDiagram(before,after,title,t)
   }
   let installer:(Event&{prompt:()=>Promise<void>})|null;
   addEventListener('beforeinstallprompt',e=>{installer=e as Event&{prompt:()=>Promise<void>};});

@@ -1,5 +1,6 @@
 type Kind='add'|'remove'|'edit'|'move'
-export type Change={tool:string,path:string,kind:Kind,before?:string,after?:string}
+type Target={kind:string,id:string,attr?:string}
+export type Change={target?:Target,tool:string,path:string,kind:Kind,before?:string,after?:string}
 type Row=Record<string,unknown>
 const record=(o:unknown):o is Row=>o!==null&&typeof o==='object'&&!Array.isArray(o)
 const show=(v:unknown)=>v===undefined?undefined:JSON.stringify(v)
@@ -18,12 +19,12 @@ function ids(rows:unknown[]){
 export function differences(saved:Row,current:Row){
   const result:Change[]=[]
   for(const tool of new Set([...Object.keys(saved),...Object.keys(current)])){
-    const compare=(a:unknown,b:unknown,path:string,depth:number)=>{
+    const compare=(a:unknown,b:unknown,path:string,depth:number,target?:Target)=>{
       if(Object.is(a,b))return
       if(depth<100){
         if(record(a)&&record(b)){
           for(const k of new Set([...Object.keys(a),...Object.keys(b)]))
-            compare(Object.hasOwn(a,k)?a[k]:undefined,Object.hasOwn(b,k)?b[k]:undefined,path+'/'+part(k),depth+1)
+            compare(Object.hasOwn(a,k)?a[k]:undefined,Object.hasOwn(b,k)?b[k]:undefined,path+'/'+part(k),depth+1,target)
           return
         }
         if(Array.isArray(a)&&Array.isArray(b)){
@@ -33,18 +34,24 @@ export function differences(saved:Row,current:Row){
             const order=[...left.keys()].filter(k=>right.has(k))
             const next=[...right.keys()].filter(k=>left.has(k))
             if(order.some((id,i)=>next[i]!==id))
-              result.push({tool,path,kind:'move',before:show(order),after:show(next)})
+              result.push({target,tool,path,kind:'move',before:show(order),after:show(next)})
             for(const id of new Set([...left.keys(),...right.keys()])){
               const prev=left.get(id),now=right.get(id)
               const name=now?.name??prev?.name
               const title=typeof name==='string'&&name?part(name)+' ':''
-              compare(prev,now,path+'/'+title+'['+part(id)+']',depth+1)
+              let focus=target
+              if(tool==='er'&&now){
+                if(path==='/model/entities'||path==='/model/relationships')
+                  focus={kind:path.endsWith('entities')?'entity':'relationship',id}
+                else if(target&&(path.endsWith('/attributes')||path.endsWith('/children')))focus={...target,attr:id}
+              }
+              compare(prev,now,path+'/'+title+'['+part(id)+']',depth+1,focus)
             }
-          }else for(let i=0;i<Math.max(a.length,b.length);i++)compare(a[i],b[i],path+'/'+i,depth+1)
+          }else for(let i=0;i<Math.max(a.length,b.length);i++)compare(a[i],b[i],path+'/'+i,depth+1,target)
           return
         }
       }
-      result.push({tool,path:path||'/',kind:a===undefined?'add':b===undefined?'remove':'edit',before:show(a),after:show(b)})
+      result.push({target,tool,path:path||'/',kind:a===undefined?'add':b===undefined?'remove':'edit',before:show(a),after:show(b)})
     }
     compare(Object.hasOwn(saved,tool)?saved[tool]:undefined,Object.hasOwn(current,tool)?current[tool]:undefined,'',0)
   }

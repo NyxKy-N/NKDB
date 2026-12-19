@@ -4,7 +4,7 @@ import type {Translate} from './projects'
 
 type Summary={at:number,author?:string,label:string,manual?:boolean,recovery?:boolean}
 
-export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:Translate){
+export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:Translate,pair:(a:number,b:number,graph:boolean,output:HTMLElement)=>void){
   const button=(command:string,label:string)=>h('button',{'data-do':command,type:'button'},label)
   const manual:VNode[]=[],automatic:VNode[]=[]
   versions.forEach(({label,at,author,manual:saved,recovery},index)=>{
@@ -21,9 +21,34 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
       h('div',{'data-diff':index})
     ]))
   })
+  let a=versions.length-1,b=0
+  const panel=(event:Event)=>(event.currentTarget as HTMLElement).closest('[data-version-pair]')!.querySelector<HTMLElement>('[data-pair-output]')!
+  const picker=(first:boolean)=>h('select',{
+    style:{maxWidth:'100%'},'aria-label':first?t('Before','Prima','之前'):t('After','Dopo','之后'),
+    onChange:(e:Event)=>{
+      const index=Number((e.target as HTMLSelectElement).value)
+      if(first)a=index;else b=index
+      render(null,panel(e))
+    }
+  },versions.map((v,i)=>h('option',{value:i,selected:i===(first?a:b)},new Date(v.at).toLocaleString()+' · '+v.label+' · '+(v.author||''))))
+  const review=(event:Event,graph:boolean)=>{
+    const output=panel(event)
+    if(a===b){render(h('p',t('Choose two different versions','Scegli due versioni diverse','请选择两个不同版本')),output);return}
+    pair(a,b,graph,output)
+  }
   const size=new Blob([JSON.stringify(versions)]).size
   render(h(Fragment,[
     h('small',versions.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(size/1048576).toFixed(2)+' MiB'),
+    versions.length<2?null:h('details',{class:'ws-fold','data-version-pair':''},[
+      h('summary',t('Compare two versions','Confronta due versioni','比较两个历史版本')),
+      h('label',[t('Before','Prima','之前'),picker(true)]),
+      h('label',[t('After','Dopo','之后'),picker(false)]),
+      h('div',{class:'ws-row'},[
+        h('button',{type:'button',onClick:(e:Event)=>review(e,false)},t('Fields','Campi','字段对比')),
+        h('button',{type:'button',onClick:(e:Event)=>review(e,true)},t('Diagram','Diagramma','图形对比'))
+      ]),
+      h('div',{'data-pair-output':''})
+    ]),
     h('strong',t('Manual saves','Salvataggi manuali','手动保存')),
     ...(manual.length?manual:[h('p',t('No saves yet','Nessun salvataggio','暂无手动版本'))]),
     ...(automatic.length?[
@@ -33,7 +58,7 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
   ]),body)
 }
 
-export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate){
+export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate,heading?:string,jump?:(target:NonNullable<Change['target']>)=>void){
   const rows=differences(saved,now)
   const tools=new Map([['er','designER'],['translater','translatER'],['noer','noER'],['ra','designQT']])
   const toolName=(key:string)=>tools.get(key)??key
@@ -54,7 +79,7 @@ export function compareView(box:Element,saved:Record<string,unknown>,now:Record<
     const visible=filtered.slice(start,start+pageSize)
     const previous=t('Previous','Precedente','上一页'),next=t('Next','Avanti','下一页')
     render(h(Fragment,[
-      h('small',t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目')),
+      h('small',heading??t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目')),
       databaseChanged?h('strong',t('Database changed','Database modificato','数据库有变更')):null,
       rows.length?h('div',{class:'ws-row'},[
         select(t('All tools','Tutti gli strumenti','所有工具'),tool,[...new Set(rows.map(r=>r.tool))],toolName,v=>tool=v),
@@ -68,6 +93,7 @@ export function compareView(box:Element,saved:Record<string,unknown>,now:Record<
       ]):null,
       ...visible.map(row=>h('div',{'data-change':row.kind},[
         h('small',{style:{overflowWrap:'anywhere'}},toolName(row.tool)+' · '+names[row.kind]+' · '+row.path),
+        jump&&row.target?h('button',{type:'button','data-jump':'',onClick:()=>jump(row.target!)},t('Locate in designER','Trova in designER','在 designER 定位')):null,
         h('pre',[
           row.before===undefined?null:h('span',{style:{display:'block',textDecoration:'line-through'}},'− '+row.before),
           row.after===undefined?null:h('strong',{style:{display:'block'}},'+ '+row.after)

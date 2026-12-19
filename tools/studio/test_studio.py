@@ -78,7 +78,10 @@ with sync_playwright() as pw:
     page.wait_for_selector('[data-do="restore:0:local"]')
     page.evaluate("WS.save('notes',{text:'after version'})")
     action("graph:0:local")
-    assert page.locator("dialog.ws-compare svg g").count()==2
+    if page.locator("dialog.ws-compare canvas").count():
+        page.wait_for_selector("dialog.ws-compare canvas[data-drawn='2']")
+    else:
+        assert page.locator("dialog.ws-compare svg g").count()==2
     page.locator("dialog.ws-compare button").click()
     action("diff:0:local")
     assert "after version" in page.locator("[data-diff] pre").inner_text()
