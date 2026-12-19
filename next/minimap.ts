@@ -155,13 +155,16 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       // At overview scale a full ER can contain tens of thousands of
       // overlapping line segments. Batch them in bounded paths for raster.
       if(stems){
+        // Avoid one unbounded stroke on the UI thread after a dense edit.
+        let count=0
         bg.beginPath()
         for(const id in stems){
           const {p1,p2}=stems[id]
           bg.moveTo(p1.x,p1.y)
           bg.lineTo(p2.x,p2.y)
+          if(++count===256){bg.stroke();bg.beginPath();count=0}
         }
-        bg.stroke()
+        if(count)bg.stroke()
       }
       if(paths.size<1000){
         for(const p of paths.values())bg.stroke(p)
