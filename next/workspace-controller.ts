@@ -1,3 +1,4 @@
+import {draftRecovery} from './draft-recovery'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
 type Model={entities?:Entity[],relationships?:Entity[]}
@@ -117,6 +118,14 @@ declare const window:Window & typeof globalThis & {
       timer = setTimeout(autoCheckpoint,interval+20 - (Date.now() - lastSnapshot));
       return;
     }
+    const verifyCapturedDrafts=()=>{
+      for(const [k,revision] of pending??[]){
+        if(kinds.includes(k)&&unconfirmed.get(k)===revision&&baseline.has(k)&&baseline.get(k)!==stored(k)){
+          throw Object.assign(Error('Draft changed in another window'),{status:412})
+        }
+      }
+    }
+    verifyCapturedDrafts()
     const savedData = data();
     const outgoing=(!label||manual) && window.NKStorage?.queueVersion();
 
@@ -125,6 +134,7 @@ declare const window:Window & typeof globalThis & {
     const task=writes.then(async()=>{
       const bytes=await file(id+'/db')
       const obj={format:'deepDB/2',name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
+      verifyCapturedDrafts()
       const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
       if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
       if(delay!==0)return;
@@ -132,8 +142,9 @@ declare const window:Window & typeof globalThis & {
       if(window.nkStore)await window.nkStore(id,obj);
       autoWarning=false
       if(outgoing)dispatchEvent(new Event('nkdb:version'));
+      verifyCapturedDrafts()
       if (pending) for (const [k, revision] of pending) {
-        if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
+        if (unconfirmed.get(k) === revision) {unconfirmed.delete(k); recovery.clear(k)}
       }
     }).finally(()=>{saving--})
     writes=task.catch(()=>{})
@@ -156,6 +167,7 @@ declare const window:Window & typeof globalThis & {
     flush:()=>flush(),uid:DDB.util.uid,hasTabs:()=>!!json<string[]>('tabs',[]).length,set,tabs,
     toast:(...args)=>DDB.ui.toast(...args),stored,baseline})
 
+  const recovery=draftRecovery({id,db,kinds,t,current,readProject,create,notify:msg=>DDB.ui.toast(msg,'warn')})
   window.addEventListener('storage', e => {
     if (e.key === key + 'prefs') prefs();
     if (e.key === key + 'tabs') header();
@@ -181,7 +193,7 @@ declare const window:Window & typeof globalThis & {
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   window.addEventListener('beforeunload', e => {
     flush();
-    if (!unconfirmed.size && !failed.size && !DDB.room?.saveFailed) return;
+    if (!saving && !unconfirmed.size && !failed.size && !DDB.room?.saveFailed) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -197,7 +209,7 @@ declare const window:Window & typeof globalThis & {
       }
       // A named local copy is synchronous. The checkpoint remains a separate
       // operation, and manualSave re-arms the close warning on failure.
-      if (!DDB.room?.guest) unconfirmed.delete(k);
+      // Acknowledge only after both the history and native mirror commit.
       if (DDB.room?.active) DDB.room.saveTogether(args[0]);
       else manualSave(args[0]);
     }
@@ -209,7 +221,7 @@ declare const window:Window & typeof globalThis & {
       if (conflict(k,null)) return false;
       const ok = clear(k);
       record(k, null, ok);
-      if (ok) { baseline.set(k,null); dispatchEvent(new Event('nkdb:changed')); }
+      if (ok) { recovery.clear(k); baseline.set(k,null); dispatchEvent(new Event('nkdb:changed')); }
       return ok;
     } catch { return false; }
   };
@@ -240,6 +252,10 @@ declare const window:Window & typeof globalThis & {
     }
     alertStatus(t('Draft saved locally', 'Bozza salvata in locale', '草稿已保存在本机') + ' ' + new Date().toLocaleTimeString());
     dispatchEvent(new Event('nkdb:changed'));
+    if(!initial&&unconfirmed.has(k)&&!DDB.room?.guest){
+      const raw=baseline.get(k)
+      if(raw)recovery.keep(k,raw)
+    }
     changed = true;
     const nodes = v?.model?.entities;
     try {

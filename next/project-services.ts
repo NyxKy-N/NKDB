@@ -239,6 +239,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       try{
         if(!expired())return tx.abort()
         for(const path of files)tx.objectStore('files').delete(path)
+        if(!disk)tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
         write(key+'projects',JSON.stringify(list().filter(p=>p.id!==pid)))
         for(const kind of kinds)write(original(kind)+(pid==='local'?'':':'+pid),null)
         write(key+'dav-active-'+pid,null)
@@ -247,6 +248,13 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     if(disk){
       await disk.flush(files.slice(0,2))
       await Promise.all(files.slice(2).map(k=>file(k,null)))
+      const recoveryDB=await db()
+      await new Promise<void>((ok,no)=>{
+        const tx=recoveryDB.transaction('files','readwrite')
+        tx.oncomplete=()=>ok()
+        tx.onabort=()=>no(tx.error)
+        tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
+      })
     }
   }
   type Draft={model?:unknown,tables?:unknown}
