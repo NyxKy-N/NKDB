@@ -1,0 +1,225 @@
+/* Each instance belongs to one editor. Camera and preferences stay local. */
+type Rect={x:number,y:number,w:number,h:number}
+type Marker=Rect&{selected:boolean,minor:boolean,locked:boolean}
+type Camera={x:number,y:number,s:number}
+type Preferences={size:number,corner:number,collapsed:boolean,opacity:number}
+declare const WS:{
+  t:(en:string,it:string,zh:string)=>string
+  json:(key:string,base:object)=>Partial<Preferences>
+  set:(key:string,value:Preferences)=>void
+}
+export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true) {
+  const t = WS.t, small = matchMedia('(max-width:640px)').matches;
+  const key = 'map:'+kind+(small?':compact':':wide');
+  const prefs = {size:1,corner:3,collapsed:small,opacity:95,...WS.json(key,{})};
+  const box = document.createElement('aside');
+  box.className='nk-map'; box.hidden=true; box.dataset.i18nSkip='';
+  const title=t('Minimap','Minimappa','小地图');
+  box.setAttribute('aria-label',title);
+  const bar=document.createElement('div'), map=document.createElement('canvas');
+  bar.className='nk-map-head';
+  map.tabIndex=0;
+  map.setAttribute('aria-label',title+' · '+t('Arrows to pan, + or − to zoom, Home to fit','Frecce per spostare, + o − per zoom, Home per adattare','方向键平移，加减缩放，Home 适应全图'));
+  box.append(bar,map); canvas.append(box);
+  let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
+  const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
+  const layer=document.createElement('canvas')
+  let previous='',dirty=true
+  const changed=new Set<Element>()
+  const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
+  const shapes=selector+',svg path[d],svg line'
+  const collect=(el:Element)=>{
+    if(el.matches(shapes)||paths.has(el)||nodes.has(el))changed.add(el)
+    for(const child of el.querySelectorAll(shapes))changed.add(child)
+  }
+  collect(world)
+  const schedule=()=>{if(!frame) frame=requestAnimationFrame(draw)};
+  function configure(){
+    box.dataset.corner=String(prefs.corner);
+    box.style.setProperty('--map-width',[144,212,296][prefs.size]+'px');
+    box.style.setProperty('--map-opacity',String(prefs.opacity/100));
+    map.hidden=prefs.collapsed;
+    fold.setAttribute('aria-expanded',String(!prefs.collapsed));
+    for(const child of bar.children) if(child instanceof HTMLElement&&child!==fold) child.hidden=prefs.collapsed;
+    schedule();
+  }
+  function button(label:string,text:string,fn:()=>void){
+    const b=document.createElement('button');
+    b.type='button'; b.title=label;b.setAttribute('aria-label',label);b.textContent=text;
+    b.onclick=()=>{fn();configure();WS.set(key,prefs)};
+    bar.append(b);return b;
+  }
+  const fold=button(title,title,()=>prefs.collapsed=!prefs.collapsed);
+  button(t('Size','Dimensione','大小'),'⤢',()=>prefs.size=(prefs.size+1)%3);
+  button(t('Corner','Angolo','位置'),'◩',()=>prefs.corner=(prefs.corner+1)%4);
+  button(t('Opacity','Opacità','透明度'),'◐',()=>prefs.opacity=prefs.opacity===95?65:prefs.opacity===65?40:95);
+  for(const name of ['pointerdown','pointermove','pointerup','mousedown','touchstart','click','dblclick','keydown','wheel'])
+    box.addEventListener(name,e=>e.stopPropagation());
+  function scan(){
+    for(const el of changed){
+      if(!world.contains(el)){nodes.delete(el);paths.delete(el);continue}
+      if(el instanceof HTMLElement&&el.matches(selector)){
+        const minor=el.matches('[data-attr-node],.er-attr')
+        const pose=el.style.transform?new DOMMatrixReadOnly(el.style.transform):undefined
+        const x=pose?.e??(parseFloat(el.style.left)||0), y=pose?.f??(parseFloat(el.style.top)||0)
+        const diameter=el.dataset.ownerKind==='attr'?12:18
+        // Dynamic cards and comments can wrap. Only read their border box
+        // when their own content changes, never on a camera update.
+        const w=minor?(el.classList.contains('is-composite')?34:diameter):parseFloat(el.style.width)||el.offsetWidth
+        const h=minor?diameter:parseFloat(el.style.height)||el.offsetHeight
+        if(!w||!h)nodes.delete(el)
+        else nodes.set(el,{x,y,w,h,minor,selected:el.matches('.selected,.ws-selected,.is-selected'),locked:el.classList.contains('ws-locked')})
+      }else if((el instanceof SVGPathElement||el instanceof SVGLineElement)&&!el.closest('defs,button,[data-node],.noer-node')){
+        // Editor edges are in world units. Compose only SVG-local transforms.
+        let path:Path2D
+        if(el instanceof SVGLineElement){
+          path=new Path2D()
+          path.moveTo(el.x1.baseVal.value,el.y1.baseVal.value)
+          path.lineTo(el.x2.baseVal.value,el.y2.baseVal.value)
+        }else path=new Path2D(el.getAttribute('d')||'')
+        for(let g:Element|null=el;g instanceof SVGGraphicsElement;g=g.parentElement){
+          if(!g.hasAttribute('transform'))continue
+          const matrix=new DOMMatrix()
+          for(const op of g.transform.baseVal)matrix.multiplySelf(op.matrix)
+          const next=new Path2D()
+          next.addPath(path,matrix);path=next
+        }
+        paths.set(el,path)
+      }else{nodes.delete(el);paths.delete(el)}
+    }
+    changed.clear()
+    dirty=true
+  }
+  let bounds:Rect|undefined
+  function draw(){
+    frame=0;
+    if(!canvas.isConnected)return;
+    if(!enabled()){
+      box.hidden=true
+      changed.clear();nodes.clear();paths.clear()
+      bounds=undefined
+      return
+    }
+    if(box.hidden&&!changed.size&&!nodes.size)collect(world)
+    if(changed.size)scan();
+    box.hidden=!nodes.size;
+    if(box.hidden||prefs.collapsed)return;
+    const w=map.clientWidth,h=map.clientHeight,d=devicePixelRatio||1;
+    if(!w||!h)return;
+    if(map.width!==Math.round(w*d)||map.height!==Math.round(h*d)){map.width=Math.round(w*d);map.height=Math.round(h*d)}
+    const v=state.view,view={x:-v.x/v.s,y:-v.y/v.s,w:canvas.clientWidth/v.s,h:canvas.clientHeight/v.s};
+    let x=view.x,y=view.y,r=x+view.w,b=y+view.h;
+    if(dirty||!bounds){
+      let x=Infinity,y=Infinity,r=-Infinity,b=-Infinity
+      for(const n of nodes.values()){x=Math.min(x,n.x);y=Math.min(y,n.y);r=Math.max(r,n.x+n.w);b=Math.max(b,n.y+n.h)}
+      bounds={x,y,w:r-x,h:b-y}
+    }
+    x=Math.min(x,bounds.x);y=Math.min(y,bounds.y)
+    r=Math.max(r,bounds.x+bounds.w);b=Math.max(b,bounds.y+bounds.h)
+    const k=Math.min((w-14)/(r-x),(h-14)/(b-y));
+    if(!drag)transform={k,x:w/2-(x+r)*k/2,y:h/2-(y+b)*k/2,view};
+    const a=transform,ctx=map.getContext('2d')
+    if(!a||!ctx)return
+    const key=[map.width,map.height,d,a.x,a.y,a.k].join(',')
+    const css=getComputedStyle(box),accent=css.getPropertyValue('--accent').trim()
+    if(dirty||key!==previous){
+      layer.width=map.width;layer.height=map.height
+      const bg=layer.getContext('2d')
+      if(!bg)return
+      bg.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
+      const ink=css.getPropertyValue('--ink').trim()
+      bg.strokeStyle=css.getPropertyValue('--muted').trim()||ink
+      bg.lineWidth=1/a.k;bg.globalAlpha=.6
+      for(const p of paths.values())bg.stroke(p)
+      for(const n of nodes.values()){
+        bg.globalAlpha=n.minor?.48:1
+        bg.fillStyle=n.selected?ink:accent
+        bg.fillRect(n.x,n.y,Math.max(2/a.k,n.w),Math.max(2/a.k,n.h))
+        if(n.locked)bg.strokeRect(n.x,n.y,n.w,n.h)
+      }
+      previous=key;dirty=false
+    }
+    ctx.resetTransform();ctx.globalAlpha=1
+    ctx.clearRect(0,0,map.width,map.height);ctx.drawImage(layer,0,0)
+    ctx.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
+    ctx.globalAlpha=.12;ctx.fillStyle=accent;ctx.fillRect(view.x,view.y,view.w,view.h);
+    ctx.globalAlpha=1;ctx.strokeStyle=accent;ctx.lineWidth=1.6/a.k;ctx.strokeRect(view.x,view.y,view.w,view.h);
+  }
+  function point(e:MouseEvent){
+    const r=map.getBoundingClientRect(),a=transform!;
+    return {x:(e.clientX-r.left-a.x)/a.k,y:(e.clientY-r.top-a.y)/a.k};
+  }
+  function center(x:number,y:number){
+    const v=state.view;
+    v.x=canvas.clientWidth/2-x*v.s;v.y=canvas.clientHeight/2-y*v.s;
+    applyView();schedule();
+  }
+  function zoom(x:number,y:number,ratio:number){
+    const v=state.view,s=Math.max(.2,Math.min(2.2,v.s*ratio));
+    v.x+=x*(v.s-s);v.y+=y*(v.s-s);v.s=s;applyView();schedule();
+  }
+  map.onpointerdown=e=>{
+    if(!transform||drag||e.button!==0)return;
+    const p=point(e),v=transform.view,inView=p.x>=v.x&&p.x<=v.x+v.w&&p.y>=v.y&&p.y<=v.y+v.h;
+    drag={id:e.pointerId,x:inView?v.x+v.w/2-p.x:0,y:inView?v.y+v.h/2-p.y:0};
+    map.setPointerCapture(e.pointerId);
+    if(!inView)center(p.x,p.y);
+  };
+  map.onpointermove=e=>{if(drag?.id===e.pointerId){const p=point(e);center(p.x+drag.x,p.y+drag.y)}};
+  map.onlostpointercapture=map.onpointercancel=map.onpointerup=e=>{if(drag?.id===e.pointerId){drag=null;schedule()}};
+  map.ondblclick=e=>{
+    if(!transform)return
+    const p=point(e),n=[...nodes.values()].find(n=>p.x>=n.x&&p.x<=n.x+n.w&&p.y>=n.y&&p.y<=n.y+n.h);
+    if(n)center(n.x+n.w/2,n.y+n.h/2);else fit();
+  };
+  map.onwheel=e=>{e.preventDefault();if(!transform)return;const p=point(e);zoom(p.x,p.y,Math.exp(-Math.max(-120,Math.min(120,e.deltaY))*.002))};
+  map.onkeydown=e=>{
+    const v=state.view,delta={ArrowLeft:[50,0],ArrowRight:[-50,0],ArrowUp:[0,50],ArrowDown:[0,-50]}[e.key];
+    if(delta){v.x+=delta[0];v.y+=delta[1];applyView()}
+    else if(e.key==='Home')fit();
+    else if(['+','=','-'].includes(e.key))zoom((canvas.clientWidth/2-v.x)/v.s,(canvas.clientHeight/2-v.y)/v.s,e.key==='-'?.85:1.18);
+    else return;
+    e.preventDefault();schedule();
+  };
+  const observer=new MutationObserver(records=>{
+    for(const r of records){
+      const el=r.target instanceof Element?r.target:r.target.parentElement
+      if(!el)continue
+      if(r.type==='childList'){
+        for(const n of r.removedNodes)if(n instanceof Element)collect(n)
+        for(const n of r.addedNodes)if(n instanceof Element)collect(n)
+      }
+      if(el===world)continue
+      if(r.attributeName==='transform'&&el instanceof SVGGElement)collect(el)
+      if(el instanceof SVGPathElement||el instanceof SVGLineElement||nodes.has(el))changed.add(el)
+      const node=el.closest(selector)
+      if(node)changed.add(node)
+    }
+    schedule()
+  });
+  observer.observe(world,{subtree:true,childList:true,attributes:true,characterData:true,attributeFilter:['class','style','d','transform','x1','y1','x2','y2']});
+  const resize=new ResizeObserver(()=>{dirty=true;schedule()});
+  resize.observe(canvas);resize.observe(map);
+  // The router caches editors, so a detached canvas can return on the next visit.
+  const theme=new MutationObserver(()=>{dirty=true;schedule()});
+  const lifecycle=new MutationObserver(()=>{
+    if(canvas.isConnected){
+      theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
+      resize.observe(canvas);resize.observe(map);collect(world);dirty=true;schedule();
+    }else{
+      theme.disconnect();resize.disconnect();cancelAnimationFrame(frame);frame=0;drag=null;
+    }
+  });
+  lifecycle.observe(document.getElementById('view')!,{childList:true});
+  theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
+  configure();
+  return Object.assign(schedule,{destroy(){
+    observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
+    cancelAnimationFrame(frame);frame=0
+    changed.clear();nodes.clear();paths.clear()
+    layer.width=layer.height=0
+    box.remove()
+  }});
+};
+
+Object.assign(window,{nkMap:minimap})
