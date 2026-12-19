@@ -19,21 +19,24 @@ function grid(host:HTMLElement,getView:()=>View){
       else cells.set(key,[shape])
     }
   }
-  let staticShapes:Shape[]=[],changed=true,lastScale=0
+  let staticShapes:Shape[]=[],changed=true
   const observer=new MutationObserver(()=>{changed=true})
   const edges=host.querySelector('#erEdges')
   if(edges)observer.observe(edges,{subtree:true,childList:true,attributes:true,attributeFilter:['d','points','x1','y1','x2','y2','cx','cy','r','data-isa']})
   function rebuild(){
     cells.clear()
-    const scale=getView().s
-    if(!observer.takeRecords().length&&!changed&&scale===lastScale){
-      for(const shape of staticShapes)add(shape)
-      return
+    const margin=5/getView().s
+    function addStatic(){
+      for(const shape of staticShapes){
+        if(shape.kind==='key')add(shape)
+        else add({...shape,x:shape.x-margin,y:shape.y-margin,w:shape.w+2*margin,h:shape.h+2*margin})
+      }
     }
-    changed=false;lastScale=scale;staticShapes=[]
+    // Zoom changes the hit radius in model units, never the path geometry.
+    if(!observer.takeRecords().length&&!changed)return addStatic()
+    changed=false;staticShapes=[]
     const svg=host.querySelector<SVGSVGElement>('#erEdges')
     if(!svg)return
-    const v=getView(),margin=5/v.s
     for(const el of svg.querySelectorAll<SVGGeometryElement>('[data-isa],.e-keyhit')){
 
       if(el.classList.contains('e-keyhit')){
@@ -48,9 +51,9 @@ function grid(host:HTMLElement,getView:()=>View){
       const old=paths.get(el)
       const entry=old?.d===d?old:{d,path:new Path2D(d)}
       if(old!==entry)paths.set(el,entry)
-      staticShapes.push({kind:'isa',path:entry.path,el,x:box.x-margin,y:box.y-margin,w:box.width+2*margin,h:box.height+2*margin})
+      staticShapes.push({kind:'isa',path:entry.path,el,x:box.x,y:box.y,w:box.width,h:box.height})
     }
-    for(const shape of staticShapes)add(shape)
+    addStatic()
   }
   function hit(e:MouseEvent){
     const r=host.getBoundingClientRect(),v=getView()

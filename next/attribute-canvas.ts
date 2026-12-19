@@ -1,3 +1,4 @@
+import {ViewportIndex} from './viewport-index'
 import {elementSize} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
 type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
@@ -17,28 +18,28 @@ function captions(el:HTMLElement,s:number){
   return labels
 }
 export function attributes(host:HTMLElement,schedule:()=>void){
-  const marks=new Map<HTMLElement,Mark>()
+  const marks=new ViewportIndex<HTMLElement,Mark>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
   function update(el:HTMLElement){
     if(el.parentElement!==host||!el.hasAttribute('data-attr-node'))return
     const m=new DOMMatrixReadOnly(el.style.transform)
-    const old=marks.get(el)
-    marks.set(el,{el,x:m.e,y:m.f,w:old?.w||0,h:old?.h||0})
+    marks.set(el,{el,x:m.e,y:m.f,...elementSize(el)})
   }
   const observer=new MutationObserver(records=>{
+    const updates=new Set<HTMLElement>()
     for(const r of records){
       if(r.target===host){
         for(const n of r.removedNodes)if(n instanceof HTMLElement)marks.delete(n)
-        for(const n of r.addedNodes)if(n instanceof HTMLElement)update(n)
+        for(const n of r.addedNodes)if(n instanceof HTMLElement)updates.add(n)
       }else{
         const target=r.target instanceof Element?r.target:r.target.parentElement
         const n=target?.closest<HTMLElement>('[data-attr-node]')
         if(!n)continue
         if(r.attributeName!=='style'||n!==target)cache.delete(n)
-        if(r.attributeName==='class')marks.delete(n)
-        update(n)
+        updates.add(n)
       }
     }
+    for(const n of updates)update(n)
     schedule()
   })
   observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','data-dir','contenteditable']})
@@ -52,7 +53,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
     },
     draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void){
       const palette=new Map<string,{line:string,bg:string,border:number}>()
-      for(const mark of marks.values()){
+      for(const mark of marks.near(-x/s-220,-y/s-90,(width-x)/s+220,(height-y)/s+90)){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
         if(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','selected','dragging'].includes(k))||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
@@ -63,7 +64,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
           paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth)}
           palette.set(kind,paint)
         }
-        const {w,h}=elementSize(el)
+        const {w,h}=mark
         if(!paint.border||w< h||h<=paint.border)continue
         let labels=cache.get(el)
         if(!labels){labels=captions(el,s);cache.set(el,labels)}

@@ -1,3 +1,4 @@
+import {ViewportIndex} from './viewport-index'
 import {elementSize} from './dimensions'
 import {attach} from './hits'
 // Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
@@ -19,18 +20,15 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   type Shape={node:HTMLElement,x:number,y:number,w:number,h:number,rel:boolean}
   const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
   const attrs=attrHost?attributes(attrHost,schedule):undefined
-  let shapes:Shape[]=[]
-  const index=new Map<HTMLElement,Shape>()
+  const index=new ViewportIndex<HTMLElement,Shape>()
   let dirty=true
   function measure(){
-    shapes=[]
     index.clear()
     for(const n of nodes.children){
       if(!(n instanceof HTMLElement)||!n.matches('.er-node'))continue
       const matrix=new DOMMatrixReadOnly(n.style.transform)
-      shapes.push({node:n,x:matrix.e,y:matrix.f,...elementSize(n),rel:n.classList.contains('er-rel')})
+      index.set(n,{node:n,x:matrix.e,y:matrix.f,...elementSize(n),rel:n.classList.contains('er-rel')})
     }
-    for(const shape of shapes)index.set(shape.node,shape)
     dirty=false
   }
   function clear(){
@@ -61,7 +59,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     const next=new Set<HTMLElement>()
     const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
     const visible:Shape[]=[],active:Shape[]=[]
-    for(const shape of shapes){
+    for(const shape of index.near(-x/s-340,-y/s-92,(width-x)/s,(height-y)/s)){
       const {node:n,x:a,y:b,w,h}=shape
       if(a*s+x>width||(a+w)*s+x<0||b*s+y>height||(b+h)*s+y<0)continue
       if(n.classList.length===2)visible.push(shape)
@@ -125,9 +123,10 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         if(!shape)continue
         const m=new DOMMatrixReadOnly(shape.node.style.transform)
         shape.x=m.e;shape.y=m.f
+        index.set(shape.node,shape)
       }
       schedule()
-    }else if(records.every(r=>r.attributeName==='class'))schedule()
+    }else if(records.every(r=>r.attributeName==='class'&&r.target!==document.documentElement))schedule()
     else invalidate()
   })
   const edges=host.querySelector('#erEdges')

@@ -9,14 +9,14 @@ type Job={vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:numbe
 
 // This function is serialized into an isolated worker, so it has no external dependencies.
 function rasterWorker(){
-  let vectors:(Vector&{shape:Path2D})[]=[]
+  let vectors:(Vector&{shape?:Path2D})[]=[]
   let lines:Float64Array=new Float64Array(0)
   let surface:OffscreenCanvas|undefined
   const arrow=new Path2D('M-9,-5 L1,0 L-9,5 Z')
   self.onmessage=({data}:MessageEvent<Job>)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
     if(data.lines) lines=data.lines
-    if(data.vectors)vectors=data.vectors.map(v=>({...v,shape:new Path2D(v.path)}))
+    if(data.vectors)vectors=data.vectors
     const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
     if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
     const ctx=surface.getContext('2d')!
@@ -41,6 +41,7 @@ function rasterWorker(){
     for(const v of vectors){
       const [x0,y0,x1,y1]=v.bounds
       if(x1<left||x0>right||y1<top||y0>bottom)continue
+      v.shape??=new Path2D(v.path)
       ctx.lineWidth=v.width
       ctx.lineCap=v.cap
       ctx.lineJoin=v.join
@@ -109,6 +110,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!ctx)return
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
+  let ink:Ink[]|undefined
   let vectorDirty=true,cache=new WeakMap<Element,Vector>()
   const style=document.createElement('style')
   style.textContent='#'+edges.id+'[data-raster]{opacity:0!important}'
@@ -155,11 +157,15 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       }
       const w=host.clientWidth,h=host.clientHeight
       if(!w||!h)return
-      const first=edges.querySelector('line.attr')||edges
-      const ink=['line.attr:not(.child)','line.attr.child'].map(selector=>{
-        const css=getComputedStyle(edges.querySelector(selector)||first)
-        return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
-      })
+      // A camera move cannot change the layer's palette. Avoid rescanning
+      // thousands of stems for an absent subtype on every zoom frame.
+      if(!ink||vectorDirty){
+        const first=edges.querySelector('line.attr')||edges
+        ink=['line.attr:not(.child)','line.attr.child'].map(selector=>{
+          const css=getComputedStyle(edges.querySelector(selector)||first)
+          return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
+        })
+      }
       const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){job.vectors=vectorsFor(edges,cache);vectorDirty=false}
       if(dirty){
