@@ -232,7 +232,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0};
+  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -725,7 +725,27 @@ window.startCollab = async function (ui, invite) {
     if (removed && !pending) pending = setTimeout(render, 16);
     return true;
   }
+  // Bound paint coalescing from the first update; finish early when all
+  // known writers contributed. Do not accelerate retries or initial sync.
+  const writers=new Set();
+  let coalescing=false;
+  function queuePaint(origin) {
+    if (!pending) {
+      coalescing=ready && members.size>=5 && valid(origin);
+      pending=setTimeout(render,document.hidden || members.size>=5 ? 16 : 8);
+    }
+    if (!coalescing || !members.has(origin)) return;
+    writers.add(origin);
+    if(writers.size<members.size)return;
+    for(const id of members.keys())if(!writers.has(id))return;
+    coalescing=false;
+    metrics.completeBursts++;
+    clearTimeout(pending);
+    pending=setTimeout(render,0);
+  }
   function render() {
+    writers.clear();
+    coalescing=false;
     clearTimeout(pending);
     pending = null;
     if (stopped) return;
@@ -762,6 +782,7 @@ window.startCollab = async function (ui, invite) {
       }
       validated = true;
       ui.set(value, first);
+      metrics.editorPaints++;
       base = readEditor();
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
@@ -805,7 +826,11 @@ window.startCollab = async function (ui, invite) {
     if (id && (Array.isArray(id) ? id.some(occupied) : occupied(id))) return false;
     clearInterval(pulse);
     held = id;
-    const publish = () => broadcast(pack(12, enc.encode(JSON.stringify([held, ++leaseSeq]))));
+    const publish = () => {
+      const packet=pack(12, enc.encode(JSON.stringify([held, ++leaseSeq])));
+      if(relayFanout())send('room',packet);
+      else broadcast(packet);
+    };
     publish();
     if (id) pulse = setInterval(publish, 750);
     return true;
@@ -846,10 +871,15 @@ window.startCollab = async function (ui, invite) {
   const outgoingCursors=new Map();
   // At most one encryption in flight per peer. Replace queued positions,
   // never edit messages, while a connection is busy.
+  // Share one encrypted publication when all recipients use the relay.
+  // Keep individual delivery for mixed rooms to avoid duplicating traffic.
+  function relayFanout(){
+    return peers.size>=4 && direct.size===0 && relay?.connected;
+  }
   async function sendCursor(id,packet){
     if(outgoingCursors.has(id)){outgoingCursors.set(id,packet);return}
     try{
-      while(packet&&!stopped&&peers.has(id)){
+      while(packet&&!stopped&&(id==='room'?relayFanout():peers.has(id))){
         outgoingCursors.set(id,null)
         await send(id,packet)
         packet=outgoingCursors.get(id)
@@ -876,7 +906,8 @@ window.startCollab = async function (ui, invite) {
     lastCursor=text;
     lastCursorAt=now;
     const packet=pack(6,enc.encode(text));
-    for(const id of peers.keys())sendCursor(id,packet);
+    if(relayFanout())sendCursor('room',packet);
+    else for(const id of peers.keys())sendCursor(id,packet);
   }
   async function transmit(to, bytes) {
     const conn = direct.get(to);
@@ -997,13 +1028,10 @@ window.startCollab = async function (ui, invite) {
     }
     const refreshER = erChanged;
     erChanged = false;
-    if (origin !== 'local' && refreshER && !pending)
-      pending = setTimeout(() => {
-        pending = null;
-        render();
-      // Bound the wait from the FIRST update. In busy rooms allow a
-      // single frame for concurrent senders to land before repainting.
-      }, document.hidden || members.size >= 5 ? 16 : 8);
+    if(origin!=='local' && refreshER){
+      if(valid(origin))metrics.remoteEdits++;
+      queuePaint(origin);
+    }
   });
   const hello = (id) => send(id, pack(HELLO, stateVector()));
   const presence = (id, order, serial) =>
