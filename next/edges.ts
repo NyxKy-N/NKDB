@@ -90,13 +90,29 @@ function rasterWorker(){
 
 function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakMap<Element,number>){
   const vectors:Vector[]=[]
+  // Plain relationship paths share a stylesheet and an SVG parent. Resolve
+  // their paint once per class for this pass only. Keep special/inline
+  // strokes independent and rebuild the palette on the next theme pass.
+  const palette=new Map<string,Omit<Vector,'bounds'|'path'|'arrow'>>()
   for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not(.e-keyhit)')){
     indices.set(node,vectors.length)
     const known=cache.get(node)
     if(known){vectors.push(known);continue}
     const num=(key:string)=>Number(node.getAttribute(key))
-    const css=getComputedStyle(node)
-    if(css.display==='none'||css.visibility==='hidden'){indices.delete(node);continue}
+    const cls=node.getAttribute('class')||''
+    const uniform=node.localName==='path'&&node.hasAttribute('data-from')&&
+      (cls==='e-line '||cls==='e-line total')&&node.getAttribute('fill')==='none'&&
+      !node.matches('[style],[stroke],[stroke-width],[marker-end],[opacity],[stroke-dasharray],:hover')
+    let paint=uniform?palette.get(cls):undefined
+    if(!paint){
+      const css=getComputedStyle(node)
+      if(css.display==='none'||css.visibility==='hidden'){indices.delete(node);continue}
+      paint={stroke:css.stroke,fill:css.fill,width:parseFloat(css.strokeWidth),
+        dash:css.strokeDasharray==='none'?[]:css.strokeDasharray.split(/[, ]+/).map(v=>parseFloat(v)),
+        cap:css.strokeLinecap as CanvasLineCap,join:css.strokeLinejoin as CanvasLineJoin,
+        alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)}
+      if(uniform)palette.set(cls,paint)
+    }
     let path:string
     if(node.localName==='path')path=node.getAttribute('d')||''
     else if(node.localName==='line')path='M'+num('x1')+','+num('y1')+'L'+num('x2')+','+num('y2')
@@ -105,14 +121,11 @@ function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakM
       const x=num('cx'),y=num('cy'),r=num('r')
       path='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
     }else throw Error('Unsupported shape')
-    const box=pathBounds(node,path),width=parseFloat(css.strokeWidth)
+    const box=pathBounds(node,path),width=paint.width
     const arrow=node.hasAttribute('marker-end')?box.arrow:undefined
     const pad=Math.max(2,width*(arrow?10:2))
     const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
-    const vector={bounds,path,arrow,stroke:css.stroke,fill:css.fill,width,
-      dash:css.strokeDasharray==='none'?[]:css.strokeDasharray.split(/[, ]+/).map(v=>parseFloat(v)),
-      cap:css.strokeLinecap as CanvasLineCap,join:css.strokeLinejoin as CanvasLineJoin,
-      alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)}
+    const vector={bounds,path,arrow,...paint}
     cache.set(node,vector)
     vectors.push(vector)
   }

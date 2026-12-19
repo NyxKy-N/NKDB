@@ -308,14 +308,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         document.fonts?.addEventListener('loadingdone',updateFontGeometry)
         const nodeSheet=nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
-    const zoomControl = nkZoom?.($('#erZoom'), scale => zoomAt(scale/state.view.s));
+    const zoomHost=$('#erZoom')
+    const zoomControl = nkZoom?.(zoomHost, scale => zoomAt(scale/state.view.s));
     function applyView() {
       if(signal.aborted)return;
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       board?.paint();
       raster?.view();
       nodeSheet?.view();
-      const z = $('#erZoom');
+      const z = zoomHost;
       if (zoomControl) zoomControl.update(state.view.s);
       else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
       // Pan and zoom are local, and never require a CRDT model comparison.

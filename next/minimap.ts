@@ -1,3 +1,4 @@
+import {translation} from './translation'
 /* Each instance belongs to one editor. Camera and preferences stay local. */
 type Rect={x:number,y:number,w:number,h:number}
 type Marker=Rect&{selected:boolean,minor:boolean,locked:boolean}
@@ -32,6 +33,9 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   const shapes=selector+',svg path[d],svg line'
   const collect=(el:Element)=>{
     if(el.matches(shapes)||paths.has(el)||nodes.has(el))changed.add(el)
+    // Attribute captions contain text only. Paths and lines are leaves,
+    // too. Do not query their descendants once per mounted primitive.
+    if(!el.childElementCount||el.hasAttribute('data-attr-node'))return
     for(const child of el.querySelectorAll(shapes))changed.add(child)
   }
   collect(world)
@@ -62,7 +66,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       if(!world.contains(el)){nodes.delete(el);paths.delete(el);continue}
       if(el instanceof HTMLElement&&el.matches(selector)){
         const minor=el.matches('[data-attr-node],.er-attr')
-        const pose=el.style.transform?new DOMMatrixReadOnly(el.style.transform):undefined
+        const pose=el.style.transform?translation(el.style.transform):undefined
         const x=pose?.e??(parseFloat(el.style.left)||0), y=pose?.f??(parseFloat(el.style.top)||0)
         const diameter=el.dataset.ownerKind==='attr'?12:18
         // Dynamic cards and comments can wrap. Only read their border box

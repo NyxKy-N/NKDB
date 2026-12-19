@@ -1,3 +1,4 @@
+import {translation} from './translation'
 import {ViewportIndex} from './viewport-index'
 import {elementSize} from './dimensions'
 import {attach} from './hits'
@@ -32,7 +33,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     index.clear()
     for(const n of nodes.children){
       if(!(n instanceof HTMLElement)||!n.matches('.er-node'))continue
-      const matrix=new DOMMatrixReadOnly(n.style.transform)
+      const matrix=translation(n.style.transform)
       index.set(n,{node:n,x:matrix.e,y:matrix.f,...elementSize(n),rel:n.classList.contains('er-rel')})
     }
     dirty=false
@@ -135,7 +136,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     for(const target of moved){
       const shape=index.get(target)
       if(!shape)continue
-      const m=new DOMMatrixReadOnly(target.style.transform)
+      const m=translation(target.style.transform)
       const {w,h}=elementSize(target)
       shape.x=m.e;shape.y=m.f;shape.w=w;shape.h=h
       index.set(target,shape)

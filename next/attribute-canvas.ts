@@ -1,3 +1,4 @@
+import {translation} from './translation'
 import {ViewportIndex} from './viewport-index'
 import {elementSize,captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
@@ -32,7 +33,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   let cache=new WeakMap<HTMLElement,Caption[]>()
   function update(el:HTMLElement){
     if(el.parentElement!==host||!el.hasAttribute('data-attr-node'))return
-    const m=new DOMMatrixReadOnly(el.style.transform)
+    const m=translation(el.style.transform)
     marks.set(el,{el,x:m.e,y:m.f,...elementSize(el)})
   }
   const observer=new MutationObserver(records=>{
@@ -43,7 +44,8 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         for(const n of r.addedNodes)if(n instanceof HTMLElement)updates.add(n)
       }else{
         const target=r.target instanceof Element?r.target:r.target.parentElement
-        const n=target?.closest<HTMLElement>('[data-attr-node]')
+        const n=target instanceof HTMLElement&&target.parentElement===host&&target.hasAttribute('data-attr-node')
+          ?target:target?.closest<HTMLElement>('[data-attr-node]')
         if(!n)continue
         if(r.attributeName!=='style'||n!==target)cache.delete(n)
         updates.add(n)
