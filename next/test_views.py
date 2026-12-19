@@ -37,6 +37,7 @@ with sync_playwright() as pw:
     page.keyboard.type('Street')
     page.locator('#erCanvas').click(position={'x':36,'y':50})
     assert page.locator('[data-owner-kind=attr] .er-attr-name').text_content()=='Street'
+    page.wait_for_selector('#erAttrNodes .is-composite[data-raster]',state='attached')
     go('noer')
     page.locator('[data-act=add-col]').first.click()
     page.locator('#noerTabInsp input').first.fill('Orders')

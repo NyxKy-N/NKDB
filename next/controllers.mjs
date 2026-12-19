@@ -17,6 +17,7 @@ export function mountViews(out,exam){
   const modules=new Map()
   const updates={
     er:{
+      angDiff:null,pickOpenSectorAngles:"return nkGeometry.angles(n,blocked)",edgePoint:"return nkGeometry.edgePoint(from,to,shape)",
       fkInspHTML:null, b:null, attrTagList:null, attrListHTML:null, attrDetailHTML:null, inspEmpty:null,
       renderInspector:`
         const host=$('#erTabInsp');

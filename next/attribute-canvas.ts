@@ -53,8 +53,8 @@ export function attributes(host:HTMLElement,schedule:()=>void){
       for(const mark of marks.values()){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
-        if(el.className!=='er-attr-node'||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
-        const kind=el.dataset.ownerKind||''
+        if(!['er-attr-node','er-attr-node is-composite'].includes(el.className)||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
+        const kind=el.className+el.dataset.ownerKind
         let paint=palette.get(kind)
         if(!paint){
           const style=getComputedStyle(el)
@@ -62,11 +62,12 @@ export function attributes(host:HTMLElement,schedule:()=>void){
           palette.set(kind,paint)
         }
         const w=mark.w||=el.offsetWidth,h=mark.h||=el.offsetHeight
-        if(!paint.border||w!==h||w<=paint.border)continue
+        if(!paint.border||w< h||h<=paint.border)continue
         let labels=cache.get(el)
         if(!labels){labels=captions(el,s);cache.set(el,labels)}
         if(!labels.length)continue
-        c.beginPath();c.arc(a+w/2,b+h/2,(w-paint.border)/2,0,Math.PI*2)
+        const d=paint.border/2
+        c.beginPath();c.roundRect(a+d,b+d,w-2*d,h-2*d,h/2)
         c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill();c.stroke()
         for(const l of labels){
           c.font=l.font;c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)

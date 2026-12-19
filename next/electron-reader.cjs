@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path')
 const root=process.argv.at(-1)
 if(!path.basename(root).startsWith('nkdb-import-'))throw Error('Missing private staging directory')
 app.setPath('userData',root)
+if(process.platform==='darwin')app.dock?.hide()
 app.disableHardwareAcceleration()
 const seed=process.argv.includes('--fixture')
 async function read(seed){

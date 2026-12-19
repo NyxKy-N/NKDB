@@ -734,7 +734,16 @@ window.startCollab = async function (ui, invite) {
       if (!stopped) ui.networkError?.();
     }
   }
-  let lastCursor, lastCursorAt=0;
+  let lastCursor, lastCursorAt=0, cursorFrame=0, latestCursor;
+  function publishCursor(){
+    cursorFrame=0;
+    if(stopped||!ready||!peers.size)return;
+    const text=JSON.stringify(latestCursor),now=performance.now();
+    if(text===lastCursor && now-lastCursorAt<500)return;
+    lastCursor=text;
+    lastCursorAt=now;
+    broadcast(pack(6,enc.encode(text)));
+  }
   async function transmit(to, bytes) {
     const conn = direct.get(to);
     if (!conn?.open && !relay?.connected) return;
@@ -1416,11 +1425,8 @@ window.startCollab = async function (ui, invite) {
     },
     cursor(p) {
       if (!ready || stopped || !peers.size) return;
-      const text=JSON.stringify(p), now=performance.now();
-      if(text===lastCursor && now-lastCursorAt<500)return;
-      lastCursor=text;
-      lastCursorAt=now;
-      broadcast(pack(6,enc.encode(text)));
+      latestCursor=p;
+      if(!cursorFrame)cursorFrame=requestAnimationFrame(publishCursor);
     },
     roster() {
       return [...members.keys()].map((id) => ({
@@ -1442,6 +1448,8 @@ window.startCollab = async function (ui, invite) {
       save();
       persist();
       stopped = true;
+      if(cursorFrame)cancelAnimationFrame(cursorFrame);
+      latestCursor=null;
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();
       clearInterval(snapshotTimer);

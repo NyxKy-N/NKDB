@@ -102,11 +102,11 @@ fn main() {
             let root = app.path().app_local_data_dir()?;
             assert!(!root.join("workspace.sqlite3").exists());
             let mut check=CHECK.to_owned();
-            if cfg!(windows) {
+            if cfg!(any(windows,target_os="macos")) {
                 let base=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
                 let source=root.join("nkdb-import-test");
                 std::fs::create_dir_all(&source)?;
-                assert!(std::process::Command::new(base.join("../../desktop/node_modules/electron/dist/electron.exe"))
+                assert!(std::process::Command::new(base.join("../../desktop/node_modules/electron/dist").join(electron::reader_binary()))
                     .arg(base.join("../electron-reader.cjs")).arg("--fixture").arg(&source).status()?.success());
                 check.insert_str(0,"window.electronFixture=true;");
             }

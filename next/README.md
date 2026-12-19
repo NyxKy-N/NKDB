@@ -18,4 +18,12 @@ Install desktop dependencies with npm ci in desktop before building Tauri. The p
 
 ## Checks
 
+On macOS, install the dependencies in desktop and next on the Mac itself. Run
+`node next/smoke-macos.mjs` in a graphical desktop session. It builds both web
+editions and runs hidden Tauri windows with unique identifiers and synthetic
+Electron data. The reader checks the older profiles in Library/Application
+Support. A SingletonLock symlink stops migration even if its target is absent.
+Close the old application before migration. This test does not sign, publish,
+or validate the installed app bundle.
+
 From the repository root set TEST_URL to the served preview with a trailing slash. Run next/test_large.py, next/test_edit.py and next/test_vectors.py with Python for the editor and renderer. Run next/bench_large.py for synchronous insertion timing excluding background work. next/test_bridge.py exercises a simulated browser bridge and migration. Run cargo test --lib in next/src-tauri for filesystem and SQLite checks. On Windows run next/smoke.ps1 after building next/dist for a hidden WebView check with a fresh identifier. Run tools/studio and tools/collab integration suites against the corresponding builds with local test services.

@@ -45,6 +45,14 @@ fn copy_tree(from: &Path, to: &Path, locks: &mut Vec<fs::File>) -> std::io::Resu
     Ok(())
 }
 fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<Entry>>> {
+    // Chromium on macOS uses a dangling SingletonLock symlink while open.
+    // exists() follows its nonexistent target and would miss the lock.
+    #[cfg(target_os = "macos")]
+    match source.join("SingletonLock").symlink_metadata() {
+        Ok(_) => return Err(std::io::ErrorKind::WouldBlock.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
     let tmp = tempfile::Builder::new().prefix("nkdb-import-").tempdir()?;
     let mut locks = Vec::new();
     for name in ["Local Storage", "IndexedDB"] {
@@ -81,6 +89,15 @@ fn isolated() {
     );
     assert_eq!(profiles("app.nkdb.preview"), ["NKDB", "deepDB"]);
 }
+pub fn reader_binary() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "electron.exe"
+    } else if cfg!(target_os = "macos") {
+        "Electron.app/Contents/MacOS/Electron"
+    } else {
+        "electron"
+    }
+}
 #[tauri::command]
 pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>, String> {
     use tauri::Manager;
@@ -92,19 +109,20 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>
             .map_err(|_| "isolated path")?;
         [root.join("nkdb-import-test"), root.join("nkdb-import-old")]
     } else {
+        #[cfg(target_os = "macos")]
+        let base = app
+            .path()
+            .home_dir()
+            .map_err(|_| "missing home")?
+            .join("Library/Application Support");
+        #[cfg(not(target_os = "macos"))]
         let base = app
             .path()
             .data_dir()
             .map_err(|_| "missing application data")?;
         profiles(id).map(|name| base.join(name))
     };
-    let bin = if cfg!(target_os = "windows") {
-        "electron.exe"
-    } else if cfg!(target_os = "macos") {
-        "Electron.app/Contents/MacOS/Electron"
-    } else {
-        "electron"
-    };
+    let bin = reader_binary();
     let helper = if cfg!(debug_assertions) {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../desktop/node_modules/electron/dist")
     } else {
@@ -142,10 +160,12 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>
     .map_err(|_| "reader interrupted")?
 }
 #[test]
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn import_copy() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let exe = base.join("../../desktop/node_modules/electron/dist/electron.exe");
+    let exe = base
+        .join("../../desktop/node_modules/electron/dist")
+        .join(reader_binary());
     let script = base.join("../electron-reader.cjs");
     let tmp = tempfile::Builder::new()
         .prefix("nkdb-import-")
