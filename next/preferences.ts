@@ -1,3 +1,4 @@
+import {Keymap} from './keymap'
 import {defineComponent,Fragment,h,reactive,ref,render,type VNodeChild} from 'vue'
 import type {Translate} from './projects'
 
@@ -49,11 +50,9 @@ function shortcutsText(t:Translate){
 const PreferencesPanel=defineComponent({
   name:'PreferencesPanel',
   setup(){
-    const {t,modules,words}=WS
+    const {t,words}=WS
     const prefs=reactive(WS.json<Preferences>('prefs',{}))
     const nickname=ref(WS.json('nickname',''))
-    const saved=WS.json<Record<string,string>>('shortcuts',{})
-    const shortcuts=reactive(Object.fromEntries(Object.entries(saved).filter(([k])=>Object.hasOwn(modules,k))))
     const toggles:[Toggle,string][]=[
       ['auto',t('Follow system','Segui sistema','跟随系统')],
       ['dark',t('Dark mode','Modalità scura','深色模式')],
@@ -71,17 +70,6 @@ const PreferencesPanel=defineComponent({
       if(key==='auto'&&prefs.auto)prefs.dark=matchMedia('(prefers-color-scheme: dark)').matches
       if(key==='dark')prefs.auto=false
       save()
-    }
-    function shortcut(key:string,event:Event){
-      const input=event.currentTarget as HTMLInputElement
-      const choice=input.value.toLowerCase()
-      if(choice&&Object.entries(shortcuts).some(([k,v])=>k!==key&&v===choice)){
-        input.value=shortcuts[key]||''
-        DDB.ui.toast(t('Shortcut already in use','Scorciatoia già in uso','快捷键已被占用'))
-        return
-      }
-      shortcuts[key]=choice
-      WS.set('shortcuts',{...shortcuts})
     }
     function focus(event:Event){
       document.documentElement.classList.add('ws-focus')
@@ -130,12 +118,7 @@ const PreferencesPanel=defineComponent({
         ])]),
         h('small',words.length+' '+t('rows','righe','行'))
       ]),
-      fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键')+' · Ctrl + Alt',
-        Object.entries(modules).map(([k,label])=>h('div',{key:k,class:'ws-row'},[
-          h('label',{for:'shortcut-'+k},label()),
-          h('input',{maxlength:1,id:'shortcut-'+k,'data-shortcut':k,value:shortcuts[k]||'',
-            onInput:(e:Event)=>shortcut(k,e)})
-        ]))),
+      fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键'),h(Keymap)),
       h('h2',{class:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私'))
     ])
   }
