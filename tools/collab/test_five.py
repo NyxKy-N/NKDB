@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright
 
 w = sync_playwright().start()
 b = w.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+errors = []
 url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
 
 
@@ -24,7 +25,7 @@ def page(n, link, relay=False):
     local_relay(p)
     p.set_default_timeout(16000)
     p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
-    p.on("pageerror", lambda e: print(n, "ERR", e))
+    p.on("pageerror", lambda e: errors.append((n, e.name, e.message)))
     p.on(
         "console",
         lambda m: (
@@ -87,6 +88,8 @@ h.evaluate(
     "token=>sessionStorage.setItem('ddb:vault',token)", os.environ["DEEPDB_TEST_TOKEN"]
 )
 act(h, "add-entity")
+# Cursor names come from presence. Advertise the host's name before joining.
+h.evaluate("()=>WS.set('nickname','Host')")
 act(h, "live")
 link = h.locator(".collab-panel input[readonly]").input_value()
 h.wait_for_function(
@@ -134,10 +137,18 @@ for p in ps:
     wait(p, 6)
 assert all(names(p) == names(h) for p in ps)
 print("5 merged")
-h.evaluate("()=>WS.set('nickname','Host')")
 h.mouse.move(640, 525)
 h.mouse.move(715, 520, steps=6)
-ps[2].locator(".board-cursors span").first.wait_for()
+for p in ps[1:]:
+    cursor = p.locator(".board-cursors span").filter(has_text="Host").first
+    try:
+        cursor.wait_for()
+    except Exception:
+        if errors:
+            raise AssertionError(errors)
+        raise
+    assert cursor.evaluate("el=>el.style.background !== ''")
+assert not errors, errors
 print("cursor OK")
 h.wait_for_timeout(2000)
 print("backup", h.locator("[data-act=live]").get_attribute("data-vault"))
@@ -146,6 +157,7 @@ for p in ps:
     p.close()
 viewer.close()
 q = b.new_page(viewport={"width": 1480, "height": 900})
+q.on("pageerror", lambda e: errors.append(("recovery", e.name, e.message)))
 local_relay(q)
 q.on("dialog", lambda d: d.accept())
 q.goto(url)
@@ -154,5 +166,6 @@ q.evaluate(
 )
 q.goto(link)
 wait(q, 6)
+assert not errors, errors
 print("PASS: recovery from encrypted server after everyone leaves")
 b.close()
