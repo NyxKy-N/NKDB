@@ -2,7 +2,7 @@ type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Stem={p1:Point,p2:Point,cls:string}
 type Ink={stroke:string,width:number,alpha:number}
-type Vector={path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
+type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
 type Job={vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
@@ -38,6 +38,8 @@ function rasterWorker(){
       ctx.stroke(path)
     })
     for(const v of vectors){
+      const [x0,y0,x1,y1]=v.bounds
+      if(x1<left||x0>right||y1<top||y0>bottom)continue
       ctx.lineWidth=v.width
       ctx.lineCap=v.cap
       ctx.lineJoin=v.join
@@ -68,9 +70,11 @@ function rasterWorker(){
   }
 }
 
-function vectorsFor(edges:SVGElement){
+function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>){
   const vectors:Vector[]=[]
   for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not(.e-keyhit)')){
+    const known=cache.get(node)
+    if(known){vectors.push(known);continue}
     const num=(key:string)=>Number(node.getAttribute(key))
     const css=getComputedStyle(node)
     if(css.display==='none'||css.visibility==='hidden')continue
@@ -87,10 +91,15 @@ function vectorsFor(edges:SVGElement){
       const len=node.getTotalLength(), end=node.getPointAtLength(len), prev=node.getPointAtLength(Math.max(0,len-.5))
       arrow=[end.x,end.y,Math.atan2(end.y-prev.y,end.x-prev.x)]
     }
-    vectors.push({path,arrow,stroke:css.stroke,fill:css.fill,width:parseFloat(css.strokeWidth),
+    const box=node.getBBox(),width=parseFloat(css.strokeWidth)
+    const pad=Math.max(2,width*(arrow?10:2))
+    const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
+    const vector={bounds,path,arrow,stroke:css.stroke,fill:css.fill,width,
       dash:css.strokeDasharray==='none'?[]:css.strokeDasharray.split(/[, ]+/).map(v=>parseFloat(v)),
       cap:css.strokeLinecap as CanvasLineCap,join:css.strokeLinejoin as CanvasLineJoin,
-      alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)})
+      alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)}
+    cache.set(node,vector)
+    vectors.push(vector)
   }
   return vectors
 }
@@ -103,7 +112,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!ctx)return
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
-  let vectorDirty=true
+  let vectorDirty=true,cache=new WeakMap<Element,Vector>()
   const style=document.createElement('style')
   style.textContent='#'+edges.id+'[data-raster]{opacity:0!important}'
   function fallback(){
@@ -155,7 +164,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         return {stroke:css.stroke,width:parseFloat(css.strokeWidth),alpha:Number(css.opacity)*Number(css.strokeOpacity)}
       })
       const job:Job={seq,w,h,view:{...getView()},ink,ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
-      if(vectorDirty){job.vectors=vectorsFor(edges);vectorDirty=false}
+      if(vectorDirty){job.vectors=vectorsFor(edges,cache);vectorDirty=false}
       if(dirty){
         const values=Object.values(stems)
         job.lines=new Float64Array(values.length*5)
@@ -179,9 +188,12 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     if(active)schedule()
     else {seq++;fallback()}
   }
-  const changes=new MutationObserver(geometry)
-  changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class']})
-  const theme=new MutationObserver(()=>{vectorDirty=true;schedule()})
+  const changes=new MutationObserver(records=>{
+    for(const r of records)if(r.type==='attributes')cache.delete(r.target as Element)
+    geometry()
+  })
+  changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','d','points','x1','y1','x2','y2','cx','cy','r','stroke','stroke-width','fill','marker-end']})
+  const theme=new MutationObserver(()=>{cache=new WeakMap();vectorDirty=true;schedule()})
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']})
   return {
     update(next:Record<string,Stem>){

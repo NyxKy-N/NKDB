@@ -15,14 +15,42 @@ function template(expr,icons){
 }
 export function mountViews(out,exam){
   const modules=new Map()
+  const menu='{canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu}'
+  const commands={
+    er:`return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache={}},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView,fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt${exam?'':',fileBaseName,sampleModel,schemaSqlOf,schemaTextOf'}})`,
+    noer:`return nkCommands.noer(act,el,{ui,state,canvasEl,history,addChild,addCollection,addField,autoLayout,centerCol,deleteCollection,deleteField,emptyModel,exportJSON,fitView,importJSON,open,redo,refresh,save,setRefMode,undo,zoomAt${exam?'':',$,normalize,sampleModel,updateToolbar'}})`,
+    ra:`return nkCommands.ra(act,el,{ui,state,canvasEl,history,addOp,applyView,deleteNode,emptyModel,everyNode,exportJSON,fitView,importJSON,open,pushNow,redo,refresh,save,scrollSelectedIntoView,undo,zoomAt${exam?'':',$,copyExpr,exportExpr,renderExpr,sampleModel,setTab'}})`,
+  }
   const updates={
     er:{
+      command:commands.er,
+      ...(exam?{}:{schemaGroupKey:null,schemaGroupByFk:null,schemaTextOf:'return nkSchemaExport.schemaTextOf(schema)',schemaSqlOf:'return nkSchemaExport.schemaSqlOf(schema)'}),
+      hideNodeMenu:'nkMenus.hide(menuEl,animate,ui,EDGE_POP)',
+      hideEdgeMenu:'nkMenus.hide(edgeMenuEl,animate,ui,EDGE_POP)',
+      placeMenu:null,
+      showCpkPop:'hideCpkPop(false);cpkPop=nkMenus.keys(chip,cpkTexts,ui,CPK_POP)',
+      showCardMenu:`nkMenus.card(${menu},relId,pid,rect,getRel(relId)?.participants.find(p=>p.id===pid))`,
+      showIsaMenu:`const isa=getIsa(isaId);if(isa)nkMenus.isa(${menu},isaId,rect,isaConstraint(isa))`,
+      showNodeMenu:`const anchor=ntype==='isa'?[...overlayEl.querySelectorAll('.isa-label')].find(x=>x.dataset.node===id):nodeById.get(id);
+        nkMenus.node(${menu},ntype,id,anchor||null,!!getNode(ntype,id))`,
+      isaConstraint:'return nkIsa.constraint(isa)',
+      exportJson:"nkExport.json(io,fileBaseName(),state.model);ui.toast('已导出 JSON','ok')",
+      buildStandaloneSvg:'return nkExport.build({state,board,edgesEl,overlayEl,computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})',
+      exportSvg:"return nkExport.image('svg',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,board.config)",
+      exportPng:"return nkExport.image('png',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,board.config)",
       normalizeSelection:'nkRecords.normalize(state,getNode)',
       deleteSelected:'nkRecords.remove(state,getNode,delNode,delAttribute,delChild)',
       allNodes:'return nkRecords.all(state.model)',
       findAttrModel:'return nkRecords.find(state.model,id)||null',
       paintSelection:'nkInteraction.paint(state,nodeById,attrElements,overlayEl);',
       select:'nkInteraction.select(state,ntype,id,attrId);paintSelection();renderOutline();renderInspector();updateToolbar();',
+      dblClick:`if(e.defaultPrevented||state.linking||e.target.closest('[contenteditable=true]'))return;
+        const el=nkHits.resolve(canvasEl,e)?.el||e.target;
+        const attr=el.closest('[data-attr-node]');
+        const node=el.closest('[data-node]');
+        const model=attr?findAttrModel(attr.dataset.attrId):node&&getNode(node.dataset.ntype,node.dataset.node);
+        const title=attr?attr.querySelector('.er-attr-name'):node?.querySelector('[data-edit-name]');
+        if(model&&title)inlineRename(title,model.name,v=>model.name=v);`,
       pointerDown:`if(drag||attrDrag||pan)return;
         const start=nkPointer.down(e,{menuEl,edgeMenuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,resolveLink,cancelLink,
           toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,attrHalfSize,ownerCentre,live});
@@ -56,10 +84,15 @@ export function mountViews(out,exam){
         if(!state.selectedAttr)host.scrollTop=top;`
     },
     noer:{
+      command:commands.noer,
+      exportJSON:"nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model);ui.toast('已导出模型 JSON','ok')",
       selectOptions:null,bind:null,fieldRowHTML:null,
       renderInspector:`nkInspector.noer($('#noerTabInsp'),state.model.collections,state.sel,state.refMode,TYPES,ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);`
     },
     ra:{
+      command:commands.ra,
+      exportJSON:"nkExport.json(DDB.io,slug(state.model.name||'relational-algebra')+'.ra',state.model)",
+      ...(exam?{}:{exportExpr:"DDB.io.download(slug(state.model.name||'relational-algebra')+'.txt',exprOf(state.model.root)+'\\n','text/plain');ui.toast('已下载表达式文本','ok')"}),
       fieldRow:null,
       renderInspector:`const host=$('#raTabInsp');
         if(!host)return;
@@ -67,6 +100,17 @@ export function mountViews(out,exam){
         nkInspector.ra(host,selected?.node,KINDS${exam?'':', selected?undefined:exprOf(state.model.root),selected?schemaNames(selected.node):undefined'});`
     },
     translater:{
+      safeFileBase:'return nkSchemaExport.safeFileBase(name)',
+      sqlName:'return nkSchemaExport.sqlName(name)',
+      fkGroupKey:'return nkSchemaExport.fkGroupKey(a)',
+      groupAttrsByFk:'return nkSchemaExport.groupAttrsByFk(attrs)',
+      collectTableFkRefs:'return nkSchemaExport.collectTableFkRefs(t)',
+      tableNotationParts:'return nkSchemaExport.tableNotationParts(t)',
+      textOf:'return nkSchemaExport.textOf(tables,modelName)',
+      markdownOf:'return nkSchemaExport.markdownOf(tables,modelName)',
+      ...(exam?{}:{ddlType:null,ddlOf:'return nkSchemaExport.ddlOf(tables,modelName)'}),
+      openMenu:'menuFor={t,a};nkMenus.chip(menuEl,t,a,anchor,ui,CHIP_POP,WS.t)',
+      hideMenu:'menuFor=null;nkMenus.hide(menuEl,!immediate,ui,CHIP_POP)',
       tableById:'return state.tables.find(t=>t.id===id)||null',
       names:'return nkTables.names(state.model)',
       match:'return nkTables.match(state.model,name)',
@@ -79,7 +123,35 @@ export function mountViews(out,exam){
   for(const [file,views] of Object.entries(updates)){
     const path=out+'/assets/js/'+file+'.js'
     let source=readFileSync(path,'utf8')
-    if(file==='er')source=source.replace('let selectedElement,selectedAttribute;','')
+    if(file==='er'){
+      source=source.replace('let selectedElement,selectedAttribute;','').replace(/let (menu|edge)CloseTimer = 0;/g,'')
+      source=source.replace('board=window.boardTools({','board=window.boardTools({occupied:()=>!!(drag||attrDrag||pan),')
+        .replace('nodeSheet?.destroy();','board?.destroy();nodeSheet?.destroy();')
+      source=source.replace('function onClick(e) {',`function onClick(e) {
+        if(!state.linking&&canvasEl.contains(e.target)){
+          const special=nkHits.special(canvasEl,e);
+          if(special){if(special.classList.contains('isa-label'))special.click();else toggleCpkPop(special);return}
+        }`)
+      const a=source.indexOf('state.model.isas.forEach(function (isa)',source.indexOf("drawKeyChains(rel, 'relationship'"))
+      const b=source.indexOf('patchDrawing(edgesEl,batch,cursor)',a)
+      if(a<0||b<0)throw Error('Missing ISA renderer')
+      source=source.slice(0,a)+'nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,svgLine);\n'+source.slice(b)
+    }
+    if(file==='translater'){
+      const menuStart=source.indexOf("menuEl.addEventListener('click', function (e)")
+      const menuEnd=source.indexOf("root.addEventListener('click', function (e)",menuStart)
+      if(menuStart<0||menuEnd<0)throw Error('Missing attribute menu actions')
+      source=source.slice(0,menuStart)+`menuEl.addEventListener('click',e=>nkChipAction(
+        e.target.closest('[data-chip-act]')?.dataset.chipAct,menuFor,
+        {tableById,hideMenu,ui,orderAttrs,state,renderTables,renderOut,clear}));\n`+source.slice(menuEnd)
+      const a=source.lastIndexOf("root.addEventListener('click', function (e)",source.indexOf("var act = btn.getAttribute('data-tr')"))
+      const b=source.indexOf('function consumeHandoff',a)
+      if(a<0||b<0)throw Error('Missing table commands')
+      source=source.slice(0,a)+`root.addEventListener('click',e=>nkCommands.translater(e.target,{
+        state,ui,io:DDB.io,active:DDB.room.active,t:WS.t,tablesEl,safeFileBase,clear,renderTables,renderOut,openSaved,importJson,textOf,markdownOf,addTable
+        ${exam?'':',isSqlUnlocked,translateAll,renderDone,validate,loadModel,sampleModel,ddlOf'}
+      }));\n`+source.slice(b)
+    }
     if(file==='er')for(const method of ['addEventListener','removeEventListener']){
       const hook="window."+method+"('pointercancel', pointerUp);"
       if(!source.includes(hook))throw Error('Missing pointer lifecycle '+method)
@@ -146,6 +218,25 @@ export function mountViews(out,exam){
     if(!modules.has('virtual:layout-'+file))throw Error('Missing layout for '+file)
     writeFileSync(path,source)
   }
+  const boardPath=out+'/assets/js/board.js'
+  let board=readFileSync(boardPath,'utf8').replaceAll('\r\n','\n')
+  function boardSection(start,end,body){
+    const from=board.indexOf(start),to=board.indexOf(end,from)
+    if(from<0||to<0)throw Error('Missing board section '+start)
+    board=board.slice(0,from)+body+'\n'+board.slice(to)
+  }
+  board=board.replace('window.boardTools = function ({','window.boardTools = function ({occupied,')
+  boardSection('    dragBox,','    follow = null,','')
+  boardSection('  const point = (e)', '  const list =', '  const point=e=>nkBoard.point(canvas,state.view,e);')
+  boardSection('  function stop(e)', '  function cursor(id, p)', `
+    const gestures=nkBoard.bind({root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
+      paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
+      inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
+      busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
+  `)
+  boardSection('    yieldDrag(id) {','  };\n};','    ...gestures,')
+  parse(board,{ecmaVersion:'latest'})
+  writeFileSync(boardPath,board)
   const studio=out+'/assets/js/studio.js'
   let ws=readFileSync(studio,'utf8').replaceAll('\r\n','\n')
   function replaceView(start,stop,view){

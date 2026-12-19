@@ -1,3 +1,4 @@
+import {resolve} from './hits'
 type Point={x:number,y:number}
 type Drag={model:Point,transform:string,sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
 type Item=Drag&{ntype:string,id:string}
@@ -118,7 +119,11 @@ type Start={
 }
 function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:Pan&Pin}|undefined{
   if(e.button!==0&&e.button!==1||!(e.target instanceof Element))return
-  const target=e.target,node=target.closest<HTMLElement>('[data-node]'),attr=target.closest<HTMLElement>('[data-attr-node]')
+  const target=e.target
+  const hit=resolve(c.canvasEl,e)
+  if(!c.state.linking&&(hit?.kind==='key'||hit?.kind==='isa'))return
+  const owner=hit?.el||target
+  const node=owner.closest<HTMLElement>('[data-node]'),attr=owner.closest<HTMLElement>('[data-attr-node]')
   const menu=c.menuEl
   menu._toggleIntent=null
   if(!menu.hidden&&!target.closest('#erMenu, [data-attr-node], .isa-label')){

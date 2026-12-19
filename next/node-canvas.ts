@@ -1,3 +1,4 @@
+import {attach} from './hits'
 // Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
 type View={x:number,y:number,s:number}
@@ -9,8 +10,9 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   sheet.className='nk-node-sheet'
   sheet.style.cssText='position:absolute;left:0;top:0;pointer-events:none;z-index:2;transform-origin:0 0'
   nodes.before(sheet)
+  const grid=attach(host,view)
   const css=document.createElement('style')
-  css.textContent='@media screen {#erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}}'
+  css.textContent='@media screen {#erCanvas{overflow:clip}#erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}}'
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0
   type Shape={node:HTMLElement,x:number,y:number,w:number,h:number,rel:boolean}
@@ -33,6 +35,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   function clear(){
     for(const n of painted)n.removeAttribute('data-raster')
     painted.clear()
+    grid.clear()
     sheet.hidden=true
   }
   function draw(){
@@ -53,6 +56,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     c.setTransform(ratio*s,0,0,ratio*s,x*ratio,y*ratio)
     c.textAlign='center'
     c.textBaseline='middle'
+    grid.rebuild()
     const next=new Set<HTMLElement>()
     const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
     const visible:Shape[]=[],active:Shape[]=[]
@@ -99,9 +103,10 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.lineWidth=1.4;c.stroke()
       }
       c.fillStyle=p.ink;c.fillText(label,a+w/2,b+h/2)
+      grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})
       next.add(n)
     }
-    attrs?.draw(c,x,y,s,width,height,next)
+    attrs?.draw(c,x,y,s,width,height,next,grid.add)
     for(const n of painted)if(!next.has(n))n.removeAttribute('data-raster')
     for(const n of next)if(!painted.has(n))n.setAttribute('data-raster','')
     painted=next
@@ -111,6 +116,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   function invalidate(){attrs?.reset();dirty=true;schedule()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
+    if(records.every(r=>r.target===edges)){schedule();return}
     if(!dirty&&records.every(r=>r.attributeName==='style'&&r.target.parentNode===nodes)){
       const moved=new Set(records.map(r=>r.target))
       for(const target of moved){
@@ -123,6 +129,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     }else if(records.every(r=>r.attributeName==='class'))schedule()
     else invalidate()
   })
+  const edges=host.querySelector('#erEdges')
+  if(edges)observer.observe(edges,{childList:true})
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']})
   const size=new ResizeObserver(invalidate)

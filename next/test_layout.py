@@ -17,7 +17,8 @@ with sync_playwright() as pw:
         assert len(set(after))==i+1 and before==after[:-1],(before,after)
         before=after
     page.locator('#erCanvas').click(position={'x':40,'y':60})
-    page.wait_for_function("WS.get('er')?.model.entities[0].attributes.length===12")
+    # The initial empty workspace can still be visible during the draft debounce.
+    page.wait_for_function("WS.get('er')?.model?.entities?.[0]?.attributes?.length===12")
     assert page.evaluate("WS.get('er').model.entities[0].attributes.every(a=>a.x==null&&a.y==null)")
     page.reload()
     page.wait_for_function("document.querySelectorAll('#erAttrNodes [data-attr-node]').length===12")

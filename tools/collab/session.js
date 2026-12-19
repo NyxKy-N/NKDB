@@ -738,6 +738,19 @@ window.startCollab = async function (ui, invite) {
   // Collapse bursts per sender before touching the DOM. Document updates
   // and drag leases are processed immediately, even in a background tab.
   const cursorInbox=new Map();
+  const outgoingCursors=new Map();
+  // At most one encryption in flight per peer. Replace queued positions,
+  // never edit messages, while a connection is busy.
+  async function sendCursor(id,packet){
+    if(outgoingCursors.has(id)){outgoingCursors.set(id,packet);return}
+    try{
+      while(packet&&!stopped&&peers.has(id)){
+        outgoingCursors.set(id,null)
+        await send(id,packet)
+        packet=outgoingCursors.get(id)
+      }
+    }finally{outgoingCursors.delete(id)}
+  }
   let incomingFrame=0;
   function paintCursors(){
     incomingFrame=0;
@@ -757,7 +770,8 @@ window.startCollab = async function (ui, invite) {
     }
     lastCursor=text;
     lastCursorAt=now;
-    broadcast(pack(6,enc.encode(text)));
+    const packet=pack(6,enc.encode(text));
+    for(const id of peers.keys())sendCursor(id,packet);
   }
   async function transmit(to, bytes) {
     const conn = direct.get(to);
@@ -1469,6 +1483,7 @@ window.startCollab = async function (ui, invite) {
       if(cursorTimer)clearTimeout(cursorTimer);
       if(incomingFrame)cancelAnimationFrame(incomingFrame);
       cursorInbox.clear();
+      outgoingCursors.clear();
       latestCursor=null;
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();

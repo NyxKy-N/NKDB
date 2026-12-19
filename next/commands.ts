@@ -1,0 +1,518 @@
+declare const __EXAM__:boolean
+type Action=(...args:string[])=>void
+type UI={
+  toast:(text:string,kind?:string)=>void
+  confirm:(opts:{title:string,message:string,okLabel:string,danger?:boolean})=>Promise<boolean>
+  prompt:(opts:{title:string,label:string,value:string})=>Promise<string|null>
+}
+type IO={copy:(s:string)=>Promise<boolean>,download:(name:string,body:string,mime:string)=>void}
+type Base={ui:UI,history:{reset:()=>void},canvasEl:HTMLElement,undo:Action,redo:Action,fitView:(scale?:number)=>void,refresh:(options?:{keepInspector:boolean})=>void}
+type FK={id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean}
+type Item={id:string,name:string}
+type Entity=Item&{fks?:FK[]}
+type Relationship=Item&{participants:{id:string,min:number,max:string}[]}
+type Isa=Item&{childIds:string[],totality:string,exclusivity:string}
+type ERModel={entities:Entity[],isas:Isa[]}
+type Services<K extends string>={[key in K]:Action}
+type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'drawEdges'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'delNode'|'addAttribute'|'addAttributeFromSelection'|'delAttribute'|'addChild'|'delChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
+  state:{linking?:string,linkFrom?:Item,model:ERModel,selectedAttr:string|null,selected:unknown,schema:unknown}
+  live:{toggle:()=>void,stop:()=>void},resetLayout:()=>void
+  sampleModel:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
+  schemaTextOf:(schema:unknown)=>string,schemaSqlOf:(schema:unknown)=>string,fileBaseName:()=>string
+  addEntity:(options:{focusName:boolean})=>void,getEntity:(id:string)=>Entity|undefined
+  getRel:(id:string)=>Relationship|undefined,getIsa:(id:string)=>Isa|undefined
+  getNode:(kind:string,id:string)=>Item|undefined,startLink:(kind:string,item:Item)=>void
+  showCardMenu:(rel:string,pid:string,rect:DOMRect)=>void,hideEdgeMenu:(animate?:boolean)=>void
+  hideNodeMenu:(animate?:boolean)=>void,findAttrModel:(id:string)=>{multi:boolean,nocard:boolean,min:number}|null
+  zoomAt:(factor:number)=>void,root:HTMLElement,nodesEl:HTMLElement
+  findAttrById:(target:Entity,id:string)=>Item|undefined,keyAttrList:(target:Entity)=>Item[]
+  fkIsIdentifying:(target:Entity,fk:FK)=>boolean,uid:(prefix:string)=>string
+  inlineRename:(span:HTMLElement,old:string,apply:(v:string)=>void)=>void
+}
+type Cards=Base&Services<'save'|'open'|'exportJSON'|'importJSON'>&{zoomAt:(x:number,y:number,factor:number)=>void}
+type Location={cid:string,fid?:string|null,chid?:string|null}
+type NoModel={collections:unknown[]}
+type Doc=Cards&Services<'addCollection'|'addField'|'addChild'|'deleteCollection'|'deleteField'|'autoLayout'|'centerCol'|'updateToolbar'>&{
+  state:{model:NoModel,sel:Location|null,refMode:boolean,tab:string},setRefMode:(yes:boolean)=>void
+  emptyModel:()=>NoModel,sampleModel:()=>NoModel,normalize:(model:NoModel)=>NoModel
+  $:(selector:string)=>{__list?:{target?:Location}[]}
+}
+type Tree={root:unknown}
+type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addOp'|'deleteNode'|'setTab'|'renderExpr'|'exportExpr'>&{
+  state:{model:Tree,sel:string|null,tab:string,view:{x:number,y:number,s:number}}
+  emptyModel:()=>Tree,sampleModel:()=>Tree,copyExpr:(el:HTMLElement)=>void
+  everyNode:(root:unknown,fn:(node:{ox:number,oy:number})=>void)=>void
+  $:(selector:string)=>{__list?:{target?:string}[]}
+}
+
+function er(act:string,btn:HTMLInputElement,services:Er){
+  const {ui, state, canvasEl, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
+  const d=(btn?.dataset||{}) as Record<string,string>
+  if(!__EXAM__){
+    const {fileBaseName, sampleModel, schemaSqlOf, schemaTextOf}=services
+    switch(act){
+      case 'sample':
+        live.stop(); resetLayout();
+        state.model = sampleModel();
+        state.selected = null; state.selectedAttr = null;
+        autoLayout();
+        history.reset();
+        setTimeout(function () { fitView(0.42); }, 80);
+        setTimeout(function () { fitView(0.42); }, 240);
+        ui.toast('已载入示例：选课系统', 'ok');
+        break;
+      case 'copy-schema': {
+        if(!DDB.sqlUnlocked())break;
+        const txt = schemaTextOf(state.schema);
+        if (!txt) { ui.toast('没有可复制的模式', 'warn'); break; }
+        io.copy(txt).then(function (ok) {
+          ui.toast(ok ? '已复制逻辑模式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
+        });
+        break;
+      }
+      case 'export-sql': {
+        if (!DDB.sqlUnlocked()) break;
+        const sql = schemaSqlOf(state.schema);
+        if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
+        io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql');
+        ui.toast('已导出 SQL', 'ok');
+        break;
+      }
+    }
+  }
+  switch(act){
+    case 'new': newModel(); break;
+    case 'live': live.toggle(); break;
+    case 'save': saveModel(); break;
+    case 'open': openModal(); break;
+    case 'export-json': exportJson(); break;
+    case 'export-svg': exportSvg(); break;
+    case 'export-png': exportPng(); break;
+    case 'send-translater': sendToTranslater(); break;
+    case 'import-json': importJson(); break;
+    case 'undo': undo(); break;
+    case 'redo': redo(); break;
+    case 'add-entity': addEntity({ focusName: true }); break;
+    case 'add-rel': addRelationship(); break;
+    case 'link-isa': {
+      const ent = getEntity(d.id);
+      if (!ent) break;
+      if (state.linking === 'isa' && state.linkFrom && state.linkFrom.id === ent.id) { cancelLink(); ui.toast('已取消链接'); break; }
+      startLink('isa', ent);
+      break;
+    }
+    case 'link-part': {
+      const rel = getRel(d.relId);
+      if (!rel) break;
+      if (state.linking === 'part' && state.linkFrom && state.linkFrom.id === rel.id) { cancelLink(); ui.toast('已取消链接'); break; }
+      startLink('part', rel);
+      break;
+    }
+    case 'attr-close':
+      state.selectedAttr = null;
+      renderInspector();
+      drawEdges();
+      break;
+    case 'sel-child':
+      select(d.nk || 'entity', d.nid, d.childId);
+      break;
+    case 'sel-attr':
+      select(d.nk, d.nid, d.attrId);
+      break;
+    case 'edit-card':
+      showCardMenu(d.relId, d.pid, btn.getBoundingClientRect());
+      break;
+    case 'set-min':
+    case 'set-max': {
+      const rel = getRel(d.relId);
+      if (!rel) break;
+      const part = rel.participants.find(function (x) { return x.id === d.pid; });
+      if (!part) break;
+      if (act === 'set-min') part.min = d.v === '1' ? 1 : 0;
+      else part.max = d.v === 'N' ? 'N' : '1';
+      commitChange();
+      refresh({ keepInspector: true });
+      hideEdgeMenu(false);
+      (function (relId, pid) {
+        setTimeout(function () {
+          var lbl = canvasEl.querySelector('[data-act="edit-card"][data-rel-id="' + CSS.escape(relId) + '"][data-pid="' + CSS.escape(pid) + '"]');
+          if (lbl) showCardMenu(relId, pid, lbl.getBoundingClientRect());
+        }, 0);
+      })(d.relId, d.pid);
+      break;
+    }
+    case 'set-isa': {
+      const isa = getIsa(d.id);
+      if (!isa) break;
+      const bits = String(d.v).split(',');
+      isa.totality = bits[0] === 'p' ? 'p' : 't';
+      isa.exclusivity = bits[1] === 'o' ? 'o' : 'e';
+      commitChange();
+      refresh({ keepInspector: true });
+      hideEdgeMenu(false);
+      break;
+    }
+    case 'unlink-isa': {
+      const ent = getEntity(d.id);
+      if (!ent) break;
+      state.model.isas.forEach(function (i) { i.childIds = i.childIds.filter(function (c) { return c !== ent.id; }); });
+      pruneEmptyIsas();
+      commitChange(); refresh(); ui.toast('已解除继承关系');
+      break;
+    }
+    case 'attr-card': {
+      const a = findAttrModel(d.attrId);
+      if (!a) break;
+      const v = btn.value;
+      if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
+      else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; }
+      else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; }
+      else { a.nocard = false; a.multi = true; a.min = 0; }
+      commitChange(); refresh();
+      ui.toast(a.nocard ? '已设为普通必填 (1,1)' : (a.multi ? ('已设为多值属性 (' + a.min + ',N)') : '已设为可选单值 (0,1)'));
+      break;
+    }
+    case 'layout':
+      pushNow();
+      autoLayout();
+      if (state.model.entities.length) commitChange();
+      break;
+    case 'zoom-in': zoomAt(1.15); break;
+    case 'zoom-out': zoomAt(1 / 1.15); break;
+    case 'zoom-fit': fitView(); break;
+    case 'locate':
+      select(d.ntype, d.id);
+      centerNode(d.ntype, d.id);
+      break;
+    case 'del-node': select(d.ntype, d.id); delNode(d.ntype, d.id); break;
+    case 'add-attr': addAttribute(d.kind === 'rel' ? 'rel' : 'entity', d.id); break;
+    case 'add-attr-sel': addAttributeFromSelection(); break;
+    case 'add-fk': {
+      const ent = getEntity(d.entityId);
+      if (!ent) break;
+      const pick = root.querySelector<HTMLSelectElement>('[data-act="fk-pick"][data-entity-id="' + CSS.escape(ent.id) + '"]');
+      if (!pick || !pick.value) { ui.toast('没有可用的外键来源（另一端实体需要主键）', 'warn'); break; }
+      const parts = pick.value.split('|');
+      const refEntityId = parts[0], refAttrId = parts[1], relId = parts[2];
+      const target = getEntity(refEntityId);
+      const ref = target && findAttrById(target, refAttrId);
+      if (!target || !ref) break;
+      if (!Array.isArray(ent.fks)) ent.fks = [];
+      if (ent.fks.some(function (f) { return f.refEntityId === refEntityId && f.refAttrId === refAttrId && f.relId === relId; })) {
+        ui.toast('这个外键已经存在', 'warn'); break;
+      }
+      ent.fks.push({
+        id: uid('fk'),
+        refEntityId: refEntityId,
+        refAttrId: refAttrId,
+        relId: relId,
+        inPk: keyAttrList(ent).length === 0
+      });
+      commitChange(); refresh();
+      ui.toast('已添加外键 ' + ref.name + ' → ' + target.name, 'ok');
+      break;
+    }
+    case 'toggle-fk-pk': {
+      const ent = getEntity(d.entityId);
+      if (!ent) break;
+      const fk = (ent.fks || []).find(function (f) { return f.id === d.fkId; });
+      if (!fk) break;
+      fk.inPk = !fkIsIdentifying(ent, fk);
+      commitChange(); refresh({ keepInspector: true });
+      break;
+    }
+    case 'del-fk': {
+      const ent = getEntity(d.entityId);
+      if (!ent) break;
+      ent.fks = (ent.fks || []).filter(function (f) { return f.id !== d.fkId; });
+      commitChange(); refresh();
+      ui.toast('已删除外键', 'ok');
+      break;
+    }
+    case 'menu-rename': {
+      hideNodeMenu();
+      const ntype = d.ntype, nid = d.id;
+      if (ntype === 'isa') {
+        const isa = getIsa(nid);
+        if (!isa) break;
+        ui.prompt({ title: '重命名泛化', label: '名称', value: isa.name }).then(function (v) {
+          if (!v || getIsa(nid)!==isa) return;
+          isa.name = v;
+          commitChange(); refresh();
+        });
+        break;
+      }
+      const sel = ntype === 'entity' ? '.er-entity[data-node="' + CSS.escape(nid) + '"] .er-entity-name' : '.er-rel[data-node="' + CSS.escape(nid) + '"] .er-rel-title';
+      const span = nodesEl.querySelector<HTMLElement>(sel);
+      const node = getNode(ntype, nid);
+      if (!span || !node) break;
+      span.textContent = node.name;
+      inlineRename(span, node.name, function (v) {
+        node.name = v;
+      });
+      break;
+    }
+    case 'menu-del': hideNodeMenu(); delNode(d.ntype, d.id); break;
+    case 'menu-link-isa': {
+      const ent = getEntity(d.id);
+      if (!ent) break;
+      startLink('isa', ent);
+      break;
+    }
+    case 'menu-link-part': {
+      const rel = getRel(d.relId);
+      if (!rel) break;
+      startLink('part', rel);
+      break;
+    }
+    case 'del-attr': delAttribute(d.owner, d.ownerId, d.attrId); break;
+    case 'add-child': addChild(d.owner, d.ownerId, d.attrId); break;
+    case 'del-child': delChild(d.owner, d.ownerId, d.attrId, d.childId); break;
+    case 'add-part': addParticipant(d.relId); break;
+    case 'del-part': hideEdgeMenu(false); delParticipant(d.relId, d.pid); break;
+    case 'del-isa-child': delIsaChild(d.isaId, d.childId); break;
+    case 'del-isa': removeIsa(d.id || d.isaId); break;
+  }
+}
+
+function noer(act:string,el:HTMLElement,services:Doc){
+  const {ui, state, canvasEl, history, addChild, addCollection, addField, autoLayout, centerCol, deleteCollection, deleteField, emptyModel, exportJSON, fitView, importJSON, open, redo, refresh, save, setRefMode, undo, zoomAt}=services
+  if(!__EXAM__){
+    const {$, normalize, sampleModel, updateToolbar}=services
+    switch(act){
+      case 'sample': {
+        const load = function () {
+          state.model = normalize(sampleModel());
+          state.sel = null;
+          history.reset();
+          refresh();
+          fitView();
+          ui.toast('已载入示例模型', 'ok');
+        };
+        if (!state.model.collections.length) { load(); break; }
+        ui.confirm({ title: '载入示例模型', message: '将载入「电商文档模型」示例，当前内容会被替换。', okLabel: '载入' }).then(function (ok) {
+          if (!ok) return;
+          load();
+        });
+        break;
+      }
+      case 'locate-check': {
+        const list = $('#noerTabChecks').__list || [];
+        const item = list[+(el.dataset.idx||'')];
+        if (!item || !item.target) break;
+        state.sel = { cid: item.target.cid, fid: item.target.fid || null, chid: item.target.chid || null };
+        state.tab = 'insp';
+        updateToolbar();
+        refresh();
+        centerCol(item.target.cid);
+        break;
+      }
+    }
+  }
+  switch(act){
+    case 'new':
+      ui.confirm({ title: '新建文档模型', message: '当前模型未保存的修改会丢失，确定新建？', okLabel: '新建' }).then(function (ok) {
+        if (!ok) return;
+        state.model = emptyModel();
+        state.sel = null;
+        history.reset();
+        refresh();
+      });
+      break;
+    case 'save': save(); break;
+    case 'open': open(); break;
+    case 'export-json': exportJSON(); break;
+    case 'import-json': importJSON(); break;
+    case 'undo': undo(); break;
+    case 'redo': redo(); break;
+    case 'add-col': addCollection(); break;
+    case 'add-field': addField((el.dataset.col||'')); break;
+    case 'add-child': addChild((el.dataset.col||''), (el.dataset.fid||'')); break;
+    case 'del-field': deleteField((el.dataset.col||''), (el.dataset.fid||'')); break;
+    case 'del-child': deleteField((el.dataset.col||''), (el.dataset.fid||''), (el.dataset.chid||'')); break;
+    case 'del-col': deleteCollection((el.dataset.id||'')); break;
+    case 'ref-mode': setRefMode(!state.refMode); break;
+    case 'layout': autoLayout(); break;
+    case 'locate': centerCol((el.dataset.id||'')); break;
+    case 'zoom-in': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1.2); break;
+    case 'zoom-out': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1 / 1.2); break;
+    case 'zoom-fit': fitView(); break;
+  }
+}
+
+function ra(act:string,el:HTMLElement,services:Algebra){
+  const {ui, state, canvasEl, history, addOp, applyView, deleteNode, emptyModel, everyNode, exportJSON, fitView, importJSON, open, pushNow, redo, refresh, save, scrollSelectedIntoView, undo, zoomAt}=services
+  if(!__EXAM__){
+    const {$, copyExpr, exportExpr, renderExpr, sampleModel, setTab}=services
+    switch(act){
+      case 'sample': {
+        state.model = sampleModel(); state.sel = null; history.reset(); refresh(); fitView();
+        ui.toast('已载入示例：选课系统查询', 'ok');
+        return;
+      }
+      case 'locate-check': {
+        const box = $('#raTabChecks');
+        const list = box && box.__list ? box.__list : [];
+        const idx = parseInt((el.dataset.idx||''), 10);
+        const c = list[idx];
+        if (c && c.target) {
+          state.sel = c.target; state.tab = 'insp'; refresh(); scrollSelectedIntoView();
+        }
+        return;
+      }
+      case 'gen': setTab('expr'); renderExpr(); ui.toast('已生成关系代数表达式', 'ok'); return;
+      case 'copy-expr': return copyExpr(el);
+      case 'export-expr': return exportExpr();
+    }
+  }
+  switch(act){
+    case 'new': {
+      ui.confirm({ title: '新建表达式', message: '当前表达式将被清空（未保存的内容会丢失），继续？', okLabel: '新建', danger: true }).then(function (ok) {
+        if (!ok) return;
+        state.model = emptyModel(); state.sel = null; history.reset(); refresh();
+        state.view = { x: 60, y: 30, s: 1 }; applyView();
+      });
+      return;
+    }
+    case 'save': return save();
+    case 'open': return open();
+    case 'undo': return undo();
+    case 'redo': return redo();
+    case 'layout':
+      everyNode(state.model.root, function (n) { n.ox = 0; n.oy = 0; });
+      pushNow();
+      refresh();
+      fitView();
+      ui.toast('已重新排布', 'ok');
+      return;
+    case 'add-op': return addOp((el.dataset.kind||''));
+    case 'delete-node': return deleteNode((el.dataset.id||''));
+    case 'locate': {
+      state.sel = (el.dataset.id||'');
+      state.tab = 'insp';
+      refresh();
+      scrollSelectedIntoView();
+      return;
+    }
+    case 'zoom-in': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1.18); return;
+    case 'zoom-out': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1 / 1.18); return;
+    case 'zoom-fit': return fitView();
+    case 'export-json': return exportJSON();
+    case 'import-json': return importJSON();
+  }
+}
+type TableState={model?:{name:string},tables:unknown[],outMode:string,checked:boolean,issues:{lv:string}[]}
+type Translator={
+  state:TableState,ui:UI,io:IO,active:boolean,tablesEl:HTMLElement,
+  t:(en:string,it:string,zh:string)=>string,safeFileBase:(v:string)=>string,clear:Action,
+  renderTables:Action,renderOut:(animate?:boolean)=>void,openSaved:Action,importJson:Action,
+  textOf:(tables:unknown[],name:string)=>string,markdownOf:(tables:unknown[],name:string)=>string,
+  addTable:Action,isSqlUnlocked:()=>boolean,translateAll:Action,renderDone:Action,
+  validate:()=>TableState['issues'],sampleModel:()=>unknown,loadModel:(model:unknown)=>void,
+  ddlOf:(tables:unknown[],name:string)=>string
+}
+function translater(target:Element,c:Translator){
+  const {state,ui,io,t}=c
+  const act=target.closest<HTMLElement>('[data-tr]')?.dataset.tr
+  const name=state.model?.name||''
+  const empty=()=>ui.toast(t('Nothing to export yet','Nessun dato da esportare','暂无可导出的内容'),'warn')
+  const download=(text:string,ext:string,mime:string)=>{
+    if(!text)return empty()
+    io.download(c.safeFileBase(name)+'schema.'+ext,text+'\n',mime)
+  }
+  if(!__EXAM__){
+    const tab=target.closest<HTMLElement>('[data-tr-out]')
+    if(tab){
+      const mode=tab.dataset.trOut==='sql'?'sql':'schema'
+      if(mode==='sql'&&!c.isSqlUnlocked())return
+      if(mode!==state.outMode){state.outMode=mode;c.renderOut(true)}
+      return
+    }
+    switch(act){
+      case 'sample':
+        c.loadModel(c.sampleModel())
+        if(!c.active)ui.toast('Sample ER model loaded','ok')
+        return
+      case 'translate':if(c.isSqlUnlocked())c.translateAll();return
+      case 'done':{
+        state.issues=c.validate()
+        state.checked=true
+        c.renderTables();c.renderDone()
+        const n=state.issues.filter(x=>x.lv==='err').length
+        ui.toast(n?'There are '+n+' errors to fix':'Check passed',n?'warn':'ok')
+        return
+      }
+      case 'download-sql':{
+        if(!c.isSqlUnlocked())return
+        const sql=c.ddlOf(state.tables,name)
+        if(!sql)return empty()
+        download(sql,'sql','application/sql')
+        ui.toast('SQL DDL exported','ok')
+        return
+      }
+    }
+  }
+  switch(act){
+    case 'new':
+      if(c.active&&!confirm(t('Clear shared tables?','Eliminare le tabelle condivise?','清空共享表结构？')))return
+      state.tables=[];c.clear();c.renderTables();c.renderOut();ui.toast('New empty schema','ok')
+      return
+    case 'add-table':
+      c.addTable('');c.renderTables();c.renderOut()
+      requestAnimationFrame(()=>{const a=c.tablesEl.querySelectorAll<HTMLElement>('[data-table-name]');a[a.length-1]?.focus()})
+      return
+    case 'open':return c.openSaved()
+    case 'import':return c.importJson()
+    case 'copy':{
+      const sql=!__EXAM__&&state.outMode==='sql'&&c.isSqlUnlocked()
+      const text=sql?c.ddlOf(state.tables,name):c.textOf(state.tables,name)
+      if(!text)return empty()
+      io.copy(text).then(ok=>ui.toast(ok?(sql?'SQL DDL copied':'Schema copied'):'Copy failed',ok?'ok':'err'))
+      return
+    }
+    case 'download':return download(c.textOf(state.tables,name),'txt','text/plain')
+    case 'download-md':{
+      const text=c.markdownOf(state.tables,name)
+      if(!text)return empty()
+      download(text,'md','text/markdown')
+      ui.toast('Markdown exported','ok')
+    }
+  }
+}
+Object.assign(window,{nkCommands:{er,noer,ra,translater}})
+export {}
+type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_ord?:number}
+type ChipTable={id:string,attrs:Chip[]}
+async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
+  tableById:(id:string)=>ChipTable|null,hideMenu:()=>void,ui:UI,orderAttrs:(t:ChipTable)=>void,
+  state:{checked:boolean},renderTables:()=>void,renderOut:()=>void,clear:()=>void
+}){
+  if(!entry||!act)return
+  const {a,t}=entry
+  const current=()=>c.tableById(t.id)?.attrs.find(field=>field.id===a.id)
+  c.hideMenu()
+  let field=current()
+  if(!field)return
+  if(act==='pk'||act==='fk'){
+    field[act]=!field[act]
+    if(field[act])field._ord=Date.now()
+    if(act==='fk'&&!field.fk)field._fkGroup=''
+  }else if(act==='fk-group'){
+    if(field._fkGroup)field._fkGroup=''
+    else{
+      const group=await c.ui.prompt({title:'Composite FK group',label:'Group name (same label groups FK attributes together)',value:'FK1'})
+      field=current()
+      if(!field?.fk||!group?.trim())return
+      field._fkGroup=group.trim()
+    }
+  }else if(act==='del'){
+    const ok=await c.ui.confirm({title:'Delete attribute',message:'Delete attribute "'+field.name+'"?',okLabel:'Delete',danger:true})
+    if(!ok||!current())return
+    const owner=c.tableById(t.id)!
+    owner.attrs=owner.attrs.filter(x=>x.id!==a.id)
+  }else return
+  const owner=c.tableById(t.id)
+  if(!owner)return
+  c.orderAttrs(owner);c.state.checked=false;c.renderTables();c.renderOut();c.clear()
+}
+Object.assign(window,{nkChipAction:chipAction})

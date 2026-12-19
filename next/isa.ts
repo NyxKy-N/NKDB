@@ -1,0 +1,133 @@
+type Isa={id:string,parentId:string|null,childIds:string[],totality?:string,exclusivity?:string}
+type Box={x:number,y:number,w:number,h:number}
+type Line=(x:number,y:number,u:number,v:number,kind:string)=>SVGLineElement
+function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e')}
+function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
+function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
+  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line){
+  isas.forEach(function (isa) {
+    const first=batch.childNodes.length
+    if (!isa.parentId) return;
+    const par = geo[isa.parentId];
+    if (!par) return;
+    const kids = isa.childIds.map(function (cid) { return geo[cid]; }).filter(Boolean);
+    let vx = 0, vy = 0;
+    kids.forEach(function (k) { vx += k.x - par.x; vy += k.y - par.y; });
+    if (!kids.length) { vx = 0; vy = 1; }
+    const vertical = Math.abs(vy) >= Math.abs(vx);
+    const sign = (vertical ? vy : vx) >= 0 ? 1 : -1;
+    const ux = vertical ? 0 : sign, uy = vertical ? sign : 0;
+    const px = -uy, py = ux;
+    const ax = par.x + (vertical ? 0 : sign * (par.w / 2 + 1));
+    const ay = par.y + (vertical ? sign * (par.h / 2 + 1) : 0);
+    const TW = 8.5, TD = 15;
+    const tri = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    tri.setAttribute('points', [
+      ax + ',' + ay,
+      (ax + ux * TD + px * TW) + ',' + (ay + uy * TD + py * TW),
+      (ax + ux * TD - px * TW) + ',' + (ay + uy * TD - py * TW)
+    ].join(' '));
+    tri.setAttribute('class', 'e-isa-tri');
+    tri.dataset.isa=isa.id;
+    batch.appendChild(tri);
+    const projs = kids.map(function (k) {
+      const halfAlong = vertical ? (k.h || 64) / 2 : (k.w || 160) / 2;
+      const along = (k.x - ax) * ux + (k.y - ay) * uy;
+      return {
+        k: k,
+        along: along,
+        nearAlong: along - halfAlong,
+        off: (k.x - ax) * px + (k.y - ay) * py
+      };
+    });
+    const fwd = projs.filter(function (o) { return o.nearAlong > TD + 14; });
+    let busDist = TD + 28;
+    if (fwd.length) {
+      const minNear = fwd.reduce((min,o)=>Math.min(min,o.nearAlong),Infinity);
+      busDist = clamp(Math.round((TD + minNear) * 0.48), TD + 18, 128);
+    }
+    const bx = ax + ux * busDist, by = ay + uy * busDist;
+    batch.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'isa'));
+    if (projs.length) {
+      const forwardDrops: {t:number,x:number,y:number,r:number}[] = [];
+      const sideDrops: {tx:number,ty:number,sideSign:number}[] = [];
+      projs.forEach(function (o) {
+        const k = o.k;
+        const hw = (k.w || 160) / 2, hh = (k.h || 64) / 2;
+        if (o.nearAlong >= busDist) {
+          const tx = vertical ? k.x : (sign > 0 ? k.x - hw : k.x + hw);
+          const ty = vertical ? (sign > 0 ? k.y - hh : k.y + hh) : k.y;
+          forwardDrops.push({ r:0, t: o.off, x: tx, y: ty });
+        } else {
+          const sideSign = (o.off >= 0 ? -1 : 1) * (vertical ? -sign : sign);
+          const tx = vertical ? (k.x + sideSign * hw) : k.x;
+          const ty = vertical ? k.y : (k.y + sideSign * hh);
+          sideDrops.push({ tx: tx, ty: ty, sideSign: sideSign });
+        }
+      });
+      forwardDrops.forEach(function (d) {
+        const jx = bx + px * d.t, jy = by + py * d.t;
+        const dLen = Math.hypot(d.x - jx, d.y - jy);
+        d.r = (Math.abs(d.t) > 6 && dLen > 14) ? Math.min(8, Math.abs(d.t) * 0.45, dLen * 0.45) : 0;
+      });
+      const allBusT = [0].concat(forwardDrops.map(function (d) { return d.t; }));
+      const tMin = allBusT.reduce((a,b)=>Math.min(a,b),0), tMax = allBusT.reduce((a,b)=>Math.max(a,b),0);
+      const minDrop = forwardDrops.find(function (d) { return d.t === tMin; });
+      const maxDrop = forwardDrops.find(function (d) { return d.t === tMax; });
+      const trimMin = (minDrop && tMin < 0) ? minDrop.r : 0;
+      const trimMax = (maxDrop && tMax > 0) ? maxDrop.r : 0;
+      if ((tMax - trimMax) - (tMin + trimMin) > 0.5) {
+        batch.appendChild(svgLine(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa'));
+      }
+      forwardDrops.forEach(function (d) {
+        const jx = bx + px * d.t, jy = by + py * d.t;
+        if (d.r > 0) {
+          const sDir = d.t > 0 ? -1 : 1;
+          const pStart = { x: jx + px * sDir * d.r, y: jy + py * sDir * d.r };
+          const pEnd = { x: jx + ux * d.r, y: jy + uy * d.r };
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M' + pStart.x.toFixed(1) + ',' + pStart.y.toFixed(1) +
+            ' Q' + jx.toFixed(1) + ',' + jy.toFixed(1) + ' ' + pEnd.x.toFixed(1) + ',' + pEnd.y.toFixed(1) +
+            ' L' + d.x.toFixed(1) + ',' + d.y.toFixed(1));
+          path.setAttribute('class', 'e-line isa');
+          path.setAttribute('fill', 'none');
+          batch.appendChild(path);
+        } else {
+          batch.appendChild(svgLine(jx, jy, d.x, d.y, 'isa'));
+        }
+      });
+      sideDrops.forEach(function (d) {
+        const c1x = vertical ? (d.tx + d.sideSign * 16) : bx;
+        const c1y = vertical ? by : (d.ty + d.sideSign * 16);
+        const c2x = vertical ? c1x : d.tx;
+        const c2y = vertical ? d.ty : c1y;
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', 'M' + bx.toFixed(1) + ',' + by.toFixed(1) +
+          ' L' + c1x.toFixed(1) + ',' + c1y.toFixed(1) +
+          ' L' + c2x.toFixed(1) + ',' + c2y.toFixed(1) +
+          ' L' + d.tx.toFixed(1) + ',' + d.ty.toFixed(1));
+        path.setAttribute('class', 'e-line isa');
+        path.setAttribute('fill', 'none');
+        batch.appendChild(path);
+      });
+    }
+    // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
+    const selected = selectedNode && selectedNode.ntype === 'isa' && selectedNode.id === isa.id;
+    const lab = document.createElement('button');
+    lab.type = 'button';
+    lab.className = 'isa-label' + (selected ? ' selected' : '');
+    lab.setAttribute('data-node', isa.id);
+    lab.setAttribute('data-ntype', 'isa');
+    lab.setAttribute('aria-label', '选择泛化约束 ' + constraint(isa));
+    lab.textContent = '(' + constraint(isa) + ')';
+    const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
+    lab.style.left = Math.round(ax + ux * trunkMid + px * 24) + 'px';
+    lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
+    labels.appendChild(lab);
+    for(let i=first;i<batch.childNodes.length;i++){
+      (batch.childNodes[i] as SVGElement).dataset.isa=isa.id
+    }
+  });
+}
+Object.assign(window,{nkIsa:{draw,constraint}})
+export {}

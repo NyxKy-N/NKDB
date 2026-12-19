@@ -49,7 +49,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
       observer.disconnect()
       for(const type of ['pointerover','pointerout','focusin','focusout'])host.removeEventListener(type,schedule)
     },
-    draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>){
+    draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void){
       const palette=new Map<string,{line:string,bg:string,border:number}>()
       for(const mark of marks.values()){
         const {el,x:a,y:b}=mark
@@ -87,6 +87,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
             c.setLineDash([])
           }
         }
+        add({kind:'pill',el,x:a,y:b,w,h})
         next.add(el)
       }
     }
