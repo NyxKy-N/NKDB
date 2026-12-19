@@ -18,7 +18,8 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    timeout-minutes: 30
+    timeout-minutes: 75
+    environment: macos-release
     defaults:
       run:
         working-directory: desktop
@@ -40,6 +41,12 @@ jobs:
         env:
           SMOKE_ONLY: ${{ inputs.smoke }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          MAC_P12: ${{ secrets.MAC_P12 }}
+          MAC_PASSWORD: ${{ secrets.MAC_PASSWORD }}
+          MAC_IDENTITY: ${{ secrets.MAC_IDENTITY }}
+          MAC_KEY: ${{ secrets.MAC_KEY }}
+          MAC_KEY_ID: ${{ secrets.MAC_KEY_ID }}
+          MAC_ISSUER: ${{ secrets.MAC_ISSUER }}
         run: bash build/mac.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.smoke }}

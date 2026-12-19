@@ -5,12 +5,25 @@ base=os.environ['TEST_URL']
 remote={"format":"deepDB/2","name":"Server","data":{"notes":{"text":"remote"}}}
 etag='"a"'
 puts=[]
+versions={}
+version_reads=[]
 def server(route):
     global etag,remote
     req=route.request
     assert req.method=='OPTIONS' or req.headers.get('authorization','').startswith('Basic ')
     h={'Access-Control-Allow-Origin':base.rstrip('/'),'Access-Control-Allow-Headers':'authorization, depth, content-type, if-match, if-none-match','Access-Control-Allow-Methods':'PROPFIND, GET, PUT','Access-Control-Expose-Headers':'ETag','ETag':etag}
     if req.method=='OPTIONS': route.fulfill(status=204,headers=h)
+    elif req.url.endswith('.nkversion'):
+        if req.method=='GET':
+            if '/nkdbv_' in req.url:version_reads.append(req.url)
+            if req.url not in versions:route.fulfill(status=404,headers=h)
+            else:route.fulfill(status=200,headers=h,body=versions[req.url])
+        elif req.method=='PUT':
+            assert req.headers.get('if-none-match')=='*'
+            assert req.url not in versions
+            versions[req.url]=req.post_data
+            route.fulfill(status=201,headers=h)
+        else:raise AssertionError(req.method)
     elif req.method=='PROPFIND':
         route.fulfill(status=207,headers=h,body='<d:multistatus xmlns:d="DAV:"><d:response><d:href>/demo.nkdb</d:href><d:getetag>'+etag+'</d:getetag></d:response></d:multistatus>')
     elif req.method=='GET':
@@ -43,11 +56,29 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     panel.get_by_text('Start from cloud · demo.nkdb',exact=True).click()
     p.wait_for_function("WS.get('notes')?.text==='remote'")
     p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.mode==='normal' && x.key.extractable===false && !x.auth)")
+    def open_index():
+        p.locator('.ws-active .ws-versions > summary').click()
+        p.locator('.ws-remote-history > summary').click()
+        return p.locator('.ws-remote-history')
+    p.evaluate("WS.snapshot('DAV shared')")
+    host=open_index()
+    host.get_by_text('0 / 100',exact=True).wait_for()
+    host.get_by_text('Share selected version',exact=True).click()
+    host.get_by_text('1 / 100',exact=True).wait_for()
+    assert len(versions)==2 and not version_reads
     ctx.close()
     etag='"b"'
     remote['data']['notes']['text']='after restart'
     ctx,p=launch()
     p.wait_for_function("WS.get('notes')?.text==='after restart'")
+    host=open_index()
+    host.get_by_text('1 / 100',exact=True).wait_for()
+    assert not version_reads
+    count=p.evaluate('WS.list().length')
+    host.get_by_text('Restore as copy',exact=True).click()
+    p.wait_for_function('n=>WS.list().length===n+1',arg=count)
+    assert len(version_reads)==1
+    print('PASS direct WebDAV history after restart')
     p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.tag===String.fromCharCode(34)+'b'+String.fromCharCode(34))")
     p.evaluate("WS.save('notes',{text:'from browser'})")
     p.wait_for_timeout(2200)

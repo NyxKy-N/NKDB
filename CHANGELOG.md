@@ -2,6 +2,23 @@
 
 GitHub Releases · UTC
 
+## [v3.0.8](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.8) · 2026-12-19
+
+### EN · On-demand version sharing
+
+- **Improvements** · Share selected checkpoints on a linked workspace. Browse the remote index and restore a version as a separate project.
+- **UI & UX** · Reuse unchanged ER nodes, load canvas tools when needed and remove obsolete editor styles.
+
+### IT · Versioni condivise su richiesta
+
+- **Miglioramenti** · Condividi i salvataggi scelti del workspace collegato. Consulta l’indice remoto e ripristina una versione come progetto separato.
+- **Interfaccia e usabilità** · Riutilizzo dei nodi ER invariati, caricamento degli strumenti su richiesta e rimozione degli stili obsoleti.
+
+### ZH · 跨设备按需共享历史版本
+
+- **功能改进** · 可在已连接的工作区共享指定版本。浏览远程目录，按需下载并恢复为独立项目。
+- **界面与交互** · 复用未变化的 ER 节点，按需加载画布工具，清理废弃样式。
+
 ## [v3.0.7](https://github.com/NyxKy-N/deepDB/releases/tag/v3.0.7) · 2026-12-19
 
 ### EN · Reliable saves and lighter sync

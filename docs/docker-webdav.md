@@ -1,6 +1,6 @@
 # Docker Private Server with Nextcloud
 
-Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.7-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.7 .`.
+Use NKDB 3.0.1 or later. The original 3.0.0 release image predates the driver. To use the release archive run `docker load -i NKDB-3.0.8-docker-linux-amd64.tar.gz`. Alternatively run `docker build -t nkdb:3.0.8 .`.
 
 ## Example deployment
 
@@ -9,7 +9,7 @@ Create an untracked Compose file outside the repository. Set NKDB_TOKEN to a ran
 ```yaml
 services:
   nkdb:
-    image: nkdb:3.0.7
+    image: nkdb:3.0.8
     ports:
       - "127.0.0.1:8080:8080"
     environment:
@@ -33,7 +33,7 @@ WEBDAV_FOLDER defaults to /NKDB relative to the DAV base. Use raw folder names w
 
 ## API
 
-Send Authorization Bearer with the NKDB token. GET /api/projects/ returns a sorted JSON array of immediate filenames such as ["local.json"]. IDs consist of 1–120 ASCII letters, digits, underscores or hyphens. GET /api/projects/{id} returns a project. POST or PUT to the same endpoint accepts the existing application/json backup format up to 32 MiB and writes {id}.json unchanged. Conditional headers are forwarded. Use If-None-Match: * to create only or If-Match with the current ETag for conditional updates when supported. NKDB 3.0.7 advertises X-NKDB-Sync: 1 and uses conditional writes. HTTP 412 triggers a three-way merge or pauses for review.
+Send Authorization Bearer with the NKDB token. GET /api/projects/ returns a sorted JSON array of immediate filenames such as ["local.json"]. IDs consist of 1–120 ASCII letters, digits, underscores or hyphens. GET /api/projects/{id} returns a project. POST or PUT to the same endpoint accepts the existing application/json backup format up to 32 MiB and writes {id}.json unchanged. Conditional headers are forwarded. Use If-None-Match: * to create only or If-Match with the current ETag for conditional updates when supported. NKDB 3.0.8 advertises X-NKDB-Sync: 1 and uses conditional writes. HTTP 412 triggers a three-way merge or pauses for review.
 
 A 401 indicates an NKDB token mismatch, 412 a conflicting write, 502 an upstream failure including authentication errors or invalid data, and 504 a timeout after 30 seconds. No automatic local fallback occurs. Verify the remote file before retrying an interrupted upload.
 

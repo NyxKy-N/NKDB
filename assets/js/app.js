@@ -16,9 +16,9 @@
 
 const ROUTES = {
     '': { key: 'home', nav: 'home', title: 'NKDB · Database design teaching tools', scripts: ['assets/js/home-alt.js'] },
-    'tools/er': { key: 'er', nav: 'er', title: 'designER · Relational design', scripts: ['assets/js/er-schema.js', 'assets/js/er.js'] },
-    'tools/noer': { key: 'noer', nav: 'noer', title: 'noER · Document database design', scripts: ['assets/js/noer.js'] },
-    'tools/ra': { key: 'ra', nav: 'ra', title: 'designQT basic · Relational algebra', scripts: ['assets/js/ra.js'] },
+    'tools/er': { key: 'er', nav: 'er', title: 'designER · Relational design', scripts: ['assets/js/minimap.js','assets/js/board.js','assets/js/er-schema.js', 'assets/js/er.js'] },
+    'tools/noer': { key: 'noer', nav: 'noer', title: 'noER · Document database design', scripts: ['assets/js/minimap.js','assets/js/noer.js'] },
+    'tools/ra': { key: 'ra', nav: 'ra', title: 'designQT basic · Relational algebra', scripts: ['assets/js/minimap.js','assets/js/ra.js'] },
     'tools/translater': { key: 'translater', nav: 'translater', title: 'translatER · ER → relational schema', scripts: ['assets/js/er-schema.js', 'assets/js/er.js', 'assets/js/translater.js'] }
   };
 
@@ -259,7 +259,7 @@ const ROUTES = {
         el.src = src;
         el.async = false;
         el.onload = function () { resolve(src); };
-        el.onerror = function () { reject(new Error('load failed: ' + src)); };
+        el.onerror = function () { delete SCRIPT_CACHE[src]; el.remove(); reject(new Error('load failed: ' + src)); };
         document.head.appendChild(el);
       });
     }
@@ -269,9 +269,11 @@ const ROUTES = {
   function ensureRoute(route) {
     const list = (route && route.scripts) || [];
     // Dynamic classic scripts with async=false execute in insertion order.
-    return Promise.all(list.map(loadScript));
+    return Promise.all(list.filter(src=>src!=='assets/js/er.js'||!DDB.tools?.er).map(loadScript));
   }
   function routeReady(route) {
+    // translatER and report import also register designER, without its canvas.
+    if (route.key==='er' && (!window.boardTools || !window.nkMap)) return false;
     if (route.key === 'home') return !!window.DDB_HOMEALT;
     if (route.key === 'about') return true;
     if (route.key === 'changelog') return !!(window.mountChangelog);

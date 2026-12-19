@@ -821,7 +821,125 @@
     };
     body.append(remote);
   }
-  window.NKStorage={connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
+  // The head and the history index have independent ETags. Payloads are
+  // create-only. Never follow URLs supplied by a remote index.
+  async function versionRequest(job,name,body,tag){
+    if(binding!==job || (job.private && privateSession()?.uid!==job.uid))throw problem(409);
+    const target=new URL(name+(job.private?'':'.nkversion'),job.url);
+    const headers={Authorization:job.auth};
+    const limit=name.startsWith('nkdbi_')?131072:job.private?33554432:67108864;
+    let payload;
+    if(body){
+      payload=JSON.stringify(body);
+      if(bytes(payload).length>limit)throw problem(413);
+      headers['Content-Type']='application/json';
+      headers[tag?'If-Match':'If-None-Match']=tag||'*';
+    }
+    const res=await fetch(target,{method:body?(job.private?'POST':'PUT'):'GET',
+      headers,body:payload,credentials:'omit',cache:'no-store',redirect:'error',
+      referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)});
+    if(binding!==job)throw problem(409);
+    if(!body && res.status===404 && name.startsWith('nkdbi_'))return {rows:[],tag:null};
+    if(!res.ok || (job.private && res.headers.get('X-NKDB-Sync')!=='1'))throw problem(res.status);
+    if(body){await res.body?.cancel();return;}
+    const reader=res.body.getReader(), chunks=[];
+    let size=0;
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      if((size+=value.length)>limit){await reader.cancel();throw problem(413);}
+      chunks.push(value);
+    }
+    const obj=JSON.parse(await new Blob(chunks).text());
+    if(binding!==job||obj?.format!=='deepDB/2'||obj.workspace!==new URL(job.url).pathname)throw problem(422);
+    if(name.startsWith('nkdbv_')){
+      if(obj.versionId!==name||obj.history!==undefined)throw problem(422);
+      WS.check(obj.data);
+      return obj;
+    }
+    const rows=obj.versions, etag=res.headers.get('etag');
+    if(!strong(etag)||!Array.isArray(rows)||rows.length>100||rows.some(row=>
+      typeof row?.id!=='string'||!/^nkdbv_[a-f0-9]{32}$/.test(row.id)||
+      !Number.isSafeInteger(row.at)||typeof row.label!=='string'||row.label.length>160))throw problem(422);
+    return {rows,tag:etag};
+  }
+  function remoteHistory(body,history){
+    const job=binding;
+    if(!job)return;
+    const url=new URL(job.url);
+    const key=b64(bytes(decodeURIComponent(url.pathname.split('/').pop()))).replaceAll('/','_').replaceAll('+','-').replace(/=+$/,'');
+    // Keep the storage ID within the Docker API's 120-character limit, even
+    // over LAN HTTP without Web Crypto. The complete path is checked on read.
+    const indexName='nkdbi_'+(key.length<=110?key:key.slice(0,55)+'__'+key.slice(-55));
+    const host=document.createElement('details'),head=document.createElement('summary');
+    host.className='ws-remote-history';
+    head.textContent=t('Shared versions','Versioni condivise','跨设备版本');
+    const status=document.createElement('p'),rows=document.createElement('div');
+    status.setAttribute('role','status');
+    const select=document.createElement('select');
+    select.setAttribute('aria-label',t('Local version','Versione locale','本地版本'));
+    history.forEach((v,i)=>select.add(new Option(v.label+' · '+new Date(v.at).toLocaleString(),String(i))));
+    const action=(parent,text,fn)=>{
+      const btn=document.createElement('button');
+      btn.className='btn';btn.type='button';btn.textContent=text;
+      btn.onclick=async e=>{
+        e.stopPropagation();
+        if(host.ariaBusy==='true')return;
+        host.ariaBusy='true';btn.disabled=true;status.textContent='…';
+        try{status.textContent=await fn()||'';}
+        catch(err){status.textContent=t('Could not sync history. Refresh or reconnect.','Cronologia non sincronizzata. Aggiorna o ricollega.','历史同步未完成，请刷新或重新连接。')+(err.status?' · '+err.status:'');}
+        finally{host.ariaBusy='false';btn.disabled=false;}
+      };
+      parent.append(btn);
+      return btn;
+    };
+    async function refresh(){
+      const {rows:list}=await versionRequest(job,indexName);
+      rows.replaceChildren();
+      for(const row of list){
+        const line=document.createElement('section');
+        line.textContent=row.label+' · '+new Date(row.at).toLocaleString()+' ';
+        action(line,t('Restore as copy','Ripristina copia','恢复为副本'),async()=>{
+          const obj=await versionRequest(job,row.id);
+          await restore(obj);
+          body.closest('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
+          return t('Copy saved','Copia salvata','已保存副本');
+        });
+        rows.append(line);
+      }
+      return list.length+' / 100';
+    }
+    host.append(head,status);
+    const reload=action(host,t('Refresh list','Aggiorna elenco','刷新列表'),refresh);
+    host.ontoggle=()=>{if(host.open)reload.click();};
+    if(history.length){
+      host.append(select);
+      action(host,t('Share selected version','Condividi versione scelta','共享所选版本'),async()=>{
+        const v=history[Number(select.value)];
+        if(!confirm(t('Upload this snapshot as a separate file?','Caricare questa versione come file separato?','将此版本作为独立文件上传？')))return;
+        const name=indexName;
+        const index=await versionRequest(job,name);
+        if(index.rows.length>=100)return t('Index full','Indice pieno','索引已满');
+        const id='nkdbv_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+        const workspace=url.pathname;
+        const {history:ignored,...snapshot}=v.obj;
+        await versionRequest(job,id,{...snapshot,workspace,versionId:id});
+        for(let i=0;i<4;i++){
+          const {tag,rows}=i?await versionRequest(job,name):index;
+          if(rows.some(r=>r.id===id))break;
+          if(rows.length>=100)throw problem(409);
+          try{
+            await versionRequest(job,name,{format:'deepDB/2',workspace,data:{},versions:[
+              {id,label:String(v.label).slice(0,160),at:v.at},...rows]},tag);
+            break;
+          }catch(err){if(err.status!==412||i===3)throw err;}
+        }
+        return refresh();
+      });
+    }
+    host.append(rows);body.prepend(host);
+  }
+  window.NKStorage={remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
     canPublish:()=>!binding&&!WS.json(enabled,false),
     syncPrivate:async()=>{if(binding?.private){binding.blocked=false;await sync();}else await resume();},cloud,settings,encode,unpack,restore,migrate};
 })();

@@ -53,6 +53,37 @@ window.NKOfflineHistory = {
   },
   "releases": [
     {
+      "version": "3.0.8",
+      "date": "2026-12-19",
+      "title": "On-demand version sharing",
+      "changes": [
+        {
+          "category": "improvement",
+          "text": "Share selected checkpoints on a linked workspace. Browse the remote index and restore a version as a separate project."
+        },
+        {
+          "category": "ui",
+          "text": "Reuse unchanged ER nodes, load canvas tools when needed and remove obsolete editor styles."
+        }
+      ],
+      "translations": {
+        "it": {
+          "title": "Versioni condivise su richiesta",
+          "changes": [
+            "Condividi i salvataggi scelti del workspace collegato. Consulta l’indice remoto e ripristina una versione come progetto separato.",
+            "Riutilizzo dei nodi ER invariati, caricamento degli strumenti su richiesta e rimozione degli stili obsoleti."
+          ]
+        },
+        "zh": {
+          "title": "跨设备按需共享历史版本",
+          "changes": [
+            "可在已连接的工作区共享指定版本。浏览远程目录，按需下载并恢复为独立项目。",
+            "复用未变化的 ER 节点，按需加载画布工具，清理废弃样式。"
+          ]
+        }
+      }
+    },
+    {
       "version": "3.0.7",
       "date": "2026-12-19",
       "title": "Reliable saves and lighter sync",

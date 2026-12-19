@@ -31,6 +31,10 @@ with sync_playwright() as pw:
         else:
             route.continue_()
 
+    # 2.3.4 loads board.js in its HTML. The current router loads it on demand.
+    p.route(os.environ["TEST_URL"], lambda route: route.fulfill(
+        body=subprocess.check_output(["git","show","v2.3.4:index.html"]),
+        content_type="text/html; charset=utf-8"), times=2)
     p.route("**/assets/js/*", baseline)
     p.goto(os.environ["TEST_URL"] + "#/tools/er")
     for action in ["add-entity", "add-attr-sel", "add-child", "sel-child"]:

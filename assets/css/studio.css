@@ -256,11 +256,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
   gap: 14px;
 }
-.ws-split {
-  display: grid;
-  grid-template-columns: minmax(190px, 1fr) minmax(0, 2.4fr);
-  gap: 18px;
-}
 .ws-shell .ws-field {
   display: flex;
   justify-content: space-between;
@@ -353,9 +348,6 @@
   .ws-shell section {
     padding: 16px;
     flex: 1;
-  }
-  .ws-split {
-    display: block;
   }
   .ws-shell article {
     padding: 14px;
@@ -535,42 +527,6 @@ html:not(.hide-peers) .er-node.er-rel.peer-selected .er-diamond polygon {
 .collab-panel div {
   flex-wrap: wrap;
 }
-.ws-shell .ws-code {
-  position: relative;
-  margin: 10px 0;
-}
-.ws-shell .ws-code pre,
-.ws-shell .ws-code textarea {
-  font:
-    14px/1.65 Consolas,
-    monospace !important;
-  letter-spacing: 0;
-  border: 1px solid var(--border-strong) !important;
-  padding: 13px !important;
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: normal;
-  overflow: auto;
-  tab-size: 2;
-}
-.ws-shell .ws-code textarea {
-  position: relative;
-  color: transparent;
-  caret-color: var(--ink);
-  background: transparent;
-}
-.ws-shell .ws-code pre {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  pointer-events: none;
-  resize: none;
-}
-.ws-shell .ws-code pre b {
-  color: var(--accent);
-  font-weight: 600;
-}
 #wsTimer {
   font: 600 13px monospace;
   color: var(--amber);
@@ -600,40 +556,7 @@ html:not(.hide-peers) .er-node.er-rel.peer-selected .er-diamond polygon {
   visibility: hidden !important;
 }
 
-/* Keep the editable layer optically neutral above the syntax layer. */
-.ws-shell .ws-code textarea#code,
-.ws-shell .ws-code pre.ws-syntax {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  filter: none !important;
-  font:
-    15px/1.65 Consolas,
-    'Liberation Mono',
-    monospace !important;
-  font-variant-ligatures: none;
-  text-shadow: none !important;
-  max-height: none;
-}
-.ws-shell .ws-code textarea#code {
-  background: transparent !important;
-  color: transparent !important;
-  caret-color: var(--ink);
-  resize: vertical;
-}
-.ws-shell .ws-code pre.ws-syntax {
-  background: var(--surface-2) !important;
-  color: var(--ink) !important;
-  overflow: hidden;
-}
-.ws-shell .ws-code pre b {
-  font-weight: 400;
-  color: var(--accent);
-}
-.ws-shell .ws-code:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 8px;
-}
+
 .ws-shell h1 {
   font-size: clamp(25px, 3vw, 34px);
   letter-spacing: -0.03em;
@@ -693,21 +616,11 @@ html:not(.hide-peers) .er-node.er-rel.peer-selected .er-diamond polygon {
   white-space: normal;
 }
 @media (max-width: 740px) {
-  .ws-shell .ws-split:has(#code) article:has(#code) {
-    order: -1;
-  }
   .ws-shell button {
     min-height: 42px;
   }
 }
-@media (forced-colors: active) {
-  .ws-shell .ws-code pre {
-    display: none;
-  }
-  .ws-shell .ws-code textarea#code {
-    color: CanvasText !important;
-  }
-}
+
 .ws-shell .ws-cards .ws-fold {
   margin: 0;
   padding: 0 10px;
@@ -722,9 +635,6 @@ html:not(.hide-peers) .er-node.er-rel.peer-selected .er-diamond polygon {
 .ws-shell .ws-cards .ws-fold > summary {
   min-height: 22px;
   align-items: center;
-}
-.ws-shell .ws-code pre.ws-syntax b {
-  color: var(--accent) !important;
 }
 
 html:not([data-sql-unlock='1'])
@@ -755,15 +665,6 @@ html:not([data-sql-unlock='1'])
 .ws-shell button:hover,
 #wsGo:hover {
   color: var(--accent-ink, white);
-}
-.ws-shell .ws-code pre.ws-syntax b {
-  color: color-mix(in srgb, var(--accent) 75%, var(--ink)) !important;
-}
-.ws-shell .ws-code textarea#code {
-  caret-color: var(--ink);
-}
-.ws-shell .ws-code pre.ws-syntax {
-  color: var(--ink) !important;
 }
 #wsGo:not(:hover) {
   background: var(--panel);
@@ -1363,3 +1264,7 @@ body[data-route=home] #ws-tab-switch, #ws-tab-switch[hidden] {display:none;}
   .ws-dialog[open],.ws-versions[open]>div {animation:ws-enter .16s ease-out}
   @keyframes ws-enter {from{opacity:0;transform:translateY(4px)}}
 }
+
+.ws-remote-history {padding:10px 0;border-bottom:1px solid var(--line);margin-bottom:10px}
+.ws-remote-history :is(select,button) {max-width:100%;margin:4px 0;white-space:normal}
+.ws-remote-history section {display:grid;gap:6px;overflow-wrap:anywhere}

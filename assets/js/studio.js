@@ -388,6 +388,7 @@
         body.innerHTML = '<small>'+history.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(logicalSize/1048576).toFixed(2)+' MiB</small><strong>' + t('Manual saves','Salvataggi manuali','手动保存') + '</strong>' +
           (manual.join('') || '<p>' + t('No saves yet','Nessun salvataggio','暂无手动版本') + '</p>') +
           (automatic.length ? fold(t('Automatic','Automatici','自动保存'),automatic.join('')) : '');
+      if(pid===id)NKStorage.remoteHistory(body,history);
       } catch(err) { body.textContent = '—'; fail(err); }
     }, true);
     NKStorage.cloud(main);

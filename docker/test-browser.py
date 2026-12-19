@@ -105,6 +105,27 @@ with subprocess.Popen(
                 tab.wait_for_selector('#server-status')
                 return tab
             x,y=connect(),connect()
+            # The index must not fetch snapshots until a restore is requested.
+            x.wait_for_selector('#cloud-state')
+            y.wait_for_selector('#cloud-state')
+            x.evaluate("WS.snapshot('Shared test')")
+            requested=[]
+            y.on('request',lambda req:requested.append(req.url) if '/nkdbv_' in req.url else None)
+            for client in (x,y):
+                client.locator('.ws-active .ws-versions > summary').click()
+                client.locator('.ws-remote-history > summary').click()
+                panel=client.locator('.ws-remote-history')
+                if client==x:
+                    panel.get_by_text('0 / 100',exact=True).wait_for()
+                    panel.get_by_text('Share selected version',exact=True).click()
+                panel.get_by_text('1 / 100',exact=True).wait_for()
+            assert not requested
+            count=y.evaluate('WS.list().length')
+            panel.get_by_text('Restore as copy',exact=True).click()
+            y.wait_for_function('count=>WS.list().length===count+1',arg=count)
+            assert len(requested)==1
+            assert y.evaluate('WS.list().some(p=>p.name.includes("Recovered")&&p.id!==WS.id)')
+            print('PASS cross-device history, index-only listing and isolated restore')
             x.evaluate("WS.save('notes',{text:'first',owner:'a'})")
             y.wait_for_function("WS.get('notes')?.text==='first'")
             y.reload()

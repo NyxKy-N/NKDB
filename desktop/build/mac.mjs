@@ -31,6 +31,6 @@ for(const exam of [false,true]){
   await build({projectDir:dir,targets:Platform.MAC.createTarget(['dir'],Arch.universal),publish:'never',
     config:{appId:id,productName:name,electronVersion:pkg.devDependencies.electron,npmRebuild:false,
       directories:{output:'../'+(exam?'exam':'standard')+'-osx'},
-      mac:{icon:path.resolve('dist/NKDB.icns'),category:'public.app-category.education',identity:null,
-        hardenedRuntime:false,darkModeSupport:true,mergeASARs:true}}});
+      mac:{icon:path.resolve('dist/NKDB.icns'),category:'public.app-category.education',identity:process.env.NKDB_SIGNED==='yes'?process.env.MAC_IDENTITY:null,
+        notarize:false,hardenedRuntime:process.env.NKDB_SIGNED==='yes',darkModeSupport:true,mergeASARs:true}}});
 }

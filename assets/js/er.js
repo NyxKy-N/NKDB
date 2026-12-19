@@ -929,8 +929,7 @@
       return chars.slice(0, max || 14).join('') + '\u2026';
     }
     function entityNodeHTML(ent) {
-      const selected = state.selected && !state.selected.attrOnly && state.selected.ntype === 'entity' && state.selected.id === ent.id;
-      return '<div class="er-node er-entity' + (ent.weak ? ' weak' : '') + (selected ? ' selected' : '') + '" data-node="' + ent.id + '" data-ntype="entity" style="transform:translate(' + Math.round(ent.x) + 'px,' + Math.round(ent.y) + 'px)">' +
+      return '<div class="er-node er-entity' + (ent.weak ? ' weak' : '') + '" data-node="' + ent.id + '" data-ntype="entity" style="transform:translate(' + Math.round(ent.x) + 'px,' + Math.round(ent.y) + 'px)">' +
         '<div class="er-entity-head">' +
         '<span class="er-entity-name" data-edit-name title="' + esc(ent.name) + '">' + esc(clipLabel(ent.name, 14)) + '</span></div>' +
         entityKeyHTML(ent) +
@@ -945,8 +944,7 @@
     function relNodeHTML(rel) {
       var shown = clipLabel(rel.name, 14);
       var rw = relWidth(shown);
-      const selected = state.selected && !state.selected.attrOnly && state.selected.ntype === 'relationship' && state.selected.id === rel.id;
-      return '<div class="er-node er-rel' + (selected ? ' selected' : '') + '" data-node="' + rel.id + '" data-ntype="relationship" style="width:' + rw + 'px;transform:translate(' + Math.round(rel.x) + 'px,' + Math.round(rel.y) + 'px)">' +
+      return '<div class="er-node er-rel" data-node="' + rel.id + '" data-ntype="relationship" style="width:' + rw + 'px;transform:translate(' + Math.round(rel.x) + 'px,' + Math.round(rel.y) + 'px)">' +
         '<svg class="er-diamond" width="' + rw + '" height="92" viewBox="0 0 160 92" preserveAspectRatio="none" aria-hidden="true">' +
         '<polygon points="80,6 154,46 80,86 6,46"></polygon></svg>' +
         '<div class="er-rel-title" data-edit-name title="' + esc(rel.name) + '">' + esc(shown) + '</div>' +
@@ -954,10 +952,44 @@
         '</div>';
     }
 
+    // Reconcile by model ID. Geometry and collaborator overlays are applied
+    // separately, so a change to one label need not recreate its neighbours.
+    const markup = new WeakMap();
+    function patchLayer(layer, parts, attr) {
+      if(!layer.firstChild){
+        layer.innerHTML=parts.map(part=>part[1]).join('');
+        Array.from(layer.children).forEach((el,i)=>markup.set(el,parts[i]?.[1]));
+        return;
+      }
+      const byId=new Map(Array.from(layer.children, el=>[el.dataset[attr],el]));
+      let cursor=layer.firstElementChild;
+      for(const [id,html] of parts){
+        let el=byId.get(id);
+        byId.delete(id);
+        if(!el || markup.get(el)!==html){
+          const template=document.createElement('template');
+          template.innerHTML=html;
+          const next=template.content.firstElementChild;
+          markup.set(next,html);
+          if(el===cursor)cursor=next;
+          if(el)el.replaceWith(next);
+          el=next;
+        }
+        if(el!==cursor)layer.insertBefore(el,cursor);
+        cursor=el.nextElementSibling;
+      }
+      while(cursor){
+        const next=cursor.nextElementSibling;
+        cursor.remove();
+        cursor=next;
+      }
+    }
     function renderNodes() {
-      nodesEl.innerHTML = state.model.entities.map(entityNodeHTML).join('') +
-        state.model.relationships.map(relNodeHTML).join('');
+      const parts=state.model.entities.map(e=>[e.id,entityNodeHTML(e)]);
+      for(const r of state.model.relationships)parts.push([r.id,relNodeHTML(r)]);
+      patchLayer(nodesEl,parts,'node');
       renderAttrNodes();
+      paintSelection();
     }
 
     /* ---------- 渲染：属性小球（每个属性一个连着实体的圆） ---------- */
@@ -972,8 +1004,6 @@
       return { top: top, child: child, total: top + child };
     }
     function attrNodeHTML(a, ownerKind, ownerId, rootKind, rootId, ownerEnt) {
-      const attrOnly = state.selected && state.selected.attrOnly;
-      const sel = state.selectedAttr === a.id && state.selected && state.selected.id === rootId && (!attrOnly || state.selected.ntype === rootKind);
       const isWeak = ownerEnt && ownerEnt.weak;
       const extCount = (rootKind === 'entity' && ownerEnt) ? externalIdRelIds(ownerEnt).length : 0;
       const keyCount = ownerKeyStats(rootKind, rootId).total + extCount;
@@ -984,7 +1014,6 @@
         else cls.push(isWeak ? 'is-partial' : 'is-key');
       }
       if (a.children && a.children.length) cls.push('is-composite');
-      if (sel) cls.push('selected');
       return '<div class="' + cls.join(' ') + '" data-attr-node data-attr-id="' + a.id + '"' +
         ' data-owner-kind="' + ownerKind + '" data-owner-id="' + ownerId + '"' +
         ' data-nid="' + rootId + '" data-nk="' + rootKind + '" data-dir="up">' +
@@ -996,21 +1025,21 @@
       const parts = [];
       state.model.entities.forEach(function (ent) {
         ent.attributes.forEach(function (a) {
-          parts.push(attrNodeHTML(a, 'entity', ent.id, 'entity', ent.id, ent));
+          parts.push([a.id,attrNodeHTML(a, 'entity', ent.id, 'entity', ent.id, ent)]);
           (a.children || []).forEach(function (c) {
-            parts.push(attrNodeHTML(c, 'attr', a.id, 'entity', ent.id, ent));
+            parts.push([c.id,attrNodeHTML(c, 'attr', a.id, 'entity', ent.id, ent)]);
           });
         });
       });
       state.model.relationships.forEach(function (rel) {
         rel.attributes.forEach(function (a) {
-          parts.push(attrNodeHTML(a, 'rel', rel.id, 'relationship', rel.id, null));
+          parts.push([a.id,attrNodeHTML(a, 'rel', rel.id, 'relationship', rel.id, null)]);
           (a.children || []).forEach(function (c) {
-            parts.push(attrNodeHTML(c, 'attr', a.id, 'relationship', rel.id, null));
+            parts.push([c.id,attrNodeHTML(c, 'attr', a.id, 'relationship', rel.id, null)]);
           });
         });
       });
-      attrNodesEl.innerHTML = parts.join('');
+      patchLayer(attrNodesEl,parts,'attrId');
     }
 
     /* 找到属性（含子属性）的模型对象 */
@@ -1301,7 +1330,7 @@
       l.setAttribute('class', 'e-line ' + (cls || ''));
       return l;
     }
-    function addCardLabel(x, y, text, total, relId, pid, role) {
+    function addCardLabel(layer, x, y, text, total, relId, pid, role) {
       const d = document.createElement('button');
       d.type = 'button';
       d.className = 'er-edge-label er-card' + (total ? ' total' : '');
@@ -1313,7 +1342,7 @@
       d.title = '点击修改基数';
       d.innerHTML = '<span class="card' + (total ? ' total' : '') + '">' + esc(text) + '</span>' +
         (role ? '<span class="role">' + esc(role) + '</span>' : '');
-      overlayEl.appendChild(d);
+      layer.appendChild(d);
     }
     // Limit indexes to a synchronous paint. Undo and remote edits replace arrays.
     function drawEdges(preGeo) {
@@ -1323,12 +1352,27 @@
                      rels:new Map(state.model.relationships.map(r=>[r.id,r]))};
       try { return paintEdges(preGeo); } finally { renderIndex = previous; }
     }
+    // Link labels use delegated handlers. Preserve DOM identity (and focus)
+    // for unchanged SVG primitives and buttons during pointer updates.
+    function patchDrawing(layer, next) {
+      if (!layer.firstChild) { layer.append(next); return; }
+      let current=layer.firstChild;
+      for(let node=next.firstChild;node;){
+        if(!current){layer.append(next);break;}
+        const after=current.nextSibling, following=node.nextSibling;
+        if(!current.isEqualNode(node))current.replaceWith(node);
+        else node.remove();
+        current=after;
+        node=following;
+      }
+      while(current){const after=current.nextSibling;current.remove();current=after;}
+    }
     function paintEdges(preGeo) {
       const geo = preGeo || computeGeo();
       const pos = layoutAttrs(geo);
       board?.paint();
       const batch = document.createDocumentFragment();
-      overlayEl.innerHTML = '';
+      const labels=document.createDocumentFragment();
       const attrStems = {};
       const relStems = {};
       function attrLink(parentShape, attrId, cls) {
@@ -1453,7 +1497,7 @@
           for(let i=before;i<batch.childElementCount;i++){
             const edge=batch.children[i];edge.dataset.from=rel.id;edge.dataset.to=p.entityId;
           }
-          addCardLabel(lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
+          addCardLabel(labels,lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
           const stemKey = rel.id + ':' + p.entityId;
           if (!relStems[stemKey]) relStems[stemKey] = [];
           relStems[stemKey].push({ pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl });
@@ -1880,9 +1924,10 @@
         const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
         lab.style.left = Math.round(ax + ux * trunkMid + px * 24) + 'px';
         lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
-        overlayEl.appendChild(lab);
+        labels.appendChild(lab);
       });
-      edgesEl.replaceChildren(batch);
+      patchDrawing(edgesEl,batch);
+      patchDrawing(overlayEl,labels);
     }
     function isaConstraint(isa) {
       return (isa.totality || 't') + ',' + (isa.exclusivity || 'e');
@@ -1891,23 +1936,27 @@
     /* ---------- 渲染：左侧结构树 ---------- */
     function renderOutline() {
       const box = $('#erOutline');
-      const items = [];
+      const items = [], ids=[];
       state.model.entities.forEach(function (ent) {
+        ids.push(ent.id);
         const sel = state.selected && state.selected.ntype === 'entity' && state.selected.id === ent.id;
         items.push('<button class="outline-item' + (sel ? ' active' : '') + '" data-act="locate" data-ntype="entity" data-id="' + ent.id + '">' +
           '<span class="oi-name">' + esc(ent.name) + '</span><span class="oi-meta">' + ent.attributes.length + '</span></button>');
       });
       state.model.relationships.forEach(function (rel) {
+        ids.push(rel.id);
         const sel = state.selected && state.selected.ntype === 'relationship' && state.selected.id === rel.id;
         items.push('<button class="outline-item' + (sel ? ' active' : '') + '" data-act="locate" data-ntype="relationship" data-id="' + rel.id + '">' +
           '<span class="oi-name">◇ ' + esc(rel.name) + '</span><span class="oi-meta">' + rel.participants.length + '端</span></button>');
       });
       state.model.isas.forEach(function (isa) {
+        ids.push(isa.id);
         const sel = state.selected && state.selected.ntype === 'isa' && state.selected.id === isa.id;
         items.push('<button class="outline-item' + (sel ? ' active' : '') + '" data-act="locate" data-ntype="isa" data-id="' + isa.id + '">' +
           '<span class="oi-name">△ ' + esc(isa.name) + '</span><span class="oi-meta">' + isa.childIds.length + ' 子</span></button>');
       });
-      box.innerHTML = items.length ? items.join('') : '<div class="hint" style="padding:6px 8px">还没有元素，点击上方按钮添加。</div>';
+      if(items.length)patchLayer(box,items.map((html,i)=>[ids[i],html]),'id');
+      else box.innerHTML = '<div class="hint" style="padding:6px 8px">还没有元素，点击上方按钮添加。</div>';
       const cnt = $('#erCount');
       if (cnt) cnt.textContent = state.model.entities.length + ' 个实体 · ' + state.model.relationships.length + ' 个关系';
     }
@@ -2256,6 +2305,7 @@
         cnt.style.background = issues.length ? 'var(--danger-soft)' : 'var(--surface-2)';
         cnt.style.color = issues.length ? 'var(--danger)' : 'var(--muted)';
       }
+      if(state.tab!=='checks')return;
       let html = '<div class="insp">';
       html += '<div class="insp-section"><div class="insp-title">模型检查 <span class="hint">' + checks.length + '</span></div>';
       if (!checks.length) {
@@ -2290,6 +2340,7 @@
     });
     function renderSchema() {
       if(!DDB.sqlUnlocked()){ $('#erTabSchema').replaceChildren(); return; }
+      if(state.tab!=='schema')return;
       const box = $('#erTabSchema');
       let html = '<div class="insp">';
       if (!state.schema || !state.schema.tables.length) {
@@ -2393,6 +2444,8 @@
       if(name==='schema'&&!DDB.sqlUnlocked())return;
       const prev = state.tab;
       state.tab = name;
+      if(name==='checks'){renderChecks();}
+      if(name==='schema'){renderSchema();}
       root.querySelectorAll('#erTabs .tab').forEach(function (t) {
         t.classList.toggle('active', t.dataset.tab === name);
       });
@@ -3630,6 +3683,7 @@
         const unit = document.documentElement.classList.contains('ws-grid') ? 16 : 1;
         n.x = Math.round((drag.ox + dx)/unit)*unit;
         n.y = Math.round((drag.oy + dy)/unit)*unit;
+        markup.delete(drag.el);
         drag.el.style.transform = 'translate(' + n.x + 'px,' + n.y + 'px)';
         if (!pendingFrame) {
           pendingFrame = true;
@@ -3682,6 +3736,7 @@
       }
     }
     function inlineRename(span, old, apply) {
+      markup.delete(span.closest('[data-node],[data-attr-node]'));
       if (!span) return;
       span.setAttribute('contenteditable', 'true');
       span.focus();

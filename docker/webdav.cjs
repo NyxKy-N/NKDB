@@ -102,7 +102,7 @@ module.exports = function storage(env) {
       }
       if (!id && r.status === 207) {
         const xml = new TextDecoder('utf-8', { fatal: true }).decode(await read(r, 8 * 1024 * 1024));
-        const list = files(xml, folder);
+        const list = files(xml, folder).filter(n=>!/^nkdb(?:v_[a-f0-9]{32}|i_[\w-]+)\.json$/.test(n));
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify(list));
       }

@@ -12,14 +12,40 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns dist/NKDB.iconset -o dist/NKDB.icns
+# Only the protected macOS release environment can supply credentials.
+export NKDB_SIGNED=no
+if [[ -n "${MAC_P12:-}${MAC_PASSWORD:-}${MAC_IDENTITY:-}${MAC_KEY:-}${MAC_KEY_ID:-}${MAC_ISSUER:-}" ]]; then
+  : "${MAC_P12:?}" "${MAC_PASSWORD:?}" "${MAC_IDENTITY:?}" "${MAC_KEY:?}" "${MAC_KEY_ID:?}" "${MAC_ISSUER:?}"
+  [[ "$MAC_KEY_ID" =~ ^[A-Z0-9]+$ ]]
+  export NKDB_SIGNED=yes
+  umask 077
+  signing=$(mktemp -d "$RUNNER_TEMP/nkdb-sign.XXXXXXXX")
+  key="$signing/AuthKey_$MAC_KEY_ID.p8"
+  trap 'rm -f "$key" "$signing/id.p12" "$signing/submit.zip"' EXIT
+  printf '%s' "$MAC_P12" | base64 -D > "$signing/id.p12"
+  printf '%s' "$MAC_KEY" | base64 -D > "$key"
+  umask 022
+  unset MAC_P12 MAC_KEY
+  export CSC_LINK="$signing/id.p12" CSC_KEY_PASSWORD="$MAC_PASSWORD" CSC_IDENTITY_AUTO_DISCOVERY=true
+  unset MAC_PASSWORD
+fi
 node build/mac.mjs
+unset CSC_LINK CSC_KEY_PASSWORD
 for edition in standard exam; do
   name=NKDB
   if [[ $edition == exam ]]; then name='NKDB Exam'; fi
   app=$(find "dist/$edition-osx" -type d -name "$name.app" -prune | head -1)
   test -n "$app"
   ditto "$app" "$out/$name.app"
-  codesign --force --deep --sign - --timestamp=none "$out/$name.app"
+  if [[ "$NKDB_SIGNED" == yes ]]; then
+    codesign -dv "$out/$name.app" 2>&1 | grep 'Authority=Developer ID Application:'
+    ditto -c -k --keepParent "$out/$name.app" "$signing/submit.zip"
+    xcrun notarytool submit "$signing/submit.zip" --key "$key" --key-id "$MAC_KEY_ID" --issuer "$MAC_ISSUER" --wait
+    xcrun stapler staple "$out/$name.app"
+    rm -f "$signing/submit.zip"
+  else
+    codesign --force --deep --sign - --timestamp=none "$out/$name.app"
+  fi
 done
 verify(){
   for name in NKDB 'NKDB Exam'; do
@@ -27,7 +53,12 @@ verify(){
     test -x "$a/Contents/MacOS/$name"
     test -L "$a/Contents/Frameworks/Electron Framework.framework/Versions/Current"
     test -z "$(find -L "$a" -type l -print -quit)"
-    codesign -dv "$a" 2>&1 | grep 'Signature=adhoc'
+    if [[ "$NKDB_SIGNED" == yes ]]; then
+      xcrun stapler validate "$a"
+      spctl --assess --type execute "$a"
+    else
+      codesign -dv "$a" 2>&1 | grep 'Signature=adhoc'
+    fi
     codesign --verify --deep --strict --verbose=2 "$a"
     plutil -p "$a/Contents/Info.plist" | grep -E 'CFBundleIdentifier|LSMinimumSystemVersion|CFBundleShortVersionString'
     while IFS= read -r -d '' bin; do
@@ -49,6 +80,14 @@ MAC_MIN=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$out/NKDB.
 export MAC_MIN
 node build/manuals.cjs "$out"
 dmgbuild -s build/dmg.py -D "folder=$out" "NKDB $v" "$out/NKDB-$v.dmg"
+if [[ "$NKDB_SIGNED" == yes ]]; then
+  dmg="$out/NKDB-$v.dmg"
+  xcrun notarytool submit "$dmg" --key "$key" --key-id "$MAC_KEY_ID" --issuer "$MAC_ISSUER" --wait
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+  rm -f "$key" "$signing/id.p12"
+  trap - EXIT
+fi
 mount="$RUNNER_TEMP/nkdb-mount"
 hdiutil attach "$out/NKDB-$v.dmg" -readonly -nobrowse -mountpoint "$mount"
 trap 'hdiutil detach "$mount" || true' EXIT
