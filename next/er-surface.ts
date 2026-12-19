@@ -730,12 +730,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           return;
         }
         inspectorHadSelection=true;
-        const top=host.scrollTop;
+        // Vue patches the inspector children in place. Keep native scroll anchoring.
         panels.clearOverview(host);
         nkInspector.er(host,state.model,state.selected,state.selectedAttr??undefined,state.linking||"",TYPES,{
           fkEntries,fkLabel,fkIsIdentifying,fkCandidates,...(__EXAM__ ? {} : {cardHint})
         });
-        if(!state.selectedAttr)host.scrollTop=top;}
+    }
 
     let cardHint:(rel:Relation)=>string, renderChecks:()=>void, renderSchema:()=>void, rebuildOutputs:()=>void, schemaTextOf:(schema:Schema)=>string, schemaSqlOf:(schema:Schema)=>string;
 
