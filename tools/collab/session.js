@@ -1002,6 +1002,9 @@ window.startCollab = async function (ui, invite) {
     );
   function announce() {
     if (!ready || stopped) return;
+    // The full presence includes the current revision. Do not follow an
+    // initial sync or heartbeat with the same pending revision announcement.
+    clearTimeout(announceTimer);
     const message = presence(me, rank, ++seq);
     send('room', message);
     for (const id of direct.keys()) send(id, message);
@@ -1263,7 +1266,10 @@ window.startCollab = async function (ui, invite) {
           send(id, pack(SYNC, data));
         }
       }
-      if (first && !ready) hello(id);
+      // A room-wide empty vector is a new guest asking for its seed.
+      // Other unseeded guests have nothing to offer each other. Keep the
+      // targeted fallback for direct links and peers with a nonempty vector.
+      if (first && !ready && !(roomMessage && body.length === 1)) hello(id);
     } else if (kind === SYNC || kind === EDIT) {
       if (!ready && kind === EDIT) {
         hello(id);
@@ -1505,7 +1511,10 @@ window.startCollab = async function (ui, invite) {
         peers.delete(id);
         direct.get(id)?.close();
       } else {
-        if (!ready || members.get(id)?.stamp !== revision() || ticks % 24 === 0) hello(id);
+        // Peers still awaiting a seed have no advertised revision. A
+        // synchronised client need not request their empty state each tick.
+        const member=members.get(id);
+        if (!ready || (member && member.stamp !== revision()) || ticks % 24 === 0) hello(id);
         if (ticks % 4 === 0) send(id, pack(7, enc.encode(String(Date.now()))));
       }
     }
