@@ -2,8 +2,8 @@ import {resolve} from './hits'
 type Point={x:number,y:number}
 type Drag={model:Point,transform:string,sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
 type Item=Drag&{ntype:string,id:string}
-type Attribute=Drag&{attrId:string,ax:number,ay:number,hw:number,hh:number}
-type Selection={selected:{id:string,ntype:string,attrOnly:boolean}|null,selectedAttr:string|null}
+type Attribute=Omit<Drag,"model">&{model:Position}&{attrId:string,ax:number,ay:number,hw:number,hh:number}
+type Selection={selected:{id:string,ntype:string,attrOnly?:boolean}|null,selectedAttr:string|null}
 type Elements=Map<string,HTMLElement>
 const active=new WeakMap<Element,[HTMLElement|undefined,HTMLElement|undefined]>()
 function paint(state:Selection,nodes:Elements,attrs:Elements,overlay:HTMLElement){
@@ -19,7 +19,7 @@ function paint(state:Selection,nodes:Elements,attrs:Elements,overlay:HTMLElement
   for(const label of overlay.querySelectorAll<HTMLElement>('.isa-label'))
     label.classList.toggle('selected',sel?.ntype==='isa'&&label.dataset.node===sel.id)
 }
-function select(state:Selection,ntype:string,id:string,attrId?:string){
+function select(state:Selection,ntype:string|null,id?:string,attrId?:string|null){
   state.selected=ntype&&id?{ntype,id,attrOnly:!!attrId}:null
   state.selectedAttr=state.selected&&attrId||null
 }
@@ -98,13 +98,15 @@ function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,
   span.addEventListener('compositionend',()=>publish(text()),{signal})
   span.addEventListener('blur',()=>finish(true),{signal})
 }
-Object.assign(window,{nkInteraction:{paint,select,move,rename}})
+const nkInteraction={paint,select,move,rename}
+export type { nkInteraction }
+Object.assign(window,{nkInteraction})
 export {}
 type Pan={sx:number,sy:number,vx:number,vy:number,moved:boolean}
 type Pin={pointerId:number}
 type ShapeDrag=Item&Pin
-type FieldDrag=Attribute&Pin&{nk:string,nid:string,original:Partial<Point&{ox:number,oy:number}>}
-type Position=Point&{ox?:number,oy?:number}
+type FieldDrag=Attribute&Pin&{nk:string,nid:string,original:Position}
+type Position={x?:number|null,y?:number|null}&{ox?:number,oy?:number}
 type Menu=HTMLElement&{_toggleIntent?:string|null}
 type Start={
   menuEl:Menu,edgeMenuEl:HTMLElement|null,canvasEl:HTMLElement,
@@ -205,4 +207,8 @@ function up(e:Event,d:ShapeDrag|null,a:FieldDrag|null,p:(Pan&Pin)|null,c:End){
 function owns(e:Event,current:Pin|null){
   return !!current&&(e.type==='blur'||(e as PointerEvent).pointerId===current.pointerId)
 }
-Object.assign(window,{nkPointer:{down,up,owns}})
+const nkPointer={down,up,owns}
+export type { nkPointer }
+Object.assign(window,{nkPointer})
+
+export type {ShapeDrag,FieldDrag,Pan,Pin}

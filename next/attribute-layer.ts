@@ -1,7 +1,6 @@
 import type {VNode} from 'vue'
 
-type Field={id:string,name:string,key?:boolean,multi?:boolean,nocard?:boolean,min?:number,children?:Field[]}
-type Owner={id:string,weak?:boolean,attributes:Field[]}
+import type {Field,Entity,Relation} from './er-types'
 type Group=[key:string,items:HTMLElement[],ids:string[]]
 type View=Pick<Field,'id'|'name'|'min'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
 declare const nkNodes:{
@@ -14,17 +13,17 @@ declare const nkNodes:{
 export function attributeLayer(host:HTMLElement){
   const views:View[]=[],elements=new Map<string,HTMLElement>()
   let groups:Group[]=[]
-  function update(model:{entities:Owner[],relationships:Owner[]},cache:Record<string,unknown>,keys:(kind:string,id:string)=>{total:number},external:(owner:Owner)=>string[]){
+  function update(model:{entities:Entity[],relationships:Relation[]},cache:Record<string,unknown>,keys:(kind:string,id:string)=>{total:number},external:(owner:Entity)=>unknown[]){
     let cursor=0,dirty=false
-    function visit(node:Owner,entity:boolean){
+    function visit(node:Entity|Relation,entity:boolean){
       if(!node.attributes.length)return
       const root=node.id,rootKind=entity?'entity':'relationship'
-      const keyCount=keys(rootKind,root).total+(entity?external(node).length:0)
+      const keyCount=keys(rootKind,root).total+(entity&&"fks" in node?external(node).length:0)
       function field(a:Field,kind:string,owner:string){
         const {id,name,min,nocard}=a
         const cls=['er-attr-node']
         if(a.multi)cls.push('is-multi')
-        if(a.key)cls.push(keyCount>1?'is-key-white':entity&&node.weak?'is-partial':'is-key')
+        if(a.key)cls.push(keyCount>1?'is-key-white':'weak' in node&&node.weak?'is-partial':'is-key')
         if(a.children?.length)cls.push('is-composite')
         const classes=cls.join(' '),index=cursor++,old=views[index]
         if(old&&old.id===id&&old.name===name&&old.classes===classes&&old.kind===kind&&

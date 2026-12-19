@@ -1,6 +1,6 @@
 import {captionAnchor} from './dimensions'
 type Field={id:string,name:string,labelX?:number,labelY?:number,multi?:boolean,nocard?:boolean,min?:number,key?:boolean,children?:Field[]}
-type Entity={id:string,name:string,weak?:boolean,x:number,y:number,attributes:Field[]}
+import type {Entity,Relation} from './er-types'
 type Note={name:string,x:number,y:number,target:string,parentId?:string,resolved?:boolean}
 type Geo=Record<string,{x:number,y:number,w:number,h:number}>
 type Drawing={svg:string,width:number,height:number}
@@ -41,15 +41,18 @@ class Primitive {
 function recording(){
   const children:Primitive[]=[],labels:Label[]=[]
   return {labels,children,childNodes:children,get childElementCount(){return children.length},
-    appendChild:(shape:Primitive)=>children.push(shape),
+    appendChild:(shape:unknown)=>{
+      if(!(shape instanceof Primitive))throw Error('Invalid vector primitive')
+      children.push(shape)
+    },
     createElementNS:(_:string,tag:Tag)=>new Primitive(tag),
     serialize:(esc:(v:string)=>string)=>children.map(shape=>shape.serialize(esc)).join('')}
 }
 type ExportContext={
-  state:{model:{entities:Entity[],relationships:Entity[],annotations?:Note[]}},
-  board:{config:{transparent:boolean}},trace:(geo:Geo,pos:unknown,target:ReturnType<typeof recording>)=>void,
-  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Record<string,{labelWidth:number,direction:string,x:number,y:number,comp?:boolean,model:Field}>,
-  ownerKeyStats:(kind:string,id:string)=>{total:number},externalIdRelIds:(owner:Entity)=>string[],
+  state:{model:{entities:Entity[],relationships:Relation[],annotations?:Note[]}},
+  board:{config:{transparent:boolean}},trace:(geo:Geo,pos:Geo,target:ReturnType<typeof recording>)=>void,
+  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Record<string,{labelWidth:number,direction?:string,w:number,h:number,x:number,y:number,comp?:boolean,model:Field}>,
+  ownerKeyStats:(kind:string,id:string)=>{total:number},externalIdRelIds:(owner:Entity)=>unknown[],
   esc:(value:string)=>string,clipLabel:(value:string,max:number)=>string,
   allNodes:()=>{node:{id:string,x?:number,y?:number}}[]
 }
@@ -79,7 +82,7 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
     const dx=p.model.labelX||0,dy=p.model.labelY||0
     expand(p.x+Math.min(0,dx)-pad,p.y+Math.min(0,dy)-38,p.x+Math.max(0,dx)+pad,p.y+Math.max(0,dy)+38)
   });
-  scene.labels.forEach(({x:lx,y:ly,text:txt,role='',isa,total:isTotal})=>{
+  scene.labels.forEach(({x:lx,y:ly,text:txt,role=''})=>{
     if (isFinite(lx) && isFinite(ly)) {const pad=Math.max(36,role.length*7,txt.length*5);expand(lx-pad,ly-24,lx+pad,ly+24)}
   });
   const targets=new Map(allNodes().map(({node})=>[node.id,node]))
@@ -274,5 +277,7 @@ async function image(kind:'svg'|'png',name:string,empty:boolean,draw:()=>Drawing
     ui.toast('已导出 '+kind.toUpperCase(),'ok')
   }catch{ui.toast('导出 '+kind.toUpperCase()+' 失败','err')}
 }
-Object.assign(window,{nkExport:{build,json,image}})
+const nkExport={build,json,image}
+export type { nkExport }
+Object.assign(window,{nkExport})
 export {}

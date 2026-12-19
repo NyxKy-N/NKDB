@@ -46,3 +46,5 @@ import './board'
 import './studio'
 
 Object.assign(window,{nkVue:{createApp,h,ref,render,Fragment}})
+
+export type { mountZoom }

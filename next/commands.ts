@@ -7,25 +7,21 @@ type UI={
 }
 type IO={copy:(s:string)=>Promise<boolean>,download:(name:string,body:string,mime:string)=>void}
 type Base={ui:UI,history:{reset:()=>void},canvasEl:HTMLElement,undo:Action,redo:Action,fitView:(scale?:number)=>void,refresh:(options?:{keepInspector:boolean})=>void}
-type FK={id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean}
+import type {Entity,Relation as Relationship,FK,Isa,Owner,Model as ERModel,State as ERState,Schema,Field} from './er-types'
 type Item={id:string,name:string}
-type Entity=Item&{fks?:FK[]}
-type Relationship=Item&{participants:{id:string,min:number,max:string}[]}
-type Isa=Item&{childIds:string[],totality:string,exclusivity:string}
-type ERModel={entities:Entity[],isas:Isa[]}
 type Services<K extends string>={[key in K]:Action}
-type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'drawEdges'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'delNode'|'addAttribute'|'addAttributeFromSelection'|'delAttribute'|'addChild'|'delChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
-  state:{linking?:string,linkFrom?:Item,model:ERModel,selectedAttr:string|null,selected:unknown,schema:unknown}
+type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'delNode'|'addAttribute'|'addAttributeFromSelection'|'delAttribute'|'addChild'|'delChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
+  state:ERState,drawEdges:()=>void
   live:{toggle:()=>void,stop:()=>void},resetLayout:()=>void
-  sampleModel:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
-  schemaTextOf:(schema:unknown)=>string,schemaSqlOf:(schema:unknown)=>string,fileBaseName:()=>string
+  sampleModel?:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
+  schemaTextOf?:(schema:Schema)=>string,schemaSqlOf?:(schema:Schema)=>string,fileBaseName:()=>string
   addEntity:(options:{focusName:boolean})=>void,getEntity:(id:string)=>Entity|undefined
   getRel:(id:string)=>Relationship|undefined,getIsa:(id:string)=>Isa|undefined
-  getNode:(kind:string,id:string)=>Item|undefined,startLink:(kind:string,item:Item)=>void
+  getNode:(kind:string,id:string)=>Item|undefined,startLink:(kind:string,item:Owner)=>void
   showCardMenu:(rel:string,pid:string,rect:DOMRect)=>void,hideEdgeMenu:(animate?:boolean)=>void
-  hideNodeMenu:(animate?:boolean)=>void,findAttrModel:(id:string)=>{multi:boolean,nocard:boolean,min:number}|null
+  hideNodeMenu:(animate?:boolean)=>void,findAttrModel:(id:string)=>Field|undefined
   zoomAt:(factor:number)=>void,root:HTMLElement,nodesEl:HTMLElement
-  findAttrById:(target:Entity,id:string)=>Item|undefined,keyAttrList:(target:Entity)=>Item[]
+  findAttrById:(target:Entity,id:string)=>Item|null,keyAttrList:(target:Entity)=>Item[]
   fkIsIdentifying:(target:Entity,fk:FK)=>boolean,uid:(prefix:string)=>string
   inlineRename:(span:HTMLElement,old:string,apply:(v:string)=>void)=>void
 }
@@ -45,7 +41,7 @@ type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addO
   $:(selector:string)=>{__list?:{target?:string}[]}
 }
 
-function er(act:string,btn:HTMLInputElement,services:Er){
+function er(act:string,btn:HTMLElement,services:Er){
   const {ui, state, canvasEl, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
   const d=(btn?.dataset||{}) as Record<string,string>
   if(!__EXAM__){
@@ -53,7 +49,7 @@ function er(act:string,btn:HTMLInputElement,services:Er){
     switch(act){
       case 'sample':
         live.stop(); resetLayout();
-        state.model = sampleModel();
+        if(!sampleModel)break;state.model = sampleModel();
         state.selected = null; state.selectedAttr = null;
         autoLayout();
         history.reset();
@@ -63,7 +59,7 @@ function er(act:string,btn:HTMLInputElement,services:Er){
         break;
       case 'copy-schema': {
         if(!DDB.sqlUnlocked())break;
-        const txt = schemaTextOf(state.schema);
+        const txt = state.schema && schemaTextOf?.(state.schema);
         if (!txt) { ui.toast('没有可复制的模式', 'warn'); break; }
         io.copy(txt).then(function (ok) {
           ui.toast(ok ? '已复制逻辑模式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
@@ -72,7 +68,7 @@ function er(act:string,btn:HTMLInputElement,services:Er){
       }
       case 'export-sql': {
         if (!DDB.sqlUnlocked()) break;
-        const sql = schemaSqlOf(state.schema);
+        const sql = state.schema && schemaSqlOf?.(state.schema);
         if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
         io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql');
         ui.toast('已导出 SQL', 'ok');
@@ -163,7 +159,7 @@ function er(act:string,btn:HTMLInputElement,services:Er){
     case 'attr-card': {
       const a = findAttrModel(d.attrId);
       if (!a) break;
-      const v = btn.value;
+      const v = btn instanceof HTMLSelectElement||btn instanceof HTMLInputElement?btn.value:'';
       if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
       else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; }
       else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; }
@@ -346,7 +342,7 @@ function ra(act:string,el:HTMLElement,services:Algebra){
     const {$, copyExpr, exportExpr, renderExpr, sampleModel, setTab}=services
     switch(act){
       case 'sample': {
-        state.model = sampleModel(); state.sel = null; history.reset(); refresh(); fitView();
+        if(!sampleModel)break;state.model = sampleModel(); state.sel = null; history.reset(); refresh(); fitView();
         ui.toast('已载入示例：选课系统查询', 'ok');
         return;
       }
@@ -479,7 +475,9 @@ function translater(target:Element,c:Translator){
     }
   }
 }
-Object.assign(window,{nkCommands:{er,noer,ra,translater}})
+const nkCommands={er,noer,ra,translater}
+export type { nkCommands }
+Object.assign(window,{nkCommands})
 export {}
 type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_ord?:number}
 type ChipTable={id:string,attrs:Chip[]}

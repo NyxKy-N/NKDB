@@ -107,4 +107,6 @@ function inspectSource(host:HTMLElement,model:{entities:Source[],relationships:S
   }
   render(h(Fragment,null,blocks),host)
 }
-Object.assign(window,{nkInspector:{er:inspectER,noer:inspectDoc,ra:inspectTree,source:inspectSource}})
+const nkInspector={er:inspectER,noer:inspectDoc,ra:inspectTree,source:inspectSource}
+export type { nkInspector }
+Object.assign(window,{nkInspector})

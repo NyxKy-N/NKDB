@@ -1,29 +1,29 @@
 type Point={x:number,y:number}
 type Shape=Point&{w:number,h:number,ntype?:string}
 type Geo=Record<string,Shape>
-type Attribute={id:string,key?:boolean,children?:Attribute[]}
-type Owner={id:string,attributes:Attribute[]}
+import type {Entity,Relation} from './er-types'
+type Owner=Entity|Relation
 type Participant={id:string,entityId:string,min:number,max:number|string,role?:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 type Link={pa:Point,pb:Point,lbl:Point,ctrl:Point|null}
 type Key={p:Point,u:Point,pb?:Point,lbl?:Point,isExternal:boolean}
 type Primitive={setAttribute:(name:string,value:string)=>void,dataset:{[key:string]:string|undefined}}
 type Tag='line'|'path'|'circle'|'polygon'
 type Recording={createElementNS:(namespace:string,tag:Tag)=>Primitive,appendChild:(item:Primitive)=>void,labels:(Point&{text:string,total?:boolean,role?:string,isa?:boolean})[]}
-type Stem={cls:string,parent:Shape,attr:Shape,line:Primitive,p1:Point,p2:Point}
+type Stem={cls:string,parent:Shape,attr:Shape,line?:Primitive,p1:Point,p2:Point}
 type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
 type Layer=Recording|DocumentFragment
 type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
 declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>void}
 type Hooks<Entry extends {fk:unknown}>={
-  state:{model:{entities:Owner[],relationships:(Owner&{participants:Participant[]})[],isas:Isa[]},selected:Selection}
+  state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,
-  board:{paint:()=>void,config:{lines?:string,bridges?:boolean}},
-  raster?:{update:(stems:Record<string,Stem>)=>void},
+  board:{stemLayer:(rows:Record<string,Stem>|null)=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>)=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
-  externalIdRelIds:(o:Owner)=>{relId:string,labels:string[]}[],
-  keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Owner)=>Entry[],
-  fkIsIdentifying:(o:Owner,fk:Entry['fk'])=>boolean,fkLabel:(entry:Entry)=>string
+  externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
+  keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Entity)=>Entry[],
+  fkIsIdentifying:(o:Entity,fk:Entry['fk'])=>boolean,fkLabel:(entry:Entry)=>string
 }
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 function addCardLabel(layer:Layer,x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
@@ -92,15 +92,28 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       const relStems:Record<string,Link[]> = Object.create(null);
       // Stems form a contiguous prefix. Reconcile curves from its end.
       let stemCount=0, changed=false;
+      // Keep just two zero-length CSS colour probes for dense worker
+      // layers. Exports and SVG-only browsers always emit complete geometry.
+      const native=!record&&raster?.nativeStems&&Object.keys(pos).length>2000
+      if(native){
+        emit(makeLine(0,0,0,0,'attr'))
+        emit(makeLine(0,0,0,0,'attr child'))
+      }
       let cursor=record?null:edgesEl.firstChild;
       function attrLink(parentShape:Shape,attrId:string,cls:string) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
         stemCount++;
+        if(native){
+          const p1=edgePoint(parentShape,ap,parentShape),p2=edgePoint(ap,parentShape,ap)
+          attrStems[attrId]={p1,p2,cls,parent:parentShape,attr:ap}
+          changed=true
+          return
+        }
         const old = cursor && stemGeometry.get(cursor);
         const line = old && cursor instanceof SVGLineElement ? cursor : null;
         if (line) cursor = line.nextSibling;
-        if (old && old.cls===cls && sameShape(old.parent,parentShape) && sameShape(old.attr,ap)) {
+        if (old && old.attr===ap && old.cls===cls && sameShape(old.parent,parentShape) && sameShape(old.attr,ap)) {
           attrStems[attrId] = old;
           return;
         }
@@ -334,7 +347,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             usedAttrStems[a.id] = true;
           });
         });
-        const extList = rootKind === 'entity' ? externalIdRelIds(owner) : [];
+        const extList = rootKind === 'entity' && 'fks' in owner ? externalIdRelIds(owner) : [];
         extList.forEach(function (item) {
           const rsList = relStems[item.relId + ':' + owner.id];
           const rs = rsList && rsList[0];
@@ -351,7 +364,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         });
         if (!stems.length) return;
         const ownNames = keyNamesOf(owner);
-        const fkNames = rootKind === 'entity' ? fkEntries(owner).filter(function (e) { return fkIsIdentifying(owner, e.fk); }).map(fkLabel) : [];
+        const fkNames = rootKind === 'entity' && 'fks' in owner ? fkEntries(owner).filter(function (e) { return fkIsIdentifying(owner, e.fk); }).map(fkLabel) : [];
         const allKeyNames = ownNames.concat(fkNames.length ? fkNames : extList.reduce<string[]>(function (acc, it) { return acc.concat(it.labels); }, []));
         const addHit = function (x:number,y:number,isComposite:boolean) {
           if (!allKeyNames.length) return;
@@ -543,8 +556,10 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
 patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
+      board.stemLayer(native?attrStems:null)
       if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
       lastStemCount=stemCount;
     }
+    raster?.onFailure(()=>paintEdges())
     return paintEdges
 }

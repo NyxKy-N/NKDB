@@ -5,7 +5,7 @@ type RecordNode={id:string,name:string,x:number,y:number,attributes:Attr[]}
 type Entity=RecordNode&{weak:boolean,fks:{id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean|null}[]}
 type Relationship=RecordNode&{participants:(Label&{id:string,bendX:number,bendY:number,entityId:string,min:number,max:string,role:string})[]}
 type ER={name?:string,locked?:{id:string}[],annotations?:{id:string,name:string,author:string,at:number,parentId:string,target:string,x:number,y:number,color:string,region:boolean,resolved:boolean}[],
-  entities?:Entity[],relationships?:Relationship[],isas?:{id:string,name:string,x:number,y:number,parentId:string,childIds:string[],totality:string,exclusivity:string}[]}
+  entities?:Entity[],relationships?:Relationship[],isas?:{id:string,name:string,x:number,y:number,parentId:string|null,childIds:string[],totality:string,exclusivity:string}[]}
 function numOrNull(v:unknown){return typeof v==='number'&&Number.isFinite(v)?v:null}
 function normalizeER(value:ER,uid:Uid){
   function labelStyle(a:Label) {
@@ -140,7 +140,7 @@ function cycle(isas:Graph['isas'],child:string,parent:string){
   const up=new Map<string,string[]>()
   for(const branch of isas)for(const id of branch.childIds){
     if(!up.has(id))up.set(id,[])
-    up.get(id)!.push(branch.parentId)
+    if(branch.parentId)up.get(id)!.push(branch.parentId)
   }
   const seen=new Set<string>(),stack=[parent]
   while(stack.length){
@@ -191,7 +191,9 @@ function participate(entities:Entity[],rel:{participants:Link[]},uid:Uid){
   rel.participants.push({id:uid('p'),entityId:free.id,min:0,max:'N',role:''})
   return counts.get(free.id)||0
 }
-Object.assign(window,{nkMutations:{cycle,remove,insert,participate}})
+const nkMutations={cycle,remove,insert,participate}
+export type { nkMutations }
+Object.assign(window,{nkMutations})
 type Unique=(base:string,names:string[])=>string
 function attribute(name:string,uid:Uid){
   return {id:uid('a'),name:name||'attr1',type:'AUTO',key:false,partial:false,multi:false,nocard:true,composite:false,x:null,y:null,children:[]}
@@ -290,4 +292,6 @@ function field(name:string,type:string,child:boolean,uid:Uid){
   const base={id:uid(child?'chd':'fld'),name:name||(child?'child':'field'),type:type||'string',required:false}
   return child?base:{...base,unique:false,key:false,ref:''}
 }
-Object.assign(window,{nkFields:{attribute,editAttribute,operation,removeCollection,addField,deleteField,findNode,collection,field}})
+const nkFields={attribute,editAttribute,operation,removeCollection,addField,deleteField,findNode,collection,field}
+export type { nkFields }
+Object.assign(window,{nkFields})

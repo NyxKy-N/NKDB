@@ -24,6 +24,8 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
+  type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
+  let stems:StemLayer|null=null
   let paintedView='',previous='',dirty=true,lastScan=0,lastChange=0,deferred=0
   const changed=new Set<Element>()
   const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
@@ -152,6 +154,15 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       bg.lineWidth=1/a.k;bg.globalAlpha=.6
       // At overview scale a full ER can contain tens of thousands of
       // overlapping line segments. Batch them in bounded paths for raster.
+      if(stems){
+        bg.beginPath()
+        for(const id in stems){
+          const {p1,p2}=stems[id]
+          bg.moveTo(p1.x,p1.y)
+          bg.lineTo(p2.x,p2.y)
+        }
+        bg.stroke()
+      }
       if(paths.size<1000){
         for(const p of paths.values())bg.stroke(p)
       }else{
@@ -222,7 +233,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         for(const n of r.addedNodes)if(n instanceof Element)collect(n)
       }
       if(el===world)continue
-      // Viewport culling toggles ws-marker-off. It never changes world
+      // Selection highlighting never changes world
       // geometry or which markers are selected on the overview.
       if(r.attributeName==='class'&&nodes.has(el)&&el.matches('.er-node,[data-attr-node]')){
         const old=nodes.get(el)!
@@ -254,7 +265,13 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   lifecycle.observe(document.getElementById('view')!,{childList:true});
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
   configure();
-  return Object.assign(schedule,{destroy(){
+  return Object.assign(schedule,{setStems(next:StemLayer|null){
+    if(stems===next)return
+    stems=next
+    dirty=true
+    schedule()
+  },destroy(){
+    stems=null
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
     clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()

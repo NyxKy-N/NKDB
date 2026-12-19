@@ -4,15 +4,15 @@ import {pathBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
-type Field={id:string,key?:boolean,children?:Field[],x?:number,y?:number}
+type Field={id:string,key?:boolean,children?:Field[],x?:number|null,y?:number|null}
 type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
 type Drag={ntype:string,id:string,model:Entity}
 type Participant={id:string,entityId:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 type Relation=Point&{id:string,name:string,participants:Participant[]}
-type Model={entities:Entity[],relationships:Relation[],isas:{parentId:string,childIds:string[]}[]}
+type Model={entities:Entity[],relationships:Relation[],isas:{parentId:string|null,childIds:string[]}[]}
 type Row=Box&{attrId:string,el:HTMLElement,model:Field}
 type Layout=Point&{rows:Row[]}
-type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Row,line:SVGLineElement}
+type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Box,line?:{isConnected?:boolean,setAttribute:(name:string,value:string)=>void}}
 type Ink={stroke:string,width:number,alpha:number}
 type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
@@ -144,6 +144,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     canvas.hidden=true
     edges.removeAttribute('data-raster')
   }
+  let recover:(()=>void)|undefined
+  function failWorker(){
+    if(disabled)return
+    stop()
+    // Reconcile visible SVG only if the worker has actually failed.
+    if(host.isConnected)recover?.()
+  }
   function stop(){
     disabled=true
     fallback()
@@ -170,7 +177,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(!worker){
         const url=URL.createObjectURL(new Blob(['('+rasterWorker.toString()+')()'],{type:'text/javascript'}))
         try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
-        worker.onerror=stop
+        worker.onerror=failWorker
         worker.onmessage=({data:{seq:id,bitmap}})=>{
           busy=false
           if(id===seq&&active&&!disabled){
@@ -231,7 +238,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       busy=true
       const transfer=job.lines||job.patch
       worker.postMessage(job,transfer?[transfer.buffer]:[])
-    }catch{stop()}
+    }catch{failWorker()}
   }
   const resize=new ResizeObserver(schedule)
   resize.observe(host)
@@ -304,6 +311,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // An entity with automatic fields is a rigid group. Translate
     // its existing geometry and leave routing, layout and other owners alone.
     // Complex keys, manual anchors and special routes need the general layout.
+    get nativeStems(){return !disabled},
+    onFailure(callback:()=>void){recover=callback},
     moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},overlay:HTMLElement,clip:(name:string,limit:number)=>string){
       const entity=drag.model
       if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
@@ -315,7 +324,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       for(const [i,row] of group.rows.entries()){
         const a=entity.attributes[i],stem=stems[row.attrId]
         if(row.model!==a||a.key||a.children?.length||a.x!=null||a.y!=null||
-          !stem||stem.attr!==row||!stem.line.isConnected||!row.el.isConnected)return false
+          !stem||stem.attr!==row||(stem.line&&!stem.line.isConnected)||!row.el.isConnected)return false
       }
       const links=incident(drag,model,overlay,clip)
       if(!links||links.some(l=>!l.path.isConnected||!l.label.isConnected))return false
@@ -332,8 +341,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         drawn.delete(row.el)
         for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
         const line=stem.line
-        line.setAttribute('x1',String(stem.p1.x));line.setAttribute('y1',String(stem.p1.y))
-        line.setAttribute('x2',String(stem.p2.x));line.setAttribute('y2',String(stem.p2.y))
+        line?.setAttribute('x1',String(stem.p1.x));line?.setAttribute('y1',String(stem.p1.y))
+        line?.setAttribute('x2',String(stem.p2.x));line?.setAttribute('y2',String(stem.p2.y))
         pending.add(row.attrId)
       }
       reroute(links,box)
@@ -354,6 +363,6 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       else if(pending.size)schedule()
     },
     view:schedule,
-    destroy(){changes.disconnect();resize.disconnect();theme.disconnect();stop()}
+    destroy(){recover=undefined;changes.disconnect();resize.disconnect();theme.disconnect();stop()}
   }
 }

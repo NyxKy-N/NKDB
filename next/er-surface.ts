@@ -1,0 +1,1470 @@
+import {render} from 'vue'
+import {createPlacement,type Cache} from './er-placement'
+import {createConnections} from './er-connections'
+import {arrange} from './er-layout'
+import {attributeLayer} from './attribute-layer'
+import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
+import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
+declare const DDB:Runtime
+declare const WS:{t:Translate,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
+declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model)=>Schema}
+declare const __EXAM__:boolean
+declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
+declare const nkLayout:(root:HTMLElement,kind:string,full:boolean)=>void
+declare const nkSchema:(host:HTMLElement,schema:Schema|null,t:Translate)=>void
+declare const nkInteraction:typeof import("./interaction").nkInteraction
+declare const nkPointer:typeof import("./interaction").nkPointer
+declare const nkRecords:typeof import("./records").nkRecords
+declare const nkGeometry:typeof import("./geometry").nkGeometry
+declare const nkFields:typeof import("./models").nkFields
+declare const nkMutations:typeof import("./models").nkMutations
+declare const nkHits:typeof import("./hits").nkHits
+declare const nkMenus:typeof import("./menus").nkMenus
+declare const nkSize:typeof import("./dimensions").nkSize
+declare const nkIsa:typeof import("./isa").nkIsa
+declare const nkInspector:typeof import("./inspector").nkInspector
+declare const nkCommands:typeof import("./commands").nkCommands
+declare const nkExport:typeof import("./export").nkExport
+declare const nkNodes:typeof import("./nodes").nkNodes
+declare const nkSchemaExport:{schemaTextOf:(s:Schema)=>string,schemaSqlOf:(s:Schema)=>string}
+declare const boardTools:typeof import('./board').boardTools
+declare const nkZoom:typeof import('./main').mountZoom
+declare const nkPanels:typeof import('./panels').mountPanels
+declare const nkEdges:typeof import('./edges').mountEdges
+declare const nkNodeCanvas:typeof import('./node-canvas').nodeCanvas
+
+  const { util, ui, store, io } = DDB;
+  const esc = util.esc;
+
+  const TYPES = ['AUTO', 'INT', 'BIGINT', 'VARCHAR(64)', 'VARCHAR(255)', 'TEXT', 'DATE', 'TIMESTAMP', 'DECIMAL(10,2)', 'REAL', 'BOOLEAN'];
+  const STORE_KIND = 'er';
+
+  /* ---------------- 模型 ---------------- */
+  function uid(p:string) { return util.uid(p); }
+  function emptyModel():Model {
+    return { version: 1, locked:[], name: 'Untitled ER model', entities: [], relationships: [], isas: [] };
+  }
+
+  function normalize(m:unknown) {return nkModels.er(m,uid)}
+  function sampleModel() {
+    return normalize({
+      name: '选课系统 (University)',
+      entities: [
+        { id: 'ent_person', name: 'Person', x: 520, y: 40, attributes: [
+          { name: 'id', type: 'INT', key: true }, { name: 'name', type: 'VARCHAR(64)' }
+        ] },
+        { id: 'ent_dept', name: 'Department', x: 120, y: 340, attributes: [
+          { name: 'id', type: 'INT', key: true }, { name: 'name', type: 'VARCHAR(64)' }
+        ] },
+        { id: 'ent_prof', name: 'Professor', x: 320, y: 250, attributes: [
+          { name: 'email', type: 'VARCHAR(255)' }, { name: 'office', type: 'VARCHAR(64)' }
+        ] },
+        { id: 'ent_stu', name: 'Student', x: 760, y: 250, attributes: [
+          { name: 'email', type: 'VARCHAR(255)' }, { name: 'birthDate', type: 'DATE' }
+        ] },
+        { id: 'ent_course', name: 'Course', x: 560, y: 560, attributes: [
+          { name: 'id', type: 'INT', key: true }, { name: 'title', type: 'VARCHAR(255)' }, { name: 'credits', type: 'INT' }
+        ] }
+      ],
+      relationships: [
+        { id: 'rel_belongs', name: 'BelongsTo', x: 300, y: 470, participants: [
+          { entityId: 'ent_dept', min: 1, max: 'N', role: '' },
+          { entityId: 'ent_stu', min: 0, max: '1', role: '' }
+        ] },
+        { id: 'rel_teaches', name: 'Teaches', x: 640, y: 420, participants: [
+          { entityId: 'ent_prof', min: 0, max: 'N', role: '' },
+          { entityId: 'ent_course', min: 0, max: '1', role: '' }
+        ] },
+        { id: 'rel_enrolls', name: 'Enrolls', x: 780, y: 600, participants: [
+          { entityId: 'ent_stu', min: 0, max: 'N', role: '' },
+          { entityId: 'ent_course', min: 0, max: 'N', role: '' }
+        ], attributes: [{ name: 'grade', type: 'DECIMAL(10,2)' }] }
+      ],
+      isas: [
+        { id: 'isa_person', parentId: 'ent_person', childIds: ['ent_prof', 'ent_stu'], totality: 't', exclusivity: 'e' }
+      ]
+    });
+  }
+
+  /* ---------------- 挂载 ---------------- */
+function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
+function entityDrag(d:ShapeDrag):d is ShapeDrag&{model:Entity}{
+  return d.ntype==='entity'&&'attributes' in d.model&&'id' in d.model&&d.model.id===d.id
+}
+export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unknown) {
+    const listeners=new AbortController()
+    const {signal}=listeners
+    const later=(callback:()=>void,delay:number)=>window.setTimeout(()=>{
+      if(!signal.aborted)callback()
+    },delay)
+    const isFull = true; // designER basic 已移除，始终是完整版
+    const state:State = {
+      model: emptyModel(),
+      view: { x: 40, y: 30, s: 1 },
+      selected: null,
+      selectedAttr: null,
+      linking: false,
+      linkFrom: null,
+      tab: 'insp',
+      schema: null,
+      inspScroll: 0,
+      hintCursor: null
+    };
+    let histTimer:number|undefined = undefined;
+    let schemaTimer:number|undefined = undefined;
+    let dirty = false;
+    let drag:ShapeDrag|null = null;
+    let attrDrag:FieldDrag|null = null;
+    let pan:(Pan&Pin)|null = null;
+    let pendingFrame = false;
+
+    /* ---------- DOM ---------- */
+    nkLayout(root,'er',isFull);
+
+    const $ = (sel:string) => root.querySelector<HTMLElement>(sel)!;
+    const canvasEl = $('#erCanvas');
+    const worldEl = $('#erWorld');
+    const nodesEl = $('#erNodes');
+    const attrNodesEl = $('#erAttrNodes');
+    const edgesEl = root.querySelector<SVGSVGElement>('#erEdges')!;
+    const overlayEl = $('#erOverlay');
+    const hintEl = $('#erHint');
+    const menuEl = $('#erMenu');
+    const edgeMenuEl = $('#erEdgeMenu');
+    const EDGE_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
+    const CPK_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
+
+    /* ---------- 历史 ---------- */
+    const history = DDB.createHistory({
+      get: function () { return state.model; },
+      set: function (m) { state.model = m; },
+      limit: 80
+    });
+    history.reset();
+
+    function pushNow() {
+      if (!dirty) return;
+      clearTimeout(histTimer);
+      dirty = false;
+      history.push();
+      updateToolbar();
+      saveDraft();
+    }
+    function commitChange() {
+      dirty = true;
+      pushNow();
+    }
+    function schedulePush() {
+      dirty = true;
+      clearTimeout(histTimer);
+      histTimer = setTimeout(function () {
+        if (!dirty) return;
+        dirty = false;
+        history.push();
+        updateToolbar();
+        saveDraft();
+      }, 500);
+    }
+
+    /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
+    let draftTimer:number|undefined;
+    let personal:Draft|null = null, board:ReturnType<typeof boardTools>, composing=false;
+    root.addEventListener('compositionstart',()=>composing=true,{signal});
+    root.addEventListener('compositionend',()=>composing=false,{signal});
+    const live = DDB.liveShare(root.querySelector<HTMLButtonElement>('[data-act=live]'), {
+      peek: () => state.model,
+      get: () => util.clone(state.model),
+      cursor:(id,p)=>board?.cursor(id,p),
+      follow:id=>board?.follow(id),
+      preview:()=>buildStandaloneSvg().svg,
+      yieldDrag(id){
+        if(board?.yieldDrag(id))return;
+        if(drag?.id===id){
+          const n=getNode(drag.ntype,id);
+          if(n)Object.assign(n,{x:drag.ox,y:drag.oy});
+          drag=null;
+        }else if(attrDrag?.attrId===id){
+          const field=findAttrModel(id);if(field)Object.assign(field,attrDrag.original);
+          attrDrag=null;
+        }else return;
+        renderNodes();drawEdges();
+        ui.toast(WS.t('Moving elsewhere','Spostamento in corso','其他成员正在拖动'));
+      },
+      busy: () => composing || drag || attrDrag || board?.busy() || root.querySelector<HTMLElement>('[contenteditable=true]'),
+      toolbar: updateToolbar,
+      lock() { root.inert = true; },
+      set(model, first) {
+        const next = normalize(model);
+        if (first) {
+          personal = { model: state.model, view: { ...state.view } };
+          state.selected = state.selectedAttr = null;
+          root.inert = false;
+        }
+        const input=document.activeElement instanceof HTMLInputElement?document.activeElement:null;
+        const typing=input&&input.matches('#erTabInsp input[type=text]');
+        const binding=typing&&input.dataset.bind;
+        const pos=input?.selectionStart??0;
+        clearTimeout(histTimer);
+        dirty = false;
+        state.model = next;
+        history.reset();
+        refresh();
+        if(binding&&input){
+          const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
+          if(field){
+            field.focus({preventScroll:true});
+            const at=Math.max(0,pos+field.value.length-input.value.length);
+            field.setSelectionRange(at,at);
+          }
+        }
+        if (first) fitView();
+      },
+      restore() {
+        root.inert = false;
+        if (!personal) return;
+        Object.assign(state, personal);
+        personal = null;
+        state.selected = state.selectedAttr = null;
+        attrLayoutCache = Object.create(null);
+        history.reset();
+        applyView();
+        refresh();
+      }
+    });
+    board=boardTools({occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+      all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
+    function saveDraft(syncModel=true) {
+      if(syncModel){
+        live.update();
+        if (live.undo) updateToolbar();
+      }
+      clearTimeout(draftTimer);draftTimer=undefined;
+      if (live.guest) return;
+      draftTimer = setTimeout(writeDraft, 200);
+    }
+    function writeDraft() {
+      draftTimer=undefined;
+      if(live.guest)return;
+        if (!DDB.draft) return;
+        DDB.draft.save('er', { model: state.model, view: state.view });
+    }
+    function flushDraft(){
+      if(!root.isConnected||live.guest||(!draftTimer&&!(dirty)) )return;
+      clearTimeout(draftTimer);draftTimer=undefined;
+      writeDraft();
+    }
+    window.addEventListener('pagehide',flushDraft,true);
+    window.addEventListener('nkdb:flush',flushDraft,true);
+    window.addEventListener('hashchange',flushDraft,true);
+    function releaseDraftListeners(){
+      window.removeEventListener('pagehide',flushDraft,true);
+      window.removeEventListener('nkdb:flush',flushDraft,true);
+      window.removeEventListener('hashchange',flushDraft,true);
+
+    }
+    function loadDraft() {
+      const d = DDB.draft && DDB.draft.load('er');
+      if (!d || !d.model) return false;
+      const m = normalize(d.model);
+      if (!m.entities.length && !m.relationships.length) return false;
+      state.model = m;
+      if (d.view && typeof d.view.s === 'number') {
+        state.view = {
+          x: Number(d.view.x) || 40, y: Number(d.view.y) || 30,
+          s: util.clamp(Number(d.view.s) || 1, 0.2, 2.2)
+        };
+      }
+      return true;
+    }
+
+    function undo() {
+      pushNow();
+      if (live.undo) { live.undo.undo(); return; }
+      if (history.undo()) { normalizeSelection(); refresh(); }
+    }
+    function redo() {
+      if (live.undo) { live.undo.redo(); return; }
+      if (history.redo()) { normalizeSelection(); refresh(); }
+    }
+
+    /* ---------- 查找 ---------- */
+    let renderIndex:{entities:Map<string,Entity>,rels:Map<string,Relation>,keys:Map<Owner,{top:number,child:number,total:number}>,external:Map<Entity,External[]>}|null=null
+    function getEntity(id:string) { return renderIndex ? renderIndex.entities.get(id) : state.model.entities.find(function (e) { return e.id === id; }); }
+    function getRel(id:string) { return renderIndex ? renderIndex.rels.get(id) : state.model.relationships.find(function (r) { return r.id === id; }); }
+    function getIsa(id:string) { return state.model.isas.find(function (i) { return i.id === id; }); }
+    function getNode(ntype:string,id:string) {
+      if (ntype === 'entity') return getEntity(id);
+      if (ntype === 'relationship') return getRel(id);
+      if (ntype === 'isa') return getIsa(id);
+      return undefined;
+    }
+    function nodeName(n:Owner|Isa|null|undefined) { return (n && n.name) || '（未命名）'; }
+    function allNodes(){return [
+      ...state.model.entities.map(node=>({node,ntype:'entity'})),
+      ...state.model.relationships.map(node=>({node,ntype:'relationship'})),
+      ...state.model.isas.map(node=>({node,ntype:'isa'}))
+    ]}
+    function normalizeSelection() {nkRecords.normalize(state,getNode)}
+
+    /* ---------- 视图 ---------- */
+    const panels = nkPanels(root,WS.t);
+    function updateFontGeometry(){
+          if(!state.model||root.querySelector<HTMLElement>('[contenteditable=true]'))return
+          attrLayoutCache=Object.create(null);renderNodes();drawEdges()
+        }
+        document.fonts?.addEventListener('loadingdone',updateFontGeometry)
+        const nodeSheet=nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view);
+    const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
+    const zoomControl = nkZoom?.($('#erZoom'), scale => zoomAt(scale/state.view.s));
+    function applyView() {
+      if(signal.aborted)return;
+      worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
+      board?.paint();
+      raster?.view();
+      nodeSheet?.view();
+      const z = $('#erZoom');
+      if (zoomControl) zoomControl.update(state.view.s);
+      else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
+      // Pan and zoom are local, and never require a CRDT model comparison.
+      saveDraft(false);
+    }
+    function viewCenter() {
+      const r = canvasEl.getBoundingClientRect();
+      return {
+        x: (r.width / 2 - state.view.x) / state.view.s,
+        y: (r.height / 2 - state.view.y) / state.view.s
+      };
+    }
+    function fitView(forceMin?:number) {
+      const list = allNodes();
+      if (!list.length) {
+        state.view = { x: 40, y: 30, s: 1 };
+        applyView();
+        return;
+      }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      list.forEach(function (it) {
+        if (it.ntype === 'isa') return;
+        const {w,h}=nkSize.size(it.ntype,clipLabel(it.node.name,14))
+        minX = Math.min(minX, it.node.x);
+        minY = Math.min(minY, it.node.y);
+        maxX = Math.max(maxX, it.node.x + w);
+        maxY = Math.max(maxY, it.node.y + h);
+      });
+      if (!isFinite(minX)) { state.view = { x: 40, y: 30, s: 1 }; applyView(); return; }
+      // 属性小球同样参与取景（它们连在实体/关系周围，会比节点本身更靠外）
+      visitBounds(({x,y,w,h})=>{
+        minX=Math.min(minX,x-w/2-30)
+        minY=Math.min(minY,y-h/2-26)
+        maxX=Math.max(maxX,x+w/2+30)
+        maxY=Math.max(maxY,y+h/2+26)
+      })
+      const r = canvasEl.getBoundingClientRect();
+      const pad = 64;
+      const bw = Math.max(maxX - minX, 1);
+      const bh = Math.max(maxY - minY, 1);
+      const autoMin = r.width < 640 ? 0.2 : (r.width < 900 ? 0.34 : 0.62);
+      const minFit = Math.min(forceMin || autoMin, autoMin);
+      const s = util.clamp(Math.min((r.width - pad * 2) / bw, (r.height - pad * 2) / bh), minFit, 1.2);
+      state.view.s = s;
+      state.view.x = r.width / 2 - (minX + bw / 2) * s;
+      state.view.y = r.height / 2 - (minY + bh / 2) * s;
+      applyView();
+    }
+    function centerNode(ntype:string,id:string) {
+      const n = getNode(ntype, id);
+      if (!n) return;
+      if (ntype === 'isa') {
+        const par = 'parentId' in n && n.parentId ? getEntity(n.parentId) : null;
+        if (par) { centerNode('entity', par.id); return; }
+      }
+      const {w,h}=nkSize.size(ntype,clipLabel(n.name,14))
+      const r = canvasEl.getBoundingClientRect();
+      state.view.x = r.width / 2 - (n.x + w / 2) * state.view.s;
+      state.view.y = r.height / 2 - (n.y + h / 2) * state.view.s;
+      applyView();
+    }
+    function zoomAt(factor:number,cx?:number,cy?:number) {
+      if (!menuEl.hidden) hideNodeMenu(false);
+      if (!edgeMenuEl.hidden) hideEdgeMenu(false);
+      const r = canvasEl.getBoundingClientRect();
+      const sx = cx == null ? r.width / 2 : cx - r.left;
+      const sy = cy == null ? r.height / 2 : cy - r.top;
+      const wx = (sx - state.view.x) / state.view.s;
+      const wy = (sy - state.view.y) / state.view.s;
+      const ns = util.clamp(state.view.s * factor, 0.2, 2.2);
+      state.view.x = sx - wx * ns;
+      state.view.y = sy - wy * ns;
+      state.view.s = ns;
+      applyView();
+    }
+
+    /* ---------- 渲染：节点 ---------- */
+    const nodeById = new Map<string,HTMLElement>();
+
+
+    /* ---------- 渲染：实体 / 关系 / ISA 节点 ---------- */
+    /* 某个实体 / 关系下的主键名（含子属性），按模型顺序 */
+    function keyNamesOf(owner:Owner) {
+      const names:string[] = [];
+      (owner.attributes || []).forEach(function (a) {
+        if (a.key) names.push(a.name);
+        (a.children || []).forEach(function (c) { if (c.key) names.push(c.name); });
+      });
+      return names;
+    }
+    /* 复合键摘要：最多展示两个键名，其余折叠为 +N，避免实体框随键数量无限变宽 */
+
+    /* ---------- 外键（引用的另一端实体的主键） ---------- */
+    function findAttrById(owner:Owner|undefined,attrId:string):Field|null {
+      if (!owner) return null;
+      let found:Field|null = null;
+      (owner.attributes || []).forEach(function (a) {
+        if (a.id === attrId) found = a;
+        (a.children || []).forEach(function (c) { if (c.id === attrId) found = c; });
+      });
+      return found;
+    }
+    function keyAttrList(entity:Entity) {
+      const out:Field[] = [];
+      (entity.attributes || []).forEach(function (a) {
+        if (a.key) out.push(a);
+        (a.children || []).forEach(function (c) { if (c.key) out.push(c); });
+      });
+      return out;
+    }
+    function fkEntries(ent:Entity) {
+      const out:Entry[] = [];
+      (ent.fks || []).forEach(function (f) {
+        const target = getEntity(f.refEntityId);
+        const ref = findAttrById(target, f.refAttrId);
+        const rel = f.relId ? getRel(f.relId) : null;
+        if (!target || !ref || !ref.key) return;
+        out.push({ fk: f, target: target, ref: ref, rel: rel });
+      });
+      return out;
+    }
+    function fkLabel(e:Entry) {
+      return e.target.name + '.' + e.ref.name;
+    }
+    function fkIsIdentifying(ent:Entity,fk:FK) {
+      if (!fk) return false;
+      if (typeof fk.inPk === 'boolean') return fk.inPk;
+      return ent ? keyAttrList(ent).length === 0 : false;
+    }
+    /* 外部标识关系（标识外键 / 弱实体标识关系）：用于画布上绘制 chiave esterna / chiave composta */
+    function externalIdRelIds(ent:Entity) {
+      if(!renderIndex||!ent)return collectExternalIds(ent);
+      if(!renderIndex.external.has(ent))renderIndex.external.set(ent,collectExternalIds(ent));
+      return renderIndex.external.get(ent)!;
+    }
+    function collectExternalIds(ent:Entity) {
+      if (!ent) return [];
+      const byRel:Record<string,External> = Object.create(null);
+      const order:External[] = [];
+      fkEntries(ent).forEach(function (e) {
+        if (!e.rel || !fkIsIdentifying(ent, e.fk)) return;
+        if (!byRel[e.rel.id]) {
+          byRel[e.rel.id] = { relId: e.rel.id, rel: e.rel, labels: [] };
+          order.push(byRel[e.rel.id]);
+        }
+        byRel[e.rel.id].labels.push(fkLabel(e));
+      });
+      if (ent.weak) {
+        let best = null;
+        for (let i = 0; i < state.model.relationships.length; i += 1) {
+          const rel = state.model.relationships[i];
+          const mine = rel.participants.find(function (p) { return p.entityId === ent.id; });
+          if (!mine || mine.max !== '1') continue;
+          const others = rel.participants.filter(function (p) { return p.entityId !== ent.id; });
+          if (others.length !== 1) continue;
+          const owner = getEntity(others[0].entityId);
+          if (!owner || owner.id === ent.id) continue;
+          if (mine.min === 1) { best = { rel: rel, owner: owner }; break; }
+          if (!best) best = { rel: rel, owner: owner };
+        }
+        if (best && !byRel[best.rel.id]) {
+          const ownerKeys = keyNamesOf(best.owner);
+          const lbl = best.owner.name + '.' + (ownerKeys[0] || 'id');
+          byRel[best.rel.id] = { relId: best.rel.id, rel: best.rel, labels: [lbl] };
+          order.push(byRel[best.rel.id]);
+        }
+      }
+      return order;
+    }
+
+    /* ---------- 键 chip 详情浮层：点击复合键 / 外键查看完整键名 ---------- */
+    let cpkPop:ReturnType<typeof nkMenus.keys>|null = null;
+    function cpkLang() {
+      const l = String(document.documentElement.lang || 'en').toLowerCase();
+      if (l.indexOf('it') === 0) return 'it';
+      if (l.indexOf('zh') === 0) return 'zh';
+      return 'en';
+    }
+    function cpkTexts(isComposite:boolean,count:number) {
+      const l = cpkLang();
+      if (l === 'it') return { title: isComposite ? 'Chiave composta' : 'Chiave', count: count + (count === 1 ? ' chiave' : ' chiavi'), close: 'Chiudi' };
+      if (l === 'zh') return { title: isComposite ? '复合键' : '键', count: count + ' 个键', close: '关闭' };
+      return { title: isComposite ? 'Composite key' : 'Key', count: count + (count === 1 ? ' key' : ' keys'), close: 'Close' };
+    }
+
+    function hideCpkPop(animate?:boolean) {
+      if (!cpkPop) return;
+      const pop = cpkPop.pop;
+      cpkPop = null;
+      const remove = function () { if (pop && pop.parentNode) pop.parentNode.removeChild(pop); };
+      if (animate && ui.popFrom && pop) ui.popFrom(pop, ("_popAnchor" in pop && pop._popAnchor) || null, 'close', remove, CPK_POP);
+      else remove();
+    }
+    function showCpkPop(chip:HTMLElement|SVGElement) {hideCpkPop(false);cpkPop=nkMenus.keys(chip,cpkTexts,ui,CPK_POP)}
+    function toggleCpkPop(chip:HTMLElement|SVGElement) {
+      if (cpkPop && cpkPop.chip === chip) { hideCpkPop(true); return; }
+      showCpkPop(chip);
+    }
+    function onCpkPointerDown(e:PointerEvent) {
+      if (!cpkPop) return;
+      if(!(e.target instanceof Element))return;
+      if (e.target.closest<HTMLElement>('#cpkPop') || e.target.closest<HTMLElement>('.er-cpk, .er-fk, .e-keyhit')) return;
+      hideCpkPop(true);
+    }
+    function onCpkKeyDown(e:KeyboardEvent) {
+      if (e.key === 'Escape' && cpkPop) { e.preventDefault(); hideCpkPop(true); }
+    }
+    function onCpkWheel(e:WheelEvent) {
+      if(!(e.target instanceof Element))return;
+      if (!cpkPop || e.target.closest<HTMLElement>('#cpkPop')) return;
+      hideCpkPop(true);
+    }
+    document.addEventListener('pointerdown', onCpkPointerDown, true);
+    document.addEventListener('keydown', onCpkKeyDown);
+    window.addEventListener('wheel', onCpkWheel, { passive: true, capture: true });
+    edgesEl.addEventListener('click', function (e) {
+      if(!(e.target instanceof Element))return;
+      const hit = e.target.closest<SVGElement>('.e-keyhit');
+      if (!hit || state.linking) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCpkPop(hit);
+    });
+    nodesEl.addEventListener('click', function (e) {
+      if(!(e.target instanceof Element))return;
+      const chip = e.target.closest<HTMLElement>('.er-cpk, .er-fk');
+      if (!chip || !nodesEl.contains(chip) || state.linking) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCpkPop(chip);
+    });
+    nodesEl.addEventListener('keydown', function (e) {
+      if(!(e.target instanceof Element))return;
+      const chip = e.target.closest<HTMLElement>('.er-cpk, .er-fk');
+      if (!chip || !nodesEl.contains(chip) || state.linking) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCpkPop(chip);
+    });
+    /* 某个实体可选的外键来源：它能参与的每个关系里，另一端实体的主键属性 */
+    function fkCandidates(ent:Entity) {
+      const seen:Record<string,number> = Object.create(null);
+      const out:{entity:Entity,attr:Field,relId:string,relName:string}[] = [];
+      state.model.relationships.forEach(function (r) {
+        if (!r.participants.some(function (p) { return p.entityId === ent.id; })) return;
+        r.participants.forEach(function (p) {
+          if (p.entityId === ent.id) return;
+          const other = getEntity(p.entityId);
+          if (!other) return;
+          keyAttrList(other).forEach(function (a) {
+            const key = other.id + '|' + a.id;
+            if (seen[key]) return;
+            seen[key] = 1;
+            out.push({ relId: r.id, relName: r.name, entity: other, attr: a });
+          });
+        });
+      });
+      return out;
+    }
+
+    function pruneFks() {
+      state.model.entities.forEach(function (ent) {
+        if (!Array.isArray(ent.fks)) { ent.fks = []; return; }
+        ent.fks = ent.fks.filter(function (f) {
+          const target = getEntity(f.refEntityId);
+          const ref = findAttrById(target, f.refAttrId);
+          const rel = f.relId ? getRel(f.relId) : null;
+          return !!(target && ref && (!f.relId || rel));
+        });
+      });
+    }
+    function clipLabel(name:string,max:number) {
+      var chars = Array.from(String(name == null ? '' : name));
+      if (chars.length <= (max || 14)) return String(name == null ? '' : name);
+      return chars.slice(0, max || 14).join('') + '\u2026';
+    }
+    function relWidth(name:string) {return nkSize.size('relationship',name).w}
+    function renderNodes() {
+      nkNodes.er(nodesEl,state.model,clipLabel,relWidth);
+      nodeById.clear();
+      for(const element of nodesEl.children)if(element instanceof HTMLElement&&element.dataset.node)nodeById.set(element.dataset.node,element);
+      renderAttrNodes();
+      paintSelection();
+    }
+
+    /* ---------- 渲染：属性小球（每个属性一个连着实体的圆） ---------- */
+    function ownerKeyStats(rootKind:string,rootId:string) {
+      const owner = rootKind === 'entity' ? getEntity(rootId) : getRel(rootId);
+      if (!owner) return { top: 0, child: 0, total: 0 };
+      if(renderIndex?.keys.has(owner))return renderIndex.keys.get(owner)!;
+      let top = 0, child = 0;
+      owner.attributes.forEach(function (a) {
+        if (a.key) top++;
+        (a.children || []).forEach(function (c) { if (c.key) child++; });
+      });
+      const stats={top,child,total:top+child};
+      renderIndex?.keys.set(owner,stats);
+      return stats;
+    }
+    let attrGroups:[string,HTMLElement[],string[]][] = []
+    const {elements:attrElements,update:updateAttributes}=attributeLayer(attrNodesEl)
+    function renderAttrNodes(){
+      attrGroups=updateAttributes(state.model,attrLayoutCache,ownerKeyStats,externalIdRelIds)
+    }
+
+    /* 找到属性（含子属性）的模型对象 */
+    function findAttrModel(id:string) {return nkRecords.find(state.model,id)}
+
+    let attrLayoutCache:Record<string,Cache>=Object.create(null)
+    const {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds}=createPlacement({
+      get model(){return state.model},get groups(){return attrGroups},
+      get cache(){return attrLayoutCache},get fan(){return !!board.config.fan},
+      computeGeo
+    })
+
+    /* ---------- 渲染：连线 ---------- */
+    function computeGeo() {return nkSize.geometry(allNodes(),clipLabel)}
+    function edgePoint(from:Point,to:Point,shape:Geometry[string]) {return nkGeometry.edgePoint(from,to,{...shape,ntype:shape.ntype??"entity"})}
+    // Limit indexes to a synchronous paint. Undo and remote edits replace arrays.
+    function indexedPaint<T>(paint:(arg?:T)=>void,arg?:T) {
+      if(renderIndex)return paint(arg);
+      renderIndex = {entities:new Map(state.model.entities.map(e=>[e.id,e])),
+                     rels:new Map(state.model.relationships.map(r=>[r.id,r])),
+                     keys:new Map(),external:new Map()};
+      try { return paint(arg); } finally { renderIndex = null; }
+    }
+    function drawEdges(preGeo?:Geometry) {return indexedPaint(paintEdges,preGeo);}
+    // Link labels use delegated handlers. Preserve DOM identity (and focus)
+    // for unchanged SVG primitives and buttons during pointer updates.
+    const paintEdges=createConnections({state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel});
+    function isaConstraint(isa:Isa) {return nkIsa.constraint(isa)}
+
+    /* ---------- 渲染：左侧结构树 ---------- */
+    function renderOutline() {
+        panels.outline(state.model,state.selected??undefined);
+        const cnt=$('#erCount');
+        if(cnt)cnt.textContent=state.model.entities.length+WS.t(' entities',' entità',' 个实体')+' · '+state.model.relationships.length+WS.t(' relationships',' relazioni',' 个关系');
+    }
+
+    /* ---------- 链接（ISA / 关系参与端） ---------- */
+    function startLink(mode:string,node:Owner) {
+      if (state.linking === mode && state.linkFrom && node && state.linkFrom.id === node.id) {
+        cancelLink();
+        ui.toast('已取消链接');
+        return;
+      }
+      state.linking = mode;
+      state.linkFrom = node ? { ntype: node.type, id: node.id, name: node.name } : null;
+      updateLinkHint();
+      refresh({ keepInspector: false });
+    }
+    function cancelLink() {
+      state.linking = null;
+      state.linkFrom = null;
+      updateLinkHint();
+      refresh({ keepView: true });
+    }
+    function resolveLink(ntype:string,id:string) {
+      const from = state.linkFrom;
+      if (!from) return;
+      if (from.id === id) { ui.toast('不能链接到自身', 'err'); return; }
+      if (state.linking === 'isa') {
+        if (from.ntype !== 'entity' || ntype !== 'entity') { ui.toast('ISA 链接需要两个实体', 'err'); return; }
+        const child = getEntity(from.id), parent = getEntity(id);
+        if (!parent || !child) return;
+        const childHas = state.model.isas.find(function (i) { return i.childIds.indexOf(child.id) >= 0; });
+        if (childHas) { ui.toast('已有父实体：ISA 不允许继承多个实体', 'err'); return; }
+        if (isaWouldCycle(child.id, parent.id)) { ui.toast('不能形成循环继承（实体不能成为自己后代的子实体）', 'err'); return; }
+        let isa = state.model.isas.find(function (i) { return i.parentId === parent.id; });
+        if (!isa) {
+          isa = { id: uid('isa'), type: 'isa', name: 'ISA', x: (parent.x + child.x) / 2, y: (parent.y + child.y) / 2 - 40, parentId: parent.id, childIds: [], totality: 't', exclusivity: 'e' };
+          state.model.isas.push(isa);
+        }
+        isa.childIds.push(child.id);
+        cancelLink();
+        commitChange();
+        select('entity', child.id, null);
+        ui.toast(child.name + ' ⇢ ' + parent.name + '：ISA 链接已创建');
+      } else if (state.linking === 'part') {
+        if (from.ntype !== 'relationship' || ntype !== 'entity') { ui.toast('关系链接需要选择实体', 'err'); return; }
+        const rel = getRel(from.id), ent = getEntity(id);
+        if (!rel || !ent) return;
+        const occ = rel.participants.filter(function (p) { return p.entityId === ent.id; }).length;
+        if (occ >= 2) {
+          ui.toast(ent.name + ' 已在该关系中连接了两次', 'err'); return;
+        }
+        rel.participants.push({ id: uid('part'), entityId: ent.id, min: 0, max: 'N', role: '',bendX:0,bendY:0 });
+        cancelLink();
+        commitChange();
+        select('relationship', rel.id, null);
+        ui.toast(occ === 1
+          ? '已添加自反参与端，建议在右侧设置角色名'
+          : (rel.name + ' ⇤ ' + ent.name + '：参与端已添加（默认 (0,N)，可在右侧改基数）'));
+      }
+    }
+
+    let inspectorHadSelection=false, issueCount=0;
+    function renderInspector() {
+        const host=$('#erTabInsp');
+        if(!state.selected){
+          panels.overview(host,state.model,!__EXAM__ && isFull?issueCount:null);
+          if(inspectorHadSelection)host.scrollTop=0;
+          inspectorHadSelection=false;
+          return;
+        }
+        inspectorHadSelection=true;
+        const top=host.scrollTop;
+        panels.clearOverview(host);
+        nkInspector.er(host,state.model,state.selected,state.selectedAttr??undefined,state.linking||"",TYPES,{
+          fkEntries,fkLabel,fkIsIdentifying,fkCandidates,...(__EXAM__ ? {} : {cardHint})
+        });
+        if(!state.selectedAttr)host.scrollTop=top;}
+
+    let cardHint:(rel:Relation)=>string, renderChecks:()=>void, renderSchema:()=>void, rebuildOutputs:()=>void, schemaTextOf:(schema:Schema)=>string, schemaSqlOf:(schema:Schema)=>string;
+
+    if (!__EXAM__) {
+    cardHint = function(rel) {
+      if (rel.participants.length !== 2) return '';
+      const ps = rel.participants;
+      const m1 = ps[0].max, m2 = ps[1].max;
+      if (m1 === '1' && m2 === '1') return '两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。';
+      if (m1 === 'N' && m2 === 'N') return '两端最大值均为 N → N:M 关系，需要新建关联表。';
+      const one = ps[0].max === '1' ? ps[0] : ps[1];
+      const many = one === ps[0] ? ps[1] : ps[0];
+      const e1 = getEntity(one.entityId), e2 = getEntity(many.entityId);
+      return '1:N 关系 → 外键放在 ' + (e1 ? e1.name : '1 端') + '（最大基数为 1 的一侧），引用 ' + (e2 ? e2.name : 'N 端') + ' 的主键。';
+    }
+
+    /* ---------- 渲染：检查与输出 ---------- */
+    renderChecks = function() {
+
+      const cnt = $('#erCheckCnt');
+      let checks:Issue[] = [];
+      try { checks = ERSCHEMA.checks(state.model); } catch (e) { checks = []; }
+      issueCount=checks.length
+      const issues = checks.filter(function (c) { return c.level !== 'info'; });
+      if (cnt) {
+        if(cnt.textContent!==String(issues.length))cnt.textContent=String(issues.length);
+        cnt.style.background = issues.length ? 'var(--danger-soft)' : 'var(--surface-2)';
+        cnt.style.color = issues.length ? 'var(--danger)' : 'var(--muted)';
+      }
+      if(state.tab!=='checks')return;
+      return panels.checks(state.model,checks,state.schema?.tables?.length||0);
+
+    }
+    }
+
+    if (!__EXAM__) {
+    window.addEventListener('ddb:sql-unlock',function(){
+      if(!DDB.sqlUnlocked()) setTab('insp');
+      rebuildOutputs();
+      renderSchema();
+    }, {signal:listeners.signal});
+    renderSchema = function() {
+      if(!DDB.sqlUnlocked()){ const tab=$('#erTabSchema'); if(tab.firstChild)tab.replaceChildren(); return; }
+      if(state.tab!=='schema')return;
+      const box = $('#erTabSchema');
+      return nkSchema(box,state.schema,WS.t);
+    }
+
+    /* ---------- 刷新 ---------- */
+    rebuildOutputs = function() {
+      try {
+        state.schema = DDB.sqlUnlocked() ? ERSCHEMA.build(state.model) : null;
+      } catch (e) {
+        state.schema = null;
+        console.error(e);
+      }
+    }
+    }
+    function refresh(opts?:Refresh) {return indexedPaint(refreshView,opts);}
+    function refreshView(opts?:Refresh) {
+      opts = opts || {};
+      normalizeSelection();
+      pruneFks();
+      renderNodes();
+      drawEdges();
+      renderOutline();
+      if (!__EXAM__) {
+      rebuildOutputs();
+      renderChecks();
+      renderSchema();
+      }
+      if (!opts.keepInspector) renderInspector();
+      updateToolbar();
+      updateLinkHint();
+      hintEl.style.display = (state.model.entities.length||state.model.relationships.length||state.model.isas.length) ? 'none' : 'block';
+      saveDraft();
+    }
+    function updateToolbar() {
+      const u = root.querySelector<HTMLButtonElement>('[data-act="undo"]');
+      const r = root.querySelector<HTMLButtonElement>('[data-act="redo"]');
+      if (u) u.disabled = !(live.undo || history).canUndo();
+      if (r) r.disabled = !(live.undo || history).canRedo();
+    }
+    function updateLinkHint() {
+      let el = root.querySelector<HTMLElement>('.er-link-toast');
+      if (!state.linking) { if (el) el.remove(); canvasEl.classList.remove('linking'); return; }
+      canvasEl.classList.add('linking');
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'er-link-toast';
+        canvasEl.parentNode?.appendChild(el);
+      }
+      if (state.linkFrom) {
+        const n = getNode(state.linkFrom.ntype, state.linkFrom.id);
+        el.innerHTML = '<b>' + esc(nodeName(n)) + '</b>' +
+          '<span>' + (state.linking === 'part'
+            ? '　已选中 · 点击实体添加参与端 · Esc 取消'
+            : '　已选中 · 点击另一个实体设为父实体 · Esc 取消') + '</span>';
+      } else {
+        el.textContent = '链接模式 · 先点击起点，再点击目标 · Esc 取消';
+      }
+    }
+    function setTab(name:string) {
+      if (!__EXAM__) {
+      if(name==='schema'&&!DDB.sqlUnlocked())return;
+      }
+      const prev = state.tab;
+      state.tab = name;
+      if (!__EXAM__) {
+      if(name==='checks'){renderChecks();}
+      if(name==='schema'){renderSchema();}
+      }
+      root.querySelectorAll<HTMLElement>('#erTabs .tab').forEach(function (t) {
+        t.classList.toggle('active', t.dataset.tab === name);
+      });
+      const panels = (__EXAM__ ? ['#erTabInsp'] : ['#erTabInsp', '#erTabChecks', '#erTabSchema']).map(function (sel) { return $(sel); });
+      const active = __EXAM__ ? panels[0] : name === 'checks' ? panels[1] : (name === 'schema' ? panels[2] : panels[0]);
+      if (prev !== name && ui.switchPanel) ui.switchPanel(panels, active);
+      else panels.forEach(function (el) { if (el) el.classList.toggle('hidden', el !== active); });
+    }
+
+    /* ---------- 元素小菜单：改名 / 删除 / 链接 ---------- */
+    function hideNodeMenu(animate?:boolean) {nkMenus.hide(menuEl,animate,ui,EDGE_POP)}
+    function hideEdgeMenu(animate?:boolean) {nkMenus.hide(edgeMenuEl,animate,ui,EDGE_POP)}
+
+    function showCardMenu(relId:string,pid:string,rect:DOMRect) {nkMenus.card({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},relId,pid,rect,getRel(relId)?.participants.find(p=>p.id===pid))}
+    function showIsaMenu(isaId:string,rect:DOMRect) {const isa=getIsa(isaId);if(isa)nkMenus.isa({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},isaId,rect,isaConstraint(isa))}
+    function showNodeMenu(ntype:string,id:string) {const anchor=ntype==='isa'?[...overlayEl.querySelectorAll<HTMLElement>('.isa-label')].find(x=>x.dataset.node===id):nodeById.get(id);
+        nkMenus.node({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},ntype,id,anchor||null,!!getNode(ntype,id))}
+    /* ---------- 选择 ---------- */
+    /* 只切换选中类，避免整块 DOM 重建造成一次闪烁 */
+
+    function paintSelection() {nkInteraction.paint(state,nodeById,attrElements,overlayEl);}
+    function select(ntype:string|null,id?:string,attrId?:string|null) {nkInteraction.select(state,ntype,id,attrId);paintSelection();renderOutline();renderInspector();updateToolbar();}
+
+    /* ---------- 新建元素 ---------- */
+    function uniqueFrom(list:{name:string}[],base:string) {
+      return util.uniqueName(base + live.suffix, list.map(function (x) { return x.name; }));
+    }
+    function focusResult() {
+      const match = WS.focusResult;
+      if (!match || !root.isConnected) return;
+      delete WS.focusResult;
+      if (!getNode(match.kind,match.id)) return;
+      select(match.kind,match.id,match.attr);
+      centerNode(match.kind,match.id);
+    }
+    window.addEventListener('nkdb:focus',focusResult);
+    const focusFrame=requestAnimationFrame(focusResult);
+
+    // Score nearby slots without moving any existing element.
+    const placementOffsets=(()=>{
+      const candidates=[[0,0]];
+      for(let ring=1;ring<=10;ring++) for(let i=-ring;i<=ring;i++) {
+        candidates.push([i,ring],[i,-ring]);
+        if(Math.abs(i)<ring)candidates.push([ring,i],[-ring,i]);
+      }
+      candidates.sort((a,b)=>Math.hypot(...a)-Math.hypot(...b));
+      return candidates;
+    })();
+    function vacant(x:number,y:number) {
+      // Mark the small range of candidate centres forbidden by each box.
+      // Keep exactly the prior distance ordering and strict overlap bounds.
+      const blocked=new Uint8Array(21*21);
+      let right=-Infinity;
+      for(const b of Object.values(computeGeo())){
+        right=Math.max(right,b.x);
+        const w=(b.w||170)/2+155,h=(b.h||70)/2+116;
+        const left=Math.max(-10,Math.floor((b.x-x-w)/285)+1);
+        const last=Math.min(10,Math.ceil((b.x-x+w)/285)-1);
+        const top=Math.max(-10,Math.floor((b.y-y-h)/195)+1);
+        const bottom=Math.min(10,Math.ceil((b.y-y+h)/195)-1);
+        for(let i=left;i<=last;i++)for(let j=top;j<=bottom;j++)blocked[(i+10)*21+j+10]=1;
+      }
+      for(const [i,j] of placementOffsets)if(!blocked[(i+10)*21+j+10])return {x:x+i*285,y:y+j*195};
+      return {x:right+350,y};
+    }
+    function addEntity(opts?:{center?:Point,focusName?:boolean}) {const c=opts?.center||viewCenter(),n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();if(opts?.focusName)focusInspectorName();return n}
+    function addRelationship() {const c=viewCenter(),n=nkMutations.insert(state.model,'relationship',vacant(c.x,c.y),uid,uniqueFrom)
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();return n}
+
+    function focusInspectorName() {
+      later(function () {
+        const list = root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]');
+        for (let i = 0; i < list.length; i += 1) {
+          const binding=JSON.parse(list[i].getAttribute('data-bind')||'{}');
+          if (binding.f==='name' && (!state.selectedAttr || (binding.childId || binding.attrId)===state.selectedAttr)) {
+            list[i].focus();
+            list[i].select();
+            return;
+          }
+        }
+      }, 20);
+    }
+
+    function addAttribute(ownerKind:string,ownerId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,undefined,undefined,true,live.suffix,uid,util.uniqueName)
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+          focusInspectorName()
+          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+    /* 工具栏 / 左栏的「＋ 属性」：按当前选中推断归属 */
+    function addAttributeFromSelection() {
+      const sel = state.selected;
+      if (!sel) { ui.toast('先选中一个实体或关系，再添加属性'); return; }
+      if (sel.ntype === 'entity') { addAttribute('entity', sel.id); return; }
+      if (sel.ntype === 'relationship') { addAttribute('rel', sel.id); return; }
+      ui.toast('ISA 上不能直接加属性，选中它下面的实体试试', 'warn');
+    }
+
+    function pruneEmptyIsas() {
+      state.model.isas = state.model.isas.filter(function (i) {
+        return i.parentId && i.childIds && i.childIds.length > 0;
+      });
+    }
+    function deleteSelected() {nkRecords.remove(state,getNode,delNode,delAttribute,delChild)}
+    function delNode(ntype:string,id:string) {const n=getNode(ntype,id);if(!n)return
+        const del=()=>{if(getNode(ntype,id)!==n)return
+          nkMutations.remove(state.model,ntype,id);state.selected=null;state.selectedAttr=null;dirty=true;pushNow();refresh()
+          if(ntype==='entity')ui.toast('已删除实体 '+n.name,'ok')}
+        const count=ntype==='entity'&&state.model.relationships.filter(r=>r.participants.some(p=>p.entityId===id)).length
+        if(count)ui.confirm({title:'删除实体',message:'删除「'+n.name+'」会同时移除它在 '+count+' 个关系中的参与端。确定继续？',okLabel:'删除',danger:true}).then(ok=>{if(ok)del()})
+        else del()}
+
+    function delAttribute(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,false,live.suffix,uid,util.uniqueName)
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+
+          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+
+    /* ---------- 几何位置 ---------- */
+
+    /* ---------- 自动布局（感知属性光环 + Barycenter 降交叉 + 碰撞消解） ---------- */
+    function autoLayout() {
+      const ents = state.model.entities;
+      if (!ents.length) return;
+      hideNodeMenu(false); hideEdgeMenu(false);
+      const geo = computeGeo();
+      arrange(state.model,geo,id=>board.locked(id),name=>relWidth(clipLabel(name,14)))
+      attrLayoutCache = Object.create(null);
+      refresh();
+      fitView(0.35);
+      later(function () { fitView(0.35); }, 30);
+      ui.toast('已重新排布', 'ok');
+    }
+
+    function saveModel() {
+      ui.prompt({ title: '保存模型', label: '模型名称', value: state.model.name, hint: '保存在浏览器中，可随时从「打开」加载。' }).then(function (name) {
+        if (!name) return;
+        state.model.name = name;
+        const ok = store.save(STORE_KIND, name, state.model);
+        if (ok) { ui.toast('已保存：' + name, 'ok'); refresh(); }
+        else ui.toast('保存失败（localStorage 不可用）', 'err');
+      });
+    }
+    function openModal() {
+      const list = store.list(STORE_KIND);
+      const body = list.length ? '<div class="store-list">' + list.map(function (rec) {
+        return '<div class="store-item"><div><div class="si-name">' + esc(rec.name) + '</div>' +
+          '<div class="si-meta">' + util.fmtAgo(rec.savedAt) + '</div></div>' +
+          '<div class="si-actions"><button class="btn btn--sm btn--primary" data-open="' + esc(rec.name) + '">打开</button>' +
+          '<button class="btn btn--sm btn--danger" data-del="' + esc(rec.name) + '">删除</button></div></div>';
+      }).join('') + '</div>' : '<div class="store-empty">还没有保存过模型。先点击工具栏「保存」。</div>';
+      const m = ui.modal({
+        title: '打开已保存的模型', body: body,
+        actions: [{ label: '关闭', onClick: function (close) { close(); } }],
+        wide: true
+      });
+      m.querySelectorAll<HTMLElement>('[data-open]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const rec = store.load(STORE_KIND, btn.dataset.open!);
+          if (!rec) { ui.toast('读取失败', 'err'); return; }
+          live.stop(); attrLayoutCache = Object.create(null);
+          state.model = normalize(rec.model);
+          history.reset();
+          state.selected = null; state.selectedAttr = null;
+          refresh();
+          later(fitView, 30);
+          ui.toast('已打开：' + rec.name, 'ok');
+          const closeBtn = m.querySelector<HTMLElement>('[data-close]');
+          if (closeBtn) closeBtn.click();
+          else { const back = document.querySelector<HTMLElement>('.modal-backdrop'); if (back) back.remove(); }
+        });
+      });
+      m.querySelectorAll<HTMLElement>('[data-del]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          store.remove(STORE_KIND, btn.dataset.del!);
+          ui.toast('已删除', 'ok');
+          btn.closest<HTMLElement>('.store-item')?.remove();
+        });
+      });
+    }
+    function fileBaseName() {
+      return (state.model.name || 'er-model').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-');
+    }
+    function exportJson() {nkExport.json(io,fileBaseName(),state.model);ui.toast('已导出 JSON','ok')}
+
+    if (!__EXAM__) {
+    schemaTextOf = function(schema) {return nkSchemaExport.schemaTextOf(schema)}
+    schemaSqlOf = function(schema) {return nkSchemaExport.schemaSqlOf(schema)}
+    }
+    function sendToTranslater() {
+      if (!state.model.entities.length && !state.model.relationships.length) {
+        ui.toast('先添加实体再转换', 'warn');
+        return;
+      }
+      if (!live.guest && DDB.draft) DDB.draft.save('er', { model: state.model, view: state.view });
+      const copyModel = util.clone(state.model);
+      Object.assign(window,{DDB_TR_HANDOFF:copyModel});
+      window.dispatchEvent(new CustomEvent('ddb:translater-load', { detail: { model: copyModel } }));
+      location.hash = '#/tools/translater';
+    }
+    function buildStandaloneSvg() {return nkExport.build({state,board:{config:{transparent:!!board.config.transparent}},trace:(geo,pos,target)=>indexedPaint(()=>paintEdges(geo,target,pos)),computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})}
+    function exportSvg() {return nkExport.image('svg',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
+    function exportPng() {return nkExport.image('png',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
+    function importJson() {
+      io.pickFile('.json,.er,application/json').then(function (f) {
+        if (!f) return;
+        let adapted;
+        try {
+          const raw = JSON.parse(f.text);
+          adapted = adaptModel(raw);
+        } catch (e) {
+          ui.toast('导入失败：不是有效的 JSON', 'err');
+          return;
+        }
+        const looksEr = adapted && isRecord(adapted) &&
+          !Array.isArray(adapted.collections) && !adapted.root &&
+          (Array.isArray(adapted.entities) || Array.isArray(adapted.relationships));
+        if (!looksEr) {
+          ui.toast('导入失败：这不是有效的 ER 模型文件', 'err');
+          return;
+        }
+        const applyImport = function () {
+          live.stop(); attrLayoutCache = Object.create(null);
+          state.model = normalize(adapted);
+          if (/^Imported/.test(String(state.model.name))) {
+            state.model.name = f.name.replace(/\.(json|er)$/i, '');
+          }
+          history.reset();
+          state.selected = null; state.selectedAttr = null;
+          refresh();
+          later(fitView, 30);
+          ui.toast('已导入：' + f.name, 'ok');
+        };
+        if (allNodes().length) {
+          ui.confirm({ title: '导入模型', message: '导入新模型会替换当前画布内容。确定继续？', okLabel: '导入', danger: true }).then(function (ok) {
+            if (ok) applyImport();
+          });
+        } else {
+          applyImport();
+        }
+      });
+    }
+    function newModel() {
+      const go = function () {
+        live.stop(); attrLayoutCache = Object.create(null);
+          state.model = emptyModel();
+        history.reset();
+        state.selected = null; state.selectedAttr = null;
+        state.linkFrom = null; state.linking = null;
+        state.view = { x: 40, y: 30, s: 1 };
+        applyView();
+        refresh();
+      };
+      if (allNodes().length) ui.confirm({ title: '新建模型', message: '当前模型尚未保存的修改会丢失。确定新建空白模型？', okLabel: '新建', danger: true }).then(function (ok) { if (ok) go(); });
+      else go();
+    }
+
+    /* ---------- 画布交互 ---------- */
+    function pointerDown(e:PointerEvent) {if(drag||attrDrag||pan)return;
+        const start=nkPointer.down(e,{menuEl,edgeMenuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,resolveLink,cancelLink,
+          toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,attrHalfSize,ownerCentre,live});
+        if(start)({drag=null,attrDrag=null,pan=null}=start);}
+    function pointerMove(e:PointerEvent) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView)&&!pendingFrame){
+        pendingFrame=true;
+        requestAnimationFrame(()=>{
+          pendingFrame=false;
+          if(signal.aborted)return;
+          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,overlayEl,clipLabel))board.paint();
+          else drawEdges()
+        });
+      }}
+    function pointerUp(e:Event) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+        const d=drag,a=attrDrag,p=pan;
+        drag=attrDrag=pan=null;
+        nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
+          select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView,
+          outputs:()=>{renderOutline();if(!__EXAM__){rebuildOutputs();renderChecks();renderSchema()}}});}
+    function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh()});}
+    function dblClick(e:MouseEvent) {if(!(e.target instanceof Element)||e.defaultPrevented||state.linking||e.target.closest<HTMLElement>('[contenteditable=true]'))return;
+        const el=nkHits.resolve(canvasEl,e)?.el||e.target;
+        const attr=el.closest<HTMLElement>('[data-attr-node]');
+        const node=el.closest<HTMLElement>('[data-node]');
+        const model=attr?findAttrModel(attr.dataset.attrId!):node&&getNode(node.dataset.ntype!,node.dataset.node!);
+        const title=attr?attr.querySelector<HTMLElement>('.er-attr-name'):node?.querySelector<HTMLElement>('[data-edit-name]');
+        if(model&&title)inlineRename(title,model.name,v=>model.name=v);}
+    function wheel(e:WheelEvent) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      zoomAt(factor, e.clientX, e.clientY);
+    }
+
+    /* ---------- 绑定 ---------- */
+    function bindInputs(e:Event) {
+      if(!(e.target instanceof Element))return;
+      const t = e.target.closest<HTMLInputElement>('[data-bind]');
+      if (!t) return;
+      let spec;
+      try { spec = JSON.parse(t.getAttribute('data-bind')||''); } catch (err) { return; }
+      let value;
+      if (t.type === 'checkbox') value = t.checked;
+      else value = t.value;
+      const isTextTyping = e.type === 'input' && t.tagName === 'INPUT' && t.type === 'text';
+      applyBind(spec, value, isTextTyping);
+    }
+    function applyBind(spec:Bind,value:string|boolean,isTextTyping:boolean) {
+      if (spec.t === 'entity') {
+        const ent = getEntity(spec.id);
+        if (!ent) return;
+        if (spec.f === 'weak') ent.weak = !!value;
+        else ent.name = String(value);
+      } else if (spec.t === 'relationship') {
+        const rel = getRel(spec.id);
+        if (!rel) return;
+        rel.name = String(value);
+      } else if (spec.t === 'attr') {
+        const owner = spec.owner === 'entity' ? getEntity(spec.ownerId) : getRel(spec.ownerId);
+        if (!owner) return;
+        const a = owner.attributes.find(function (x) { return x.id === spec.attrId; });
+        if (!a) return;
+        if (spec.f === 'key') {
+      if (!__EXAM__) {
+          if (value && a.children && a.children.length) {
+            if (typeof ui !== 'undefined') ui.toast('有子属性的属性不能作为主键', 'warn');
+            return;
+          }
+      }
+          a.key = !!value;
+
+        } else if (spec.f === 'multi' || spec.f === 'composite') a[spec.f] = !!value;
+        else if (spec.f === 'type') a.type = String(value);
+        else a.name = String(value);
+      } else if (spec.t === 'child') {
+        const owner = spec.owner === 'entity' ? getEntity(spec.ownerId) : getRel(spec.ownerId);
+        if (!owner) return;
+        const a = owner.attributes.find(function (x) { return x.id === spec.attrId; });
+        if (!a) return;
+        const c = a.children?.find(function (x) { return x.id === spec.childId; });
+        if (!c) return;
+        if (spec.f === 'key') {
+      if (!__EXAM__) {
+          const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
+          if (value && !other) {
+            if (typeof ui !== 'undefined') ui.toast('先给这个实体设一个主键，再给子属性设主键', 'warn');
+            return;
+          }
+      }
+          c.key = !!value;
+
+        } else if (spec.f === 'type') c.type = String(value);
+        else c.name = String(value);
+      } else if (spec.t === 'part') {
+        const rel = getRel(spec.relId);
+        if (!rel) return;
+        const p = rel.participants.find(function (x) { return x.id === spec.pid; });
+        if (!p) return;
+        if (spec.f === 'min') p.min = String(value) === '1' ? 1 : 0;
+        else if (spec.f === 'max') p.max = String(value) === 'N' ? 'N' : '1';
+        else if (spec.f === 'entityId') p.entityId = String(value);
+        else p.role = String(value);
+      } else if (spec.t === 'isa') {
+        const isa = getIsa(spec.id);
+        if (!isa) return;
+        if (spec.f === 'preset') {
+          const parts = String(value).split(',');
+          isa.totality = parts[0] === 'p' ? 'p' : 't';
+          isa.exclusivity = parts[1] === 'o' ? 'o' : 'e';
+        } else if (spec.f === 'totality') isa.totality = String(value) === 'p' ? 'p' : 't';
+        else if (spec.f === 'exclusivity') isa.exclusivity = String(value) === 'o' ? 'o' : 'e';
+        else isa.parentId = value ? String(value) : null;
+      }
+      schedulePush();
+      live.update(isTextTyping);
+      if (isTextTyping) {
+        renderNodes();
+        drawEdges();
+        renderOutline();
+        clearTimeout(schemaTimer);
+        schemaTimer = setTimeout(function () {
+      if (!__EXAM__) {
+          rebuildOutputs();
+          renderChecks();
+          renderSchema();
+      }
+          saveDraft();
+        }, 180);
+      } else {
+        clearTimeout(schemaTimer);
+        refresh({ keepInspector: true });
+      }
+    }
+
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView,fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,schemaSqlOf,schemaTextOf})})}
+    function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+
+          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+    function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,childId,false,live.suffix,uid,util.uniqueName)
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+
+          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+    function addParticipant(relId:string) {const rel=getRel(relId);if(!rel)return
+        const occ=nkMutations.participate(state.model.entities,rel,uid)
+        if(occ<0)return ui.toast('没有可添加的实体了','warn')
+        commitChange();refresh();if(occ===1)ui.toast('已添加自反参与端，建议在右侧设置角色名')}
+    function delParticipant(relId:string,pid:string) {
+      const rel = getRel(relId);
+      if (!rel) return;
+      rel.participants = rel.participants.filter(function (p) { return p.id !== pid; });
+      dirty = true; pushNow(); refresh();
+    }
+    /* 删除整个泛化：子实体自动变回普通实体 */
+    function isaWouldCycle(childId:string,parentId:string) {return nkMutations.cycle(state.model.isas,childId,parentId)}
+
+    function removeIsa(isaId:string) {
+      const isa = getIsa(isaId);
+      if (!isa) return;
+      state.model.isas = state.model.isas.filter(function (i) { return i.id !== isaId; });
+      if (state.selected && state.selected.ntype === 'isa' && state.selected.id === isaId) {
+        state.selected = null;
+        state.selectedAttr = null;
+      }
+      hideEdgeMenu(false);
+      hideNodeMenu(false);
+      commitChange();
+      refresh();
+      ui.toast('泛化已删除，实体已恢复为普通实体');
+    }
+
+    function delIsaChild(isaId:string,childId:string) {
+      const isa = getIsa(isaId);
+      if (!isa) return;
+      isa.childIds = isa.childIds.filter(function (c) { return c !== childId; });
+      pruneEmptyIsas();
+      commitChange(); refresh();
+    }
+
+    function onClick(e:MouseEvent) {
+      if(!(e.target instanceof Element))return;
+        if(!state.linking&&canvasEl.contains(e.target)){
+          const special=nkHits.special(canvasEl,e);
+          if(special instanceof HTMLElement||special instanceof SVGElement){if(special.classList.contains('isa-label'))special.dispatchEvent(new MouseEvent("click",{bubbles:true}));else toggleCpkPop(special);return}
+        }
+      if (menuEl && !menuEl.hidden && !e.target.closest<HTMLElement>('#erMenu') && !e.target.closest<HTMLElement>('[data-node]') && !e.target.closest<HTMLElement>('.isa-label')) {
+        hideNodeMenu(true);
+      }
+      if (edgeMenuEl && !edgeMenuEl.hidden && !e.target.closest<HTMLElement>('#erEdgeMenu') && !e.target.closest<HTMLElement>('[data-act="edit-card"]') && !e.target.closest<HTMLElement>('.isa-label')) {
+        hideEdgeMenu(true);
+      }
+      const tabBtn = e.target.closest<HTMLElement>('#erTabs .tab');
+      if (tabBtn) { setTab(tabBtn.dataset.tab!); return; }
+      const isaLabel = e.target.closest<HTMLElement>('.isa-label');
+      if (isaLabel) {
+        select('isa', isaLabel.dataset.node!, null);
+        showIsaMenu(isaLabel.dataset.node!, isaLabel.getBoundingClientRect());
+        return;
+      }
+      const actBtn = e.target.closest<HTMLElement>('[data-act]');
+      if (!actBtn) return;
+      const act = actBtn.dataset.act;
+      if (!act) return;
+      if (actBtn.tagName === 'SELECT') return;
+      command(act, actBtn);
+    }
+
+    function onKeyDown(e:KeyboardEvent) {
+      if (!root.isConnected || !root.offsetParent) return;
+      if (util.inField(e)) {
+        if (e.key === 'Escape' && e.target instanceof HTMLElement && e.target.isContentEditable) return;
+        if (!((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 's'))) return;
+      }
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveModel(); return; }
+      if (k === 'delete' || k === 'backspace') { if (state.selected) { e.preventDefault(); deleteSelected(); } return; }
+      if (k === 'escape') {
+        if (edgeMenuEl && !edgeMenuEl.hidden) { hideEdgeMenu(true); return; }
+        if (menuEl && !menuEl.hidden) { hideNodeMenu(true); return; }
+        if (state.linking) cancelLink();
+        else select(null);
+        return;
+      }
+    }
+
+    canvasEl.addEventListener('pointerdown', pointerDown);
+    window.addEventListener('pointermove', pointerMove);
+    window.addEventListener('pointerup', pointerUp);
+    window.addEventListener('pointercancel', pointerUp);window.addEventListener('blur', pointerUp);
+    canvasEl.addEventListener('dblclick', dblClick);
+    canvasEl.addEventListener('wheel', wheel, { passive: false });
+    root.addEventListener('click', onClick,{signal});
+    root.addEventListener('input', bindInputs,{signal});
+    root.addEventListener('change', function (e) {
+      const sel=e.target instanceof HTMLSelectElement&&e.target.matches('[data-act]')?e.target:null;
+      if (sel) { command(sel.getAttribute('data-act')!, sel); return; }
+      bindInputs(e);
+    },{signal});
+    document.addEventListener('keydown', onKeyDown);
+    function onLangChange() {
+      if (!__EXAM__) {
+      rebuildOutputs();
+      }
+      renderNodes();
+      drawEdges();
+      if (!__EXAM__) {
+      renderChecks();
+      renderSchema();
+      }
+      renderInspector();
+    }
+    window.addEventListener('ddb:lang', onLangChange);
+
+    /* ---------- 启动 ---------- */
+    if (loadDraft()) history.reset();
+    WS?.beginModel('er', state.model);
+    if (live.guest) root.inert = true;
+    applyView();
+    refresh();
+    updateToolbar();
+    if (allNodes().length) later(function () { if (!state.view.s || state.view.s === 1) fitView(); }, 60);
+
+    root.addEventListener("ddb:invite", live.join);
+    const captureReport=()=>{
+      if(!root.isConnected||live.guest||!state.model.entities.length)return;
+      if(location.hash!=='#/tools/report'&&location.hash!=='#/tools/projects')return;
+      clearTimeout(draftTimer);draftTimer=undefined;
+      DDB.draft.save('er',{model:state.model,view:state.view});
+      WS.reportSvg={signature:JSON.stringify(state.model),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(buildStandaloneSvg().svg)};
+    };
+    window.addEventListener('hashchange',captureReport,true);
+    live.join();
+
+    /* 触屏双指缩放（手机 / 平板） */
+    const removePinch = (function () {
+      const pts = new Map<number,Point>();
+      let active = false, startDist = 0, startS = 1, startVX = 0, startVY = 0;
+      let startMid = { x: 0, y: 0 }, swallowUntil = 0;
+      function midPoint(r:DOMRect) {
+        const list = Array.from(pts.values());
+        return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
+      }
+      function down(e:PointerEvent) {
+        if (e.pointerType === 'mouse') return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pts.size !== 2) return;
+        const list = Array.from(pts.values());
+        const r = canvasEl.getBoundingClientRect();
+        active = true;
+        startDist = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || 1;
+        startS = state.view.s; startVX = state.view.x; startVY = state.view.y;
+        startMid = midPoint(r);
+        swallowUntil = Date.now() + 500;
+        e.preventDefault(); e.stopPropagation();
+      }
+      function move(e:PointerEvent) {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!active || pts.size < 2) return;
+        const list = Array.from(pts.values());
+        const r = canvasEl.getBoundingClientRect();
+        const m = midPoint(r);
+        const d = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || startDist;
+        const ns = Math.max(0.2, Math.min(2.4, startS * (d / startDist)));
+        const wx = (startMid.x - startVX) / startS;
+        const wy = (startMid.y - startVY) / startS;
+        state.view.s = ns;
+        state.view.x = m.x - wx * ns;
+        state.view.y = m.y - wy * ns;
+        applyView();
+        drawEdges();
+        e.preventDefault(); e.stopPropagation();
+      }
+      function up(e:PointerEvent) {
+        if (!pts.has(e.pointerId)) return;
+        pts.delete(e.pointerId);
+        if (active && pts.size < 2) { active = false; swallowUntil = Date.now() + 350; }
+      }
+      function swallowClick(e:MouseEvent) {
+        if (Date.now() < swallowUntil) { e.preventDefault(); e.stopPropagation(); }
+      }
+      canvasEl.addEventListener('pointerdown', down, true);
+      window.addEventListener('pointermove', move, { passive: false, capture: true });
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', up, true);
+      canvasEl.addEventListener('click', swallowClick, true);
+      return function () {
+        canvasEl.removeEventListener('pointerdown', down, true);
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', up, true);
+        window.removeEventListener('pointercancel', up, true);
+        canvasEl.removeEventListener('click', swallowClick, true);
+      };
+    })();
+    return function unmount() {
+      listeners.abort();
+      cancelAnimationFrame(focusFrame);
+      window.removeEventListener('nkdb:focus',focusResult);
+      releaseDraftListeners();
+      window.removeEventListener('hashchange',captureReport,true);
+      root.removeEventListener("ddb:invite", live.join);
+      live.stop();
+      document.fonts?.removeEventListener("loadingdone",updateFontGeometry);board?.destroy();nodeSheet?.destroy();
+      raster?.destroy();
+      panels?.destroy();
+      zoomControl?.destroy();
+      if (removePinch) removePinch();
+      hideCpkPop(false);
+      document.removeEventListener('pointerdown', onCpkPointerDown, true);
+      document.removeEventListener('keydown', onCpkKeyDown);
+      window.removeEventListener('wheel', onCpkWheel, { capture: true });
+      window.removeEventListener('ddb:lang', onLangChange);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointermove', pointerMove);
+      window.removeEventListener('pointerup', pointerUp);
+      window.removeEventListener('pointercancel', pointerUp);window.removeEventListener('blur', pointerUp);
+      clearTimeout(histTimer);
+      clearTimeout(draftTimer);draftTimer=undefined;
+      clearTimeout(schemaTimer);
+      render(null,root);
+    };
+  }

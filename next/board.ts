@@ -1,13 +1,13 @@
 import {ViewportIndex} from './viewport-index'
 import {h,render,ref,defineComponent,type VNode} from 'vue'
 type XY={x:number,y:number}
-type Field={id:string,name:string,labelDir:string,x:number|null,y:number|null,ox:number|null,oy:number|null,children?:Field[]}
+type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null,ox?:number|null,oy?:number|null,children?:Field[]}
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
 type Mark=XY&{id:string,name:string,author:string,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
   t:(a:string,b:string,c:string)=>string,root:HTMLElement,ids:Set<string>,list:()=>Item[],selected:()=>Item[],locked:(id:string)=>boolean,
   select:(type:string,id:string,attr?:string)=>void,jump:(x:number,y:number)=>void,
-  state:{model:{annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string},
+  state:{model:{annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string|null},
   config:Record<string,string|boolean>&{color?:string,lines?:string},saveConfig:()=>void,
   findAttr:(id:string)=>Field|undefined,resetCache:()=>void,edges:()=>void,fitView:()=>void,changed:()=>void,paint:()=>void,
   ask:(prompt:string,old?:string)=>Promise<string|null>,nickname:()=>string,uid:(kind:string)=>string,center:()=>XY,
@@ -276,10 +276,10 @@ function controls(c:Board){
     btn(
       t('Rotate label', 'Ruota etichetta', '切换名称方向'),
       () => {
-        const a = findAttr(state.selectedAttr);
+        const a = state.selectedAttr && findAttr(state.selectedAttr);
         if (a) {
           const dirs = ['up', 'right', 'down', 'left', ''];
-          a.labelDir = dirs[(dirs.indexOf(a.labelDir) + 1) % 5];
+          a.labelDir = dirs[(dirs.indexOf(a.labelDir??"") + 1) % 5];
           changed();
         }
       },
@@ -383,12 +383,12 @@ import {bind,point as worldPoint,type Context} from './board-pointer'
 type Peer=XY&{name:string,editing?:boolean,selected?:string,view?:XY&{s:number}}
 type Options=Pick<Board,'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
-  findAttr:(id:string)=>Field
+  findAttr:(id:string)=>Field|undefined
 }
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const peerColor:(id:string)=>string
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{destroy:()=>void}
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null)=>void,destroy:()=>void}
 function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
@@ -489,7 +489,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       for(const el of pendingMarkers){
         const tr=el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/)
         if(tr)markers.set(el,{el,x:+tr[1],y:+tr[2]})
-        else {markers.delete(el);onScreen.delete(el);el.classList.remove('ws-marker-off')}
+        else {markers.delete(el);onScreen.delete(el);el.removeAttribute('data-er-culled')}
       }
       const box=viewportSize??(viewportSize=rect()),pad=350*Math.max(1,v.s)
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
@@ -507,7 +507,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
         const outside=x < -pad||x>box.width+pad||y < -pad||y>box.height+pad
         if(outside)onScreen.delete(el)
         else onScreen.add(el)
-        if(el.classList.contains('ws-marker-off')!==outside)el.classList.toggle('ws-marker-off',outside)
+        if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
       }
       lastCamera=camera
       pendingMarkers.clear()
@@ -592,7 +592,9 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})
+
+export type { boardTools }

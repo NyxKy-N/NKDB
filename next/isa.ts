@@ -132,5 +132,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     }
   });
 }
-Object.assign(window,{nkIsa:{draw,constraint}})
+const nkIsa={draw,constraint}
+export type { nkIsa }
+Object.assign(window,{nkIsa})
 export {}

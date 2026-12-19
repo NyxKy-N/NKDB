@@ -76,4 +76,6 @@ function angles(n:number,blocked:number[]){
   if(free.length<n)free=pickOpenSectorAngles(Math.max(n,16),[])
   return free
 }
-Object.assign(window,{nkGeometry:{angles,edgePoint}})
+const nkGeometry={angles,edgePoint}
+export type { nkGeometry }
+Object.assign(window,{nkGeometry})

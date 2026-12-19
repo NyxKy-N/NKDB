@@ -112,3 +112,5 @@ function room(host:HTMLElement,tools:Record<string,string>,active:string){
 }
 declare const __EXAM__:boolean
 Object.assign(window,{nkTools:{collections,algebra,validation:__EXAM__?undefined:validation,room}})
+
+export type { mountPanels }

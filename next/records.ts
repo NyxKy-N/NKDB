@@ -1,4 +1,4 @@
-type Field={id:string,children?:Field[]}
+import type {Field} from './er-types'
 type RecordNode={id:string,attributes?:Field[]}
 type Model={entities:RecordNode[],relationships:RecordNode[],isas:RecordNode[]}
 type Target={ntype:string,id:string,attrOnly?:boolean}
@@ -59,5 +59,7 @@ function all(model:Model){
   return [model.entities,model.relationships,model.isas].flatMap((list,i)=>
     list.map(node=>({ntype:['entity','relationship','isa'][i],node})))
 }
-Object.assign(window,{nkRecords:{normalize,remove,find,all}})
+const nkRecords={normalize,remove,find,all}
+export type { nkRecords }
+Object.assign(window,{nkRecords})
 export {}

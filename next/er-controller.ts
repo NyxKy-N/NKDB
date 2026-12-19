@@ -1,4 +1,4 @@
-import {mountSurface} from './er-surface.mjs'
+import {mountSurface} from './er-surface'
 import {adaptModel,importModel} from './er-import'
 
 declare const DDB:{util:{uid:(prefix:string)=>string},registerTool(key:string,tool:{title:string,mount:(root:HTMLElement)=>()=>void}):void}

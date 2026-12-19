@@ -104,4 +104,6 @@ function keys(anchor:SVGElement|HTMLElement,describe:(multi:boolean,n:number)=>{
     h('ul',{class:'cpk-pop-list'},names.map((name,i)=>h('li',[h('span',{class:'cpk-pop-idx'},String(i+1)),h('span',{class:'cpk-pop-name'},String(name))])))],anchor,ui,options)
   return {chip:anchor,pop}
 }
-Object.assign(window,{nkMenus:{hide,place,node,card,isa,chip,keys}})
+const nkMenus={hide,place,node,card,isa,chip,keys}
+export type { nkMenus }
+Object.assign(window,{nkMenus})

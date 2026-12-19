@@ -110,4 +110,6 @@ function special(host:HTMLElement,e:MouseEvent){
   }
   if(s?.kind==='key')return s.el
 }
-Object.assign(window,{nkHits:{resolve,special}})
+const nkHits={resolve,special}
+export type { nkHits }
+Object.assign(window,{nkHits})

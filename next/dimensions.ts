@@ -51,7 +51,9 @@ function card(el:HTMLElement){
     return {w:Math.round(w),h:Math.round(h)}
   return {w:el.offsetWidth,h:el.offsetHeight}
 }
-Object.assign(window,{nkSize:{size,geometry,elementSize,attributeWidth,card}})
+const nkSize={size,geometry,elementSize,attributeWidth,card}
+export type { nkSize }
+Object.assign(window,{nkSize})
 export {size,elementSize}
 
 // Offsets from the marker centre, independent of camera scale. Dragging

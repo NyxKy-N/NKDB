@@ -101,4 +101,6 @@ function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boo
       names?.length?h('div',{class:'ra-cols'},[...names.slice(0,10).map(x=>h('span',x)),names.length>10?h('span','…'):null]):null
     ])])
 }
-Object.assign(window,{nkNodes:{layer,er,attribute,collections,tables,algebra}})
+const nkNodes={layer,er,attribute,collections,tables,algebra}
+export type { nkNodes }
+Object.assign(window,{nkNodes})

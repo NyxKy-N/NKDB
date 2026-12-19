@@ -2,20 +2,16 @@ import {h,type VNodeChild} from 'vue'
 import {actions,bind,button,check,danger,field,hint,input,options,section,show,type Named,type Choice,type Data} from './controls'
 
 declare const __EXAM__:boolean
-type Attribute=Named&{type?:string,key?:boolean,nocard?:boolean,min?:number,multi?:boolean,children?:Attribute[]}
-type Owner=Named&{attributes:Attribute[],weak?:boolean}
-type Relation=Owner&{participants:{id:string,entityId:string,min:number,max:string,role:string}[]}
-type Isa=Named&{childIds:string[],parentId:string,totality:string,exclusivity:string}
-type Model={entities:Owner[],relationships:Relation[],isas:Isa[]}
-type Fk={ref:Named,fk:{id:string}}
+import type {Field as Attribute,Entity,Relation,Model,Entry as Fk} from './er-types'
+type Owner=(Entity|Relation)&{weak?:boolean}
 type Helpers={
-  fkEntries:(e:Owner)=>Fk[],fkLabel:(f:Fk)=>string,fkIsIdentifying:(e:Owner,f:Fk['fk'])=>boolean,
-  fkCandidates:(e:Owner)=>{entity:Named,attr:Named,relId:string,relName:string}[],
+  fkEntries:(e:Entity)=>Fk[],fkLabel:(f:Fk)=>string,fkIsIdentifying:(e:Entity,f:Fk['fk'])=>boolean,
+  fkCandidates:(e:Entity)=>{entity:Named,attr:Named,relId:string,relName:string}[],
   cardHint?:(r:Relation)=>string
 }
 type Selection={ntype:string,id:string}
 const kv=(name:string,...content:VNodeChild[])=>h('div',{class:'kv'},[h('span',{class:'k'},name),h('span',{class:'v'},content)])
-function foreignKeys(e:Owner,f:Helpers){
+function foreignKeys(e:Entity,f:Helpers){
   const list=f.fkEntries(e),choices=f.fkCandidates(e)
   if(__EXAM__&&!list.length&&!choices.length)return null
   const owner={'data-entity-id':e.id}
@@ -109,7 +105,7 @@ function participants(rel:Relation,choices:Choice[],linking:boolean){
 export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:string|undefined,link:string,types:string[],helpers:Helpers){
   const {id,ntype:kind}=sel
   const entity=kind==='entity'
-  const owner=entity?m.entities.find(e=>e.id===id):m.relationships.find(e=>e.id===id)
+  const owner:Owner|undefined=entity?m.entities.find(e=>e.id===id):m.relationships.find(e=>e.id===id)
   const attr=owner&&selectedAttr?owner.attributes.find(a=>a.id===selectedAttr||a.children?.some(c=>c.id===selectedAttr)):null
   const key=kind+':'+id+':'+(selectedAttr||'')
   const children:VNodeChild[]=[]
@@ -133,11 +129,11 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     if(entity){
       const ids=names(),parent=m.isas.find(i=>i.childIds.includes(id)),group=m.isas.find(i=>i.parentId===id)
       const linking=link==='isa'
-      children.push(attributes(owner,kind,'点小球可编辑；用上方「＋ 属性」新增。'),foreignKeys(owner,helpers),
+      children.push(attributes(owner,kind,'点小球可编辑；用上方「＋ 属性」新增。'),foreignKeys(owner as Entity,helpers),
         section('ISA 泛化',[
           button('link-isa',linking?'正在链接…点击另一个实体':'链接实体（连成 ISA）',{'data-id':id},'btn btn--sm btn--block '+(linking?'btn--on':'btn--primary')),
           group?kv('子实体',group.childIds.map(i=>ids.get(i)||'（已删除）').join('、')):null,
-          parent?kv('父实体',ids.get(parent.parentId),button('unlink-isa','✕',{'data-id':id,title:'解除继承'},'icon-x')):null,
+          parent?.parentId?kv('父实体',ids.get(parent.parentId),button('unlink-isa','✕',{'data-id':id,title:'解除继承'},'icon-x')):null,
           hint(linking?'再点击另一个实体，它将成为「'+owner.name+'」的父实体。':'点按钮后再点另一个实体，当前实体将继承对方（对方为父实体）。')
         ]))
       const links=m.relationships.flatMap(r=>r.participants.filter(p=>p.entityId===id).map(p=>kv(r.name,'('+p.min+','+p.max+')')))
@@ -150,7 +146,7 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     if(!isa)return show(host,key,[hint('（已删除）')])
     const ids=names()
     children.push(section('ISA 泛化',[
-      field('父实体',options([['','— 未设置 —'],...choices()],isa.parentId,bind({t:'isa',id,f:'parentId'}))),
+      field('父实体',options([['','— 未设置 —'],...choices()],isa.parentId??'',bind({t:'isa',id,f:'parentId'}))),
       field('泛化类别',options([['t,e','全参与 · 排他（t, e）'],['t,o','全参与 · 重叠（t, o）'],['p,e','部分参与 · 排他（p, e）'],['p,o','部分参与 · 重叠（p, o）']],
         (isa.totality||'t')+','+(isa.exclusivity||'e'),bind({t:'isa',id,f:'preset'}))),
       hint('约束显示在连接线上，点击也可选中。全参与＝每个父实体实例必须有子实体；排他＝只能属于一个子实体。')

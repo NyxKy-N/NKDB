@@ -4,9 +4,9 @@ type Point={x:number,y:number}
 type Shape=Point&{id:string}
 type Label={id:string,labelX?:number,labelY?:number,bendX?:number,bendY?:number}
 type Context={
- root:HTMLElement,canvas:HTMLElement,world:HTMLElement,state:{view:Point&{s:number},selected?:{id:string},
+ root:HTMLElement,canvas:HTMLElement,world:HTMLElement,state:{view:Point&{s:number},selected?:{id:string}|null,
  model:{relationships:{participants:Label[]}[]}},ids:Set<string>,live:{active:boolean,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void},
- locked:(id:string)=>boolean,select:(type:string,id:string)=>void,findAttr:(id:string)=>Label|null,
+ locked:(id:string)=>boolean,select:(type:string,id:string)=>void,findAttr:(id:string)=>Label|null|undefined,
  selected:()=>Shape[],list:()=>Shape[],paint:()=>void,refresh:()=>void,applyView:()=>void,fitView:()=>void,
  edges:()=>void,changed:()=>void,copy:()=>void,paste:()=>void,lock:()=>void,panel:(search:boolean)=>void,
  jump:(x:number,y:number)=>void,inField:(e:KeyboardEvent)=>boolean,cancelFollow:()=>void,space:(active:boolean)=>void,
