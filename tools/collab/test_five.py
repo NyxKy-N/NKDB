@@ -9,8 +9,19 @@ b = w.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
 url = os.getenv("TEST_URL", "http://127.0.0.1:8832/") + "#/tools/er"
 
 
+def local_relay(page):
+    if os.getenv("NKDB_LOOPBACK_PORT"):
+        port = int(os.environ["NKDB_LOOPBACK_PORT"])
+        page.add_init_script("""window.WebSocket = class extends WebSocket {
+          constructor(url,...args) {
+            super(String(url).includes('hivemq')?'ws://127.0.0.1:PORT':url,...args);
+          }
+        }""".replace("PORT", str(port)))
+
+
 def page(n, link, relay=False):
     p = b.new_page(viewport={"width": 1480, "height": 900})
+    local_relay(p)
     p.set_default_timeout(16000)
     p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
     p.on("pageerror", lambda e: print(n, "ERR", e))
@@ -82,7 +93,7 @@ h.wait_for_function(
     """() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")""",
     timeout=60000,
 )
-h.locator(".collab-panel summary").click()
+h.locator(".collab-panel details:not([data-log]) > summary").click()
 h.get_by_role("button", name="Read-only link").click()
 h.wait_for_function(
     """() => document.querySelector(".collab-panel input").value.includes("watch.html")"""
@@ -90,6 +101,7 @@ h.wait_for_function(
 watch = h.locator(".collab-panel input").input_value()
 assert "watch.html" in watch
 viewer = b.new_page()
+local_relay(viewer)
 viewer.goto(watch)
 viewer.wait_for_function(
     '()=>document.querySelector("img").naturalWidth>0', timeout=14000
@@ -101,6 +113,7 @@ h.wait_for_function(
 )
 viewer.close()
 viewer = b.new_page()
+local_relay(viewer)
 viewer.goto(h.locator(".collab-panel input").input_value())
 viewer.wait_for_selector("nav button")
 for i in [1, 2, 3]:
@@ -133,6 +146,7 @@ for p in ps:
     p.close()
 viewer.close()
 q = b.new_page(viewport={"width": 1480, "height": 900})
+local_relay(q)
 q.on("dialog", lambda d: d.accept())
 q.goto(url)
 q.evaluate(

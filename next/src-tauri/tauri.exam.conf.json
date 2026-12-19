@@ -1,0 +1,6 @@
+{
+  "productName": "NKDB Exam",
+  "identifier": "app.nkdb.exam.preview",
+  "build": {"frontendDist":"../dist-exam","beforeBuildCommand":"npm run exam","beforeDevCommand":"npm run dev:exam","devUrl":"http://localhost:5174"},
+  "app":{"windows":[{"title":"NKDB Exam","width":1340,"height":850}]}
+}

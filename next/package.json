@@ -1,0 +1,23 @@
+{
+  "name": "nkdb-next",
+  "version": "4.0.0-alpha.1",
+  "description": "",
+  "scripts": {
+    "dev": "npm run build && vite preview --host localhost --port 5173 --strictPort",
+    "build": "tsc --noEmit && node stage.mjs",
+    "tauri": "tauri",
+    "exam": "tsc --noEmit && node stage.mjs --exam",
+    "dev:exam": "npm run exam && vite preview --outDir dist-exam --host localhost --port 5174 --strictPort"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vue": "^3.5.48"
+  },
+  "private": true
+}

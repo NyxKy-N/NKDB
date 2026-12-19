@@ -703,10 +703,18 @@ window.startCollab = async function (ui, invite) {
         return true;
     return false;
   }
+  // Share immutable frames across recipients, encrypt separately.
+  const prepared = new WeakMap();
   async function send(to, bytes) {
     try {
       if (bytes.length <= 4096) return await transmit(to, bytes);
-      for (const frame of await frames(bytes)) {
+      let pendingFrames = prepared.get(bytes);
+      if (!pendingFrames) {
+        pendingFrames = frames(bytes);
+        prepared.set(bytes, pendingFrames);
+        pendingFrames.catch(() => prepared.delete(bytes));
+      }
+      for (const frame of await pendingFrames) {
         if (stopped) return;
         await transmit(to, frame);
       }
@@ -812,8 +820,9 @@ window.startCollab = async function (ui, invite) {
       save();
     }, 300);
     if (valid(origin) && direct.size && relay?.connected) {
+      let packet;
       for (const id of peers.keys())
-        if (id !== origin && direct.has(id) !== direct.has(origin)) send(id, pack(EDIT, bytes));
+        if (id !== origin && direct.has(id) !== direct.has(origin)) send(id, packet ??= pack(EDIT, bytes));
     }
     if (!valid(origin) && origin !== 'vault' && origin !== 'disk') {
       batch.push(bytes);

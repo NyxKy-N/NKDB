@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-exam/
+src-tauri/icons/android/
+src-tauri/icons/ios/
+public/
+index.html

@@ -38,7 +38,7 @@ class Link extends EventEmitter {
   }
 }
 globalThis.window = Object.assign(new EventTarget(), { WS: { json: () => '' } });
-globalThis.document = { body: { dataset: { route: 'er' } } };
+globalThis.document = Object.assign(new EventTarget(), { body: { dataset: { route: 'er' } } });
 globalThis.location = new URL('https://localhost/');
 globalThis.sessionStorage = { getItem: () => null };
 globalThis.broker = { connect: () => new Link() };

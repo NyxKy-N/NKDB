@@ -681,7 +681,7 @@ window.boardTools = function ({
   window.addEventListener('pointermove', (e) => {
     if (!root.isConnected || document.body.dataset.route !== 'er') return;
     const p = point(e);
-    if (live.active && canvas.contains(e.target)) {
+    if (live.active && e.target instanceof Node && canvas.contains(e.target)) {
       latest = p;
       const wait = 40 - (performance.now() - last);
       if (wait <= 0) sendPointer();

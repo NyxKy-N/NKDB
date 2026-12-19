@@ -578,11 +578,13 @@
     }
 
     /* ---------- 视图 ---------- */
+    const zoomControl = window.nkZoom?.(root.querySelector('#erZoom'), scale => zoomAt(scale/state.view.s));
     function applyView() {
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       board?.paint();
       const z = $('#erZoom');
-      if (z) z.textContent = Math.round(state.view.s * 100) + '%';
+      if (zoomControl) zoomControl.update(state.view.s);
+      else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
       saveDraft();
     }
     function viewCenter() {
@@ -1032,6 +1034,7 @@
         (a.nocard ? '' : '<span class="er-attr-card">(' + (a.multi ? String(a.min || 0) + ',N' : '0,1') + ')</span>') +
         '</div>';
     }
+    let attrGroups = [];
     function renderAttrNodes() {
       const parts = [];
       state.model.entities.forEach(function (ent) {
@@ -1051,6 +1054,14 @@
         });
       });
       patchLayer(attrNodesEl,parts,'attrId');
+      // Membership changes only when the node layer is reconciled.
+      const groups = new Map();
+      for (const el of attrNodesEl.children) {
+        const key = el.dataset.ownerKind + ':' + el.dataset.ownerId;
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(el);
+      }
+      attrGroups = [...groups].sort(([a],[b]) => Number(a.startsWith('attr:')) - Number(b.startsWith('attr:')));
     }
 
     /* 找到属性（含子属性）的模型对象 */
@@ -1162,14 +1173,8 @@
     function layoutAttrs(preGeo) {
       const pos = {};
       const geo = preGeo || computeGeo();
-      const els = Array.prototype.slice.call(attrNodesEl.querySelectorAll('[data-attr-node]'));
-      if (!els.length) return pos;
+      if (!attrGroups.length) return pos;
       const blockedById = edgeAnglesByOwner(geo);
-      const groups = {};
-      els.forEach(function (el) {
-        const k = el.getAttribute('data-owner-kind') + ':' + el.getAttribute('data-owner-id');
-        (groups[k] = groups[k] || []).push(el);
-      });
       const placed = {};
       const index=new Map();
       for(const owner of [...state.model.entities,...state.model.relationships]){
@@ -1182,10 +1187,7 @@
         if (kind === 'attr' && placed[id]) return placed[id];
         return geo[id] || null;
       }
-      Object.keys(groups).sort(function (a, b) {
-        return (a.indexOf('attr:') === 0 ? 1 : 0) - (b.indexOf('attr:') === 0 ? 1 : 0);
-      }).forEach(function (k) {
-        const list = groups[k];
+      attrGroups.forEach(function ([k,list]) {
         const kind = k.split(':')[0];
         const id = k.slice(kind.length + 1);
         const owner = ownerBox(kind, id);
@@ -1368,9 +1370,9 @@
     function drawEdges(preGeo) {return indexedPaint(paintEdges,preGeo);}
     // Link labels use delegated handlers. Preserve DOM identity (and focus)
     // for unchanged SVG primitives and buttons during pointer updates.
-    function patchDrawing(layer, next) {
+    function patchDrawing(layer, next, start = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
-      let current=layer.firstChild;
+      let current=start;
       for(let node=next.firstChild;node;){
         if(!current){layer.append(next);break;}
         const after=current.nextSibling, following=node.nextSibling;
@@ -1381,6 +1383,8 @@
       }
       while(current){const after=current.nextSibling;current.remove();current=after;}
     }
+    const stemGeometry = new WeakMap();
+    const sameShape = (a,b) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
     function paintEdges(preGeo) {
       const geo = preGeo || computeGeo();
       const pos = layoutAttrs(geo);
@@ -1389,15 +1393,31 @@
       const labels=document.createDocumentFragment();
       const attrStems = {};
       const relStems = {};
+      // Stems form a contiguous prefix. Reconcile curves from its end.
+      let cursor = edgesEl.firstChild;
       function attrLink(parentShape, attrId, cls) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
+        const old = cursor && stemGeometry.get(cursor);
+        const line = old ? cursor : null;
+        if (line) cursor = line.nextSibling;
+        if (old && old.cls===cls && sameShape(old.parent,parentShape) && sameShape(old.attr,ap)) {
+          attrStems[attrId] = old;
+          return;
+        }
         const p1 = edgePoint(parentShape, ap, parentShape);
         const p2 = edgePoint(ap, parentShape, ap);
-        const ln = svgLine(p1.x, p1.y, p2.x, p2.y, cls || 'attr');
-        ln.setAttribute('stroke-linecap', 'round');
-        batch.appendChild(ln);
-        attrStems[attrId] = { p1: p1, p2: p2 };
+        const ln = line || svgLine(p1.x, p1.y, p2.x, p2.y, cls);
+        if (line) {
+          ln.setAttribute('x1',p1.x); ln.setAttribute('y1',p1.y);
+          ln.setAttribute('x2',p2.x); ln.setAttribute('y2',p2.y);
+          if (old.cls!==cls) ln.setAttribute('class','e-line '+cls);
+        } else {
+          ln.setAttribute('stroke-linecap', 'round');
+          batch.appendChild(ln);
+        }
+        attrStems[attrId] = {p1,p2,cls,parent:parentShape,attr:ap};
+        stemGeometry.set(ln, attrStems[attrId]);
       }
       // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
       state.model.entities.forEach(function (ent) {
@@ -1940,7 +1960,7 @@
         lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
         labels.appendChild(lab);
       });
-      patchDrawing(edgesEl,batch);
+      patchDrawing(edgesEl,batch,cursor);
       patchDrawing(overlayEl,labels);
     }
     function isaConstraint(isa) {
@@ -4394,6 +4414,7 @@
       window.removeEventListener('hashchange',captureReport,true);
       root.removeEventListener("ddb:invite", live.join);
       live.stop();
+      zoomControl?.destroy();
       if (removePinch) removePinch();
       hideCpkPop(false);
       document.removeEventListener('pointerdown', onCpkPointerDown, true);
