@@ -67,13 +67,30 @@ declare const window:Window & typeof globalThis & {
   const data = () => Object.fromEntries(kinds.map((k) => [k, readDraft(k)]).filter((x) => x[1]));
 
   async function manualSave(label?:string) {
-    try { await snapshot(label, true); return true; }
+    try {
+      await snapshot(label?.trim() || t('Manual save','Salvataggio manuale','手动保存'), true)
+      return true
+    }
     catch {
       unconfirmed.set('checkpoint', Symbol());
       DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
     }
   }
-  let lastSnapshot=0,replacing=false;
+  let lastSnapshot=0,replacing=false,autoWarning=false
+  async function autoCheckpoint(){
+    try{
+      await snapshot()
+    }catch{
+      // The draft is independent of version storage. Re-arm the periodic
+      // attempt even when the user stops editing after a failed transaction.
+      changed=true
+      if(autoWarning)return
+      autoWarning=true
+      DDB.ui.toast(t('Automatic version failed. Retrying. Export a copy.',
+        'Versione automatica non salvata. Nuovo tentativo in corso. Esporta una copia.',
+        '自动版本保存失败，将重试。请导出副本。'),'err')
+    }
+  }
 
   function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false){
     return restore(pid,obj,expected,valid,{
@@ -93,7 +110,7 @@ declare const window:Window & typeof globalThis & {
     const interval = ([1,5,15].includes(minutes) ? minutes : 1)*60000;
     if (!label && Date.now() - (lastSnapshot || 0) < interval) {
       clearTimeout(timer);
-      timer = setTimeout(() => snapshot().catch(() => {}),interval+20 - (Date.now() - lastSnapshot));
+      timer = setTimeout(autoCheckpoint,interval+20 - (Date.now() - lastSnapshot));
       return;
     }
     const savedData = data();
@@ -102,10 +119,11 @@ declare const window:Window & typeof globalThis & {
     const bytes=await file(id+'/db')
     const obj={format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
     const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
-    if(delay>0){clearTimeout(timer);timer=setTimeout(()=>snapshot().catch(()=>{}),delay+20)}
+    if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
     if(delay!==0)return;
     lastSnapshot = Date.now();
     if(window.nkStore)await window.nkStore(id,obj);
+    autoWarning=false
     if(outgoing)dispatchEvent(new Event('nkdb:version'));
     if (pending) for (const [k, revision] of pending) {
       if (unconfirmed.get(k) === revision) unconfirmed.delete(k);
@@ -218,13 +236,13 @@ declare const window:Window & typeof globalThis & {
       meta({ updated: Date.now(), ...(nodes ? { preview: nodes.slice(0, 8).map((n) => n.name) } : {}) });
     } catch {}
     clearTimeout(timer);
-    timer = setTimeout(() => snapshot().catch(() => {}), 2200);
+    timer = setTimeout(autoCheckpoint, 2200);
     return true;
   };
   setInterval(() => {
     if (changed) {
       changed = false;
-      snapshot().catch(() => {});
+      void autoCheckpoint()
     }
   }, 60000);
 
