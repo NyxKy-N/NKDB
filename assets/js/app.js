@@ -504,46 +504,50 @@
     syncPillActive(parseRoute());
   }
 
-  /* 两侧面板：可折叠 / 展开，状态跨工具与刷新保留 */
-  const PANEL_KEY = (DDB.keys && DDB.keys.panels) || 'designerdb:v1:panels';
-
-  function readPanels() {
-    try { return JSON.parse(localStorage.getItem(PANEL_KEY) || '{}') || {}; } catch (err) { return {}; }
+  // Read legacy shared defaults until this tool gets its own desktop layout.
+  const PANEL_KEY = DDB.keys?.panels || 'designerdb:v1:panels';
+  const compactLayout = () => window.innerWidth <= 1024;
+  const panelState = new WeakMap();
+  function readPanels(body) {
+    const state=panelState.get(body);
+    return compactLayout() ? state.mobile : state.desktop;
   }
-  function writePanels(p) {
-    try { localStorage.setItem(PANEL_KEY, JSON.stringify(p)); } catch (err) { }
+  function initPanels(body,key){
+    const storageKey=PANEL_KEY+':'+key;
+    let desktop={};
+    try {
+      const raw=JSON.parse(localStorage.getItem(storageKey)||localStorage.getItem(PANEL_KEY)||'{}');
+      desktop.left=raw?.left===true;
+      desktop.right=raw?.right===true;
+      desktop.leftWidth=Number(raw?.leftWidth??localStorage.getItem(DDB.keys?.lbw||'designerdb:v1:lbw'))||0;
+      desktop.rightWidth=Number(raw?.rightWidth)||0;
+    } catch {}
+    panelState.set(body,{storageKey,desktop,mobile:{left:true,right:true},handles:[]});
   }
-  function applyPanels(body, p) {
-    var wasLeftCollapsed = body.classList.contains('lb-collapsed');
-    body.classList.toggle('lb-collapsed', !!p.left);
-    body.classList.toggle('rb-collapsed', !!p.right);
-    /* sidebar resize */
-    if (body.style) {
-      if (p.left) {
-        body.style.setProperty('--lbw', '0px');
-      } else if (wasLeftCollapsed || !body.style.getPropertyValue('--lbw')) {
-        var savedW = Number(localStorage.getItem(LBW_KEY) || 0);
-        var w2 = savedW >= LBW_MIN && savedW <= LBW_MAX ? savedW : 224;
-        body.style.setProperty('--lbw', w2 + 'px');
-      }
+  function writePanels(body) {
+    if(compactLayout())return;
+    const {storageKey,desktop}=panelState.get(body);
+    try { localStorage.setItem(storageKey,JSON.stringify(desktop)); } catch {}
+  }
+  function applyPanels(body, p=readPanels(body)) {
+    for(const side of ['left','right']){
+      const left=side==='left', hidden=!!p[side];
+      body.classList.toggle(left?'lb-collapsed':'rb-collapsed',hidden);
+      const panel=body.querySelector('.tool-'+side);
+      if(panel)panel.inert=hidden;
+      const button=body.querySelector('.side-toggle[data-side="'+side+'"]');
+      if(!button)continue;
+      const label=left
+        ? (hidden?WS.t('Show tools','Mostra strumenti','展开左栏'):WS.t('Hide tools','Nascondi strumenti','隐藏左栏'))
+        : (hidden?WS.t('Show details','Mostra dettagli','展开右栏'):WS.t('Hide details','Nascondi dettagli','隐藏右栏'));
+      const short=left?WS.t('Tools','Strumenti','工具'):WS.t('Details','Dettagli','详情');
+      button.textContent=window.innerWidth<=640?(hidden?short:WS.t('Close','Chiudi','关闭')):left===hidden?'›':'‹';
+      button.setAttribute('aria-expanded',String(!hidden));
+      button.setAttribute('aria-pressed',String(hidden));
+      button.setAttribute('aria-label',label);
+      button.title=label;
     }
-    const phone = window.innerWidth <= 640;
-    const lb = body.querySelector('.side-toggle[data-side="left"]');
-    const rb = body.querySelector('.side-toggle[data-side="right"]');
-    if (lb) {
-      lb.textContent = phone ? (p.left ? WS.t('Tools','Strumenti','工具') : WS.t('Close','Chiudi','关闭')) : (p.left ? '›' : '‹');
-      lb.setAttribute('aria-pressed', p.left ? 'true' : 'false');
-      lb.setAttribute('aria-label', p.left ? '展开左栏' : '隐藏左栏');
-      lb.setAttribute('title', p.left ? '展开左栏' : '隐藏左栏');
-      if (window.DDB_I18N && window.DDB_I18N.retranslate) window.DDB_I18N.retranslate(lb);
-    }
-    if (rb) {
-      rb.textContent = phone ? (p.right ? WS.t('Details','Dettagli','详情') : WS.t('Close','Chiudi','关闭')) : (p.right ? '‹' : '›');
-      rb.setAttribute('aria-pressed', p.right ? 'true' : 'false');
-      rb.setAttribute('aria-label', p.right ? '展开右栏' : '隐藏右栏');
-      rb.setAttribute('title', p.right ? '展开右栏' : '隐藏右栏');
-      if (window.DDB_I18N && window.DDB_I18N.retranslate) window.DDB_I18N.retranslate(rb);
-    }
+    for(const update of panelState.get(body).handles)update();
   }
   const QUICK_ACTS = ['add-entity', 'add-rel', 'add-attr-sel', 'add-col', 'add-field', 'ref-mode', 'add-op'];
 
@@ -619,48 +623,79 @@
     canvas.appendChild(quick);
   }
 
-  const LBW_KEY = (DDB.keys && DDB.keys.lbw) || 'designerdb:v1:lbw';
-  const LBW_MIN = 224;
-  const LBW_MAX = 420;
-  function setupSideResize(body) {
-    const left = body.querySelector('.tool-left');
-    if (!left || left.querySelector('.lb-resize')) return;
-    const saved = Number(localStorage.getItem(LBW_KEY) || 0);
-    if (saved >= LBW_MIN && saved <= LBW_MAX) body.style.setProperty('--lbw', saved + 'px');
-    const grip = document.createElement('div');
-    grip.className = 'lb-resize';
-    grip.setAttribute('role', 'separator');
-    grip.setAttribute('aria-orientation', 'vertical');
-    grip.setAttribute('title', '拖动调整左栏宽度');
-    left.appendChild(grip);
-    let start = null;
-    grip.addEventListener('pointerdown', function (e) {
-      if (window.innerWidth <= 1024) return;
-      start = { x: e.clientX, w: left.getBoundingClientRect().width };
-      body.classList.add('lb-resizing');
-      grip.classList.add('dragging');
+  function setupSideResize(body,side,split=false){
+    const left=side==='left',direction=left?1:-1;
+    const panel=body.querySelector(split?'.tr-src':'.tool-'+side);
+    if(!panel)return;
+    const {desktop,handles}=panelState.get(body);
+    const field=side+'Width',variable=split?'--tr-split':left?'--lbw':'--rbw';
+    const grip=document.createElement('div');
+    grip.dataset.i18nSkip='';
+    grip.className='panel-divider divider-'+side;
+    grip.tabIndex=0;
+    grip.setAttribute('role','separator');
+    grip.setAttribute('aria-orientation','vertical');
+    body.appendChild(grip);
+    const min=split?300:left?224:280;
+    const max=()=>split?Math.max(min,body.clientWidth-390):Math.min(left?480:560,Math.max(min,Math.floor(window.innerWidth*.35)));
+    const clamp=n=>Math.max(min,Math.min(max(),Math.round(n)));
+    const defaults=()=>split?body.clientWidth*.42:left?224:356;
+    let drag;
+    function draw(width){
+      const size=clamp(width);
+      body.style.setProperty(variable,size+'px');
+      grip.setAttribute('aria-valuenow',String(size));
+    }
+    function sync(){
+      const compact=compactLayout();
+      if(compact&&drag)end(null,false);
+      grip.hidden=compact||(!split&&desktop[side]);
+      if(compact||grip.hidden){body.style.removeProperty(variable);return}
+      const title=split?WS.t('Source width','Larghezza sorgente','来源宽度'):left?
+        WS.t('Tools width','Larghezza strumenti','工具栏宽度'):WS.t('Details width','Larghezza dettagli','详情栏宽度');
+      grip.setAttribute('aria-label',title);
+      grip.title=title+' · '+WS.t('Drag or use arrows. Double-click to reset.','Trascina o usa le frecce. Doppio clic per ripristinare.','拖动或按方向键调整，双击重置。');
+      grip.setAttribute('aria-valuemin',String(min));
+      grip.setAttribute('aria-valuemax',String(max()));
+      if(!drag)draw(desktop[field]||defaults());
+    }
+    handles.push(sync);
+    function save(width){
+      desktop[field]=width===null?0:clamp(width);
+      writePanels(body);
+      sync();
+      window.dispatchEvent(new Event('resize'));
+    }
+    function end(e,commit){
+      if(!drag||(e&&drag.id!==e.pointerId))return;
+      const {id}=drag;drag=null;
+      body.classList.remove('lb-resizing');
+      if(grip.hasPointerCapture(id))grip.releasePointerCapture(id);
+      if(commit&&!compactLayout())save(Number(grip.getAttribute('aria-valuenow')));
+      else sync();
+    }
+    grip.addEventListener('pointerdown',e=>{
+      if(drag||e.button!==0||compactLayout())return;
       grip.setPointerCapture(e.pointerId);
+      drag={x:e.clientX,id:e.pointerId,width:Number(grip.getAttribute('aria-valuenow'))};
+      body.classList.add('lb-resizing');
       e.preventDefault();
     });
-    grip.addEventListener('pointermove', function (e) {
-      if (!start) return;
-      const next = Math.max(LBW_MIN, Math.min(LBW_MAX, Math.round(start.w + (e.clientX - start.x))));
-      body.style.setProperty('--lbw', next + 'px');
-      window.dispatchEvent(new Event('resize'));
+    grip.addEventListener('pointermove',e=>{
+      if(drag&&e.pointerId===drag.id)draw(drag.width+direction*(e.clientX-drag.x));
     });
-    function end(e) {
-      if (!start) return;
-      start = null;
-      body.classList.remove('lb-resizing');
-      grip.classList.remove('dragging');
-      const raw = parseInt(body.style.getPropertyValue('--lbw'), 10);
-      const w = Number.isFinite(raw) ? raw : Math.round(left.getBoundingClientRect().width);
-      try { localStorage.setItem(LBW_KEY, String(w)); } catch (err) {}
-    }
-    grip.addEventListener('pointerup', end);
-    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('pointerup',e=>end(e,true));
+    for(const name of ['pointercancel','lostpointercapture'])grip.addEventListener(name,e=>end(e,false));
+    grip.addEventListener('dblclick',()=>save(null));
+    grip.addEventListener('keydown',e=>{
+      if(!['ArrowLeft','ArrowRight','Home','End','Enter'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Enter')save(null);
+      else if(e.key==='Home')save(min);
+      else if(e.key==='End')save(max());
+      else save(Number(grip.getAttribute('aria-valuenow'))+direction*(e.key==='ArrowRight'?1:-1)*(e.shiftKey?32:8));
+    });
   }
-
 
   /* 手机底部抽屉：横条手柄（向上拉展开，向下拉关闭） */
   function setupSheetGrips(box, body) {
@@ -677,12 +712,12 @@
 
       function commit(open) {
         if (!open) body.classList.remove('sheet-expanded');
-        const p = readPanels();
+        const p = readPanels(body);
         p[side] = !open;
         if (window.innerWidth <= 1024 && open) {
           p[side === 'left' ? 'right' : 'left'] = true;
         }
-        writePanels(p);
+        writePanels(body);
         applyPanels(body, p);
         window.dispatchEvent(new Event('resize'));
       }
@@ -725,45 +760,41 @@
       grip.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
         e.preventDefault();
-        const p = readPanels();
+        const p = readPanels(body);
         commit(!!p[side]);
       });
     });
   }
 
-  function decorateTool(box) {
+  function decorateTool(box,key) {
+    const split=box.querySelector('.tr-body');
+    if(split&&!panelState.has(split)){
+      initPanels(split,key);
+      setupSideResize(split,'left',true);
+      applyPanels(split);
+    }
     const body = box.querySelector('.tool-body');
     const canvas = box.querySelector('.tool-canvas');
     if (!body || !canvas || canvas.querySelector('.side-toggles')) return;
     const wrap = document.createElement('div');
+    wrap.dataset.i18nSkip='';
     wrap.className = 'side-toggles';
     wrap.innerHTML =
       '<button type="button" class="side-toggle st-left" data-side="left" aria-pressed="false" aria-label="隐藏左栏" title="隐藏左栏">‹</button>' +
       '<button type="button" class="side-toggle st-right" data-side="right" aria-pressed="false" aria-label="隐藏右栏" title="隐藏右栏">›</button>';
     canvas.appendChild(wrap);
-    const panels = readPanels();
-    // 手机上默认收起两侧面板，避免一进来就挡住画布
-    if (window.innerWidth <= 860) {
-      if (panels.left === undefined) panels.left = true;
-      if (panels.right === undefined) panels.right = true;
-    }
-    applyPanels(body, panels);
-    if (window.innerWidth <= 1024) {
-      // 平板 / 手机：两侧抽屉默认收起，靠 ‹ › 打开
-      panels.left = true;
-      panels.right = true;
-      applyPanels(body, panels);
-      writePanels(panels);
-    }
+    initPanels(body,key);
     wrapAccordions(box);
     buildQuickBar(box);
-    setupSideResize(body);
+    setupSideResize(body,'left');
+    setupSideResize(body,'right');
+    applyPanels(body);
     setupSheetGrips(box, body);
     wrap.addEventListener('click', function (e) {
       const btn = e.target.closest('.side-toggle');
       if (!btn) return;
       e.preventDefault();
-      const p = readPanels();
+      const p = readPanels(body);
       const side = btn.getAttribute('data-side');
       p[side] = !p[side];
       /* 平板 / 手机上同时只开一个抽屉：开一边自动收起另一边 */
@@ -771,7 +802,7 @@
         p[side === 'left' ? 'right' : 'left'] = true;
       }
       body.classList.remove('sheet-expanded');
-      writePanels(p);
+      writePanels(body);
       applyPanels(body, p);
       window.dispatchEvent(new Event('resize'));
     });
@@ -790,7 +821,7 @@
       }
       try {
         const cleanup=tool.mount(box, { mode: 'full' });
-        decorateTool(box);
+        decorateTool(box,route.key);
         DDB.room.decorate(route.key,box);
         return cleanup;
       } catch (err) {
@@ -959,25 +990,23 @@
     view.querySelector('.release-page')?.dispatchEvent(new Event('localize'));
   });
 
-  let lastCompact = window.innerWidth <= 1024;
+  function refreshPanels(){
+    for(const box of Object.values(cache)){
+      const body=box?.querySelector('.tool-body,.tr-body');
+      if(body&&panelState.has(body))applyPanels(body);
+    }
+  }
+  window.addEventListener('ddb:lang',()=>queueMicrotask(refreshPanels));
+  let lastCompact = compactLayout();
   window.addEventListener('resize', function () {
-    Object.keys(cache).forEach(function (k) {
-      const box = cache[k];
-      const body = box && box.querySelector('.tool-body');
-      if (body) applyPanels(body, readPanels());
-    });
-    const compact = window.innerWidth <= 1024;
+    refreshPanels();
+    const compact = compactLayout();
     if (compact === lastCompact) return;
     lastCompact = compact;
     Object.keys(cache).forEach(function (k) {
       const box = cache[k];
       const body = box && box.querySelector('.tool-body');
       if (!body) return;
-      const panels = readPanels();
-      panels.left = compact;
-      panels.right = compact;
-      writePanels(panels);
-      applyPanels(body, panels);
       const open = !compact;
       body.querySelectorAll('.m-acc').forEach(function (d) {
         d.classList.toggle('open', open);
