@@ -193,10 +193,12 @@ declare const window:Window & typeof globalThis & {
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   window.addEventListener('beforeunload', e => {
     flush();
-    if (!saving && !unconfirmed.size && !failed.size && !DDB.room?.saveFailed) return;
+    const unsaved=[...unconfirmed].some(([k,revision])=>browserCopies.get(k)!==revision)
+    if (!unsaved && !(saving&&disk) && !failed.size && !DDB.room?.saveFailed) return;
     e.preventDefault();
     e.returnValue = true;
   });
+  const browserCopies=new Map<string,symbol>()
   const namedSave = DDB.store.save;
   DDB.store.save = function(k, ...args) {
     flush();
@@ -209,7 +211,10 @@ declare const window:Window & typeof globalThis & {
       }
       // A named local copy is synchronous. The checkpoint remains a separate
       // operation, and manualSave re-arms the close warning on failure.
-      // Acknowledge only after both the history and native mirror commit.
+      // A browser copy covers precisely this revision for close prompts.
+      // Keep the durable checkpoint token until the async write really completes.
+      const revision=unconfirmed.get(k)
+      if(!disk&&!DDB.room?.active&&!DDB.room?.guest&&revision)browserCopies.set(k,revision)
       if (DDB.room?.active) DDB.room.saveTogether(args[0]);
       else manualSave(args[0]);
     }

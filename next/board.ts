@@ -1,3 +1,4 @@
+declare const __EXAM__:boolean
 import {ViewportIndex} from './viewport-index'
 import {h,render,ref,defineComponent,type VNode} from 'vue'
 type XY={x:number,y:number}
@@ -32,9 +33,10 @@ function controls(c:Board){
   }
   let clip:Item[]=[]
   function copy(){clip=structuredClone(selected())}
-  function paste(){
-    if(!clip.length)return
-    const map=new Map<string,string>(),items=structuredClone(clip)
+  function paste(){insert(clip,false)}
+  function insert(source:Item[],template:boolean){
+    if(!source.length)return
+    const map=new Map<string,string>(),items=structuredClone(source)
     function walk(value:unknown,assign:boolean){
       if(!value||typeof value!=='object')return
       const record=value as Record<string,unknown>
@@ -47,16 +49,33 @@ function controls(c:Board){
       }
     }
     walk(items,true);walk(items,false)
-    const names=list().map(n=>n.name)
+    const existing=list()
+    const names=existing.map(n=>n.name)
+    const center=c.center()
+    let dx=52,dy=52
+    if(template){
+      dx=center.x-Math.min(...items.map(n=>n.x))-80
+      dy=center.y-Math.min(...items.map(n=>n.y))-40
+      const occupied=new Set(existing.map(n=>Math.round(n.x/220)+':'+Math.round(n.y/150)))
+      while(items.some(n=>occupied.has(Math.round((n.x+dx)/220)+':'+Math.round((n.y+dy)/150))))dy+=180
+    }
     ids.clear()
     for(const n of items){
-      n.x+=52;n.y+=52
-      n.name=c.uniqueName(n.name+'_copy',names)
+      n.x+=dx;n.y+=dy
+      for(const field of n.attributes){
+        for(const a of [field,...(field.children||[])]){
+          if(a.x!=null&&a.ox==null)a.x+=dx
+          if(a.y!=null&&a.oy==null)a.y+=dy
+        }
+      }
+      n.name=c.uniqueName(template?n.name:n.name+'_copy',names)
       names.push(n.name);ids.add(n.id)
       const target=n.participants?state.model.relationships:state.model.entities
       target.push(n)
     }
-    changed();clip=structuredClone(items)
+    changed()
+    if(template)jump(items[0].x+80,items[0].y+40)
+    else clip=structuredClone(items)
   }
   function lock(){
     const keys=new Set(selected().map(n=>n.id)),locked=state.model.locked||[]
@@ -286,6 +305,58 @@ function controls(c:Board){
       edit,
       count > 0,
     );
+    if(!__EXAM__){
+      type Component={id:string,name:string,items:Item[]}
+      function library(){
+        const saved=WS.json<Component[]>('erComponents',[])
+        return Array.isArray(saved)?saved.filter(v=>v&&typeof v.name==='string'&&Array.isArray(v.items)&&v.items.length&&
+          v.items.every(n=>n&&typeof n.id==='string'&&typeof n.name==='string'&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&Array.isArray(n.attributes))):[]
+      }
+      const showLibrary=()=>{
+        const box=open('nk-components')
+        function draw(){
+          const rows=library()
+          const button=(label:string,onClick:()=>void)=>h('button',{class:'btn',type:'button',onClick},label)
+          render(h('section',[
+            h('h2',t('Reusable components','Componenti riutilizzabili','可复用组件')),
+            h('p',t('Stored on this device. Include both ends of each relationship and all referenced entities.',
+              'Salvati su questo dispositivo. Includi gli estremi delle relazioni e le entità referenziate.',
+              '仅保存在本机。请选择关系两端及所有引用的实体。')),
+            ...rows.map(v=>h('div',{class:'ws-row',key:v.id},[
+              button(v.name+' · '+v.items.length,()=>{box.close();insert(v.items,true)}),
+              button(t('Remove','Rimuovi','移除'),()=>{
+                if(confirm(t('Remove component?','Rimuovere il componente?','移除此组件？'))){
+                  WS.set('erComponents',library().filter(x=>x.id!==v.id));draw()
+                }
+              })
+            ])),
+            button(t('Close','Chiudi','关闭'),()=>box.close())
+          ]),box)
+        }
+        draw();box.showModal()
+      }
+      const saveComponent=async()=>{
+        const items=structuredClone(nodes)
+        const included=new Set(items.map(n=>n.id))
+        const external=items.some(n=>{
+          const row=n as Item&{fks?:{refEntityId:string,relId:string}[]}
+          return row.participants?.some(p=>!included.has((p as {entityId:string}).entityId))||
+            row.fks?.some(f=>!included.has(f.refEntityId)||f.relId&&!included.has(f.relId))
+        })
+        if(external){DDB.ui.toast(t('Select the referenced entities and relationships too.','Seleziona anche le entità e relazioni referenziate.','请同时选中引用的实体及关系。'));return}
+        const name=(await c.ask(t('Component name','Nome componente','组件名称'),items[0].name))?.trim()
+        if(!name||!root.isConnected)return
+        const id=c.uid('component')
+        try{
+          WS.set('erComponents',[...library(),{id,name,items}])
+          if(!library().some(v=>v.id===id))throw Error('storage')
+          showLibrary()
+        }catch{DDB.ui.toast(t('Component not saved','Componente non salvato','组件保存失败'))}
+      }
+      const libraryRow=row()
+      btn(t('Save selection','Salva selezione','保存选中组件'),saveComponent,libraryRow,count>0)
+      btn(t('Components','Componenti','组件库'),showLibrary,libraryRow)
+    }
     heading(t('Annotations', 'Annotazioni', '标注'));
     const notes = row();
     if(state.model.annotations?.length)btn(t('Comments','Commenti','评论列表'),()=>discussion(),notes);
