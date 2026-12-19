@@ -71,8 +71,20 @@ export function edgePoint(from:Point, to:Point, shape:Shape) {
 // Most owners in a large ER have no incident edges. Their greedy sequence
 // is identical, and a shorter sequence is a prefix of every longer one.
 let free:number[]=[]
+// Adjacent rows in a regular diagram usually have identical blocked directions.
+const sectorCache = new Map<string,number[]>()
+
 function angles(n:number,blocked:number[]){
-  if(blocked.length)return pickOpenSectorAngles(n,blocked)
+  if(blocked.length){
+    if(n>64||blocked.length>16)return pickOpenSectorAngles(n,blocked)
+    const key=n+':'+blocked.join(',')
+    const cached=sectorCache.get(key)
+    if(cached)return cached.slice()
+    const result=pickOpenSectorAngles(n,blocked)
+    if(sectorCache.size===256)sectorCache.delete(sectorCache.keys().next().value!)
+    sectorCache.set(key,result.slice())
+    return result
+  }
   if(free.length<n)free=pickOpenSectorAngles(Math.max(n,16),[])
   return free
 }

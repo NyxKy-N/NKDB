@@ -1,3 +1,4 @@
+import {ViewportIndex} from './viewport-index'
 type Point={x:number,y:number}
 type Shape=Point&{w:number,h:number,ntype?:string}
 type Geo=Record<string,Shape>
@@ -156,19 +157,35 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         p.setAttribute('fill', 'none');
         return p;
       }
-      const drawnSegments:[Point,Point][]=[];
+      // Per-paint index shared by live routing and export. Expand by maximum extent
+      // to retain crossings and boxes spanning a tile boundary.
+      const crossings=board.config.bridges?new ViewportIndex<number,Point&{a:Point,b:Point}>():null;
+      let bridgeId=0, reachX=0, reachY=0;
+      const obstacles=board.config.lines==='avoid'?new ViewportIndex<string,Shape&{id:string}>():null;
+      let marginX=0,marginY=0;
+      if(obstacles)for(const [id,g] of Object.entries(geo)){
+        obstacles.set(id,{...g,id});
+        marginX=Math.max(marginX,g.w/2+13);
+        marginY=Math.max(marginY,g.h/2+13);
+      }
       function segment(start:Point,end:Point,total:boolean) {
         const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
         if(len<0.1)return;
         const hits=[];
-        if(board.config.bridges)for(const [a,b] of drawnSegments){
+        if(crossings)for(const {a,b} of crossings.near(
+          Math.min(start.x,end.x)-reachX,Math.min(start.y,end.y)-reachY,
+          Math.max(start.x,end.x)+reachX,Math.max(start.y,end.y)+reachY)){
           const ex=b.x-a.x,ey=b.y-a.y,det=dx*ey-dy*ex;
           if(Math.abs(det)<.01)continue;
           const x=a.x-start.x,y=a.y-start.y;
           const s=(x*ey-y*ex)/det,u=(x*dy-y*dx)/det;
           if(s*len>9&&(1-s)*len>9&&u>.05&&u<.95)hits.push(s*len);
         }
-        drawnSegments.push([start,end]);
+        if(crossings){
+          crossings.set(bridgeId++,{x:(start.x+end.x)/2,y:(start.y+end.y)/2,a:start,b:end});
+          reachX=Math.max(reachX,Math.abs(dx)/2+1);
+          reachY=Math.max(reachY,Math.abs(dy)/2+1);
+        }
         const path=create('path');
         const pt=(s:number,o=0)=>(start.x+(dx*s-dy*o)/len)+','+(start.y+(dy*s+dx*o)/len);
         let d='M'+pt(0),last=-16;
@@ -188,14 +205,18 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           segment(pa,corner,double);segment(corner,pb,double);
           return {x:corner.x+12,y:corner.y-12,ctrl:null};
         }
-        if(!curveOffset&&board.config.lines==='avoid'){
-          const obstacles=Object.entries(geo).filter(([id])=>id!==relId&&id!==participant.entityId).map(([,g])=>g);
-          const blocked=(s:Point,e:Point)=>obstacles.some(g=>{
-            const x=g.w/2+12,y=g.h/2+12;
-            const tx=(e.x-s.x)||1e-8,ty=(e.y-s.y)||1e-8;
-            const u=[(g.x-x-s.x)/tx,(g.x+x-s.x)/tx],v=[(g.y-y-s.y)/ty,(g.y+y-s.y)/ty];
-            return Math.max(0,Math.min(...u),Math.min(...v))<=Math.min(1,Math.max(...u),Math.max(...v));
-          });
+        if(!curveOffset&&obstacles){
+          const blocked=(s:Point,e:Point)=>{
+            for(const g of obstacles.near(Math.min(s.x,e.x)-marginX,Math.min(s.y,e.y)-marginY,
+                                          Math.max(s.x,e.x)+marginX,Math.max(s.y,e.y)+marginY)){
+              if(g.id===relId||g.id===participant.entityId)continue;
+              const x=g.w/2+12,y=g.h/2+12;
+              const tx=(e.x-s.x)||1e-8,ty=(e.y-s.y)||1e-8;
+              const x0=(g.x-x-s.x)/tx,x1=(g.x+x-s.x)/tx,y0=(g.y-y-s.y)/ty,y1=(g.y+y-s.y)/ty;
+              if(Math.max(0,Math.min(x0,x1),Math.min(y0,y1))<=Math.min(1,Math.max(x0,x1),Math.max(y0,y1)))return true;
+            }
+            return false;
+          };
           if(blocked(pa,pb))for(let i=1;i<=16;i++){
             const mid={x:(pa.x+pb.x)/2+nx*Math.ceil(i/2)*62*(i%2?1:-1),y:(pa.y+pb.y)/2+ny*Math.ceil(i/2)*62*(i%2?1:-1)};
             if(blocked(pa,mid)||blocked(mid,pb))continue;
