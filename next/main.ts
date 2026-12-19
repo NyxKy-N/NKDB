@@ -25,6 +25,7 @@ import './workspace'
 import {sameSnapshot} from '../tools/collab/snapshot'
 Object.assign(window,{nkSameSnapshot:sameSnapshot})
 import './geometry'
+import './interaction'
 import './nodes'
 import './inspector'
 import './schema'

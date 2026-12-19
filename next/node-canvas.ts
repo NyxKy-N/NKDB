@@ -1,4 +1,4 @@
-// Vue owns hit targets and editable text. Only idle, visible shapes are rasterized.
+// Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
 type View={x:number,y:number,s:number}
 export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
@@ -17,14 +17,17 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
   const attrs=attrHost?attributes(attrHost,schedule):undefined
   let shapes:Shape[]=[]
+  const index=new Map<HTMLElement,Shape>()
   let dirty=true
   function measure(){
     shapes=[]
+    index.clear()
     for(const n of nodes.children){
       if(!(n instanceof HTMLElement)||!n.matches('.er-node'))continue
       const matrix=new DOMMatrixReadOnly(n.style.transform)
       shapes.push({node:n,x:matrix.e,y:matrix.f,w:n.offsetWidth,h:n.offsetHeight,rel:n.classList.contains('er-rel')})
     }
+    for(const shape of shapes)index.set(shape.node,shape)
     dirty=false
   }
   function clear(){
@@ -51,24 +54,37 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     c.textAlign='center'
     c.textBaseline='middle'
     const next=new Set<HTMLElement>()
-    const styles=new Map<boolean,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
-    for(const {node:n,x:a,y:b,w,h,rel} of shapes){
+    const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
+    const visible:Shape[]=[],active:Shape[]=[]
+    for(const shape of shapes){
+      const {node:n,x:a,y:b,w,h}=shape
       if(a*s+x>width||(a+w)*s+x<0||b*s+y>height||(b+h)*s+y<0)continue
-      if(n.classList.length!==2||n.matches(':hover,:focus-within')||n.querySelector('[contenteditable=true]'))continue
+      if(n.classList.length===2)visible.push(shape)
+      else if([...n.classList].every(k=>['er-node','er-entity','er-rel','selected','dragging','ws-selected'].includes(k)))active.push(shape)
+    }
+    for(const {node:n,x:a,y:b,w,h,rel} of visible.concat(active)){
       const title=n.querySelector<HTMLElement>('[data-edit-name]')
       if(!title||!w||!h)continue
-      let p=styles.get(rel)
+      const editing=title.isContentEditable
+      const key=n.className+(n.matches(':hover')?' hover':'')
+      let p=styles.get(key)
       if(!p){
         const body=getComputedStyle(rel?n.querySelector('polygon')!:n)
         const text=getComputedStyle(title)
         p={bg:rel?body.fill:body.backgroundColor,line:rel?body.stroke:body.borderColor,
           lw:parseFloat(rel?body.strokeWidth:body.borderTopWidth),r:parseFloat(body.borderRadius)||0,
           font:text.fontWeight+' '+text.fontSize+' '+text.fontFamily,ink:text.color}
-        styles.set(rel,p)
+        styles.set(key,p)
       }
       if(p.bg==='none'||p.bg==='rgba(0, 0, 0, 0)'||!p.lw)continue
       c.font=p.font
       const label=title.textContent||''
+      if(editing){
+        // Native caret, selection and IME stay visible over the canvas focus ring.
+        c.strokeStyle=p.line;c.lineWidth=2/s
+        c.beginPath();c.roundRect(a-4/s,b-4/s,w+8/s,h+8/s,p.r+4/s);c.stroke()
+        continue
+      }
       if(c.measureText(label).width>w-(rel?20:12))continue
       c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
       c.beginPath()
@@ -92,7 +108,9 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     // A drag only changes translation. Keep geometry for unrelated nodes.
     if(!dirty&&records.every(r=>r.attributeName==='style'&&r.target.parentNode===nodes)){
       const moved=new Set(records.map(r=>r.target))
-      for(const shape of shapes)if(moved.has(shape.node)){
+      for(const target of moved){
+        const shape=index.get(target as HTMLElement)
+        if(!shape)continue
         const m=new DOMMatrixReadOnly(shape.node.style.transform)
         shape.x=m.e;shape.y=m.f
       }

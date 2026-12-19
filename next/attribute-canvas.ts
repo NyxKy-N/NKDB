@@ -53,7 +53,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
       for(const mark of marks.values()){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
-        if(!['er-attr-node','er-attr-node is-composite'].includes(el.className)||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
+        if(![...el.classList].every(k=>['er-attr-node','is-composite','selected','dragging'].includes(k))||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
         const kind=el.className+el.dataset.ownerKind
         let paint=palette.get(kind)
         if(!paint){

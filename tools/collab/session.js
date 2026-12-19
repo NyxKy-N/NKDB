@@ -734,12 +734,18 @@ window.startCollab = async function (ui, invite) {
       if (!stopped) ui.networkError?.();
     }
   }
-  let lastCursor, lastCursorAt=0, cursorFrame=0, latestCursor;
+  let lastCursor, lastCursorAt=0, cursorFrame=0, cursorTimer=0, latestCursor;
   function publishCursor(){
     cursorFrame=0;
     if(stopped||!ready||!peers.size)return;
     const text=JSON.stringify(latestCursor),now=performance.now();
     if(text===lastCursor && now-lastCursorAt<500)return;
+    // Limit fan-out on high refresh displays, retaining the final sample.
+    const wait=(peers.size>=5?50:1000/30)-(now-lastCursorAt);
+    if(lastCursorAt&&wait>0){
+      cursorTimer=setTimeout(()=>{cursorTimer=0;publishCursor()},Math.ceil(wait));
+      return;
+    }
     lastCursor=text;
     lastCursorAt=now;
     broadcast(pack(6,enc.encode(text)));
@@ -1426,7 +1432,7 @@ window.startCollab = async function (ui, invite) {
     cursor(p) {
       if (!ready || stopped || !peers.size) return;
       latestCursor=p;
-      if(!cursorFrame)cursorFrame=requestAnimationFrame(publishCursor);
+      if(!cursorFrame&&!cursorTimer)cursorFrame=requestAnimationFrame(publishCursor);
     },
     roster() {
       return [...members.keys()].map((id) => ({
@@ -1449,6 +1455,7 @@ window.startCollab = async function (ui, invite) {
       persist();
       stopped = true;
       if(cursorFrame)cancelAnimationFrame(cursorFrame);
+      if(cursorTimer)clearTimeout(cursorTimer);
       latestCursor=null;
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();

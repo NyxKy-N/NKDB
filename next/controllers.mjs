@@ -17,6 +17,13 @@ export function mountViews(out,exam){
   const modules=new Map()
   const updates={
     er:{
+      paintSelection:'nkInteraction.paint(state,nodeById,attrElements,overlayEl);',
+      select:'nkInteraction.select(state,ntype,id,attrId);paintSelection();renderOutline();renderInspector();updateToolbar();',
+      pointerMove:`if(nkInteraction.move(e,state.view,drag,attrDrag,pan,getNode,findAttrModel,markup,drawnAttrs,applyView)&&!pendingFrame){
+        pendingFrame=true;
+        requestAnimationFrame(()=>{pendingFrame=false;drawEdges()});
+      }`,
+      inlineRename:'nkInteraction.rename(span,old,apply,markup,live,()=>{dirty=true;pushNow();refresh()});',
       angDiff:null,pickOpenSectorAngles:"return nkGeometry.angles(n,blocked)",edgePoint:"return nkGeometry.edgePoint(from,to,shape)",
       fkInspHTML:null, b:null, attrTagList:null, attrListHTML:null, attrDetailHTML:null, inspEmpty:null,
       renderInspector:`
@@ -52,6 +59,7 @@ export function mountViews(out,exam){
   for(const [file,views] of Object.entries(updates)){
     const path=out+'/assets/js/'+file+'.js'
     let source=readFileSync(path,'utf8')
+    if(file==='er')source=source.replace('let selectedElement,selectedAttribute;','')
     const edits=[],icons=new Map()
     const missing=new Set(Object.keys(views))
     function walk(node){
