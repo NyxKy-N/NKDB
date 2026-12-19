@@ -21,6 +21,15 @@ function workspace(root:HTMLElement,key:string,menu:Module[],name:string,trail:s
   ]),root)
 }
 function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop:boolean){
+  if(location.hash==='#/tools/settings'){
+    requestAnimationFrame(()=>{
+      if(!host.isConnected||location.hash!=='#/tools/settings')return
+      const button=document.querySelector<HTMLButtonElement>('[data-hdr-settings]')
+      if(!button)return
+      history.replaceState(history.state,'','#/tools/projects')
+      button.click()
+    })
+  }
   const row=(...body:VNodeChild[])=>h('div',{class:'ws-row'},body)
   const button=(act:string,label:string,primary=false)=>h('button',{'data-do':act,class:primary?'primary':''},label)
   const fold=(title:string,content:VNodeChild[])=>h('details',{class:'ws-fold'},[h('summary',title),...content])

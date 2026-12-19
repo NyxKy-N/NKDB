@@ -29,6 +29,7 @@ export function createRouter(modules:Record<string,()=>string>){
 
   function parseRoute(){
     const raw=location.hash.split('?join=')[0].replace(/^#\/?/,'').replace(/\/+$/,'')
+    if(__NEXT__&&raw==='tools/settings')return routes.get('tools/projects')!
     const path=/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)?'tools/projects':
       /^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)?'changelog':raw
     return routes.get(path)??routes.get('')!
