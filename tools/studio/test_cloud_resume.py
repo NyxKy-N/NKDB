@@ -7,6 +7,13 @@ etag='"a"'
 puts=[]
 versions={}
 version_reads=[]
+def wait_for_storage(page, predicate):
+    from time import monotonic
+    deadline=monotonic()+30
+    while not page.evaluate(predicate):
+        assert monotonic()<deadline, "Cloud storage state did not converge"
+        page.wait_for_timeout(100)
+
 def server(route):
     global etag,remote
     req=route.request
@@ -57,7 +64,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     panel.get_by_text('Connect and list',exact=True).click()
     panel.get_by_text('Start from cloud · demo.nkdb',exact=True).click()
     p.wait_for_function("WS.get('notes')?.text==='remote'")
-    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.mode==='normal' && x.key.extractable===false && !x.auth)")
+    wait_for_storage(p,"async () => await WS.file(WS.id+'/dav-v2').then(x=>x?.mode==='normal' && x.key.extractable===false && !x.auth)")
     def open_index():
         p.locator('.ws-active .ws-versions > summary').click()
         p.locator('.ws-remote-history > summary').click()
@@ -70,7 +77,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     remote['data']['notes']['text']='after restart'
     ctx,p=launch()
     p.wait_for_function("WS.get('notes')?.text==='after restart'")
-    p.wait_for_function("async()=>!(await WS.nextVersion((await WS.file(WS.id+'/dav-v2')).uid))")
+    wait_for_storage(p,"async()=>!(await WS.nextVersion((await WS.file(WS.id+'/dav-v2')).uid))")
     host=open_index()
     host.get_by_text('1 / 100',exact=True).wait_for()
     assert not version_reads
@@ -79,7 +86,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     p.wait_for_function('n=>WS.list().length===n+1',arg=count)
     assert len(version_reads)==1
     print('PASS direct WebDAV history after restart')
-    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.tag===String.fromCharCode(34)+'b'+String.fromCharCode(34))")
+    wait_for_storage(p,"async () => await WS.file(WS.id+'/dav-v2').then(x=>x?.tag===String.fromCharCode(34)+'b'+String.fromCharCode(34))")
     p.evaluate("WS.save('notes',{text:'from browser'})")
     p.wait_for_timeout(2200)
     assert puts==['"b"'] and remote['data']['notes']['text']=='from browser'
@@ -93,7 +100,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     remote['data']['notes']['author']='peer'
     p.evaluate("WS.save('notes',{text:'independent'})")
     p.wait_for_function("WS.get('notes')?.author==='peer'")
-    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>x.ancestor.data.notes.text==='independent')")
+    wait_for_storage(p,"async () => await WS.file(WS.id+'/dav-v2').then(x=>x?.ancestor?.data?.notes?.text==='independent')")
     for _ in range(80):
         if puts[-1]=='"parallel"':break
         p.wait_for_timeout(100)
@@ -114,7 +121,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile,sync_pla
     panel=p.locator('.nk-section').first
     if not panel.evaluate("el=>el.open"):panel.locator('summary').click()
     p.get_by_text('Stop sync',exact=True).click()
-    p.wait_for_function("async () => await WS.file(WS.id+'/dav-v2').then(x=>!x)")
+    wait_for_storage(p,"async () => await WS.file(WS.id+'/dav-v2').then(x=>!x)")
     assert p.evaluate("!JSON.stringify(localStorage).includes('SYNTHETIC_ONLY')")
     ctx.close()
     print('PASS initial pull, Chrome process restart, encrypted binding, remote pull, upload and revocation')
