@@ -69,6 +69,7 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "workspace busy")?;
+    schema(&tx)?;
     if migration
         && tx
             .query_row("SELECT EXISTS(SELECT 1 FROM records)", [], |r| {
@@ -264,5 +265,39 @@ mod tests {
                 .unwrap(),
             "模型"
         );
+    }
+
+    #[test]
+    fn interrupted_writer() {
+        const MARKER: &str = "NKDB_TEST_WAL_CHILD";
+        if let Some(root) = std::env::var_os(MARKER) {
+            let mut db = connect(Path::new(&root)).unwrap();
+            commit(&mut db, vec![entry("draft:er", 0, "safe")], false).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE; UPDATE records SET value='partial';")
+                .unwrap();
+            db.cache_flush().unwrap();
+            std::process::exit(42);
+        }
+        let d = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workspace::tests::interrupted_writer"])
+            .env(MARKER, d.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        let mut db = connect(d.path()).unwrap();
+        assert_eq!(load(&db).unwrap()[0].value.as_deref(), Some("safe"));
+        commit(&mut db, vec![entry("draft:er", 1, "resumed")], false).unwrap();
+    }
+    #[test]
+    fn reject_upgrade_during_open_session() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        connect(d.path())
+            .unwrap()
+            .execute_batch("PRAGMA user_version=2")
+            .unwrap();
+        assert!(commit(&mut db, vec![entry("draft:er", 0, "bad")], false).is_err());
+        assert!(load(&db).unwrap().is_empty());
     }
 }
