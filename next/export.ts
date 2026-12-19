@@ -1,3 +1,4 @@
+import {captionAnchor} from './dimensions'
 type Field={id:string,name:string,labelX?:number,labelY?:number,multi?:boolean,nocard?:boolean,min?:number,key?:boolean,children?:Field[]}
 type Entity={id:string,name:string,weak?:boolean,x:number,y:number,attributes:Field[]}
 type Note={name:string,x:number,y:number,target:string,parentId?:string,resolved?:boolean}
@@ -143,9 +144,9 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
     const w = g.w, h = g.h, x = rel.x, y = rel.y;
     const pts = [
       (x + w / 2) + ',' + (y + 6),
-      (x + w - 6) + ',' + (y + h / 2),
+      (x + w * 154 / 160) + ',' + (y + h / 2),
       (x + w / 2) + ',' + (y + h - 6),
-      (x + 6) + ',' + (y + h / 2)
+      (x + w * 6 / 160) + ',' + (y + h / 2)
     ].join(' ');
     parts.push('<g>');
     parts.push('<polygon class="rel-dia" points="' + pts + '"/>');
@@ -174,29 +175,28 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
       }
     }
     const dir = p.direction || 'up';
-    const card = a.nocard ? '' : (' (' + (a.multi ? String(a.min || 0) + ',N' : '0,1') + ')');
-    const label = esc(a.name) + (card ? '<tspan class="attr-card">' + esc(card) + '</tspan>' : '');
+    const width=p.comp?34:2*r,height=2*r
     const txtCls = 'attr-txt' + (a.key ? ' key' : '');
-    let tx = p.x, ty = p.y - r - 5, anchor = 'middle';
-    if (dir === 'down') { ty = p.y + r + 13; }
-    else if (dir === 'left') { tx = p.x - (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'end'; }
-    else if (dir === 'right') { tx = p.x + (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'start'; }
-    else { ty = p.y - (p.comp ? 13 : r + 5); }
-    tx+=a.labelX||0;ty+=a.labelY||0;
-    parts.push('<text class="' + txtCls + '" x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" text-anchor="' + anchor + '"' +
-      (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + label + '</text>');
+    const at=captionAnchor(dir,width,height,false,13,2)
+    const tx=p.x+at.x+(a.labelX||0), ty=p.y+at.y+(a.labelY||0)
+    parts.push('<text class="' + txtCls + '" x="' + tx.toFixed(1) + '" y="' + (ty+4).toFixed(1) + '" text-anchor="' + at.align + '"' +
+      (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + esc(a.name) + '</text>');
+    if(!a.nocard){
+      const card='('+(a.multi?String(a.min||0)+',N':'0,1')+')'
+      const badge=captionAnchor(dir,width,height,true,15.5,2)
+      parts.push('<text class="attr-card" x="'+p.x+'" y="'+(p.y+badge.y+3)+'" text-anchor="middle">'+esc(card)+'</text>')
+    }
     parts.push('</g>');
+    for(const child of a.children||[])drawSvgAttr(child,'attr',rootKind,rootId,ownerEnt)
   }
   state.model.entities.forEach(function (ent) {
     ent.attributes.forEach(function (a) {
       drawSvgAttr(a, 'entity', 'entity', ent.id, ent);
-      (a.children || []).forEach(function (c) { drawSvgAttr(c, 'attr', 'entity', ent.id, ent); });
     });
   });
   state.model.relationships.forEach(function (rel) {
     rel.attributes.forEach(function (a) {
       drawSvgAttr(a, 'rel', 'relationship', rel.id, null);
-      (a.children || []).forEach(function (c) { drawSvgAttr(c, 'attr', 'relationship', rel.id, null); });
     });
   });
   scene.labels.forEach(({x:lx,y:ly,text:txt,role='',isa,total:isTotal})=>{

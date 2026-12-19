@@ -29,3 +29,21 @@ verify(-512,-512,1024,1024)
 index.clear()
 assert.equal([...index.near(-Infinity,-Infinity,Infinity,Infinity)].length,0)
 console.log('PASS 25000 anchors, negative coordinates, tile boundaries, drag, order, delete and clear')
+import {runInNewContext} from 'node:vm'
+const dimensions=readFileSync(new URL('./dimensions.ts',import.meta.url),'utf8')
+const moduleExports={}
+runInNewContext(ts.transpile(dimensions,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),
+  {exports:moduleExports,window:{},document:{}})
+const {captionAnchor}=moduleExports
+for(const [w,h] of [[34,18],[18,18],[12,12]]){
+  const at=(d,badge=false)=>captionAnchor(d,w,h,badge,13,2)
+  assert.equal(at('up').y,-at('down').y)
+  assert.equal(at('left').x,-at('right').x)
+  assert.equal(at('left').align,'end')
+  assert.equal(at('right').align,'start')
+  assert.ok(at('left').x < -w/2)
+  assert.ok(at('up').y < -h/2)
+  assert.ok(at('up',true).y > h/2)
+  assert.ok(at('down',true).y < -h/2)
+}
+console.log('PASS composite, ordinary and child anchors and independent badges without layout APIs')

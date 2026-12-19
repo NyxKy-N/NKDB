@@ -1,19 +1,29 @@
 import {ViewportIndex} from './viewport-index'
-import {elementSize} from './dimensions'
+import {elementSize,captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
 type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
-function captions(el:HTMLElement,s:number){
-  const origin=el.getBoundingClientRect()
+function captions({el,w,h}:Mark,border:number){
   const labels:Caption[]=[]
   for(const label of el.children){
-    const r=label.getBoundingClientRect()
-    if(!r.width||!r.height)continue
+    if(!(label instanceof HTMLElement))return []
+    const badge=label.classList.contains('er-attr-card')
+    if(!badge&&!label.classList.contains('er-attr-name'))return []
     const style=getComputedStyle(label)
+    if(style.display==='none')continue
     const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
-    if(r.height/s>parseFloat(style.lineHeight)+6||!['none','underline'].includes(style.textDecorationLine))return []
+    const text=label.textContent||''
+    const horizontal=parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
+    const vertical=parseFloat(style.paddingTop)+parseFloat(style.borderTopWidth)
+    const width=textWidth(text,font)+2*horizontal
+    const height=parseFloat(style.lineHeight)+2*vertical
+    if(!Number.isFinite(width+height)||!['none','underline'].includes(style.textDecorationLine))return []
+    const anchor=captionAnchor(el.dataset.dir||'up',w,h,badge,height,border)
+    const [dx,dy]=label.style.translate.split(/\s+/).map(parseFloat)
+    const x=w/2+anchor.x+(dx||0)-(anchor.align==='end'?width:anchor.align==='middle'?width/2:0)
+    const y=h/2+anchor.y+(dy||0)-height/2
     labels.push({underline:style.textDecorationLine==='underline'?style.textDecorationStyle:'',
-      offset:parseFloat(style.textUnderlineOffset)||2,text:label.textContent||'',font,ink:style.color,bg:style.backgroundColor,
-      x:(r.x-origin.x)/s,y:(r.y-origin.y)/s,w:r.width/s,h:r.height/s})
+      offset:parseFloat(style.textUnderlineOffset)||2,text,font,ink:style.color,bg:style.backgroundColor,
+      x,y,w:width,h:height})
   }
   return labels
 }
@@ -67,7 +77,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         const {w,h}=mark
         if(!paint.border||w< h||h<=paint.border)continue
         let labels=cache.get(el)
-        if(!labels){labels=captions(el,s);cache.set(el,labels)}
+        if(!labels){labels=captions(mark,paint.border);cache.set(el,labels)}
         if(!labels.length)continue
         const d=paint.border/2
         c.beginPath();c.roundRect(a+d,b+d,w-2*d,h-2*d,h/2)

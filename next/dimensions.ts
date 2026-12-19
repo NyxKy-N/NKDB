@@ -53,3 +53,16 @@ function card(el:HTMLElement){
 }
 Object.assign(window,{nkSize:{size,geometry,elementSize,attributeWidth,card}})
 export {size,elementSize}
+
+// Offsets from the marker centre, independent of camera scale. Dragging
+// the name does not displace its cardinality badge.
+export function captionAnchor(dir:string,w:number,h:number,badge:boolean,height:number,border:number){
+  const down=dir==='down'
+  if(badge)return {x:0,y:(down?-1:1)*(h/2-border+14-height/2),align:'middle'}
+  if(dir==='left'||dir==='right'){
+    const left=dir==='left'
+    return {x:(left?-1:1)*(w/2-border+5),y:0,align:left?'end':'start'}
+  }
+  return {x:0,y:(down?1:-1)*(h/2-border+3+height/2),align:'middle'}
+}
+export {textWidth}
