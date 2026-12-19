@@ -415,6 +415,14 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
   cursors.dataset.i18nSkip = '';
   world.append(cursors);
   const rect = () => canvas.getBoundingClientRect();
+  // Culling only uses the viewport size. Reading layout after changing
+  // transforms forces a style pass over every retained marker on each drag.
+  let viewportSize:Pick<DOMRect,'width'|'height'>|undefined
+  const viewportObserver=new ResizeObserver(()=>{
+    viewportSize=undefined
+    if(canvas.isConnected)paint()
+  })
+  viewportObserver.observe(canvas)
   const point=(e:PointerEvent)=>worldPoint(canvas,state.view,e);
   const list = () =>
     all()
@@ -483,7 +491,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
         if(tr)markers.set(el,{el,x:+tr[1],y:+tr[2]})
         else {markers.delete(el);onScreen.delete(el);el.classList.remove('ws-marker-off')}
       }
-      const box=rect(),pad=350*Math.max(1,v.s)
+      const box=viewportSize??(viewportSize=rect()),pad=350*Math.max(1,v.s)
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
       // Include previously visible markers to retire those just outside the
       // new camera. Unchanged distant tiles need no class reads or writes.
@@ -584,7 +592,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

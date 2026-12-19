@@ -291,6 +291,9 @@
     if (!root) return;
     if (root.nodeType === 3) { doText(root); return; }
     if (root.nodeType !== 1) return;
+    // Descendants are already excluded by skip(). Prune here before
+    // traversing the entire model after unrelated UI mutations.
+    if (root.hasAttribute('data-i18n-skip')) return;
     doAttrs(root);
     var child = root.firstChild;
     while (child) {

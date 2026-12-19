@@ -104,7 +104,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     if(changed.size){
       // Many thousands of subpixel strokes should not compete with dragging.
       // Keep camera updates live, and always flush the final batch on idle.
-      const now=performance.now(),delay=125-(now-lastScan)
+      const now=performance.now(),delay=(nodes.size>10000?300:125)-(now-lastScan)
       if(nodes.size>1000&&changed.size<128&&delay>0&&!drag){
         if(!deferred)deferred=window.setTimeout(()=>{deferred=0;schedule()},delay)
       }else{
