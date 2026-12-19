@@ -94,6 +94,22 @@ function controls(c:Board){
   const owner=WS.json('commentIdentity','')||c.uid('author')
   if(!WS.json('commentIdentity',''))WS.set('commentIdentity',owner)
   const seen=WS.json<Record<string,number>>('seenComments',{})||{}
+  let notified:Map<string,number>|undefined
+  function notify(marks:Mark[]){
+    if(!marks.length&&!notified){notified=new Map();return}
+    const me=c.nickname().trim(),next=new Map<string,number>()
+    const own=new Set(marks.filter(n=>n.owner===owner).map(n=>n.parentId||n.id))
+    const threads=new Set<string>()
+    for(const n of marks){
+      const when=Math.max(n.at||0,n.edited||0),thread=n.parentId||n.id
+      next.set(n.id,when)
+      if(!notified||n.owner===owner||!n.owner||when<=Math.max(notified.get(n.id)||0,seen[thread]||0))continue
+      const mentioned=me&&n.name.split('@'+me).slice(1).some(s=>!s||/^[\s.,;:!?，。！？]/.test(s))
+      if(mentioned||(n.parentId&&own.has(thread)))threads.add(thread)
+    }
+    notified=next
+    if(threads.size&&!config.hideComments)DDB.ui.toast(t('New replies or mentions','Nuove risposte o menzioni','新回复或提及')+' · '+threads.size)
+  }
   function discussion(id?:string){
     let author='',status=''
     const stamp=(n:Mark)=>Math.max(n.at,n.edited||0)
@@ -208,6 +224,7 @@ function controls(c:Board){
   function annotations(nodes:Item[]){
     const visible=new Set<string>()
     const marks=state.model.annotations||[]
+    if(marks.length||notified?.size||!notified)notify(marks)
     const byId=marks.length?new Map(nodes.map(n=>[n.id,n])):null
     for(const item of marks){
       if(config.hideComments||item.resolved||item.parentId)continue
@@ -314,16 +331,31 @@ function controls(c:Board){
       }
       const showLibrary=()=>{
         const box=open('nk-components')
+        let query=''
         function draw(){
-          const rows=library()
+          const rows=library().filter(v=>[v.name,...v.items.map(item=>item.name)].some(s=>s.toLowerCase().includes(query)))
           const button=(label:string,onClick:()=>void)=>h('button',{class:'btn',type:'button',onClick},label)
           render(h('section',[
             h('h2',t('Reusable components','Componenti riutilizzabili','可复用组件')),
             h('p',t('Stored on this device. Include both ends of each relationship and all referenced entities.',
               'Salvati su questo dispositivo. Includi gli estremi delle relazioni e le entità referenziate.',
               '仅保存在本机。请选择关系两端及所有引用的实体。')),
+            h('input',{type:'search',placeholder:t('Search components','Cerca componenti','搜索组件'),
+              'aria-label':t('Search components','Cerca componenti','搜索组件'),onInput:(e:Event)=>{
+                query=(e.target as HTMLInputElement).value.toLowerCase().trim();draw()
+              }}),
             ...rows.map(v=>h('div',{class:'ws-row',key:v.id},[
               button(v.name+' · '+v.items.length,()=>{box.close();insert(v.items,true)}),
+              button(t('Rename','Rinomina','重命名'),async()=>{
+                const name=(await c.ask(t('Component name','Nome componente','组件名称'),v.name))?.trim()
+                if(!box.isConnected||!name)return
+                WS.set('erComponents',library().map(x=>x.id===v.id?{...x,name}:x));draw()
+              }),
+              button(t('Duplicate','Duplica','复制副本'),()=>{
+                const entries=library()
+                const name=c.uniqueName(v.name,entries.map(entry=>entry.name))
+                WS.set('erComponents',[...entries,{...v,id:c.uid('component'),name}]);draw()
+              }),
               button(t('Remove','Rimuovi','移除'),()=>{
                 if(confirm(t('Remove component?','Rimuovere il componente?','移除此组件？'))){
                   WS.set('erComponents',library().filter(x=>x.id!==v.id));draw()
@@ -519,7 +551,7 @@ type Options=Pick<Board,'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Co
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const peerColor:(id:string)=>string
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null)=>void,destroy:()=>void}
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
 function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null

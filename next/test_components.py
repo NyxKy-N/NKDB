@@ -17,6 +17,13 @@ with sync_playwright() as pw:
     p.reload()
     p.locator('[data-board=tools]').click()
     p.get_by_text('Components',exact=True).click()
+    panel=p.locator('.nk-components')
+    panel.get_by_text('Duplicate',exact=True).click()
+    assert panel.get_by_text('Rename',exact=True).count()==2
+    p.evaluate("window.prompt=()=> 'Reusable clone'")
+    panel.get_by_text('Rename',exact=True).last.click()
+    panel.locator('input[type=search]').fill('clone')
+    assert panel.get_by_text('Rename',exact=True).count()==1
     p.locator('.nk-components button').first.click()
     p.wait_for_function("document.querySelectorAll('#erNodes [data-node]').length===2")
     rows=p.evaluate("()=>{dispatchEvent(new Event('nkdb:flush'));return WS.get('er').model.entities}")
