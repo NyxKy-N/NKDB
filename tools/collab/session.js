@@ -648,7 +648,26 @@ window.startCollab = async function (ui, invite) {
   // Local transaction counter for restore barriers. A 32-bit wire stamp
   // is a reconciliation hint and cannot prove that nothing changed.
   let mutation=0;
-  let stamp, announceTimer, cachedVector;
+  let stamp, announceTimer, cachedVector, rosterTimer, repairTimer;
+  let lastMutation = -Infinity;
+  const deferredChecks = new Set();
+  function checkRevision(id) {
+    const member = members.get(id);
+    if (!member || member.stamp === revision()) return;
+    // The advertised revision trails edits by 300 ms. A heartbeat in
+    // this window used to turn every edit burst into N*(N-1) HELLOs.
+    if (performance.now() - lastMutation >= 450) return hello(id);
+    deferredChecks.add(id);
+    repairTimer ??= setTimeout(() => {
+      repairTimer = undefined;
+      if (stopped) return;
+      for (const peer of deferredChecks) {
+        const current = members.get(peer);
+        if (current && current.stamp !== revision()) hello(peer);
+      }
+      deferredChecks.clear();
+    }, 450);
+  }
   // A burst of joining peers shares the same immutable vector until the next edit.
   const stateVector = () => cachedVector ??= Y.encodeStateVector(doc);
   function revision() {
@@ -953,6 +972,7 @@ window.startCollab = async function (ui, invite) {
     if (stopped) return;
     ++mutation;
     stamp = cachedVector = undefined;
+    lastMutation = performance.now();
     clearTimeout(announceTimer);
     announceTimer = setTimeout(() => {
       announce();
@@ -1005,6 +1025,8 @@ window.startCollab = async function (ui, invite) {
     // The full presence includes the current revision. Do not follow an
     // initial sync or heartbeat with the same pending revision announcement.
     clearTimeout(announceTimer);
+    clearTimeout(rosterTimer);
+    rosterTimer = undefined;
     const message = presence(me, rank, ++seq);
     send('room', message);
     for (const id of direct.keys()) send(id, message);
@@ -1251,6 +1273,11 @@ window.startCollab = async function (ui, invite) {
         dial(who);
       }
     } else if (kind === HELLO) {
+      // Late subscribers missed earlier non-retained presence packets.
+      // Publish once per burst instead of waiting for the 2.5 s heartbeat.
+      if (ready && first && roomMessage && body.length === 1 && body[0] === 0 &&
+          relay?.connected && leader !== me)
+        rosterTimer ??= setTimeout(announce, 40);
       // Only the elected host responds to an empty room-wide vector.
       // Targeted HELLO remains available when the leader is unreachable.
       if (ready && !(roomMessage && body.length === 1 && relay?.connected && leader !== me && members.size >= 1)) {
@@ -1513,8 +1540,8 @@ window.startCollab = async function (ui, invite) {
       } else {
         // Peers still awaiting a seed have no advertised revision. A
         // synchronised client need not request their empty state each tick.
-        const member=members.get(id);
-        if (!ready || (member && member.stamp !== revision()) || ticks % 24 === 0) hello(id);
+        if (!ready || ticks % 24 === 0) hello(id);
+        else checkRevision(id);
         if (ticks % 4 === 0) send(id, pack(7, enc.encode(String(Date.now()))));
       }
     }
@@ -1660,6 +1687,9 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(cacheTimer);
       clearTimeout(recoveryTimer);
       clearTimeout(announceTimer);
+      clearTimeout(rosterTimer);
+      clearTimeout(repairTimer);
+      deferredChecks.clear();
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);
       clearTimeout(pending);

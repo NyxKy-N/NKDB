@@ -85,6 +85,15 @@ async def run(port):
               dict(join_ms=round((joined-start)*1000), batch_ms=round((converged-edited)*1000),
                    sent_bytes=sum(x[0] for x in final),
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
+        # Collect phase data after timing, without exporting member IDs, URLs or content.
+        phases=await asyncio.gather(*(p.evaluate("""()=>{
+          const {firstPeerMs,initialSyncMs}=DDB.room.diagnostics().metrics
+          return [firstPeerMs,initialSyncMs]
+        }""") for p in clients[1:]))
+        print("Guest timing and per-profile WebSocket bytes",
+              dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],
+                   join_bytes=[v[0] for v in initial],
+                   batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))
         print("PASS 10 browser profiles, 11 distinct entities, identical ER JSON")
         await b.close()
 
