@@ -735,6 +735,15 @@ window.startCollab = async function (ui, invite) {
     }
   }
   let lastCursor, lastCursorAt=0, cursorFrame=0, cursorTimer=0, latestCursor;
+  // Collapse bursts per sender before touching the DOM. Document updates
+  // and drag leases are processed immediately, even in a background tab.
+  const cursorInbox=new Map();
+  let incomingFrame=0;
+  function paintCursors(){
+    incomingFrame=0;
+    for(const [id,p] of cursorInbox)if(!stopped&&members.has(id))ui.cursor(id,p);
+    cursorInbox.clear();
+  }
   function publishCursor(){
     cursorFrame=0;
     if(stopped||!ready||!peers.size)return;
@@ -890,6 +899,7 @@ window.startCollab = async function (ui, invite) {
   function forget(id) {
     admins.delete(id);
     inboundSaves.delete(id);
+    cursorInbox.delete(id);
     ui.cursor(id, null);
     leases.delete(id);
     turns.delete(id);
@@ -1039,7 +1049,8 @@ window.startCollab = async function (ui, invite) {
       const p = JSON.parse(decoder.decode(body)),
         v = p.view;
       if (!v || ![p.x, p.y, v.x, v.y, v.s].every(Number.isFinite) || v.s < 0.1 || v.s > 5) return;
-      ui.cursor(id, {
+      if(!incomingFrame)incomingFrame=requestAnimationFrame(paintCursors);
+      cursorInbox.set(id, {
         x: p.x,
         y: p.y,
         view: { x: v.x, y: v.y, s: v.s },
@@ -1456,6 +1467,8 @@ window.startCollab = async function (ui, invite) {
       stopped = true;
       if(cursorFrame)cancelAnimationFrame(cursorFrame);
       if(cursorTimer)clearTimeout(cursorTimer);
+      if(incomingFrame)cancelAnimationFrame(incomingFrame);
+      cursorInbox.clear();
       latestCursor=null;
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();

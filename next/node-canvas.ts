@@ -60,7 +60,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       const {node:n,x:a,y:b,w,h}=shape
       if(a*s+x>width||(a+w)*s+x<0||b*s+y>height||(b+h)*s+y<0)continue
       if(n.classList.length===2)visible.push(shape)
-      else if([...n.classList].every(k=>['er-node','er-entity','er-rel','selected','dragging','ws-selected'].includes(k)))active.push(shape)
+      else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
     for(const {node:n,x:a,y:b,w,h,rel} of visible.concat(active)){
       const title=n.querySelector<HTMLElement>('[data-edit-name]')
@@ -93,6 +93,11 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.lineTo(a+w/2,b+h-6);c.lineTo(a+w*6/160,b+h/2);c.closePath()
       }else c.roundRect(a+p.lw/2,b+p.lw/2,w-p.lw,h-p.lw,p.r)
       c.fill();c.stroke()
+      if(n.classList.contains('weak')){
+        c.beginPath()
+        c.roundRect(a+4,b+4,w-8,h-8,Math.max(0,p.r-4))
+        c.lineWidth=1.4;c.stroke()
+      }
       c.fillStyle=p.ink;c.fillText(label,a+w/2,b+h/2)
       next.add(n)
     }

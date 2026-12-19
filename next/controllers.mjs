@@ -17,9 +17,24 @@ export function mountViews(out,exam){
   const modules=new Map()
   const updates={
     er:{
+      normalizeSelection:'nkRecords.normalize(state,getNode)',
+      deleteSelected:'nkRecords.remove(state,getNode,delNode,delAttribute,delChild)',
+      allNodes:'return nkRecords.all(state.model)',
+      findAttrModel:'return nkRecords.find(state.model,id)||null',
       paintSelection:'nkInteraction.paint(state,nodeById,attrElements,overlayEl);',
       select:'nkInteraction.select(state,ntype,id,attrId);paintSelection();renderOutline();renderInspector();updateToolbar();',
-      pointerMove:`if(nkInteraction.move(e,state.view,drag,attrDrag,pan,getNode,findAttrModel,markup,drawnAttrs,applyView)&&!pendingFrame){
+      pointerDown:`if(drag||attrDrag||pan)return;
+        const start=nkPointer.down(e,{menuEl,edgeMenuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,resolveLink,cancelLink,
+          toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,attrHalfSize,ownerCentre,live});
+        if(start)({drag=null,attrDrag=null,pan=null}=start);`,
+      pointerUp:`if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+        const d=drag,a=attrDrag,p=pan;
+        drag=attrDrag=pan=null;
+        nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
+          select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView,
+          outputs:()=>{renderOutline();${exam?"":"rebuildOutputs();renderChecks();renderSchema()"}}});`,
+      pointerMove:`if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,markup,drawnAttrs,applyView)&&!pendingFrame){
         pendingFrame=true;
         requestAnimationFrame(()=>{pendingFrame=false;drawEdges()});
       }`,
@@ -52,6 +67,11 @@ export function mountViews(out,exam){
         nkInspector.ra(host,selected?.node,KINDS${exam?'':', selected?undefined:exprOf(state.model.root),selected?schemaNames(selected.node):undefined'});`
     },
     translater:{
+      tableById:'return state.tables.find(t=>t.id===id)||null',
+      names:'return nkTables.names(state.model)',
+      match:'return nkTables.match(state.model,name)',
+      orderAttrs:'nkTables.order(t)',
+      addAttrs:'nkTables.add(t,raw,uid);state.checked=false',
       renderSrc:`nameEl.textContent=state.model?.name||'—';
         nkInspector.source(srcEl,state.model,WS.t);`
     }
@@ -60,6 +80,41 @@ export function mountViews(out,exam){
     const path=out+'/assets/js/'+file+'.js'
     let source=readFileSync(path,'utf8')
     if(file==='er')source=source.replace('let selectedElement,selectedAttribute;','')
+    if(file==='er')for(const method of ['addEventListener','removeEventListener']){
+      const hook="window."+method+"('pointercancel', pointerUp);"
+      if(!source.includes(hook))throw Error('Missing pointer lifecycle '+method)
+      source=source.replace(hook,hook+"window."+method+"('blur', pointerUp);")
+    }
+    if(file==='ra'||file==='noer'){
+      const tree=file==='ra',drag=tree?'nodeDrag':'drag'
+      const begin=source.indexOf("canvasEl.addEventListener('pointerdown', function (e)")
+      const stop=source.indexOf("window.addEventListener('pointermove', onPointerMove);",begin)
+      const cleanup="window.removeEventListener('pointercancel', onPointerUp);"
+      if(begin<0||stop<0||!source.includes(cleanup))throw Error('Missing card gesture lifecycle '+file)
+      const lifecycle=`
+        function contextForGesture(){
+          return {root,canvasEl,state,applyView,room:DDB.room,renderEdges,pushNow,
+            busy:()=>ui.toast(WS.t('In use','In uso','其他成员正在拖动')),
+            ${tree?'subtreeOf,finish:id=>{state.sel=id;pushNow();refresh();scrollSelectedIntoView()}':'getCol,renderNodes'}};
+        }
+        canvasEl.addEventListener('pointerdown',e=>{
+          if(${drag}||pan)return;
+          const start=nkCardPointer.start(e,contextForGesture());
+          if(start){${drag}=start.card||null;pan=start.pan||null}
+        });
+        function onPointerMove(e){
+          if(${drag}||pan)nkCardPointer.move(e,${drag},pan,contextForGesture())
+        }
+        function onPointerUp(e){
+          if(!nkPointer.owns(e,${drag}||pan))return;
+          const d=${drag},p=pan;
+          ${drag}=pan=null;
+          nkCardPointer.end(e,d,p,contextForGesture())
+        }
+        window.addEventListener('blur',onPointerUp);
+      `
+      source=(source.slice(0,begin)+lifecycle+source.slice(stop)).replace(cleanup,cleanup+"window.removeEventListener('blur',onPointerUp);")
+    }
     const edits=[],icons=new Map()
     const missing=new Set(Object.keys(views))
     function walk(node){

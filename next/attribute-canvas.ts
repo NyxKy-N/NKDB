@@ -1,5 +1,5 @@
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
-type Caption={x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
+type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
 function captions(el:HTMLElement,s:number){
   const origin=el.getBoundingClientRect()
   const labels:Caption[]=[]
@@ -8,8 +8,9 @@ function captions(el:HTMLElement,s:number){
     if(!r.width||!r.height)continue
     const style=getComputedStyle(label)
     const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
-    if(r.height/s>parseFloat(style.lineHeight)+6||style.textDecorationLine!=='none')return []
-    labels.push({text:label.textContent||'',font,ink:style.color,bg:style.backgroundColor,
+    if(r.height/s>parseFloat(style.lineHeight)+6||!['none','underline'].includes(style.textDecorationLine))return []
+    labels.push({underline:style.textDecorationLine==='underline'?style.textDecorationStyle:'',
+      offset:parseFloat(style.textUnderlineOffset)||2,text:label.textContent||'',font,ink:style.color,bg:style.backgroundColor,
       x:(r.x-origin.x)/s,y:(r.y-origin.y)/s,w:r.width/s,h:r.height/s})
   }
   return labels
@@ -53,7 +54,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
       for(const mark of marks.values()){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
-        if(![...el.classList].every(k=>['er-attr-node','is-composite','selected','dragging'].includes(k))||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
+        if(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','selected','dragging'].includes(k))||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
         const kind=el.className+el.dataset.ownerKind
         let paint=palette.get(kind)
         if(!paint){
@@ -69,9 +70,22 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         const d=paint.border/2
         c.beginPath();c.roundRect(a+d,b+d,w-2*d,h-2*d,h/2)
         c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill();c.stroke()
+        if(el.classList.contains('is-multi')&&h>8){
+          c.beginPath();c.roundRect(a+3,b+3,w-6,h-6,h/2-3)
+          c.strokeStyle=el.matches('.is-key,.is-partial')?getComputedStyle(host).getPropertyValue('--panel').trim()||'#fff':paint.line
+          c.lineWidth=1;c.stroke()
+        }
         for(const l of labels){
           c.font=l.font;c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
           c.fillStyle=l.ink;c.fillText(l.text,a+l.x+l.w/2,b+l.y+l.h/2,l.w)
+          if(l.underline){
+            const m=c.measureText(l.text),half=Math.min(m.width,l.w)/2
+            const mid=a+l.x+l.w/2,base=b+l.y+l.h/2+m.actualBoundingBoxDescent+l.offset
+            c.strokeStyle=l.ink;c.lineWidth=1
+            if(l.underline==='dashed')c.setLineDash([3,2])
+            c.beginPath();c.moveTo(mid-half,base);c.lineTo(mid+half,base);c.stroke()
+            c.setLineDash([])
+          }
         }
         next.add(el)
       }

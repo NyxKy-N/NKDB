@@ -1,5 +1,5 @@
 type Point={x:number,y:number}
-type Drag={sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
+type Drag={model:Point,transform:string,sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
 type Item=Drag&{ntype:string,id:string}
 type Attribute=Drag&{attrId:string,ax:number,ay:number,hw:number,hh:number}
 type Selection={selected:{id:string,ntype:string,attrOnly:boolean}|null,selectedAttr:string|null}
@@ -25,7 +25,6 @@ function select(state:Selection,ntype:string,id:string,attrId?:string){
 type Cache={delete(el:HTMLElement):unknown}
 function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute|null,
   pan:{vx:number,vy:number,sx:number,sy:number,moved:boolean}|null,
-  getNode:(type:string,id:string)=>Point|undefined,findAttr:(id:string)=>Point|undefined,
   markup:Cache,drawn:Cache,applyView:()=>void){
   const d=attr||drag
   if(!d){
@@ -41,7 +40,7 @@ function move(e:PointerEvent,view:Point&{s:number},drag:Item|null,attr:Attribute
   if(!d.moved&&Math.max(Math.abs(dx),Math.abs(dy))<=3)return false
   d.moved=true
   const child='attrId' in d
-  const model=child?findAttr(d.attrId):getNode(d.ntype,d.id)
+  const model=d.model
   if(!model)return false
   const unit=!child&&document.documentElement.classList.contains('ws-grid')?16:1
   const x=Math.round((d.ox+dx/view.s)/unit)*unit,y=Math.round((d.oy+dy/view.s)/unit)*unit
@@ -102,3 +101,105 @@ function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,markup:C
 }
 Object.assign(window,{nkInteraction:{paint,select,move,rename}})
 export {}
+type Pan={sx:number,sy:number,vx:number,vy:number,moved:boolean}
+type Pin={pointerId:number}
+type ShapeDrag=Item&Pin
+type FieldDrag=Attribute&Pin&{nk:string,nid:string,original:Partial<Point&{ox:number,oy:number}>}
+type Position=Point&{ox?:number,oy?:number}
+type Menu=HTMLElement&{_toggleIntent?:string|null}
+type Start={
+  menuEl:Menu,edgeMenuEl:HTMLElement|null,canvasEl:HTMLElement,
+  state:{linking:unknown,view:Point},hideNodeMenu:(animate:boolean)=>void,hideEdgeMenu:(animate:boolean)=>void,
+  resolveLink:(kind:string,id:string)=>void,cancelLink:()=>void,
+  toast:(message:string,level?:string)=>void,t:(en:string,it:string,zh:string)=>string,
+  findAttrModel:(id:string)=>Position|undefined,getNode:(kind:string,id:string)=>Point|undefined,
+  attrHalfSize:(el:HTMLElement)=>{hw:number,hh:number},ownerCentre:(kind:string,id:string)=>Point,
+  live:{lease:(id:string)=>boolean}
+}
+function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:Pan&Pin}|undefined{
+  if(e.button!==0&&e.button!==1||!(e.target instanceof Element))return
+  const target=e.target,node=target.closest<HTMLElement>('[data-node]'),attr=target.closest<HTMLElement>('[data-attr-node]')
+  const menu=c.menuEl
+  menu._toggleIntent=null
+  if(!menu.hidden&&!target.closest('#erMenu, [data-attr-node], .isa-label')){
+    if(node&&menu.dataset.ntype===node.dataset.ntype&&menu.dataset.node===node.dataset.node)
+      menu._toggleIntent=node.dataset.ntype+'|'+node.dataset.node
+    else c.hideNodeMenu(false)
+  }
+  if(c.edgeMenuEl&&!c.edgeMenuEl.hidden&&!target.closest('#erEdgeMenu,[data-act="edit-card"],.isa-label'))c.hideEdgeMenu(false)
+  if(e.button===0&&!c.state.linking&&target.closest('.er-cpk,.er-fk,.e-keyhit'))return
+  if(target.closest('[contenteditable],[data-act],button,a,input,select,textarea'))return
+  const kind=node?.dataset.ntype,id=node?.dataset.node
+  if(c.state.linking&&e.button===0){
+    if(kind&&id)c.resolveLink(kind,id)
+    else if(attr)c.toast(c.t('Choose an entity or relationship','Scegli un’entità o una relazione','请点击实体或关系本身来建立链接'),'warn')
+    else {c.cancelLink();c.toast(c.t('Link cancelled','Collegamento annullato','已取消链接'))}
+    return
+  }
+  const start={pointerId:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false}
+  const lease=(key:string)=>{
+    if(c.live.lease(key))return true
+    c.toast(c.t('In use','In uso','其他成员正在拖动'))
+    return false
+  }
+  if(attr){
+    const {attrId,ownerKind,ownerId,nk,nid}=attr.dataset
+    if(e.button!==0||!attrId||!ownerKind||!ownerId||!nk||!nid)return
+    const a=c.findAttrModel(attrId)
+    if(!a)return
+    const {hw,hh}=c.attrHalfSize(attr),anchor=c.ownerCentre(ownerKind,ownerId)
+    const matrix=new DOMMatrixReadOnly(attr.style.transform||undefined)
+    if(!lease(attrId))return
+    const original={x:a.x,y:a.y,ox:a.ox,oy:a.oy}
+    return {attrDrag:{...start,model:a,transform:attr.style.transform,el:attr,attrId,original,ox:matrix.e+hw,oy:matrix.f+hh,ax:anchor.x,ay:anchor.y,hw,hh,nk,nid}}
+  }
+  if(e.button===1||!node){
+    c.canvasEl.classList.add('panning')
+    e.preventDefault()
+    return {pan:{...start,vx:c.state.view.x,vy:c.state.view.y}}
+  }
+  if(!kind||!id)return
+  const n=c.getNode(kind,id)
+  if(n&&lease(id))return {drag:{...start,model:n,transform:node.style.transform,el:node,ntype:kind,id,ox:n.x,oy:n.y}}
+}
+type End=Pick<Start,'canvasEl'|'menuEl'|'state'|'hideNodeMenu'|'hideEdgeMenu'|'getNode'|'findAttrModel'|'live'>&{
+  select:(kind:string|null,id?:string,attr?:string)=>void,showNodeMenu:(kind:string,id:string)=>void,
+  save:()=>void,drawEdges:()=>void,renderNodes:()=>void,applyView:()=>void,outputs:()=>void
+}
+function up(e:Event,d:ShapeDrag|null,a:FieldDrag|null,p:(Pan&Pin)|null,c:End){
+  if(d||a)c.live.lease('')
+  if(p)c.canvasEl.classList.remove('panning')
+  if(e.type!=='pointerup'){
+    if(p){Object.assign(c.state.view,{x:p.vx,y:p.vy});c.applyView()}
+    if(d?.moved){
+      d.el.style.transform=d.transform
+      const n=c.getNode(d.ntype,d.id)
+      if(n)Object.assign(n,{x:d.ox,y:d.oy})
+    }
+    if(a?.moved){
+      a.el.style.transform=a.transform
+      const field=c.findAttrModel(a.attrId)
+      if(field)Object.assign(field,a.original)
+    }
+    if(d?.moved||a?.moved){c.renderNodes();c.drawEdges()}
+    return
+  }
+  if(a){
+    c.select(a.nk,a.nid,a.attrId)
+    if(a.moved)c.save()
+    c.drawEdges()
+  }else if(d){
+    if(d.moved){c.save();c.outputs();c.drawEdges();return}
+    const close=c.menuEl._toggleIntent===d.ntype+'|'+d.id
+    c.menuEl._toggleIntent=null
+    if(close)c.hideNodeMenu(true)
+    c.select(d.ntype,d.id)
+    if(!close)c.showNodeMenu(d.ntype,d.id)
+  }else if(p&&!p.moved){
+    c.hideNodeMenu(true);c.hideEdgeMenu(true);c.select(null)
+  }
+}
+function owns(e:Event,current:Pin|null){
+  return !!current&&(e.type==='blur'||(e as PointerEvent).pointerId===current.pointerId)
+}
+Object.assign(window,{nkPointer:{down,up,owns}})

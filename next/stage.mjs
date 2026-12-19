@@ -1,40 +1,92 @@
-import {rmSync, cpSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs'
+import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync} from 'node:fs'
 import {build} from 'vite'
 import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
 
 process.chdir(import.meta.dirname)
 const exam = process.argv.includes('--exam')
-const out = exam ? 'dist-exam' : 'dist'
+const destination = exam ? 'dist-exam' : 'dist'
 const compile = (entry,plugins=[]) => build({
   plugins,
   publicDir:false,
   define:{__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
   build:{write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
 })
-rmSync(out,{force:true,recursive:true})
-mkdirSync(out,{recursive:true})
-for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
-  cpSync('../'+name,out+'/'+name,{recursive:true})
-writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
-if (exam) stripExam(out)
-const layouts=mountViews(out,exam)
-const [result,disk]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts")])
-// One shared runtime for all tools. The landing page does not load it.
-writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
-const app=out+'/assets/js/app.js'
-const hook='const list = (route && route.scripts) || [];'
-const source=readFileSync(app,'utf8')
-if(!source.includes(hook))throw Error('Missing tool loader')
-writeFileSync(app,source.replace(hook,hook.replace('const','let')+
-  " if(list.some(x=>/\\/(studio|er|ra|noer|translater)\\.js$/.test(x)))list=['assets/js/next.js',...list];"))
-const sw=out+'/sw.js'
-writeFileSync(sw,readFileSync(sw,'utf8').replace("'version', 'changelog'","'version', 'next', 'changelog'"))
+// Keep serving the last successful preview while both bundles compile.
+const stage=mkdtempSync('.nk-stage-')
+const out=stage+'/ready'
+try {
+  await prepare()
+  if(!existsSync(destination))renameSync(out,destination)
+  else await install(out,destination)
+} finally {
+  if(!existsSync(stage+'/old'))rmSync(stage,{force:true,recursive:true,maxRetries:3})
+}
 
-// On desktop the router must not read drafts until migration is verified.
-for(const name of ['workspace','app','site-update']){
-  const path=out+'/assets/js/'+name+'.js'
-  const prefix=name==='workspace'?'if(window.isTauri){'+disk[0].output[0].code+'}\n':''
-  const failed=name==='workspace'?"document.getElementById('view').textContent='Cannot open local projects. Original data preserved. / Impossibile aprire i progetti. Dati originali conservati. / 本机项目无法打开，原数据已保留。'":''
-  writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+readFileSync(path,'utf8')+'\n});\n')
+// Windows directory watchers can prevent renaming the whole preview.
+// Rename complete files on the same volume, leaving unchanged assets alone.
+async function install(from,to){
+  if(lstatSync(to).isSymbolicLink())throw Error('Unexpected output link '+to)
+  const existing=new Set(readdirSync(to))
+  const files=readdirSync(from,{withFileTypes:true})
+  const priority=name=>name==='next.js'?-1:['index.html','app.js','sw.js'].includes(name)?1:0
+  files.sort((a,b)=>priority(a.name)-priority(b.name))
+  for(const entry of files){
+    const src=from+'/'+entry.name,dst=to+'/'+entry.name
+    const present=existing.delete(entry.name)
+    if(present&&lstatSync(dst).isSymbolicLink())throw Error('Unexpected output link '+dst)
+    if(entry.isDirectory()){
+      if(!present)mkdirSync(dst)
+      await install(src,dst)
+    }else if(!present||!readFileSync(src).equals(readFileSync(dst))){
+      for(let attempt=0;;attempt++){
+        try {renameSync(src,dst);break}
+        catch(error){
+          if(process.platform==='win32'&&present&&attempt===5&&error.code==='EPERM'){
+            // Some Windows volumes reject replacing an existing target.
+            const backup=stage+'/old'
+            renameSync(dst,backup)
+            try {renameSync(src,dst)}
+            catch(failure){renameSync(backup,dst);throw failure}
+            unlinkSync(backup)
+            break
+          }
+          if(attempt>=6||!['EBUSY','EPERM','EACCES'].includes(error.code))throw error
+          await new Promise(resolve=>setTimeout(resolve,30*2**attempt))
+        }
+      }
+    }
+  }
+  for(const name of existing){
+    const stale=to+'/'+name
+    if(lstatSync(stale).isFile())unlinkSync(stale)
+    else throw Error('Unexpected output directory or link '+stale)
+  }
+}
+
+async function prepare(){
+  for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
+    cpSync('../'+name,out+'/'+name,{recursive:true})
+  writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1';\n")
+  if (exam) stripExam(out)
+  const layouts=mountViews(out,exam)
+  const [result,disk]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts")])
+  // One shared runtime for all tools. The landing page does not load it.
+  writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
+  const app=out+'/assets/js/app.js'
+  const hook='const list = (route && route.scripts) || [];'
+  const source=readFileSync(app,'utf8')
+  if(!source.includes(hook))throw Error('Missing tool loader')
+  writeFileSync(app,source.replace(hook,hook.replace('const','let')+
+    " if(list.some(x=>/\\/(studio|er|ra|noer|translater)\\.js$/.test(x)))list=['assets/js/next.js',...list];"))
+  const sw=out+'/sw.js'
+  writeFileSync(sw,readFileSync(sw,'utf8').replace("'version', 'changelog'","'version', 'next', 'changelog'"))
+
+  // On desktop the router must not read drafts until migration is verified.
+  for(const name of ['workspace','app','site-update']){
+    const path=out+'/assets/js/'+name+'.js'
+    const prefix=name==='workspace'?'if(window.isTauri){'+disk[0].output[0].code+'}\n':''
+    const failed=name==='workspace'?"document.getElementById('view').textContent='Cannot open local projects. Original data preserved. / Impossibile aprire i progetti. Dati originali conservati. / 本机项目无法打开，原数据已保留。'":''
+    writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+readFileSync(path,'utf8')+'\n});\n')
+  }
 }
