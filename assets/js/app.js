@@ -812,7 +812,7 @@
     }
     DDB.room.route(route.key);
     view.classList.add('view--tool');
-    window.scrollTo(0, 0);
+    if (route.key !== 'er') window.scrollTo(0, 0);
     window.dispatchEvent(new Event('resize'));
   }
 
@@ -849,6 +849,12 @@
     document.title = route.title + (window.NKDB_EDITION==='exam' ? ' · '+WS.t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版') : '');
     setActiveNav(route);
     while (view.firstChild) view.removeChild(view.firstChild);
+    // Focusing and resetting scroll may force synchronous layout. Do it while
+    // the workspace is empty, before inserting a potentially huge ER graph.
+    if (route.key === 'er') {
+      window.scrollTo(0, 0);
+      routeFocus(route);
+    }
     if (route.key === 'home') showHome();
     else if (route.key === 'about') showAbout();
     else if (route.key === 'changelog') window.mountChangelog(view);
@@ -885,7 +891,7 @@
         vt.finished.catch(() => {}).then(function () {
           if (ticket !== revision) return;
           view.style.viewTransitionName = '';
-          routeFocus(route);
+          if (route.key !== 'er') routeFocus(route);
           prevRouteKey = route.key;
         });
         return;
@@ -908,15 +914,17 @@
       }
     }
     if (!noMotion && !reduceMotion) {
-      view.classList.remove('is-entering');
-      void view.offsetWidth;
+      if (route.key !== 'er' || view.classList.contains('is-entering')) {
+        view.classList.remove('is-entering');
+        void view.offsetWidth;
+      }
       view.classList.add('is-entering');
       window.clearTimeout(render._enterTimer);
       render._enterTimer = window.setTimeout(function () {
         view.classList.remove('is-entering');
       }, 240);
     }
-    routeFocus(route);
+    if (route.key !== 'er') routeFocus(route);
     prevRouteKey = route.key;
   }
 
