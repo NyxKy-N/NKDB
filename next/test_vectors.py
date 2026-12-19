@@ -22,6 +22,10 @@ with sync_playwright() as pw:
         '<path d="M10 100 C10 120 110 120 110 100" fill="none" stroke="blue" stroke-width="2"/>'+
         '<polygon points="180,10 200,50 160,50" fill="red"/>'+
         '<circle cx="250" cy="50" r="8" fill="green"/>'
+      // Rendering must work without synchronous SVG layout or path queries.
+      for(const node of svg.children)for(const method of ['getBBox','getTotalLength','getPointAtLength']){
+        node[method]=()=>{throw Error('Unexpected shape measurement: '+method)}
+      }
       const original=svg.innerHTML
       window.testCanvas={svg,holder,view,raster,original,pixel(x,y){
         return [...holder.querySelector('canvas').getContext('2d').getImageData(2*x,2*y,1,1).data]

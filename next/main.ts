@@ -43,3 +43,4 @@ import './schema-export'
 
 import './models'
 import './board'
+import './report'

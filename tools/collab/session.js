@@ -146,8 +146,17 @@ function read(map, depth = 0, reset = true) {
         continue;
       }
       if (value.size > 50000) throw Error('List too long');
-      const entries = Array.from(value);
-      entries.sort(([a, x], [b, y]) => x.get('_order') - y.get('_order') || (a < b ? -1 : 1));
+      // Retain deterministic tie-breaking for concurrent inserts, but avoid
+      // repeated Y.Map lookups and sorting already-ordered large collections.
+      const entries = [];
+      let sorted = true, last;
+      for (const [id,row] of value) {
+        const order = row.get('_order') ?? 0;
+        if (!Number.isFinite(order)) throw Error('Invalid row order');
+        if (last && (order < last[2] || (order === last[2] && id < last[0]))) sorted = false;
+        entries.push(last = [id,row,order]);
+      }
+      if (!sorted) entries.sort((a,b)=>a[2]-b[2] || (a[0]<b[0]?-1:1));
       result[field] = entries.map(([id, row]) => {
         if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id');
         if (field === 'childIds') return id;
@@ -558,7 +567,7 @@ window.startCollab = async function (ui, invite) {
     } finally { restoring = false; }
   }
   async function applyVersion(id) {
-    if(leader!==me || stopped || !ready || ui.busy()) throw Error('Host unavailable');
+    if(leader!==me || stopped || !ready || ui.busy() || renderFailures || retriesByTool.size) throw Error('Host unavailable');
     const target=versionData(id);
     const scratch=new Y.Doc();
     try {
@@ -571,7 +580,7 @@ window.startCollab = async function (ui, invite) {
     update();
     if(!capture('↶')) throw Error('Room history full');
     const guarded=revision();
-    if(!await save() || leader!==me || stopped || ui.busy())throw Error('Recovery point unavailable');
+    if(!await save() || leader!==me || stopped || ui.busy() || renderFailures || retriesByTool.size)throw Error('Recovery point unavailable');
     update();
     if(revision()!==guarded)throw Error('Concurrent edits');
     const before=currentModels(true);
@@ -683,6 +692,7 @@ window.startCollab = async function (ui, invite) {
     }
     update();
     rendering = true;
+    let validated = false;
     try {
       const first = !ready;
       const value = read(model);
@@ -707,9 +717,9 @@ window.startCollab = async function (ui, invite) {
         if (!ids.has(i.parentId)) i.parentId = null;
         i.childIds = i.childIds.filter((id) => ids.has(id));
       }
+      validated = true;
       ui.set(value, first);
       base = readEditor();
-      renderFailures = 0;
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
         // A checkpoint can open before discovery on a slow network. Its owner
@@ -719,10 +729,11 @@ window.startCollab = async function (ui, invite) {
         queueMicrotask(mergeCache);
         announce();
       }
+      renderFailures = 0;
       if (dirty && !localTimer) save();
       status();
     } catch (e) {
-      if (!ready) {
+      if (!ready && (!validated || renderFailures >= 4)) {
         ui.fail();
         return;
       }
@@ -981,12 +992,13 @@ window.startCollab = async function (ui, invite) {
   const inboundSaves = new Map();
   let outgoingSave;
   function saveTogether(label, restored=false) {
+    if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
+    // A view whose last render failed must never become the new baseline.
+    if (!restored) update();
     if (outgoingSave) {
       if (outgoingSave.stamp === revision() && !restored) return outgoingSave.promise;
       return outgoingSave.promise.then(() => saveTogether(label, restored));
     }
-    if (!ready || stopped) return Promise.reject(Error('Room unavailable'));
-    update();
     flush();
     if (!restored && !capture(label)) ui.historyFull?.();
     flush();
@@ -1500,7 +1512,7 @@ window.startCollab = async function (ui, invite) {
       toolValue(k, true);
     },
     toolEdit(k, prev, next) {
-      if (ready && !stopped) return writeTool(k, prev, next);
+      if (ready && !stopped && !retriesByTool.has(k)) return writeTool(k, prev, next);
     },
     initTools() {
       if (ready) for (const k of channels.keys()) deliverTool(k);

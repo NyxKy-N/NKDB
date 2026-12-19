@@ -442,31 +442,59 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       el.classList.add('peer-selected');
     }
   }
-  function paint() {
-    if (remote.size) highlight();
-    cursors.style.setProperty('--pointer-scale', String(1 / Math.max(0.1, state.view.s)));
-    const nodes = list(),
-      box = rect(),
-      v = state.view;
-    if (nodes.length > 90 || canvas.dataset.culling) {
-      canvas.dataset.culling = '1';
-      for (const el of world.querySelectorAll<HTMLElement>('[data-node],[data-attr-node]')) {
-        const tr = el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/);
-        if (!tr) continue;
-        const x = +tr[1] * v.s + v.x,
-          y = +tr[2] * v.s + v.y,
-          pad = 350 * Math.max(1, v.s);
-        el.classList.toggle(
-          'ws-marker-off',
-          x < -pad || x > box.width + pad || y < -pad || y > box.height + pad,
-        );
+  // Positions change on drag or model replacement. Camera motion changes
+  // only the viewport, so it must not parse every DOM transform again.
+  const markers=new Map<HTMLElement,XY>()
+  const pendingMarkers=new Set<HTMLElement>()
+  let refreshMarkers=true,markedSelection=false
+  function invalidateMarkers(records:MutationRecord[]){
+    for(const r of records){
+      if(r.type==='childList'){
+        for(const nodes of [r.addedNodes,r.removedNodes]){
+          for(const node of nodes)if(node instanceof HTMLElement&&
+            (node.matches('[data-node],[data-attr-node]')||node.querySelector('[data-node],[data-attr-node]'))){
+            refreshMarkers=true;return
+          }
+        }
+      } else if(r.target instanceof HTMLElement&&r.target.matches('[data-node],[data-attr-node]')){
+        pendingMarkers.add(r.target)
       }
     }
-    const lockedIds=new Set((state.model.locked||[]).map(n=>n.id));
-    root.querySelectorAll<HTMLElement>('[data-node]').forEach((el) => {
-      el.classList.toggle('ws-selected', ids.has(el.dataset.node!));
-      el.classList.toggle('ws-locked', lockedIds.has(el.dataset.node!));
-    });
+  }
+  const observer=new MutationObserver(invalidateMarkers)
+  observer.observe(world,{subtree:true,childList:true,attributes:true,attributeFilter:['style','data-node','data-attr-node']})
+  function paint() {
+    const v=state.view
+    cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
+    const nodes=state.model.annotations?.length?list():[]
+    if(state.model.entities.length+state.model.relationships.length>90||canvas.dataset.culling){
+      if(!canvas.dataset.culling)canvas.dataset.culling='1'
+      invalidateMarkers(observer.takeRecords())
+      if(refreshMarkers){
+        markers.clear();pendingMarkers.clear()
+        for(const el of world.querySelectorAll<HTMLElement>('[data-node],[data-attr-node]'))pendingMarkers.add(el)
+        refreshMarkers=false
+      }
+      for(const el of pendingMarkers){
+        const tr=el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/)
+        if(tr)markers.set(el,{x:+tr[1],y:+tr[2]})
+        else {markers.delete(el);el.classList.remove('ws-marker-off')}
+      }
+      pendingMarkers.clear()
+      const box=rect(),pad=350*Math.max(1,v.s)
+      for(const [el,p] of markers){
+        const x=p.x*v.s+v.x,y=p.y*v.s+v.y
+        el.classList.toggle('ws-marker-off',x < -pad||x>box.width+pad||y < -pad||y>box.height+pad)
+      }
+    }else pendingMarkers.clear()
+    const lockedIds=new Set((state.model.locked||[]).map(n=>n.id))
+    if(ids.size||lockedIds.size||markedSelection){
+      for(const el of root.querySelectorAll<HTMLElement>('[data-node]')){
+        el.classList.toggle('ws-selected',ids.has(el.dataset.node!))
+        el.classList.toggle('ws-locked',lockedIds.has(el.dataset.node!))
+      }
+      markedSelection=!!(ids.size||lockedIds.size)
+    }
     if(remote.size||highlights.size)highlight();
     updateMap();
     controller.annotations(nodes);
@@ -538,7 +566,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){gestures.destroy();controller.destroy()},
+    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){observer.disconnect();markers.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

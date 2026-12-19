@@ -1,10 +1,10 @@
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
-type Disk={db:IDBDatabase,flush:(keys:string[])=>Promise<void>}
+type Disk={db:IDBDatabase,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
 type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
 type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void}
-type Services={key:string,author:()=>string,meta:(value:{updated:number,preview:string[]},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
+type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 function compactHistory(rows:HistoryRow[]){
   const pool=new Map<string,{value:string}>()
@@ -249,7 +249,115 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       await Promise.all(files.slice(2).map(k=>file(k,null)))
     }
   }
-  return {purge,restore:replaceVersion,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}
+  type Draft={model?:unknown,tables?:unknown}
+  function controller({snapshot,pending,flush,uid,hasTabs,set,tabs,toast,stored,baseline}:{
+    snapshot:(label:string,manual:boolean)=>Promise<void>,pending:()=>boolean,flush:()=>void,uid:(type:string)=>string,
+    hasTabs:()=>boolean,set:(key:string,data:unknown)=>void,tabs:()=>Project[],toast:(msg:string,kind:string)=>void,
+    stored:(k:string)=>string|null,baseline:Map<string,string|null>}){
+    const forks=new Map<string,{id:string,content:string,raw:string}>()
+    async function open(pid:string, route = 'er') {
+      if (
+        document.querySelector('[data-act=live][data-host]') &&
+        !confirm(t('Leave collaboration?', 'Uscire dalla collaborazione?', '离开协作房间？'))
+      )
+        return;
+      flush();
+      if (pending()) {
+        try {
+          await snapshot(t('Before switching projects', 'Prima di cambiare progetto', '切换项目前'), false);
+          if (pending()) return;
+        } catch {
+          toast(t('Save failed. Export before switching.', 'Salvataggio fallito. Esporta prima di cambiare progetto.', '保存失败，请先导出再切换项目。'), 'err');
+          return;
+        }
+      }
+      if(!list().some(p=>p.id===pid&&!p.deleted))throw Error(t('Project unavailable','Progetto non disponibile','项目不可用'))
+      sessionStorage.setItem(key + 'project', pid);
+      set('current', pid);
+      if(hasTabs())set('tabs',[...new Set([...tabs().map(p=>p.id),pid])].slice(-12));
+      if(disk)await disk.flush();
+      const u = new URL(location.href);
+      u.searchParams.set('project', pid);
+      u.hash = '/tools/' + route;
+      if (u.href === location.href) location.reload();
+      else location.replace(u.href);
+    }
+    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false= 'er') {
+      if (!name?.trim()) return;
+      check(obj);
+      const pid = uid('project'),
+        written:string[] = [];
+      try {
+        for (const k of kinds)
+          if (obj.data?.[k]) {
+            const target = original(k) + ':' + pid;
+            storage.setItem(target, JSON.stringify({ kind: k, data: obj.data[k], savedAt: Date.now() }));
+            written.push(target);
+          }
+        if (obj.database)
+          await file(
+            pid + '/db',
+            Uint8Array.from(atob(obj.database), (c) => c.charCodeAt(0)),
+          );
+        if (Array.isArray(obj.history)) await file(pid + '/history', obj.history.slice(0, 30));
+        meta(
+          {
+            name: name.trim(),
+            updated: Date.now(),
+            preview: obj.data?.er?.model?.entities?.slice(0, 8).map((e) => e.name),
+          },
+          pid,
+        );
+      } catch (e) {
+        written.forEach((k) => storage.removeItem(k));
+        await Promise.allSettled([file(pid+'/history',null),file(pid+'/db',null)]);
+        throw e;
+      }
+      if(disk)await disk.flush();
+      if (route) await open(pid, route);
+      return pid;
+    }
+    function conflict(k:string,value:Draft|null) {
+      const raw = stored(k);
+      if (!baseline.has(k) || baseline.get(k) === raw) return false;
+      const next = JSON.stringify(value);
+      if (next === JSON.stringify(JSON.parse(raw||"null")?.data ?? null)) { baseline.set(k,raw); return false; }
+      // A stale tab that only changed its zoom must not replace a newer model.
+      const base = JSON.parse(baseline.get(k)||"null")?.data ?? null;
+      if (next === JSON.stringify(base) || (value?.model && k !== 'translater' &&
+          JSON.stringify(base?.model) === JSON.stringify(value.model))) return true;
+      if (value === null) {
+        toast(t('Draft changed in another tab. Reload before deleting.', 'Bozza modificata in un’altra scheda. Ricarica prima di eliminare.', '其他标签页已更改草稿，请刷新后再删除。'),'warn');
+        return true;
+      }
+      const previous = forks.get(k);
+
+      const pid = previous?.id || uid('project');
+      const target = original(k) + ':' + pid;
+      const prior = storage.getItem(target);
+      if (previous?.content===next && previous.raw===prior)return true;
+      if (previous && previous.raw !== prior) forks.delete(k);
+      const copy = forks.has(k) || !previous ? pid : uid('project');
+      const saved = JSON.stringify({kind:k,data:value,savedAt:Date.now()});
+      const label = t('Recovered edits','Modifiche recuperate','恢复的编辑');
+      storage.setItem(original(k) + ':' + copy,saved);
+      try {meta({name:current().name+' · '+label+' ('+k+')',updated:Date.now()},copy)}
+      catch(e){
+        const target=original(k)+':'+copy
+        if(copy===pid&&prior!==null)storage.setItem(target,prior)
+        else storage.removeItem(target)
+        throw e
+      }
+      if (!forks.has(k)) toast(t(
+        'Another tab changed this draft. Your edits are in Projects under Recovered edits. Reload before continuing.',
+        'Un’altra scheda ha modificato la bozza. Trovi le tue modifiche in Progetti, sotto Modifiche recuperate. Ricarica prima di continuare.',
+        '其他标签页已修改草稿。本页编辑已在项目中另存为“恢复的编辑”，请刷新后继续。'),'warn');
+      forks.set(k,{id:copy,content:next,raw:saved});
+      return true;
+    }
+    return {open,create,conflict}
+  }
+  return {controller,purge,restore:replaceVersion,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}
 }
-Object.assign(window,{nkProjectServices:services})
+export {services as nkProjectServices,type Archive,type Disk,type Project}
 export {}

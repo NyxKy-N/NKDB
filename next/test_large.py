@@ -2,6 +2,8 @@
 import os
 from playwright.sync_api import sync_playwright
 
+size=int(os.getenv("NKDB_LARGE_ENTITIES","180"))
+assert size>=180
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome")
     page = browser.new_page(service_workers="block")
@@ -10,15 +12,15 @@ with sync_playwright() as pw:
     page.set_default_timeout(12000)
     page.goto(os.environ["TEST_URL"] + "#/about")
     page.wait_for_selector(".info-page")
-    page.evaluate("""() => {
-      const entities=Array.from({length:180},(_,i)=>({
+    page.evaluate("""size => {
+      const entities=Array.from({length:size},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
         attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]
       }));
       WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:50,y:50,s:.35}});
       location.hash='#/tools/er'
-    }""")
-    page.wait_for_function("document.querySelectorAll('line.e-line.attr').length===900")
+    }""",size)
+    page.wait_for_function("n=>document.querySelectorAll('line.e-line.attr').length===n",arg=size*5)
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     assert page.evaluate("""() => {
       const c=document.querySelector('#erCanvas > canvas')
@@ -29,9 +31,9 @@ with sync_playwright() as pw:
     page.evaluate("window.beforeLines=[...document.querySelectorAll('line.e-line.attr')]")
     page.locator('[data-act="add-entity"]').first.click()
     assert page.evaluate("beforeLines.every(el=>el.isConnected)")
-    assert page.locator('#erNodes [data-node]').count()==181
+    assert page.locator('#erNodes [data-node]').count()==size+1
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
-    assert page.locator('#erOutline .outline-item').count()==181
+    assert page.locator('#erOutline .outline-item').count()==size+1
     page.locator('[data-tab="checks"]').click()
     page.wait_for_selector('#erTabChecks .insp')
     page.evaluate("document.documentElement.dataset.theme='dark'")
@@ -48,8 +50,8 @@ with sync_playwright() as pw:
     page.wait_for_selector('.ws-tabs')
     page.evaluate("location.hash='#/tools/er'")
     page.wait_for_selector('line.e-line.attr',state='attached')
-    assert page.locator('line.e-line.attr').count()==900
+    assert page.locator('line.e-line.attr').count()==size*5
     assert page.evaluate("getComputedStyle(document.querySelector('line.e-line.attr')).visibility==='visible'")
     assert not errors, errors
-    print('PASS 180 entities, 900 retained attribute lines, Vue zoom and insertion')
+    print(f'PASS {size} entities, {size*5} retained attribute lines, Vue zoom and insertion')
     browser.close()

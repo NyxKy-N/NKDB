@@ -20,11 +20,16 @@ with sync_playwright() as pw:
                 )
             )
         if os.getenv("NKDB_RESTORE_ROUNDS"):
+            if os.getenv('NKDB_JOIN_RETRY') and '?join=' in link:
+                p.add_init_script('window.retryFirstPaint=true')
             p.add_init_script("""Object.defineProperty(window,'startCollab',{configurable:true,set(start){
               Object.defineProperty(window,'startCollab',{configurable:true,value:(ui,...args)=>start({...ui,
                 receive(...a){if(window.failTool===a[0]){window.failTool=null;window.injected++;throw Error('test paint')}
-                  return ui.receive(...a)},
-                set(...a){if(window.failER){window.failER=false;window.injected++;throw Error('test ER paint')}
+                  const result=ui.receive(...a)
+                  ;(window.lastTools??={})[a[0]]=structuredClone(a[1]);return result},
+                set(...a){
+                  if(a[1]&&window.retryFirstPaint){window.retryFirstPaint=false;throw Error('test initial paint')}
+                  if(window.failER){window.failER=false;window.injected++;throw Error('test ER paint')}
                   return ui.set(...a)}
               },...args)})
             }})""")
@@ -151,12 +156,22 @@ with sync_playwright() as pw:
     a.wait_for_function("DDB.room.currentER().entities.length===2 && document.querySelectorAll('#trSrc .tr-src-block').length===3", timeout=8000)
     if os.getenv('NKDB_RESTORE_ROUNDS'):
         assert a.evaluate("window.injected") == 2
+        if os.getenv('NKDB_JOIN_RETRY'):
+            assert all(p.evaluate('window.retryFirstPaint===false') for p in (a,c,d))
         for _ in range(int(os.environ['NKDB_RESTORE_ROUNDS'])):
             for count in (1, 2):
                 panel.locator('[data-log=versions] > div > div').filter(has_text='↶').first.locator('[data-version-action=restore]').click(timeout=15000)
                 for peer in (h,a,c,d):
                     peer.wait_for_function("n=>DDB.room.currentER().entities.length===n",arg=count,timeout=10000)
                 expected=h.evaluate("DDB.room.currentER()")
+                tools=h.evaluate("window.lastTools")
+                assert set(tools)=={'translater','noer','ra'}
+                for peer in (a,c,d):
+                    peer.wait_for_function('''expected=>{
+                      const stable=o=>JSON.stringify(o,(_,v)=>v && typeof v==='object'&&!Array.isArray(v)
+                        ?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
+                      return stable(window.lastTools)===stable(expected)
+                    }''',arg=tools,timeout=10000)
                 assert all(peer.evaluate("DDB.room.currentER()")==expected for peer in (a,c,d))
                 a.wait_for_function("n=>document.querySelectorAll('#trSrc .tr-src-block').length===n+1",arg=count)
                 c.wait_for_function("n=>!!document.querySelector('.noer-node')===(n===2)",arg=count)

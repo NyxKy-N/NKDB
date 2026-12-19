@@ -143,7 +143,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',schedule)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
-    clear();sheet.remove();css.remove()
+    clear();grid.destroy();sheet.remove();css.remove()
   }}
 }
 Object.assign(window,{nkNodeCanvas:nodeCanvas})

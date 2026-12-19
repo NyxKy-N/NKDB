@@ -1,3 +1,4 @@
+import {pathBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Stem={p1:Point,p2:Point,cls:string}
@@ -86,12 +87,8 @@ function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>){
       const x=num('cx'),y=num('cy'),r=num('r')
       path='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
     }else throw Error('Unsupported shape')
-    let arrow
-    if(node.hasAttribute('marker-end')){
-      const len=node.getTotalLength(), end=node.getPointAtLength(len), prev=node.getPointAtLength(Math.max(0,len-.5))
-      arrow=[end.x,end.y,Math.atan2(end.y-prev.y,end.x-prev.x)]
-    }
-    const box=node.getBBox(),width=parseFloat(css.strokeWidth)
+    const box=pathBounds(node,path),width=parseFloat(css.strokeWidth)
+    const arrow=node.hasAttribute('marker-end')?box.arrow:undefined
     const pad=Math.max(2,width*(arrow?10:2))
     const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
     const vector={bounds,path,arrow,stroke:css.stroke,fill:css.fill,width,

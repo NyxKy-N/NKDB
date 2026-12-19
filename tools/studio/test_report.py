@@ -36,7 +36,12 @@ with sync_playwright() as pw:
     assert "Cliente" in downloaded.value.path().read_text("utf8")
     import zipfile
     import xml.etree.ElementTree as ET
+    before = page.locator('#paperBody svg').element_handle()
     page.locator('#cover').fill("Exam & report")
+    if page.evaluate("!!window.nkReport"):
+        assert before.evaluate("node=>node===document.querySelector('#paperBody svg')")
+        assert page.locator('#paperBody h1').inner_text() == "Exam & report"
+
     page.locator('#school').fill("School 303")
     assert page.locator("#paperBody nav a").count() >= 2
     with page.expect_download(timeout=9000) as response:

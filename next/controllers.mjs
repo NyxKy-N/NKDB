@@ -266,37 +266,6 @@ export function mountViews(out,exam){
     if(!modules.has('virtual:layout-'+file))throw Error('Missing layout for '+file)
     writeFileSync(path,source)
   }
-  const projectPath=out+'/assets/js/workspace.js'
-  let projectSource=readFileSync(projectPath,'utf8').replaceAll('\r\n','\n')
-  function projectPart(start,end,body){
-    const a=projectSource.indexOf(start),b=projectSource.indexOf(end,a)
-    if(a<0||b<0)throw Error('Missing project section '+start)
-    projectSource=projectSource.slice(0,a)+body+'\n'+projectSource.slice(b)
-  }
-  projectPart('  function durable(', '  const t = (en', '')
-  projectPart('  async function purge(pid)', '  const requested =', '')
-  projectPart('  async function replaceVersion(', '  async function snapshot(label', `
-  function replaceVersion(pid,obj,expected,valid){
-    return restore(pid,obj,expected,valid,{
-      busy:()=>!!(DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
-      replacing:v=>{replacing=v},complete(){
-        clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
-        if(!expected)dispatchEvent(new Event('nkdb:changed'))
-      }
-    })
-  }`)
-  projectPart('  let connection;', '  const get = (k)', `  const {purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});`)
-  projectPart('  async function readProject(pid)', '  const data = () =>', '')
-  projectPart('  function base64(bytes)', '  async function manualSave(label)', '')
-  projectPart('    let committed = false;', '    snapshot.last = Date.now();', `
-    const bytes=await file(id+'/db')
-    const obj={format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes):''}
-    const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,content)
-    if(delay>0){clearTimeout(timer);timer=setTimeout(()=>snapshot().catch(()=>{}),delay+20)}
-    if(delay!==0)return;`)
-  projectPart('  function check(o, depth = 0)', '  async function create(name', '')
-  parse(projectSource,{ecmaVersion:'latest'})
-  writeFileSync(projectPath,projectSource)
   const studio=out+'/assets/js/studio.js'
   let ws=readFileSync(studio,'utf8').replaceAll('\r\n','\n')
   function replaceView(start,stop,view){
@@ -309,6 +278,20 @@ export function mountViews(out,exam){
         current().name,t('Workspace','Spazio di lavoro','工作区'),t(...tips[k]),DEEPDB_VERSION);`)
   replaceView('    main.innerHTML =\n      row(', '    const render = () => {',
     '    nkWorkspace.projects(main,t,endpoint,dockerDAV,!!window.deepdbDesktop);')
+  replaceView('  async function reportFrom(file, parsed)', '  const pickER =', `
+    function reportFrom(file,parsed){
+      return nkReport.reportFrom(file,parsed,{t,load,check:WS.check,parse:raw=>DDB_ER_IMPORT(raw),create})
+    }`)
+  replaceView('  function diagram(m)', '  WS.mountPreferences =', `
+    pages.report=page=>nkReport.report({model:get('er')?.model,draft:get('report')||{},t,save,current,json,esc,table,pre,pickER,reportFrom,fail,WS,
+      load,word:(...args)=>NKWord(...args),dl,download:(...args)=>DDB.io.download(...args),
+      ${exam?"extras:()=>'',sql:()=>''":`extras:(m,rt)=>{
+        const schema=DDB.sqlUnlocked()&&ERSCHEMA.build(m)
+        return (schema?'<h2>02 / '+rt('Schema','Schema','关系模式')+'</h2>'+pre(schema.tables.map(x=>x.name+'('+x.columns.map(c=>c.name).join(', ')+')').join('\\n'))+
+          '<h2>03 / SQL</h2>'+pre(get('translater')?.sql||ddl(m)):'')+
+          '<h2>'+(schema?'04':'02')+' / '+rt('Checks','Controlli','检查')+'</h2>'+pre(ERSCHEMA.checks(m).map(x=>translate(x.msg||x.text||x.message)).join('\\n')||'✓')
+      },sql:()=>pre(get('sql')?.code||'')`}
+    })(page)`)
   parse(ws,{ecmaVersion:'latest'})
   writeFileSync(studio,ws)
   const names=Object.keys(updates)

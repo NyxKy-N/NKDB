@@ -26,6 +26,7 @@ window.DDB.room = (() => {
       ? { tables: draft?.tables || [{ id: 'first', name: '', attrs: [] }] }
       : draft?.model || null;
   }
+  const viewErrors = new Map();
   function sync(k) {
     const adapter = editors.get(k),
       value = buffers.get(k);
@@ -52,7 +53,7 @@ window.DDB.room = (() => {
           const input = Array.from(adapter.root.querySelectorAll('input[' + attr + ']')).find(
             (x) => x.getAttribute(attr) === active.getAttribute(attr),
           );
-          if (input && start != null) {
+          if (input && start != null && input.selectionStart != null) {
             input.focus({ preventScroll: true });
             const offset = Math.max(0, start + input.value.length - oldLength);
             input.setSelectionRange(offset, offset);
@@ -62,6 +63,14 @@ window.DDB.room = (() => {
         session.applied(k);
       }
       if (k === 'translater') adapter.source(source);
+      viewErrors.delete(k);
+    } catch {
+      // A delayed IME/drag refresh runs outside the Yjs observer. Keep the
+      // latest buffer and retry only while this editor still owns its view.
+      const attempt=(viewErrors.get(k)||0)+1;
+      viewErrors.set(k,attempt);
+      if(attempt===3) DDB.ui.toast(WS.t('Retrying view update','Nuovo tentativo di aggiornamento','正在重试更新视图'),'warn');
+      timers.set(k,setTimeout(()=>{if(editors.get(k)===adapter)sync(k)},Math.min(3000,40*2**Math.min(attempt,7))));
     } finally {
       applying = false;
     }
@@ -80,7 +89,7 @@ window.DDB.room = (() => {
   }
   function change(k) {
     const a = editors.get(k);
-    if (!a || applying || !session || !buffers.has(k)) return;
+    if (!a || applying || !session || !buffers.has(k) || viewErrors.has(k)) return;
     const next = a.read();
     if (same(a.local, next)) return;
     const prev = a.local;
@@ -169,6 +178,7 @@ window.DDB.room = (() => {
       apply(v);
       a.local = a.read();
     };
+    viewErrors.delete(k);
     editors.set(k, a);
     if (session) {
       personal.set(k, a.snapshot());
@@ -194,6 +204,7 @@ window.DDB.room = (() => {
     document.documentElement.classList.remove('in-room');
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    viewErrors.clear();
     buffers.clear();
     applying = true;
     try {
@@ -402,7 +413,7 @@ window.DDB.room = (() => {
     async saveTogether(label,restored=false) {
       if (!session) return;
       try {
-        for (const k of editors.keys()) change(k);
+        if(!restored)for (const k of editors.keys()) change(k);
         const result = session.saveTogether(label,restored);
         const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
         const { saved, total } = await result;
