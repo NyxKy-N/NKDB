@@ -20,7 +20,20 @@ function grid(host:HTMLElement,getView:()=>View){
     }
   }
   let staticShapes:Shape[]=[],changed=true
-  const observer=new MutationObserver(()=>{changed=true})
+  // The vast majority of mutations are ordinary attribute stems and
+  // participant routes, which have no entries in the special hit layer.
+  function invalidate(records:MutationRecord[]){
+    if(changed)return
+    for(const r of records){
+      const el=r.target
+      if(r.type==='childList'||r.attributeName==='data-isa'||
+          (el instanceof Element&&el.matches('[data-isa],.e-keyhit'))){
+        changed=true
+        return
+      }
+    }
+  }
+  const observer=new MutationObserver(invalidate)
   const edges=host.querySelector('#erEdges')
   if(edges)observer.observe(edges,{subtree:true,childList:true,attributes:true,attributeFilter:['d','points','x1','y1','x2','y2','cx','cy','r','data-isa']})
   function rebuild(){
@@ -33,7 +46,8 @@ function grid(host:HTMLElement,getView:()=>View){
       }
     }
     // Zoom changes the hit radius in model units, never the path geometry.
-    if(!observer.takeRecords().length&&!changed)return addStatic()
+    invalidate(observer.takeRecords())
+    if(!changed)return addStatic()
     changed=false;staticShapes=[]
     const svg=host.querySelector<SVGSVGElement>('#erEdges')
     if(!svg)return

@@ -115,19 +115,26 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   function invalidate(){attrs?.reset();dirty=true;schedule()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
-    if(records.every(r=>r.target===edges)){schedule();return}
-    if(!dirty&&records.every(r=>r.attributeName==='style'&&r.target.parentNode===nodes)){
-      const moved=new Set(records.map(r=>r.target))
-      for(const target of moved){
-        const shape=index.get(target as HTMLElement)
-        if(!shape)continue
-        const m=new DOMMatrixReadOnly(shape.node.style.transform)
-        shape.x=m.e;shape.y=m.f
-        index.set(shape.node,shape)
+    const moved=new Set<HTMLElement>()
+    for(const r of records){
+      if(r.target===edges)continue
+      if(r.target===document.documentElement)return invalidate()
+      if(r.attributeName==='class')continue
+      if(r.type==='attributes'&&r.target instanceof HTMLElement&&r.target.parentNode===nodes){
+        moved.add(r.target)
+        continue
       }
-      schedule()
-    }else if(records.every(r=>r.attributeName==='class'&&r.target!==document.documentElement))schedule()
-    else invalidate()
+      return invalidate()
+    }
+    for(const target of moved){
+      const shape=index.get(target)
+      if(!shape)continue
+      const m=new DOMMatrixReadOnly(target.style.transform)
+      const {w,h}=elementSize(target)
+      shape.x=m.e;shape.y=m.f;shape.w=w;shape.h=h
+      index.set(target,shape)
+    }
+    schedule()
   })
   const edges=host.querySelector('#erEdges')
   if(edges)observer.observe(edges,{childList:true})

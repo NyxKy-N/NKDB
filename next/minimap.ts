@@ -24,7 +24,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
-  let previous='',dirty=true,lastScan=0,deferred=0
+  let paintedView='',previous='',dirty=true,lastScan=0,deferred=0
   const changed=new Set<Element>()
   const selector='.er-node,.noer-node,.ra-node,[data-attr-node],.ws-note,.er-attr'
   const shapes=selector+',svg path[d],svg line'
@@ -131,16 +131,32 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     const a=transform,ctx=map.getContext('2d')
     if(!a||!ctx)return
     const key=[map.width,map.height,d,a.x,a.y,a.k].join(',')
+    const viewport=[key,view.x,view.y,view.w,view.h].join('|')
+    if(!dirty&&paintedView===viewport)return
     const css=getComputedStyle(box),accent=css.getPropertyValue('--accent').trim()
     if(dirty||key!==previous){
-      layer.width=map.width;layer.height=map.height
+      if(layer.width!==map.width)layer.width=map.width
+      if(layer.height!==map.height)layer.height=map.height
       const bg=layer.getContext('2d')
       if(!bg)return
+      bg.resetTransform()
+      bg.clearRect(0,0,layer.width,layer.height)
       bg.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
       const ink=css.getPropertyValue('--ink').trim()
       bg.strokeStyle=css.getPropertyValue('--muted').trim()||ink
       bg.lineWidth=1/a.k;bg.globalAlpha=.6
-      for(const p of paths.values())bg.stroke(p)
+      // At overview scale a full ER can contain tens of thousands of
+      // overlapping line segments. Batch them in bounded paths for raster.
+      if(paths.size<1000){
+        for(const p of paths.values())bg.stroke(p)
+      }else{
+        let batch=new Path2D(),count=0
+        for(const p of paths.values()){
+          batch.addPath(p)
+          if(++count===256){bg.stroke(batch);batch=new Path2D();count=0}
+        }
+        if(count)bg.stroke(batch)
+      }
       for(const n of nodes.values()){
         bg.globalAlpha=n.minor?.48:1
         bg.fillStyle=n.selected?ink:accent
@@ -149,6 +165,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       }
       previous=key;dirty=false
     }
+    paintedView=viewport
     ctx.resetTransform();ctx.globalAlpha=1
     ctx.clearRect(0,0,map.width,map.height);ctx.drawImage(layer,0,0)
     ctx.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
@@ -200,6 +217,14 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         for(const n of r.addedNodes)if(n instanceof Element)collect(n)
       }
       if(el===world)continue
+      // Viewport culling toggles ws-marker-off. It never changes world
+      // geometry or which markers are selected on the overview.
+      if(r.attributeName==='class'&&nodes.has(el)&&el.matches('.er-node,[data-attr-node]')){
+        const old=nodes.get(el)!
+        if(old.selected===el.matches('.selected,.ws-selected,.is-selected')&&
+           old.locked===el.classList.contains('ws-locked')&&
+           (!old.minor||(old.w===34)===el.classList.contains('is-composite')))continue
+      }
       if(r.attributeName==='transform'&&el instanceof SVGGElement)collect(el)
       if(el instanceof SVGPathElement||el instanceof SVGLineElement||nodes.has(el))changed.add(el)
       const node=el.closest(selector)

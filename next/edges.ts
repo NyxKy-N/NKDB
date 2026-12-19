@@ -205,10 +205,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         const keys=Object.keys(stems)
         slots.clear()
         job.lines=new Float64Array(keys.length*5)
-        for(const [index,key] of keys.entries()){
+        let offset=0
+        for(const key of keys){
           const {p1,p2,cls}=stems[key]
-          slots.set(key,index*5)
-          job.lines.set([p1.x,p1.y,p2.x,p2.y,Number(cls==='attr child')],index*5)
+          slots.set(key,offset)
+          job.lines[offset++]=p1.x;job.lines[offset++]=p1.y
+          job.lines[offset++]=p2.x;job.lines[offset++]=p2.y
+          job.lines[offset++]=Number(cls==='attr child')
         }
         dirty=false
       }else if(pending.size){
@@ -314,6 +317,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(!links||links.some(l=>!l.path.isConnected||!l.label.isConnected))return false
       const box=stems[group.rows[0].attrId].parent
       const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
+      if(!dx&&!dy)return true
       group.x+=dx;group.y+=dy
       for(const row of group.rows){
         const stem=stems[row.attrId]

@@ -1,3 +1,4 @@
+import {ViewportIndex} from './viewport-index'
 import {h,render,ref,defineComponent,type VNode} from 'vue'
 type XY={x:number,y:number}
 type Field={id:string,name:string,labelDir:string,x:number|null,y:number|null,ox:number|null,oy:number|null,children?:Field[]}
@@ -444,7 +445,8 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
   }
   // Positions change on drag or model replacement. Camera motion changes
   // only the viewport, so it must not parse every DOM transform again.
-  const markers=new Map<HTMLElement,XY>()
+  const markers=new ViewportIndex<HTMLElement,XY&{el:HTMLElement}>()
+  const onScreen=new Set<HTMLElement>()
   const pendingMarkers=new Set<HTMLElement>()
   let lastCamera=""
   let refreshMarkers=true,markedSelection=false
@@ -472,23 +474,31 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       if(!canvas.dataset.culling)canvas.dataset.culling='1'
       invalidateMarkers(observer.takeRecords())
       if(refreshMarkers){
-        markers.clear();pendingMarkers.clear()
+        markers.clear();pendingMarkers.clear();onScreen.clear()
         for(const el of world.querySelectorAll<HTMLElement>('[data-node],[data-attr-node]'))pendingMarkers.add(el)
         refreshMarkers=false
       }
       for(const el of pendingMarkers){
         const tr=el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/)
-        if(tr)markers.set(el,{x:+tr[1],y:+tr[2]})
-        else {markers.delete(el);el.classList.remove('ws-marker-off')}
+        if(tr)markers.set(el,{el,x:+tr[1],y:+tr[2]})
+        else {markers.delete(el);onScreen.delete(el);el.classList.remove('ws-marker-off')}
       }
       const box=rect(),pad=350*Math.max(1,v.s)
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
-      // Camera changes affect every marker. A drag changes only observed targets.
-      for(const el of camera===lastCamera?pendingMarkers:markers.keys()){
+      // Include previously visible markers to retire those just outside the
+      // new camera. Unchanged distant tiles need no class reads or writes.
+      if(camera!==lastCamera){
+        for(const el of onScreen)pendingMarkers.add(el)
+        for(const {el} of markers.near((-pad-v.x)/v.s,(-pad-v.y)/v.s,
+          (box.width+pad-v.x)/v.s,(box.height+pad-v.y)/v.s))pendingMarkers.add(el)
+      }
+      for(const el of pendingMarkers){
         const p=markers.get(el)
         if(!p)continue
         const x=p.x*v.s+v.x,y=p.y*v.s+v.y
         const outside=x < -pad||x>box.width+pad||y < -pad||y>box.height+pad
+        if(outside)onScreen.delete(el)
+        else onScreen.add(el)
         if(el.classList.contains('ws-marker-off')!==outside)el.classList.toggle('ws-marker-off',outside)
       }
       lastCamera=camera
@@ -505,13 +515,14 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
     if(remote.size||highlights.size)highlight();
     updateMap();
     controller.annotations(nodes);
-    status.textContent = ids.size
+    const message = ids.size
       ? '× ' + ids.size
       : follow
         ? '◎ ' + (remote.get(follow)?.name || '')
         : space
           ? '✋'
           : '';
+    if(status.textContent!==message)status.textContent=message
   }
   function changed() {
     commit();
@@ -573,7 +584,7 @@ function boardTools({occupied,resetCache,root,canvas,world,state,all,select,refr
       follow = follow === id ? null : id;
       paint();
     },
-    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){updateMap.destroy();observer.disconnect();markers.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})
