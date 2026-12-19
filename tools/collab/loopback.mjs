@@ -3,14 +3,33 @@ import { WebSocketServer } from 'ws';
 import mqtt from 'mqtt-packet';
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 8000100 });
 server.on('listening', () => console.log(server.address().port));
+const faults = process.env.NKDB_TEST_NETWORK === 'jitter'
+const counts = { delivered:0, delayed:0, duplicated:0, dropped:0, reordered:0 }
 server.on('connection', (client) => {
+  let last=0
   const sub = new Set();
   const send = (p) => {
     if (client.readyState === 1) client.send(mqtt.generate(p));
   };
   client.deliver = ({ topic, payload }) => {
-    if ([...sub].some((x) => x === topic || (x.endsWith('/+') && topic.startsWith(x.slice(0, -1)))))
-      send({ cmd: 'publish', topic, payload, qos: 0 });
+    if (![...sub].some(x => x === topic || (x.endsWith('/+') && topic.startsWith(x.slice(0,-1)))))return
+    const packet = {cmd:'publish',topic,payload,qos:0}
+    if(!faults)return send(packet)
+    const n=++counts.delivered
+    if(n%113===0){ counts.dropped++; return }
+    const deliver=()=>{
+      if(client.readyState!==1)return
+      if(n<last)counts.reordered++
+      last=Math.max(last,n)
+      send(packet)
+    }
+    const delay=n%5===0?90:8+(n%11)
+    counts.delayed++
+    setTimeout(deliver,delay)
+    if(n%29===0){
+      counts.duplicated++
+      setTimeout(deliver,delay+30)
+    }
   };
   const parser = mqtt.parser();
   parser.on('error', () => client.close());
@@ -28,4 +47,7 @@ server.on('connection', (client) => {
   client.on('message', (buf) => parser.parse(buf));
 });
 process.stdin.resume();
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => {
+  if(faults)console.log(JSON.stringify(counts))
+  process.exit(0)
+});

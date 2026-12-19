@@ -1,5 +1,6 @@
 """Run with a local TEST_URL and CHROMIUM_PATH from the repository root."""
 
+import json
 import os
 import subprocess
 import sys
@@ -22,5 +23,9 @@ try:
         timeout=180,
     )
 finally:
-    broker.terminate()
-    broker.wait()
+    broker.stdin.close()
+    broker.wait(timeout=10)
+if os.getenv('NKDB_TEST_NETWORK')=='jitter':
+    counts=json.loads(broker.stdout.readline())
+    print('Local MQTT fault delivery counts', counts)
+    assert all(counts[k]>0 for k in ('delayed','duplicated','dropped','reordered'))
