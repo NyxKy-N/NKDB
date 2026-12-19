@@ -87,13 +87,17 @@ async def run(port):
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         # Collect phase data after timing, without exporting member IDs, URLs or content.
         phases=await asyncio.gather(*(p.evaluate("""()=>{
-          const {firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts}=DDB.room.diagnostics().metrics
-          return [firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts]
+          const {firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries}=DDB.room.diagnostics().metrics
+          return [firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries]
         }""") for p in clients[1:]))
+        if os.getenv("NKDB_TEST_NETWORK") == "lost-hello":
+            assert any(v[5] > 0 for v in phases), "First discovery retry was not exercised"
         print("Guest timing and per-profile WebSocket bytes",
               dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],
                    remote_edits=[v[2] for v in phases],
                    editor_paints=[v[3] for v in phases],
+                   seed_reuses=await h.evaluate("DDB.room.diagnostics().metrics.seedReuses"),
+                   join_retries=[v[5] for v in phases],
                    complete_bursts=[v[4] for v in phases],
                    join_bytes=[v[0] for v in initial],
                    batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))

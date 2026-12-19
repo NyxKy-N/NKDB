@@ -7,7 +7,7 @@ const faults = process.env.NKDB_TEST_NETWORK === 'jitter'
 let subscriptions=0
 const counts = { delivered:0, delayed:0, duplicated:0, dropped:0, reordered:0 }
 server.on('connection', (client) => {
-  let last=0
+  let last=0, dropDiscovery=false
   const sub = new Set();
   const send = (p) => {
     if (client.readyState === 1) client.send(mqtt.generate(p));
@@ -48,8 +48,13 @@ server.on('connection', (client) => {
         send({cmd:'suback',messageId:p.messageId,granted})
         return
       }
+      dropDiscovery=subscriptions===2 && process.env.NKDB_TEST_NETWORK==='lost-hello'
       for (const s of p.subscriptions) sub.add(s.topic);
       send({ cmd: 'suback', messageId: p.messageId, granted: p.subscriptions.map(() => 0) });
+    }
+    if (p.cmd === 'publish' && dropDiscovery && p.topic.includes('/room/')) {
+      dropDiscovery=false
+      return
     }
     if (p.cmd === 'publish') for (const peer of server.clients) peer.deliver(p);
     if (p.cmd === 'pingreq') send({ cmd: 'pingresp' });

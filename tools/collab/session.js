@@ -232,7 +232,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0};
+  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -732,7 +732,9 @@ window.startCollab = async function (ui, invite) {
   function queuePaint(origin) {
     if (!pending) {
       coalescing=ready && members.size>=5 && valid(origin);
-      pending=setTimeout(render,document.hidden || members.size>=5 ? 16 : 8);
+      // The initial document is already complete after assembly. There
+      // is no local gesture to coalesce until the editor is unlocked.
+      pending=setTimeout(render,!ready ? 0 : document.hidden || members.size>=5 ? 16 : 8);
     }
     if (!coalescing || !members.has(origin)) return;
     writers.add(origin);
@@ -874,7 +876,7 @@ window.startCollab = async function (ui, invite) {
   // Share one encrypted publication when all recipients use the relay.
   // Keep individual delivery for mixed rooms to avoid duplicating traffic.
   function relayFanout(){
-    return peers.size>=4 && direct.size===0 && relay?.connected;
+    return peers.size>=2 && direct.size===0 && relay?.connected;
   }
   async function sendCursor(id,packet){
     if(outgoingCursors.has(id)){outgoingCursors.set(id,packet);return}
@@ -994,7 +996,7 @@ window.startCollab = async function (ui, invite) {
     batch = [];
     // In a direct mesh a room publication would duplicate every edit.
     // Fan out once via the broker only when at least two peers need it.
-    if (peers.size >= 4 && peers.size-direct.size>=2 && relay?.connected) {
+    if (relayFanout() || (peers.size >= 4 && peers.size-direct.size>=2 && relay?.connected)) {
       send('room', bytes);
       for (const id of direct.keys()) send(id, bytes);
     } else broadcast(bytes);
@@ -1002,7 +1004,7 @@ window.startCollab = async function (ui, invite) {
   doc.on('update', (bytes, origin) => {
     if (stopped) return;
     ++mutation;
-    stamp = cachedVector = undefined;
+    stamp = cachedVector = seed = undefined;
     lastMutation = performance.now();
     clearTimeout(announceTimer);
     announceTimer = setTimeout(() => {
@@ -1180,6 +1182,32 @@ window.startCollab = async function (ui, invite) {
       ui.saved?.(names.get(id) || id.slice(0, 5), committed);
     });
   }
+  // Guests joining together ask for the same document. Reuse the
+  // encoded snapshot and its compressed frames only while the revision
+  // and election metadata still match. Encryption remains per recipient.
+  let seed, seedTimer;
+  function seedPacket(vector, first) {
+    const empty = vector.length === 1 && vector[0] === 0;
+    if (empty && seed && seed.rank === rank && seed.highestRank === highestRank && seed.nominee === nominee) {
+      metrics.seedReuses++;
+      return seed.packet;
+    }
+    const delta = Y.encodeStateAsUpdate(doc, vector);
+    if (delta.length <= 2 && !first) return;
+    const packet = new Uint8Array(41 + delta.length);
+    packet[0] = SYNC;
+    const header = new DataView(packet.buffer, 1);
+    header.setUint32(0, rank);
+    header.setUint32(4, highestRank);
+    if (nominee) packet.set(enc.encode(nominee), 9);
+    packet.set(delta, 41);
+    if (empty) {
+      seed = {packet, rank, highestRank, nominee};
+      clearTimeout(seedTimer);
+      seedTimer = setTimeout(() => {seed = undefined}, 1500);
+    }
+    return packet;
+  }
   function receive(id, packet, roomMessage=false) {
     if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
@@ -1310,16 +1338,8 @@ window.startCollab = async function (ui, invite) {
       // Targeted HELLO remains available when the leader is unreachable.
       if (ready && !(roomMessage && body.length === 1 && relay?.connected && leader !== me && members.size >= 1)) {
         if (first || body.length === 1) send(id, presence(me, rank, ++seq));
-        const delta = Y.encodeStateAsUpdate(doc, body);
-        if (delta.length > 2 || first) {
-          const data = new Uint8Array(40 + delta.length);
-          const header = new DataView(data.buffer);
-          header.setUint32(0, rank);
-          header.setUint32(4, highestRank);
-          if (nominee) data.set(enc.encode(nominee), 8);
-          data.set(delta, 40);
-          send(id, pack(SYNC, data));
-        }
+        const response = seedPacket(body,first);
+        if (response) send(id,response);
       }
       // A room-wide empty vector is a new guest asking for its seed.
       // Other unseeded guests have nothing to offer each other. Keep the
@@ -1341,6 +1361,9 @@ window.startCollab = async function (ui, invite) {
         Y.applyUpdate(doc, body.subarray(40), id);
       } else Y.applyUpdate(doc, body, id);
     }
+    // A paint timer already marks the room as syncing. Computing a
+    // complete deletion set and vector on each edit in a burst is costly.
+    if(kind===EDIT && pending && life.phase==='SYNCING')return;
     status();
   }
   function attach(conn, id) {
@@ -1477,7 +1500,24 @@ window.startCollab = async function (ui, invite) {
     queueQoSZero: false,
     keepalive: 10,
   });
-  let brokerSeen = Date.now();
+  let brokerSeen = Date.now(), joinTimer, fragmentSeen=-Infinity;
+  // A missed QoS0 discovery or response used to stall until the next
+  // heartbeat. Prefer a known member when just the seed was lost. Keep
+  // the ordinary heartbeat as the fallback and avoid racing a large seed.
+  function retryJoin(stream, delay=320) {
+    clearTimeout(joinTimer);
+    if (stopped || ready || delay>1280) return;
+    joinTimer=setTimeout(()=>{
+      if(stopped || ready || pending || relay.stream!==stream || !relay.connected)return;
+      if(performance.now()-fragmentSeen>=delay) {
+        let target='room', oldest=Infinity;
+        for(const [id,m] of members)if(m.rank<oldest){target=id;oldest=m.rank}
+        metrics.joinRetries++;
+        hello(target);
+      }
+      retryJoin(stream,delay*2);
+    },delay);
+  }
   function offline() {
     // A suspended WebSocket can still report OPEN while all writes are lost.
     relay.stream?.destroy();
@@ -1511,6 +1551,7 @@ window.startCollab = async function (ui, invite) {
       relay.options.reconnectPeriod = 1500;
       announce();
       hello('room');
+      retryJoin(stream);
     });
     status();
   });
@@ -1528,7 +1569,9 @@ window.startCollab = async function (ui, invite) {
       if(stopped)return;
       metrics.receivedBytes+=data.byteLength;
       metrics.firstPeerMs??=Math.round(performance.now()-started);
-      const packet = await incoming.add(id, new Uint8Array(bytes));
+      const frame=new Uint8Array(bytes);
+      if(!ready && frame[0]===11)fragmentSeen=performance.now();
+      const packet = await incoming.add(id, frame);
       if (packet) receive(id, packet,path===topic+'room/'+id);
     } catch {
       /* Ignore unauthenticated public broker traffic. */
@@ -1717,6 +1760,9 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(announceTimer);
       clearTimeout(rosterTimer);
       clearTimeout(repairTimer);
+      clearTimeout(joinTimer);
+      clearTimeout(seedTimer);
+      seed=undefined;
       deferredChecks.clear();
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);
