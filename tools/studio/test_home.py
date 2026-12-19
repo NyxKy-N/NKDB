@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     )
     b = pw.chromium.launch(channel="chrome")
     shots = {}
-    for directory in (tmp, "."):
+    for directory in (tmp, os.environ.get("NKDB_HOME_BUILD", ".")):
         with http.server.ThreadingHTTPServer(
             ("127.0.0.1", 0), lambda *a, root=directory: Handler(*a, directory=root)
         ) as s:
