@@ -9,6 +9,19 @@ with sync_playwright() as pw:
     page.wait_for_selector("#erCanvas", timeout=10000)
     page.evaluate("""() => {
       const check=(v,m)=>{if(!v)throw Error(m)}
+      const itemsArray=[
+        {__type:'Attribute',_id:3,_parentId:2,_name:'Street',_cardinality:'(1,N)'},
+        {__type:'Attribute',_id:2,_parentId:1,_name:'Address'},
+        {__type:'Entity',_id:1,_name:'Office',_x:120,_y:230,_weak:true}
+      ]
+      const input={data:{er:{model:{itemsArray}}}},before=JSON.stringify(input)
+      const imported=DDB_ER_IMPORT(input).entities[0],field=imported.attributes[0]
+      check(imported.weak&&imported.x===120&&imported.y===230,'legacy entity metadata')
+      check(field.composite&&field.children[0].multi&&field.children[0].min===1,'out of order fields')
+      check(JSON.stringify(input)===before,'mutated legacy input')
+      let rejected=false
+      try{DDB_ER_IMPORT({itemsArray:[...itemsArray,itemsArray[2]]})}catch{rejected=true}
+      check(rejected,'duplicate legacy entity silently replaced')
       const links=Array.from({length:110},(_,i)=>({childIds:[String(i)],parentId:String(i+1)}))
       links.unshift({parentId:'other',childIds:['0']})
       check(nkMutations.cycle(links,'110','0'),'multi-parent deep cycle')
