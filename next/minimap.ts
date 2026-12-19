@@ -26,7 +26,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
   type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
-  let stems:StemLayer|null=null
+  let stems:StemLayer|null=null,routes:StemLayer[string][]|undefined
   let paintedView='',previous='',dirty=true,lastScan=0,lastChange=0,deferred=0
   let rasterPose:{x:number,y:number,k:number}|undefined,settle=0
   const changed=new Set<Element>()
@@ -168,12 +168,17 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       bg.lineWidth=1/a.k;bg.globalAlpha=.6
       // At overview scale a full ER can contain tens of thousands of
       // overlapping line segments. Batch them in bounded paths for raster.
-      if(stems){
+      if(stems||routes){
         // Avoid one unbounded stroke on the UI thread after a dense edit.
         let count=0
         bg.beginPath()
-        for(const id in stems){
+        if(stems)for(const id in stems){
           const {p1,p2}=stems[id]
+          bg.moveTo(p1.x,p1.y)
+          bg.lineTo(p2.x,p2.y)
+          if(++count===256){bg.stroke();bg.beginPath();count=0}
+        }
+        if(routes)for(const {p1,p2} of routes){
           bg.moveTo(p1.x,p1.y)
           bg.lineTo(p2.x,p2.y)
           if(++count===256){bg.stroke();bg.beginPath();count=0}
@@ -285,13 +290,14 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   lifecycle.observe(document.getElementById('view')!,{childList:true});
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
   configure();
-  return Object.assign(schedule,{setStems(next:StemLayer|null){
-    if(stems===next)return
+  return Object.assign(schedule,{setStems(next:StemLayer|null,segments?:StemLayer[string][]){
+    if(stems===next&&routes===segments)return
+    routes=segments
     stems=next
     dirty=true
     schedule()
   },destroy(){
-    stems=null
+    stems=null;routes=undefined
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
     clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()

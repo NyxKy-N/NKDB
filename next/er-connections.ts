@@ -17,12 +17,13 @@ type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
 declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording)=>IsaPath[]}
 type IsaPath={id:string,d:string,filled:boolean}
+import type {RouteSegment} from './edges'
 import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{stemLayer:(rows:Record<string,Stem>|null)=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
-  raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>)=>void},
+  board:{stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
   keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Entity)=>Entry[],
@@ -70,7 +71,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       while(current){const after=current.nextSibling;current.remove();current=after;}
     }
-    let lastStemCount = -1;
+    let lastStemCount = -1, hadRoutes=false;
     const stemGeometry = new WeakMap<ChildNode,Stem>();
     const sameShape = (a:Shape,b:Shape) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
     function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo){
@@ -78,6 +79,8 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       const batch=record||document.createDocumentFragment()
       const labels=record||document.createDocumentFragment()
       let participantIds:{from:string,to:string}|undefined
+      let participant:Participant|undefined
+      const routes:RouteSegment[]=[]
       function emit(item:Primitive){
         if(participantIds)Object.assign(item.dataset,participantIds)
         if(batch instanceof DocumentFragment){
@@ -167,6 +170,15 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       // Per-paint index shared by live routing and export. Expand by maximum extent
       // to retain crossings and boxes spanning a tile boundary.
       const crossings=board.config.bridges?new ViewportIndex<number,Point&{a:Point,b:Point}>():null;
+      // Resolve the palette with three empty paths. All ordinary segments
+      // (including elbow and manual bends) go straight to the worker buffer.
+      const direct=!record&&raster?.nativeStems&&!crossings&&state.model.relationships.length>=100
+      if(direct)for(const cls of ['', 'total', 'ws-hover']){
+        const probe=create('path')
+        probe.setAttribute('class','e-line '+cls)
+        probe.setAttribute('data-route-ink',cls||'normal')
+        emit(probe)
+      }
       let bridgeId=0, reachX=0, reachY=0;
       const obstacles=board.config.lines==='avoid'?new ViewportIndex<string,Shape&{id:string}>():null;
       let marginX=0,marginY=0;
@@ -178,6 +190,10 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       function segment(start:Point,end:Point,total:boolean) {
         const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
         if(len<0.1)return;
+        if(direct&&participant&&participantIds){
+          routes.push({p1:start,p2:end,from:participantIds.from,field:participant,total})
+          return
+        }
         const hits=[];
         if(crossings)for(const {a,b} of crossings.near(
           Math.min(start.x,end.x)-reachX,Math.min(start.y,end.y)-reachY,
@@ -267,9 +283,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           const curveOffset = totalOcc > 1 ? (idxOcc - (totalOcc - 1) / 2) * 56 : 0;
           const pa = edgePoint(a, b, a);
           const pb = edgePoint(b, a, b);
-          participantIds={from:rel.id,to:p.entityId};
+          participantIds={from:rel.id,to:p.entityId};participant=p
           const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
-          participantIds=undefined
+          participantIds=undefined;participant=undefined
           addCardLabel(labels,lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
           const stemKey = rel.id + ':' + p.entityId;
           if (!relStems[stemKey]) relStems[stemKey] = [];
@@ -581,8 +597,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       // Painting before labels arrive invalidates the index on the next camera event.
       board.paint();
       hooks.setScene?.(keyHits,isaPaths)
-      board.stemLayer(native?attrStems:null)
-      if(changed||lastStemCount!==stemCount)raster?.update(attrStems);
+      board.stemLayer(native?attrStems:null,routes.length?routes:undefined)
+      if(changed||lastStemCount!==stemCount||routes.length||hadRoutes)raster?.update(attrStems,routes);
+      hadRoutes=!!routes.length
       lastStemCount=stemCount;
     }
     raster?.onFailure(()=>paintEdges())
