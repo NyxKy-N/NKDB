@@ -3,13 +3,14 @@
 import asyncio
 import os
 import subprocess
+from time import perf_counter
 
 from playwright.async_api import async_playwright
 
 
 async def run(port):
     async with async_playwright() as pw:
-        b = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        b = await pw.chromium.launch(args=["--enable-precise-memory-info"],executable_path=os.getenv("CHROMIUM_PATH"))
         errors = []
 
         async def accept(dialog):
@@ -23,7 +24,13 @@ async def run(port):
             p.on("pageerror", lambda e: errors.append(e.name))
             await p.add_init_script(
                 """window.RTCPeerConnection=undefined;
+     window.sentBytes=0;
+     const bytes=new TextEncoder();
      window.WebSocket=class extends WebSocket{
+       send(data){
+         super.send(data);
+         window.sentBytes+=typeof data==='string'?bytes.encode(data).length:data.byteLength??data.size;
+       }
        constructor(url,...args){super('ws://127.0.0.1:TEST_PORT',...args)}
      }
      Object.defineProperty(window,'startCollab',{set(fn){window.runTestRoom=(ui,invite)=>{
@@ -41,6 +48,7 @@ async def run(port):
         await h.locator("[data-act=live]").click()
         link = await h.locator(".collab-panel input").input_value()
         await h.locator(".collab-panel button").last.click()
+        start=perf_counter()
         clients = [h, *await asyncio.gather(*(visit(link) for _ in range(9)))]
         await asyncio.gather(
             *(
@@ -50,6 +58,11 @@ async def run(port):
                 for p in clients
             )
         )
+        joined=perf_counter()
+        async def sample():
+            return await asyncio.gather(*(p.evaluate("[sentBytes, performance.memory.usedJSHeapSize]") for p in clients))
+        initial=await sample()
+        edited=perf_counter()
         await asyncio.gather(
             *(
                 p.evaluate("document.querySelector('[data-act=add-entity]').click()")
@@ -62,10 +75,16 @@ async def run(port):
                 for p in clients
             )
         )
+        converged=perf_counter()
+        final=await sample()
         models = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
         assert len({e["id"] for e in models[0]["entities"]}) == 11
         assert all(m == models[0] for m in models)
         assert not errors, errors
+        print("Local relay, aggregate app WebSocket payload and sampled JS heaps",
+              dict(join_ms=round((joined-start)*1000), batch_ms=round((converged-edited)*1000),
+                   sent_bytes=sum(x[0] for x in final),
+                   heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         print("PASS 10 browser profiles, 11 distinct entities, identical ER JSON")
         await b.close()
 

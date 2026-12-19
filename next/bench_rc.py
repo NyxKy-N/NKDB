@@ -1,0 +1,77 @@
+"""Run per build in a fresh Chrome context. JSON lines are safe to archive."""
+import functools, http.server, json, statistics, sys, threading
+from playwright.sync_api import sync_playwright
+
+class Static(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+def measure(page, url, size):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(90000)
+    page.goto(url + "#/about")
+    page.wait_for_selector(".info-page")
+    page.evaluate("""size => {
+      const entities=Array.from({length:size},(_,i)=>({
+        id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
+        attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]
+      }));
+      const start=performance.now();
+      if(!WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
+      window.renderStart=performance.now();
+      window.writeTime=renderStart-start;
+      location.hash='#/tools/er'
+    }""", size)
+    page.wait_for_selector('#erEdges[data-raster]', state='attached')
+    stats=page.evaluate("""async () => {
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())));
+      await frame();
+      const render=await frame()-renderStart;
+      const select=document.querySelector('#erZoom select');
+      const start=performance.now();
+      select.value='75';select.dispatchEvent(new Event('change'));
+      await frame();
+      const zoom=await frame()-start;
+      const node=document.querySelector('#erNodes [data-node=e0]');
+      const r=node.getBoundingClientRect();
+      const fire=(type,x)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:100,
+        clientX:r.x+r.width/2+x,clientY:r.y+r.height/2,button:0,buttons:type==='pointerup'?0:1}));
+      fire('pointerdown',0);
+      const samples=[],heap=[];
+      let prev=await frame();
+      for(let i=1;i<=30;i++){
+        fire('pointermove',i*2);
+        const now=await frame();
+        samples.push(now-prev);prev=now;heap.push(performance.memory.usedJSHeapSize);
+      }
+      fire('pointerup',60);
+      await frame();
+      if(node.getBoundingClientRect().x===r.x)throw Error('drag not applied');
+      const a=performance.now(), data=JSON.stringify(await WS.pack()), b=performance.now();
+      if(JSON.parse(data).data.er.model.entities.length===0)throw Error('empty');
+      return {render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
+        load:performance.getEntriesByType('navigation')[0].loadEventEnd,
+        requests:performance.getEntriesByType('resource').length,heapMiB:Math.max(...heap)/1048576,samples}
+    }""")
+    times=stats.pop('samples')
+    cdp=page.context.new_cdp_session(page)
+    cdp.send('Performance.enable')
+    def task():
+        return next(m['value'] for m in cdp.send('Performance.getMetrics')['metrics'] if m['name']=='TaskDuration')
+    page.wait_for_timeout(800)
+    start=task()
+    page.wait_for_timeout(1000)
+    stats.update(taskPct=(task()-start)*100,fps=1000/statistics.mean(times),p95=sorted(times)[28],drag=statistics.median(times))
+    assert not errors,errors
+    return dict(size=size,**{k:round(v,2) for k,v in stats.items()})
+
+with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=sys.argv[1])) as server, sync_playwright() as pw:
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    browser=pw.chromium.launch(channel='chrome',args=['--enable-precise-memory-info'])
+    for size in map(int,sys.argv[2:]):
+        page=browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
+        print(json.dumps(measure(page,'http://127.0.0.1:%s/'%server.server_port,size)),flush=True)
+        page.close()
+    browser.close()
+    server.shutdown()
