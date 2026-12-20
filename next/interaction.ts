@@ -6,9 +6,9 @@ type Attribute=Omit<Drag,"model">&{model:Position}&{attrId:string,ax:number,ay:n
 type Selection={selected:{id:string,ntype:string,attrOnly?:boolean}|null,selectedAttr:string|null}
 type Elements=Map<string,HTMLElement>
 const active=new WeakMap<Element,[HTMLElement|undefined,HTMLElement|undefined]>()
-function paint(state:Selection,nodes:Elements,attrs:Elements,overlay:HTMLElement){
+function paint(state:Selection,nodes:Elements,attrs:Elements,overlay:HTMLElement,isaLabels:ReadonlyMap<string,HTMLElement>){
   const sel=state.selected
-  const node=sel&&!sel.attrOnly?nodes.get(sel.id):undefined
+  const node=sel&&!sel.attrOnly?(sel.ntype==='isa'?isaLabels:nodes).get(sel.id):undefined
   const attr=sel&&state.selectedAttr?attrs.get(state.selectedAttr):undefined
   const [prev,child]=active.get(overlay)||[]
   if(prev!==node)prev?.classList.remove('selected')
@@ -16,8 +16,6 @@ function paint(state:Selection,nodes:Elements,attrs:Elements,overlay:HTMLElement
   node?.classList.toggle('selected',node.dataset.ntype===sel?.ntype)
   attr?.classList.toggle('selected',attr.dataset.nid===sel?.id)
   active.set(overlay,[node,attr])
-  for(const label of overlay.querySelectorAll<HTMLElement>('.isa-label'))
-    label.classList.toggle('selected',sel?.ntype==='isa'&&label.dataset.node===sel.id)
 }
 function select(state:Selection,ntype:string|null,id?:string,attrId?:string|null){
   state.selected=ntype&&id?{ntype,id,attrOnly:!!attrId}:null

@@ -1,8 +1,12 @@
-declare const WS:{t:(en:string,it:string,zh:string)=>string}
 import type {ScenePath} from './edges'
 type Isa={id:string,parentId:string|null,childIds:string[],totality?:string,exclusivity?:string}
 type Box={x:number,y:number,w:number,h:number}
-type Line=(x:number,y:number,u:number,v:number,kind:string)=>SVGLineElement
+type Output={
+  line:(id:string,x:number,y:number,u:number,v:number)=>void
+  curve:(id:string,d:string)=>void
+  triangle:(id:string,points:string)=>void
+  label:(id:string,x:number,y:number,constraint:string)=>((x:number,y:number)=>void)|undefined
+}
 function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e')}
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 // Use one geometry calculation for Canvas, pointer previews and vector export.
@@ -111,53 +115,26 @@ function canvasGeometry(isa:Isa,geo:Record<string,Box>){
   const shape=geometry(isa,geo,(x,y,u,v)=>{segments.push('M'+x+','+y+'L'+u+','+v)},d=>{segments.push(d)})
   if(shape)return {...shape,segments}
 }
-function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
-  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[],retained?:WeakMap<HTMLElement,HTMLElement>){
+// Interaction and export use the same world-space primitives. Only the
+// screen adapter knows about accessible controls and the SVG fallback.
+function draw(isas:Isa[],geo:Record<string,Box>,output:Output,paths?:ScenePath[]){
   const scene:{id:string,d:string,filled:boolean}[]=[]
-  const factory=record||document
-  isas.forEach(function (isa) {
-    function line(x:number,y:number,u:number,v:number,kind:string){
-      const shape=svgLine(x,y,u,v,kind)
-      if(!record){
-        shape.dataset.isa=isa.id
-        scene.push({id:isa.id,d:'M'+x+','+y+'L'+u+','+v,filled:false})
-      }
-      batch.appendChild(shape)
+  isas.forEach(isa=>{
+    const {id}=isa
+    function line(x:number,y:number,u:number,v:number){
+      output.line(id,x,y,u,v)
+      scene.push({id,d:'M'+x+','+y+'L'+u+','+v,filled:false})
     }
     function curve(d:string){
-      const path=factory.createElementNS('http://www.w3.org/2000/svg','path')
-      path.setAttribute('d',d)
-      path.setAttribute('class','e-line isa')
-      path.setAttribute('fill','none')
-      if(!record){
-        path.dataset.isa=isa.id
-        scene.push({id:isa.id,d,filled:false})
-      }
-      batch.appendChild(path)
+      output.curve(id,d)
+      scene.push({id,d,filled:false})
     }
     const shape=paths?canvasGeometry(isa,geo):geometry(isa,geo,line,curve)
     if(!shape)return
     const {x,y,d,points}=shape
-    const selected = selectedNode && selectedNode.ntype === 'isa' && selectedNode.id === isa.id;
-    if(!record)scene.push({id:isa.id,d,filled:true})
-    if(!paths){
-      const tri=factory.createElementNS('http://www.w3.org/2000/svg','polygon')
-      tri.setAttribute('points',points)
-      tri.setAttribute('class','e-isa-tri')
-      tri.dataset.isa=isa.id
-      batch.appendChild(tri)
-    }
-    if(record){record.labels.push({x,y,text:'('+constraint(isa)+')',isa:true});return}
-    const lab = document.createElement('button');
-    lab.type = 'button';
-    lab.className = 'isa-label' + (selected ? ' selected' : '');
-    lab.setAttribute('data-node', isa.id);
-    lab.setAttribute('data-ntype', 'isa');
-    lab.setAttribute('aria-label', WS.t('Select generalization ','Seleziona generalizzazione ','选择泛化约束 ') + constraint(isa));
-    lab.textContent = '(' + constraint(isa) + ')';
-    lab.style.left=x+'px'
-    lab.style.top=y+'px'
-    labels.appendChild(lab);
+    scene.push({id,d,filled:true})
+    if(!paths)output.triangle(id,points)
+    const moveLabel=output.label(id,x,y,constraint(isa))
     if(paths&&'segments' in shape&&Array.isArray(shape.segments)){
       const triangle:ScenePath={d,role:'triangle'}
       const bus:ScenePath[]=shape.segments.map(d=>({d,role:'isa'}))
@@ -174,10 +151,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
           if(!next||bus.length!==next.segments.length)return false
           triangle.d=next.d
           for(let i=0;i<bus.length;i++)bus[i].d=next.segments[i]
-          // An equal label may have been reconciled onto a previously focused
-          // button. Move that retained control, not the discarded draft.
-          const visible=retained?.get(lab)??lab
-          visible.style.left=next.x+'px';visible.style.top=next.y+'px'
+          moveLabel?.(next.x,next.y)
           return true
         }
       }

@@ -1,4 +1,5 @@
 import {fields} from './field-tree'
+import {impactPreview,removeFieldKeys} from './er-impact'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {camera} from './er-motion'
 import {review} from './model-review'
@@ -152,11 +153,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     });
     history.reset();
 
+    // During a room session Yjs owns undo. Retain the visitor's private
+    // stack and establish a new host baseline only after disconnect.
+    let roomEdited=false
+    function pushHistory(){
+      if(live.undo)roomEdited=true
+      else history.push()
+    }
     function pushNow() {
       if (!dirty) return;
       clearTimeout(histTimer);
       dirty = false;
-      history.push();
+      pushHistory();
       updateToolbar();
       saveDraft();
     }
@@ -170,7 +178,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       histTimer = setTimeout(function () {
         if (!dirty) return;
         dirty = false;
-        history.push();
+        pushHistory();
         updateToolbar();
         saveDraft();
       }, 500);
@@ -203,7 +211,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       },
       busy: () => composing || drag || attrDrag || board?.busy() || root.querySelector<HTMLElement>('[contenteditable=true]'),
       toolbar: updateToolbar,
-      lock() { root.inert = true; },
+      lock() { pushNow();root.inert = true; },
       set(model, first) {
         const next = normalize(model);
         if (first) {
@@ -218,7 +226,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         clearTimeout(histTimer);
         dirty = false;
         state.model = next;
-        history.reset();
+        roomEdited=true
         refresh(first?{fit:true}:undefined);
         if(binding&&input){
           const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
@@ -231,12 +239,22 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       },
       restore() {
         root.inert = false;
-        if (!personal) return;
+        if (!personal) {
+          if(roomEdited){
+            clearTimeout(histTimer)
+            dirty=false
+            history.reset()
+          }
+          roomEdited=false
+          return
+        }
         Object.assign(state, personal);
         personal = null;
+        roomEdited=false
         state.selected = state.selectedAttr = null;
         attrLayoutCache = Object.create(null);
-        history.reset();
+        clearTimeout(histTimer)
+        dirty=false
         applyView();
         refresh();
       }
@@ -244,7 +262,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     const nodeById = new Map<string,HTMLElement>();
     const heavyScene=()=>nodeById.size>160||attrElements.size>600
     const lens=camera(canvasEl,signal,()=>state.view,paintView,heavyScene)
-    board=boardTools({nodeById,moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+    board=boardTools({guest:()=>live.guest,nodeById,moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
       all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
@@ -329,6 +347,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function paintView(intermediate=false) {
       if(signal.aborted)return;
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
+      board?.observeView(intermediate)
       board?.paint();
       raster?.view();
       nodeSheet?.view();
@@ -586,15 +605,19 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     function pruneFks() {
+      let changed=false
       state.model.entities.forEach(function (ent) {
-        if (!Array.isArray(ent.fks)) { ent.fks = []; return; }
-        ent.fks = ent.fks.filter(function (f) {
+        if (!Array.isArray(ent.fks)) { ent.fks = []; changed=true; return; }
+        if(!ent.fks.length)return
+        const next = ent.fks.filter(function (f) {
           const target = getEntity(f.refEntityId);
           const ref = findAttrById(target, f.refAttrId);
           const rel = f.relId ? getRel(f.relId) : null;
           return !!(target && ref && (!f.relId || rel));
         });
+        if(next.length!==ent.fks.length){ent.fks=next;changed=true}
       });
+      return changed
     }
     function clipLabel(name:string,max:number) {
       var chars = Array.from(String(name == null ? '' : name));
@@ -836,15 +859,20 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
     }
-    type FrameOptions=Refresh&{fit?:boolean}
-    function refresh(opts?:FrameOptions) {return indexedPaint(refreshView,opts);}
+    type FrameOptions=Refresh&{fit?:boolean,synced?:boolean}
+    function refresh(opts?:FrameOptions) {
+      const sample=window.nkRenderSample
+      if(!sample)return indexedPaint(refreshView,opts)
+      const start=performance.now()
+      try{return indexedPaint(refreshView,opts)}finally{sample(start)}
+    }
     function refreshView(opts?:FrameOptions) {
       opts = opts || {};
       // On room entry, take the viewport measurement before mounting thousands
       // of editable targets. Fit once after geometry, before the first cull.
       const viewport=opts.fit?board.viewport():undefined
       normalizeSelection();
-      pruneFks();
+      const pruned=pruneFks();
       renderNodes();
       if(viewport)paintEdges(undefined,undefined,undefined,()=>fitView(undefined,false,viewport))
       else drawEdges();
@@ -858,7 +886,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       updateToolbar();
       updateLinkHint();
       hintEl.style.display = (state.model.entities.length||state.model.relationships.length||state.model.isas.length) ? 'none' : 'block';
-      saveDraft();
+      saveDraft(!opts.synced||pruned);
     }
     function updateToolbar() {
       const u = root.querySelector<HTMLButtonElement>('[data-act="undo"]');
@@ -910,12 +938,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     function showCardMenu(relId:string,pid:string,rect:DOMRect) {nkMenus.card({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},relId,pid,rect,getRel(relId)?.participants.find(p=>p.id===pid))}
     function showIsaMenu(isaId:string,rect:DOMRect) {const isa=getIsa(isaId);if(isa)nkMenus.isa({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},isaId,rect,isaConstraint(isa))}
-    function showNodeMenu(ntype:string,id:string) {const anchor=ntype==='isa'?[...overlayEl.querySelectorAll<HTMLElement>('.isa-label')].find(x=>x.dataset.node===id):nodeById.get(id);
+    function showNodeMenu(ntype:string,id:string) {const anchor=ntype==='isa'?paintEdges.isaLabels.get(id):nodeById.get(id);
         nkMenus.node({canvasEl,edgeMenuEl,menuEl,ui,EDGE_POP,hideNodeMenu,hideEdgeMenu},ntype,id,anchor||null,!!getNode(ntype,id))}
     /* ---------- 选择 ---------- */
     /* 只切换选中类，避免整块 DOM 重建造成一次闪烁 */
 
-    function paintSelection() {nkInteraction.paint(state,nodeById,attrElements,overlayEl);}
+    function paintSelection() {nkInteraction.paint(state,nodeById,attrElements,overlayEl,paintEdges.isaLabels);}
     function select(ntype:string|null,id?:string,attrId?:string|null) {nkInteraction.select(state,ntype,id,attrId);paintSelection();renderOutline();renderInspector();updateToolbar();}
 
     /* ---------- 新建元素 ---------- */
@@ -961,9 +989,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return {x:right+350,y};
     }
     function addEntity(opts?:{center?:Point,focusName?:boolean}) {const c=opts?.center||viewCenter(),n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
-        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();if(opts?.focusName)focusInspectorName();return n}
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh({synced:true});if(opts?.focusName)focusInspectorName();return n}
     function addRelationship() {const c=viewCenter(),n=nkMutations.insert(state.model,'relationship',vacant(c.x,c.y),uid,uniqueFrom)
-        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh();return n}
+        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh({synced:true});return n}
 
     function focusInspectorName() {
       later(function () {
@@ -980,7 +1008,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     function addAttribute(ownerKind:string,ownerId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,undefined,undefined,true,live.suffix,uid,util.uniqueName)
-          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
           focusInspectorName()
           if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
     /* 工具栏 / 左栏的「＋ 属性」：按当前选中推断归属 */
@@ -997,19 +1025,33 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         return i.parentId && i.childIds && i.childIds.length > 0;
       });
     }
+    const impacts=__EXAM__?undefined:impactPreview(root,signal,()=>state.model,kind=>{
+      const room=(DDB as Runtime & {room:{initial:(key:string)=>unknown}}).room
+      return room.initial(kind)
+    },WS.t,ui)
     function deleteSelected() {nkRecords.remove(state,getNode,delNode,delAttribute,delChild)}
     function delNode(ntype:string,id:string) {const n=getNode(ntype,id);if(!n)return
         const del=()=>{if(getNode(ntype,id)!==n)return
-          nkMutations.remove(state.model,ntype,id);state.selected=null;state.selectedAttr=null;dirty=true;pushNow();refresh()
+          nkMutations.remove(state.model,ntype,id);state.selected=null;state.selectedAttr=null;dirty=true;pushNow();refresh({synced:true})
           if(ntype==='entity')ui.toast('已删除实体 '+n.name,'ok')}
+        if(impacts)return impacts.deleting({kind:ntype,id},del)
         const count=ntype==='entity'&&state.model.relationships.filter(r=>r.participants.some(p=>p.entityId===id)).length
         if(count)ui.confirm({title:'删除实体',message:'删除「'+n.name+'」会同时移除它在 '+count+' 个关系中的参与端。确定继续？',okLabel:'删除',danger:true}).then(ok=>{if(ok)del()})
         else del()}
 
-    function delAttribute(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,false,live.suffix,uid,util.uniqueName)
-          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
-
-          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+    function delAttribute(ownerKind:string,ownerId:string,attrId:string,childId?:string) {
+      const owner=ownerKind==='entity'?getEntity(ownerId):getRel(ownerId)
+      const item=owner&&findAttrById(owner,childId||attrId)
+      if(!owner||!item)return
+      const apply=()=>{
+        const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,childId,false,live.suffix,uid,util.uniqueName)
+        if(!change||findAttrById(owner,item.id))return
+        if(ownerKind==='entity')removeFieldKeys(state.model,ownerId,item)
+        state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
+      }
+      if(impacts)return impacts.deleting({kind:ownerKind,id:ownerId,field:item.id},apply)
+      apply()
+    }
 
     /* ---------- 几何位置 ---------- */
 
@@ -1179,7 +1221,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
           select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView,
           outputs:()=>{renderOutline();if(!__EXAM__){rebuildOutputs();renderChecks();renderSchema()}}});}
-    function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh()});}
+    function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh({synced:true})});}
     function dblClick(e:MouseEvent) {if(!(e.target instanceof Element)||e.defaultPrevented||state.linking||e.target.closest<HTMLElement>('[contenteditable=true]'))return;
         const el=nkHits.resolve(canvasEl,e)?.el||e.target;
         const attr=el.closest<HTMLElement>('[data-attr-node]');
@@ -1297,13 +1339,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,schemaSqlOf,schemaTextOf})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
-          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
+          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
 
           if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
-    function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,childId,false,live.suffix,uid,util.uniqueName)
-          if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
-
-          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+    function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string) {
+      delAttribute(ownerKind,ownerId,attrId,childId)
+    }
     function addParticipant(relId:string) {const rel=getRel(relId);if(!rel)return
         const occ=nkMutations.participate(state.model.entities,rel,uid)
         if(occ<0)return ui.toast('没有可添加的实体了','warn')
@@ -1413,6 +1454,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     },{signal});
     document.addEventListener('keydown', onKeyDown);
     function onLangChange() {
+      impacts?.hide()
       if (!__EXAM__) {
       rebuildOutputs();
       }
@@ -1460,9 +1502,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
       }
       function down(e:PointerEvent) {
-        if (e.pointerType === 'mouse') return;
-        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pts.size !== 2) return;
+        if(e.pointerType!=='touch'||!(e.target instanceof Element)||!canvasEl.contains(e.target)||
+           e.target.closest('.nk-map,input,textarea,select,[contenteditable=true]'))return
+        pts.set(e.pointerId, { x:e.clientX, y:e.clientY })
+        if(pts.size!==2)return
+        // The second finger owns the gesture. Release the first finger's drag
+        // lease or pan before group selection can intercept the pinch.
+        board.cancelGesture()
+        if(drag||attrDrag)pointerUp(new PointerEvent('pointercancel',{pointerId:(drag||attrDrag)!.pointerId}))
+        if(pan){pan=null;canvasEl.classList.remove('panning')}
         const list = Array.from(pts.values());
         const r = canvasEl.getBoundingClientRect();
         active = true;
@@ -1486,8 +1534,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         state.view.s = ns;
         state.view.x = m.x - wx * ns;
         state.view.y = m.y - wy * ns;
+        // A pinch only changes the camera. Reuse world geometry and worker slots.
         applyView();
-        drawEdges();
         e.preventDefault(); e.stopPropagation();
       }
       function up(e:PointerEvent) {
@@ -1498,13 +1546,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       function swallowClick(e:MouseEvent) {
         if (Date.now() < swallowUntil) { e.preventDefault(); e.stopPropagation(); }
       }
-      canvasEl.addEventListener('pointerdown', down, true);
+      function cancelPinch(){active=false;pts.clear()}
+      window.addEventListener('blur',cancelPinch,{signal})
+      window.addEventListener('pointerdown', down, true);
       window.addEventListener('pointermove', move, { passive: false, capture: true });
       window.addEventListener('pointerup', up, true);
       window.addEventListener('pointercancel', up, true);
       canvasEl.addEventListener('click', swallowClick, true);
       return function () {
-        canvasEl.removeEventListener('pointerdown', down, true);
+        window.removeEventListener('pointerdown', down, true);
         window.removeEventListener('pointermove', move, true);
         window.removeEventListener('pointerup', up, true);
         window.removeEventListener('pointercancel', up, true);

@@ -1,3 +1,4 @@
+import {boardViews} from './board-views'
 import {fields} from './field-tree'
 import {bindBoardKeys} from './keymap'
 import {placementDialog} from './component-placement'
@@ -16,6 +17,7 @@ type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
 type Mark=XY&{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
+  views:ReturnType<typeof boardViews>,
   canvas:HTMLElement,distribute:(ids:string[],fieldId:string|null,mode:string)=>void,
   guides:Snap,geometry:()=>Record<string,XY&{w:number,h:number}>,siblings:(id:string)=>XY[],
   t:(a:string,b:string,c:string)=>string,root:HTMLElement,ids:Set<string>,list:()=>Item[],selected:()=>Item[],locked:(id:string)=>boolean,
@@ -560,6 +562,8 @@ function controls(c:Board){
       () => document.documentElement.classList.add('ws-focus'),
       view,
     );
+    btn(t('Previous view','Vista precedente','上个视角'),c.views.back,view,c.views.available())
+    actions.push(c.views.menu(nodes.map(n=>n.id),close))
     toggle('map', t('Show minimap', 'Mostra minimappa', '显示小地图'), paint);
     heading(t('Connections', 'Collegamenti', '连线'));
     toggle('bridges', t('Draw bridges at crossings', 'Mostra ponti agli incroci', '交叉处显示跨线桥'), edges);
@@ -587,6 +591,7 @@ function controls(c:Board){
     );
     btn(t('Open report', 'Apri relazione', '打开报告'), () => (location.hash = '#/tools/report'), output);
     const shortcuts=[
+      ['Shift + V',t('Previous view','Vista precedente','上个视角')],
       ['Shift', t('Drag to select', 'Trascina per selezionare', '拖动框选')],
       ['Alt', t('Drag labels or cardinalities', 'Trascina etichette o cardinalità', '拖动名称或基数')],
       [
@@ -626,7 +631,7 @@ function controls(c:Board){
     d.showModal()
     d.querySelector<HTMLElement>(search?'input[type=search]':'.ct-tabs button')?.focus()
   }
-  bindBoardKeys(root,{copy,paste,lock,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
+  bindBoardKeys(root,{copy,paste,lock,'previous-view':c.views.back,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
   return {copy,paste,lock,panel,annotations,busy:()=>moving,
     destroy:()=>{for(const d of dialogs)d.close();elements.clear()}}
 }
@@ -637,11 +642,12 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
   findAttr:(id:string)=>Field|undefined
   moveView?:(v:XY&{s:number})=>void
+  guest:()=>boolean
 }
-declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
+declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
@@ -749,7 +755,7 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
       markers.delete(el);pendingMarkers.delete(el);onScreen.delete(el)
     }
   })
-  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes'))observer.observe(layer,{childList:true})
+  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes,#erOverlay'))observer.observe(layer,{childList:true})
   let renderCards:((bounds?:{left:number,top:number,right:number,bottom:number})=>void)|undefined
   function paint() {
     const v=state.view
@@ -814,14 +820,22 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
     paint();
   }
 
-  const controller=controls({canvas,distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
+  const views=boardViews({canvas,geometry,t,project:()=>guest()?null:WS.id,
+    read:()=>state.view,load:key=>WS.json(key,[]),save:(key,rows)=>WS.set(key,rows),
+    move:view=>{
+      follow=null
+      if(moveView)moveView(view)
+      else {Object.assign(state.view,view);applyView()}
+    }
+  })
+  const controller=controls({views,canvas,distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
       findAttr,resetCache,edges,fitView,changed,paint,marks,point,uid,center,
       ask:(...args)=>WS.ask(...args),members:()=>[...new Set(Array.from(remote.values(),p=>p.name))],nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
   const {copy,paste,lock,panel}=controller;
 
   tool.onclick = () => panel();
 
-  const gestures=bind({track,nodeById,guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
+  const gestures=bind({previousView:views.back,track,nodeById,guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
       paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
       inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
       busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
@@ -861,7 +875,7 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
     }
   }
   return {
-    paint,track,viewport,guides,cardViewport(render:typeof renderCards){renderCards=render},selection:()=>selected().map(n=>n.id),
+    cancelGesture:gestures.cancel,observeView:views.observe,paint,track,viewport,guides,cardViewport(render:typeof renderCards){renderCards=render},selection:()=>selected().map(n=>n.id),
     config,
     locked,
     cursor,

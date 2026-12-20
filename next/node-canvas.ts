@@ -39,7 +39,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     #erCanvas #erNodes > .er-node,#erCanvas #erNodes .nk-diamond,
     #erCanvas #erAttrNodes > .er-attr-node{transition:none!important}
     #erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}
-    #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled],#erOverlay > .er-card[data-er-culled]:not(:focus){display:none!important}
+    #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled],#erOverlay > :is(.er-card,.isa-label)[data-er-culled]:not(:focus){display:none!important}
   }`
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0

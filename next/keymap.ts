@@ -10,7 +10,7 @@ declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<voi
 declare const __EXAM__:boolean
 const shared=['save-as','delete','left','right','present','zoom-selection','save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json']
 const actions:Record<string,string[]>={
-  er:[...shared,'copy','paste','search','lock','select-all','comments','add-child','add-entity','add-rel','add-attr-sel','export-png','export-svg'],
+  er:[...shared,'previous-view','copy','paste','search','lock','select-all','comments','add-child','add-entity','add-rel','add-attr-sel','export-png','export-svg'],
   noer:[...shared,'add-field','add-child','add-col','ref-mode'],
   ra:[...shared,...(__EXAM__?[]:['gen'])],
   translater:['save','save-as','present','open','add-table','copy','download','download-md','import']
@@ -20,6 +20,7 @@ function labels(t:Translate):Bindings{
     'save-as':t('Save a project copy (.nkdb)','Salva copia progetto (.nkdb)','项目另存为 .nkdb'),
     'add-child':t('Add subattribute','Aggiungi sottoattributo','添加子属性'),
     'add-field':t('Add field','Aggiungi campo','添加字段'),
+    'previous-view':t('Previous view','Vista precedente','上个视角'),
     'zoom-selection':t('Locate selection','Trova selezione','定位选中对象'),
     'select-all':t('Select all','Seleziona tutto','全选'),
     delete:t('Delete selection','Elimina selezione','删除选中对象'),
@@ -77,7 +78,7 @@ export function bindBoardKeys(root:HTMLElement,handlers:Record<string,()=>void>)
 Object.assign(window,{nkBindEditorKeys:bindBoardKeys})
 const standard:Bindings={'mod+s':'save','mod+y':'redo','mod+shift+z':'redo','mod+z':'undo',delete:'delete',backspace:'delete'}
 const defaults:Record<string,Bindings>={
-  er:{...standard,'mod+c':'copy','mod+v':'paste','mod+l':'lock','mod+f':'search','shift+1':'zoom-fit','shift+2':'zoom-selection'},
+  er:{...standard,'mod+c':'copy','mod+v':'paste','mod+l':'lock','mod+f':'search','shift+v':'previous-view','shift+1':'zoom-fit','shift+2':'zoom-selection'},
   noer:{...standard,l:'ref-mode'},ra:{...standard,l:'layout'},translater:{}
 }
 function display(key:string){

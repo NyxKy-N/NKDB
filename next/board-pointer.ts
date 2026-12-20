@@ -4,6 +4,7 @@ type Point={x:number,y:number}
 type Shape=Point&{id:string}
 type Label={id:string,labelX?:number,labelY?:number,bendX?:number,bendY?:number}
 type Context={
+ previousView:()=>void,
  track:(el:HTMLElement,x:number,y:number)=>void,nodeById:Map<string,HTMLElement>,
  guides:Snap,geometry:()=>Record<string,Point&{w:number,h:number}>,
  root:HTMLElement,canvas:HTMLElement,world:HTMLElement,state:{view:Point&{s:number},selected?:{id:string}|null,
@@ -174,6 +175,7 @@ function bind(c:Context){
       const fn=({c:c.copy,v:c.paste,l:c.lock,f:()=>c.panel(true)} as Record<string,()=>void>)[k]
       if(fn){stop(e);fn();return}
     }
+    if(!e.ctrlKey&&!e.metaKey&&e.shiftKey&&e.code==='KeyV'){stop(e);if(!e.repeat&&!gesture&&!c.occupied())c.previousView()}
     if(e.shiftKey&&e.code==='Digit1'){stop(e);c.fitView()}
     if(e.shiftKey&&e.code==='Digit2'){stop(e);const n=c.selected()[0];if(n)c.jump(n.x+85,n.y+40)}
     if(k==='escape'){finish(true);ids.clear();c.cancelFollow();c.paint()}
@@ -188,7 +190,7 @@ function bind(c:Context){
       path.classList.toggle('ws-hover',!!id&&(path.dataset.from===id||path.dataset.to===id))
   },{signal})
   return {
-    busy:()=>!!gesture,
+    busy:()=>!!gesture,cancel:()=>finish(true),
     yieldDrag(id:string|string[]){
       if((gesture?.kind==='group'&&Array.isArray(id))||(gesture?.kind==='label'&&gesture.a.id===id)){
         finish(true,true);return true

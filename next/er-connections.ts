@@ -14,17 +14,16 @@ type Tag='line'|'path'|'circle'|'polygon'
 type Recording={createElementNS:(namespace:string,tag:Tag)=>Primitive,appendChild:(item:Primitive)=>void,labels:(Point&{text:string,total?:boolean,role?:string,isa?:boolean})[]}
 type Stem={cls:string,parent:Shape,attr:Shape,line?:Primitive,p1:Point,p2:Point}
 type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
-type Layer=Recording|DocumentFragment
 type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
-declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording,paths?:ScenePath[],retained?:WeakMap<HTMLElement,HTMLElement>)=>IsaPath[]}
+declare const nkIsa:typeof import('./isa').nkIsa
 type IsaPath={id:string,d:string,filled:boolean}
 import type {RouteSegment,ScenePath} from './edges'
 import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  board:{track:(el:HTMLElement,x:number,y:number)=>void,cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
@@ -40,6 +39,7 @@ function cardinalities(host:HTMLElement){
   type Rows=Map<string,Map<string,Cardinality>>
   let rows:Rows=new Map()
   let cards:Cardinality[]=[]
+  let index:ViewportIndex<Cardinality,Cardinality>|undefined
   const visible=new Map<Cardinality,HTMLButtonElement>()
   let dirty=true,previous:CardBounds|undefined
   function move(view:Cardinality,x:number,y:number){
@@ -90,7 +90,9 @@ function cardinalities(host:HTMLElement){
       }
     }
     let cursor=host.firstChild
-    for(const view of cards){
+    const candidates=index&&bounds?
+      index.near(bounds.left,bounds.top,bounds.right,bounds.bottom):cards
+    for(const view of candidates){
       const hidden=outside(view)
       if(virtual&&hidden&&!visible.has(view))continue
       const button=visible.get(view)??mount(view)
@@ -114,7 +116,8 @@ function cardinalities(host:HTMLElement){
     }
     function finish(){
       rows=next;cards=list;dirty=true
-      return host.querySelector('.isa-label')
+      index=cards.length>512?new ViewportIndex():undefined
+      if(index)for(const card of cards)index.set(card,card)
     }
     return {add,finish}
   }
@@ -124,7 +127,7 @@ function cardinalities(host:HTMLElement){
   }
   function reposition(relId:string,pid:string,x:number,y:number){
     const view=rows.get(relId)?.get(pid)
-    if(view)move(view,x,y)
+    if(view){move(view,x,y);index?.set(view,view)}
   }
   return {frame,render,centre,reposition}
 }
@@ -132,24 +135,14 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
   const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
     const cards=cardinalities(overlayEl)
     board.cardViewport(cards.render)
-    const retained=new WeakMap<HTMLElement,HTMLElement>()
+    const isaLabels=new Map<string,HTMLButtonElement>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
       let current=start;
       for(let node=next.firstChild;node;){
         if(!current){layer.append(next);break;}
         const after=current.nextSibling, following=node.nextSibling;
-        if(node instanceof HTMLElement&&current instanceof HTMLElement&&
-            node.dataset.ntype==='isa'&&current.dataset.ntype==='isa'&&node.dataset.node===current.dataset.node){
-          // Reuse the same focusable target on rollback and coordinate changes.
-          if(current.style.left!==node.style.left)current.style.left=node.style.left
-          if(current.style.top!==node.style.top)current.style.top=node.style.top
-          if(current.className!==node.className)current.className=node.className
-          if(current.textContent!==node.textContent)current.textContent=node.textContent
-          if(current.ariaLabel!==node.ariaLabel)current.ariaLabel=node.ariaLabel
-          retained.set(node,current)
-          node.remove()
-        }else if(!current.isEqualNode(node))current.replaceWith(node)
+        if(!current.isEqualNode(node))current.replaceWith(node)
         else node.remove()
         current=after;
         node=following;
@@ -162,7 +155,6 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       const keyHits:KeyHit[]=[]
       const scene:ScenePath[]|undefined=!record&&raster?.nativeStems?[]:undefined
       const batch=record||document.createDocumentFragment()
-      const labels=record||document.createDocumentFragment()
       const mounted=record?null:cards.frame()
       let participantIds:{from:string,to:string}|undefined
       let participant:Participant|undefined
@@ -661,9 +653,54 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
       state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
-      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record,scene,retained);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
-      if(!scene)patchDrawing(edgesEl,batch,cursor);
-      patchDrawing(overlayEl,labels,mounted?.finish());
+      const used=new Set<string>()
+      const isaPaths=nkIsa.draw(state.model.isas,geo,{
+        line(id,x,y,u,v){
+          const line=makeLine(x,y,u,v,'isa')
+          if(!record)line.dataset.isa=id
+          emit(line)
+        },
+        curve(id,d){
+          const path=create('path')
+          path.setAttribute('d',d);path.setAttribute('class','e-line isa');path.setAttribute('fill','none')
+          if(!record)path.dataset.isa=id
+          emit(path)
+        },
+        triangle(id,points){
+          const triangle=create('polygon')
+          triangle.setAttribute('points',points);triangle.setAttribute('class','e-isa-tri')
+          triangle.dataset.isa=id
+          emit(triangle)
+        },
+        label(id,x,y,text){
+          if(record){record.labels.push({x,y,text:'('+text+')',isa:true});return}
+          used.add(id)
+          let el=isaLabels.get(id)
+          if(!el){
+            el=document.createElement('button')
+            el.type='button';el.className='isa-label'
+            el.dataset.node=id;el.dataset.ntype='isa'
+            isaLabels.set(id,el)
+          }
+          if(el.parentNode!==overlayEl)overlayEl.append(el)
+          const label=el
+          label.classList.toggle('selected',state.selected?.ntype==='isa'&&state.selected.id===id)
+          const aria=WS.t('Select generalization ','Seleziona generalizzazione ','选择泛化约束 ')+text
+          if(label.getAttribute('aria-label')!==aria)label.setAttribute('aria-label',aria)
+          if(label.textContent!=='('+text+')')label.textContent='('+text+')'
+          const move=(x:number,y:number)=>{
+            if(label.style.left!==x+'px')label.style.left=x+'px'
+            if(label.style.top!==y+'px')label.style.top=y+'px'
+            board.track(label,x,y)
+          }
+          move(x,y)
+          return move
+        }
+      },scene)
+      if(!(batch instanceof DocumentFragment))return
+      if(!scene)patchDrawing(edgesEl,batch,cursor)
+      for(const [id,el] of isaLabels)if(!used.has(id)){el.remove();isaLabels.delete(id)}
+      mounted?.finish()
       // Index the complete frame once, including freshly reconciled cardinalities.
       // Painting before labels arrive invalidates the index on the next camera event.
       paint();
@@ -672,5 +709,5 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       if(scene)raster?.update(attrStems,routes,scene)
     }
     raster?.onFailure(()=>paintEdges())
-    return Object.assign(paintEdges,{cardCentre:cards.centre,moveCard:cards.reposition})
+    return Object.assign(paintEdges,{isaLabels,cardCentre:cards.centre,moveCard:cards.reposition})
 }
