@@ -51,3 +51,15 @@ def observe_edges(page):
                 rect.y+(y*view.s+view.y)*rect.height/canvas.clientHeight]
       }
     })()""")
+
+
+def check_local_then_lose_context(page, selector="#erEdges"):
+    # Degrade to a real main-thread raster first. Losing that context must
+    # still reconstruct every vector from current model geometry.
+    page.wait_for_selector('canvas[data-edge-renderer=local]')
+    assert page.locator(selector+'[data-raster]').count()==1
+    assert page.evaluate('''()=>{
+      const c=document.querySelector('canvas[data-edge-renderer=local]')
+      return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x)
+    }''')
+    page.evaluate("document.querySelector('canvas[data-edge-renderer=local]').dispatchEvent(new Event('contextlost'))")

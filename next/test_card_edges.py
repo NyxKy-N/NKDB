@@ -1,5 +1,6 @@
 """Direct noER and designQT paths with equivalent runtime fallback."""
 import os
+from edge_probe import check_local_then_lose_context
 from playwright.sync_api import sync_playwright
 from edge_probe import observe_edges
 
@@ -23,6 +24,7 @@ with sync_playwright() as pw:
     assert page.evaluate("""()=>edgeFrame.vectors.length===2&&edgeFrame.vectors.every(v=>v.arrow?.length===3)
       &&edgeFrame.vectors.some(v=>v.path.includes(' C'))""")
     page.evaluate("edgeFrame.worker.onerror(new ErrorEvent('error'))")
+    check_local_then_lose_context(page,'#noerEdges')
     assert page.locator('#noerEdges path[marker-end]').count()==2
     assert page.locator('#noerEdges marker').count()==1
     page.evaluate("location.hash='#/tools/ra'")
@@ -31,6 +33,7 @@ with sync_playwright() as pw:
     assert not page.locator('#raEdges path').count()
     assert page.evaluate("""()=>edgeFrame.vectors.length===2&&edgeFrame.vectors.every(v=>v.path.includes(' C')&&v.dash.join(',')==='5,4')""")
     page.evaluate("edgeFrame.worker.onerror(new ErrorEvent('error'))")
+    check_local_then_lose_context(page,'#raEdges')
     assert page.locator('#raEdges path.slot').count()==2
     assert not errors,errors
     browser.close()

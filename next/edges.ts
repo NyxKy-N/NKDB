@@ -26,13 +26,14 @@ type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,
 type Job={changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // This function is serialized into an isolated worker, so it has no external dependencies.
-function rasterWorker(){
+function rasterWorker(target?:HTMLCanvasElement){
   let vectors:(Vector&{shape?:Path2D})[]=[]
   let lines:Float64Array=new Float64Array(0)
   let surface:OffscreenCanvas|undefined
   // A stationary camera needs only patched offsets retested against the
   // viewport. Never rescan tens of thousands of offscreen stems per drag.
   const visible=new Set<number>()
+  let lastRatio=0
   let l=NaN,r=NaN,t=NaN,b=NaN
   function classify(i:number){
     const x=lines[i],y=lines[i+1],u=lines[i+2],v=lines[i+3]
@@ -40,24 +41,59 @@ function rasterWorker(){
     else visible.add(i)
   }
   const arrow=new Path2D('M-9,-5 L1,0 L-9,5 Z')
-  self.onmessage=({data}:MessageEvent<Job>)=>{
+  return (data:Job)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
-    if(data.lines) lines=data.lines
+    const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
+    const left=(-x-4)/s,right=(w-x+4)/s,top=(-y-4)/s,bottom=(h-y+4)/s
+    const reset=data.lines||l!==left||r!==right||t!==top||b!==bottom
+    // A worker transfers ownership of its whole bitmap after each paint.
+    // Only the persistent main-thread layer can safely retain untouched pixels.
+    let region=!!(target&&!reset&&data.patch&&data.patch.length<=144&&
+      !data.changedVectors&&!data.vectors&&lastRatio===ratio&&
+      target.width===width&&target.height===height)
+    lastRatio=ratio
+    let x0=width,y0=height,x1=0,y1=0
+    if(data.lines)lines=data.lines
     if(data.patch){
       const patch=data.patch
-      for(let i=0;i<patch.length;i+=6)lines.set(patch.subarray(i+1,i+6),patch[i])
+      for(let i=0;i<patch.length;i+=6){
+        const j=patch[i]
+        if(region){
+          // Include both stroke footprints, with rounded device-pixel edges.
+          const pad=2+2*s*ratio
+          x0=Math.min(x0,Math.floor((x+s*Math.min(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio-pad))
+          y0=Math.min(y0,Math.floor((y+s*Math.min(lines[j+1],lines[j+3],patch[i+2],patch[i+4]))*ratio-pad))
+          x1=Math.max(x1,Math.ceil((x+s*Math.max(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio+pad))
+          y1=Math.max(y1,Math.ceil((y+s*Math.max(lines[j+1],lines[j+3],patch[i+2],patch[i+4]))*ratio+pad))
+        }
+        lines[j]=patch[i+1];lines[j+1]=patch[i+2];lines[j+2]=patch[i+3]
+        lines[j+3]=patch[i+4];lines[j+4]=patch[i+5]
+      }
     }
     if(data.vectors)vectors=data.vectors
     if(data.changedVectors)for(const [i,v] of data.changedVectors)vectors[i]=v
-    const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
-    if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
-    const ctx=surface.getContext('2d')!
+    if(target){
+      if(target.width!==width)target.width=width
+      if(target.height!==height)target.height=height
+    }else if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
+    const ctx=target?target.getContext('2d'):surface!.getContext('2d')
+    if(!ctx||ctx.isContextLost?.())throw Error('Canvas context lost')
+    if(target){
+      ctx.resetTransform()
+      x0=Math.max(0,x0);y0=Math.max(0,y0)
+      x1=Math.min(width,x1);y1=Math.min(height,y1)
+      region=region&&x1>x0&&y1>y0&&(x1-x0)*(y1-y0)<width*height*.4
+      if(region){
+        ctx.save()
+        ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip()
+        ctx.clearRect(x0,y0,x1-x0,y1-y0)
+      }else ctx.clearRect(0,0,width,height)
+    }
     ctx.setTransform(s*ratio,0,0,s*ratio,x*ratio,y*ratio)
     ctx.setLineDash([])
     ctx.lineCap='round'
-    const left=(-x-4)/s,right=(w-x+4)/s,top=(-y-4)/s,bottom=(h-y+4)/s
     const paths=ink.map(()=>new Path2D())
-    if(data.lines||l!==left||r!==right||t!==top||b!==bottom){
+    if(reset){
       l=left;r=right;t=top;b=bottom
       visible.clear()
       for(let i=0;i<lines.length;i+=5)classify(i)
@@ -106,7 +142,8 @@ function rasterWorker(){
         }
       }
     }
-    const bitmap=surface.transferToImageBitmap()
+    if(target){if(region)ctx.restore();return}
+    const bitmap=surface!.transferToImageBitmap()
     ;(self as unknown as {postMessage:(v:unknown,t:Transferable[])=>void}).postMessage({seq,bitmap},[bitmap])
   }
 }
@@ -144,16 +181,23 @@ function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
 }
 
 export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
-  if(!window.Worker||!window.OffscreenCanvas)return
-  const canvas=document.createElement('canvas')
-  canvas.style.cssText='position:absolute;inset:0;pointer-events:none;transform-origin:0 0'
-  canvas.setAttribute('aria-hidden','true')
-  // Consume the worker bitmap directly where supported. The 2D fallback
-  // replaces the whole frame in one pass so cleared routes never linger.
+  if(!window.Path2D)return
+  function newLayer(){
+    const layer=document.createElement('canvas')
+    layer.style.cssText='position:absolute;inset:0;pointer-events:none;transform-origin:0 0'
+    layer.setAttribute('aria-hidden','true')
+    layer.addEventListener('contextlost',failWorker)
+    return layer
+  }
+  let canvas=newLayer()
   let presenter:ImageBitmapRenderingContext|null=null
-  try{presenter=canvas.getContext('bitmaprenderer')}catch{}
-  const ctx=presenter?null:canvas.getContext('2d')
+  if(window.Worker&&window.OffscreenCanvas){
+    try{presenter=canvas.getContext('bitmaprenderer')}catch{}
+  }
+  let ctx=presenter?null:canvas.getContext('2d')
   if(!ctx&&!presenter)return
+  let local:ReturnType<typeof rasterWorker>|undefined
+  let timeout=0
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
   // Slot ownership changes only when the stem set changes. Coalesce multiple
@@ -203,12 +247,35 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   let recover:(()=>void)|undefined
   function failWorker(){
     if(disabled)return
+    if(!local&&host.isConnected){
+      try{
+        // A transferred buffer is detached. Rebuild all slots from scene
+        // geometry before accepting patches on the replacement layer.
+        clearTimeout(timeout)
+        worker?.terminate()
+        worker=undefined
+        busy=false
+        const fresh=newLayer()
+        ctx=fresh.getContext('2d')
+        if(!ctx)throw Error('No Canvas2D')
+        local=rasterWorker(fresh)
+        presenter=null
+        canvas.removeEventListener('contextlost',failWorker)
+        canvas.remove()
+        canvas=fresh
+        dirty=vectorDirty=true
+        schedule()
+        return
+      }catch{}
+    }
     stop()
-    // Reconcile visible SVG only if the worker has actually failed.
+    // Both raster paths failed. Reconcile SVG from the current model.
     if(host.isConnected)recover?.()
   }
   let cameraTimer=0
   function stop(){
+    clearTimeout(timeout)
+    canvas.removeEventListener('contextlost',failWorker)
     clearTimeout(cameraTimer)
     disabled=true
     host.removeEventListener('pointerover',hoverRoutes)
@@ -243,17 +310,30 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // thousands of hidden SVG lines between consecutive frames forces a repaint.
     if(!disabled&&active&&!busy&&!frame)frame=requestAnimationFrame(draw)
   }
+  function show(frame:Frame){
+    if(!canvas.dataset.edgeRenderer)canvas.dataset.edgeRenderer=local?"local":"worker"
+    presented=frame
+    canvas.style.width=frame.w+'px'
+    canvas.style.height=frame.h+'px'
+    canvas.hidden=false
+    if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
+  }
   let width=0,height=0
   function draw(){
     frame=0
     if(!active||disabled||!host.isConnected)return
     try{
-      if(!worker){
-        const url=URL.createObjectURL(new Blob(['('+rasterWorker.toString()+')()'],{type:'text/javascript'}))
+      if(!worker&&!local&&(!window.Worker||!window.OffscreenCanvas))local=rasterWorker(canvas)
+      if(!worker&&!local){
+        const url=URL.createObjectURL(new Blob(['const draw=('+rasterWorker.toString()+')();self.onmessage=e=>draw(e.data)'],{type:'text/javascript'}))
         try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
-        worker.onerror=failWorker
+        const source=worker
+        worker.onerror=e=>{e.preventDefault();if(worker===source)failWorker()}
+        worker.onmessageerror=()=>{if(worker===source)failWorker()}
         worker.onmessage=({data:{seq:id,bitmap}})=>{
           try{
+            if(worker!==source||disabled)return
+            clearTimeout(timeout)
             busy=false
             if(id===seq&&active&&!disabled&&requested&&position(requested)){
               if(canvas.width!==bitmap.width)canvas.width=bitmap.width
@@ -263,18 +343,14 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
                 ctx!.globalCompositeOperation='copy'
                 ctx!.drawImage(bitmap,0,0)
               }
-              presented=requested
-              canvas.style.width=presented.w+'px'
-              canvas.style.height=presented.h+'px'
-              canvas.hidden=false
-              if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
-              if(pending.size||pendingRoutes.size||changedVectors.size)patchFrame()
+              show(requested)
+              if(vectorDirty||pending.size||pendingRoutes.size||changedVectors.size)patchFrame()
             }else patchFrame()
           }catch{failWorker()}finally{bitmap.close()}
         }
-        host.prepend(canvas)
-        host.append(style)
       }
+      if(!canvas.parentNode)host.prepend(canvas)
+      if(!style.parentNode)host.append(style)
       if(!width||!height){width=host.clientWidth;height=host.clientHeight}
       if(!width||!height)return
       const padX=cameraTimer?Math.min(128,Math.ceil(width*.1)):0
@@ -324,9 +400,16 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       }
       pending.clear()
       pendingRoutes.clear()
+      if(local){
+        local(job)
+        if(position(requested))show(requested)
+        return
+      }
       busy=true
       const transfer=job.lines||job.patch
-      worker.postMessage(job,transfer?[transfer.buffer]:[])
+      // A terminated or stalled worker may never fire onerror.
+      timeout=window.setTimeout(failWorker,5000)
+      worker!.postMessage(job,transfer?[transfer.buffer]:[])
     }catch{failWorker()}
   }
   const resize=new ResizeObserver(()=>{width=host.clientWidth;height=host.clientHeight;schedule()})

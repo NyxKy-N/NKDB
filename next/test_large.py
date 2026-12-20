@@ -1,6 +1,6 @@
 """Run against the 4.0 preview, with a fresh Chromium profile."""
 import os
-from edge_probe import observe_edges
+from edge_probe import check_local_then_lose_context, observe_edges
 from playwright.sync_api import sync_playwright
 
 size=int(os.getenv("NKDB_LARGE_ENTITIES","180"))
@@ -84,6 +84,7 @@ with sync_playwright() as pw:
     page.reload()
     page.wait_for_selector('.ws-tabs')
     page.evaluate("location.hash='#/tools/er'")
+    check_local_then_lose_context(page)
     page.wait_for_selector('line.e-line.attr',state='attached')
     assert page.locator('line.e-line.attr').count()==size*5
     assert page.evaluate("getComputedStyle(document.querySelector('line.e-line.attr')).visibility==='visible'")

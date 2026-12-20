@@ -61,6 +61,29 @@ with sync_playwright() as pw:
       raster.destroy()
       return !holder.querySelector('canvas') && !svg.hasAttribute('data-raster') && svg.innerHTML===original
     }""")
+    # In a browser without Worker, patch a single stem over another stroke.
+    # Cleared pixels and the unmodified crossing must match a fresh redraw.
+    page.evaluate("""()=>{
+      const {holder,svg}=testCanvas
+      const worker=window.Worker
+      window.Worker=undefined
+      const layer=nkEdges(holder,svg,()=>({x:0,y:0,s:1}))
+      const stem=(x,y,a,b)=>({p1:{x,y},p2:{x:a,y:b},cls:'attr'})
+      const crossing=stem(60,0,60,160)
+      holder.style.setProperty('--edge-soft','green')
+      testCanvas.paint=y=>layer.update({crossing,moving:stem(10,y,110,y)})
+      testCanvas.paint(20)
+      testCanvas.finish=()=>{layer.destroy();window.Worker=worker}
+    }""")
+    page.wait_for_selector('canvas[data-edge-renderer=local]')
+    page.wait_for_function("testCanvas.pixel(40,20)[1]>0")
+    page.evaluate("testCanvas.paint(45)")
+    page.wait_for_function("testCanvas.pixel(40,45)[1]>0")
+    assert page.evaluate("""()=>{
+      const {pixel}=testCanvas
+      return pixel(40,20)[3]===0 && pixel(60,20)[1]>0 && pixel(60,140)[1]>0
+    }""")
+    page.evaluate("testCanvas.finish()")
     assert not errors,errors
     print('PASS 2x Canvas curves, arrows, ISA triangles, dots, latest view, original vectors')
     browser.close()

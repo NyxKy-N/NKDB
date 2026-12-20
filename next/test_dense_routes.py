@@ -1,5 +1,6 @@
 """Dense links share worker coordinates with the minimap and preserve SVG export."""
 import os
+from edge_probe import check_local_then_lose_context
 import xml.etree.ElementTree as ET
 from playwright.sync_api import sync_playwright
 
@@ -63,6 +64,7 @@ with sync_playwright() as pw:
     svg = ET.fromstring(waiting.value.path().read_bytes())
     assert len([p for p in svg.iter() if p.tag.endswith('path') and 'e-line' in p.get('class','').split()]) == 200
     page.evaluate("drawingWorker.onerror(new ErrorEvent('error'))")
+    check_local_then_lose_context(page)
     page.wait_for_function("document.querySelectorAll('#erEdges path[data-from]').length===200")
     assert page.evaluate("""()=>{
       const d=document.querySelector('#erEdges path[data-to=e0]').getAttribute('d')

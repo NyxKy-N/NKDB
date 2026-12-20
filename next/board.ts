@@ -774,13 +774,14 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
       const box=viewportSize??viewport(),pad=350*v.s+20
       const left=(-pad-v.x)/v.s,top=(-pad-v.y)/v.s
       const right=(box.width+pad-v.x)/v.s,bottom=(box.height+pad-v.y)/v.s
-      // A zoom into an already materialized tile needs no layout work.
-      // Keep at most one wider region. Refit on a pan beyond its boundary
-      // or a large scale jump so inert edit targets remain bounded.
+      // Pin the widest recent world tile across reciprocal zooms. Shrinking
+      // it on each scale jump remounted hundreds of native card controls.
+      // Bound the retained area on a large display and never extend it on pan.
+      const retain=onScreen.size<5000?5.25:2.5
       if(fullScan||!region||left<region.left||top<region.top||
           right>region.right||bottom>region.bottom||
-          region.right-region.left>2.5*(right-left)||
-          region.bottom-region.top>2.5*(bottom-top)){
+          region.right-region.left>retain*(right-left)||
+          region.bottom-region.top>retain*(bottom-top)){
         region={left,top,right,bottom}
         if(!fullScan){
           for(const el of onScreen)pendingMarkers.add(el)

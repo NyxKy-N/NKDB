@@ -67,8 +67,14 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   // synchronous style and layout queries after each pointer translation.
   const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
   let width=0,height=0
+  let lost=false
+  function onLost(){lost=true;clear()}
+  function onRestored(){lost=false;invalidate()}
+  sheet.addEventListener('contextlost',onLost)
+  sheet.addEventListener('contextrestored',onRestored)
   function draw(){
     frame=0
+    if(lost||ctx!.isContextLost?.())return clear()
     if(!width||!height){width=host.clientWidth;height=host.clientHeight}
     if(!width||!height)return clear()
     const {x,y,s}=view()
@@ -181,6 +187,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',invalidate)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
+    sheet.removeEventListener('contextlost',onLost)
+    sheet.removeEventListener('contextrestored',onRestored)
     clear();index.clear();grid.destroy();sheet.remove();css.remove();fallback.remove()
   }}
 }

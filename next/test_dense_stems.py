@@ -1,5 +1,6 @@
 """Exercise worker-only stems, vector export, selection and live worker loss."""
 import os
+from edge_probe import check_local_then_lose_context
 import xml.etree.ElementTree as ET
 from playwright.sync_api import sync_playwright
 
@@ -31,6 +32,7 @@ with sync_playwright() as pw:
     page.evaluate("""() => {
       for(const job of jobs)if(job.onerror)job.onerror(new ErrorEvent('error'))
     }""")
+    check_local_then_lose_context(page)
     page.wait_for_function("document.querySelectorAll('#erEdges line.attr').length===2250")
     assert page.locator('#erEdges[data-raster]').count()==0
     assert page.locator('#erNodes [data-node]').count()==450

@@ -2,34 +2,42 @@ import {ViewportIndex} from './viewport-index'
 import {captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
 type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
-function captions({el,w,h}:Mark,border:number){
+type TextPaint=Pick<Caption,'font'|'underline'|'offset'|'ink'|'bg'|'h'>&{pad:number}
+function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
   const labels:Caption[]=[]
   for(const label of el.children){
     if(!(label instanceof HTMLElement))return []
     const badge=label.classList.contains('er-attr-card')
     if(!badge&&!label.classList.contains('er-attr-name'))return []
-    const style=getComputedStyle(label)
-    if(style.display==='none')continue
-    const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
-    const text=label.textContent||''
-    const horizontal=parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
-    const vertical=parseFloat(style.paddingTop)+parseFloat(style.borderTopWidth)
-    const width=textWidth(text,font)+2*horizontal
-    const height=parseFloat(style.lineHeight)+2*vertical
-    if(!Number.isFinite(width+height)||!['none','underline'].includes(style.textDecorationLine))return []
+    const key=el.className+'|'+el.dataset.ownerKind+'|'+label.className
+    let paint=styles.get(key)
+    if(!paint){
+      const style=getComputedStyle(label)
+      if(style.display==='none')continue
+      const font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily
+      const pad=parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth)
+      const vertical=parseFloat(style.paddingTop)+parseFloat(style.borderTopWidth)
+      const height=parseFloat(style.lineHeight)+2*vertical
+      if(!Number.isFinite(pad+height)||!['none','underline'].includes(style.textDecorationLine))return []
+      paint={font,pad,h:height,underline:style.textDecorationLine==='underline'?style.textDecorationStyle:'',
+        offset:parseFloat(style.textUnderlineOffset)||2,ink:style.color,bg:style.backgroundColor}
+      if(styles.size>=128)styles.clear()
+      styles.set(key,paint)
+    }
+    const text=label.textContent||'',height=paint.h
+    const width=textWidth(text,paint.font)+2*paint.pad
     const anchor=captionAnchor(el.dataset.dir||'up',w,h,badge,height,border)
     const [dx,dy]=label.style.translate.split(/\s+/).map(parseFloat)
     const x=w/2+anchor.x+(dx||0)-(anchor.align==='end'?width:anchor.align==='middle'?width/2:0)
     const y=h/2+anchor.y+(dy||0)-height/2
-    labels.push({underline:style.textDecorationLine==='underline'?style.textDecorationStyle:'',
-      offset:parseFloat(style.textUnderlineOffset)||2,text,font,ink:style.color,bg:style.backgroundColor,
-      x,y,w:width,h:height})
+    labels.push({...paint,text,x,y,w:width})
   }
   return labels
 }
 export function attributes(host:HTMLElement,schedule:()=>void){
   const marks=new ViewportIndex<HTMLElement,Mark>()
   const palette=new Map<string,{line:string,bg:string,border:number}>()
+  const styles=new Map<string,TextPaint>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
   // Positions and hit sizes come from the same world rows used by the edge
   // router. Ignore transform writes and retain the spatial index across pans.
@@ -54,7 +62,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-dir','contenteditable','data-owner-kind']})
   for(const type of ['pointerover','pointerout','focusin','focusout'])host.addEventListener(type,schedule)
   return {
-    mark,reset(){palette.clear();cache=new WeakMap()},
+    mark,reset(){palette.clear();styles.clear();cache=new WeakMap()},
     destroy(){
       observer.disconnect();marks.clear()
       for(const type of ['pointerover','pointerout','focusin','focusout'])host.removeEventListener(type,schedule)
@@ -79,7 +87,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         }
         const {w,h}=mark
         if(!paint.border||w< h||h<=paint.border)continue
-        if(!labels){labels=captions(mark,paint.border);cache.set(el,labels)}
+        if(!labels){labels=captions(mark,paint.border,styles);cache.set(el,labels)}
         if(!labels.length)continue
         const d=paint.border/2
         c.beginPath();c.roundRect(a+d,b+d,w-2*d,h-2*d,h/2)
