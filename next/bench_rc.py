@@ -69,6 +69,19 @@ def measure(page, url, size):
       requestAnimationFrame(sampleFrame)
       location.hash='#/tools/er'
     }""", [size,topology])
+    if os.getenv('NKDB_BENCH_EDIT')=='1':
+        # Separate run so entering an editor never changes render or drag samples.
+        page.wait_for_function("window.firstNodeFrame!=null")
+        node=page.locator('#erNodes [data-node="e0"]')
+        node.dblclick(timeout=15000)
+        page.wait_for_function("""document.activeElement?.isContentEditable &&
+            document.activeElement.closest('[data-node="e0"]')!==null""",timeout=6000)
+        stats=page.evaluate("""()=>({edit:performance.now()-renderStart,first:firstNodeFrame,
+            bytes:performance.getEntriesByType('resource').reduce((n,r)=>n+r.transferSize,0)+
+              performance.getEntriesByType('navigation')[0].transferSize})""")
+        page.keyboard.press('Escape')
+        assert not errors,errors
+        return dict(mode=mode,size=size,topology=topology,**stats)
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     frames=int(os.getenv("NKDB_BENCH_FRAMES","30"))
     if not 30<=frames<=3600:
