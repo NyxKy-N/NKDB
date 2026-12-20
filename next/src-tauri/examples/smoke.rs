@@ -19,7 +19,10 @@ addEventListener('DOMContentLoaded',async()=>{
   const send=stage=>window.__TAURI_INTERNALS__.invoke('finish_smoke',{stage})
   let stage="boot"
   try {
+    if(!window.nkReady)throw Error()
+    stage="workspace initialization"
     await window.nkReady
+    stage="disk adapter"
     if(!window.nkDisk)throw Error()
     stage="legacy seed"
     if(!window.electronFixture&&!sessionStorage.getItem('seed')){
@@ -79,7 +82,11 @@ addEventListener('DOMContentLoaded',async()=>{
       if(localStorage.getItem('designerdb:v1:draft:er'))throw Error()
       await send("restored")
     }
-  }catch{await send(stage)}
+  }catch(error){
+    const reason=typeof error==='string'?error:error?.message
+    const code=typeof reason==='string'&&/^[a-zA-Z ]{1,60}$/.test(reason)?reason:(error?.name||'unknown')
+    await send(stage+' ('+code+')')
+  }
 })
 "#;
 fn main() {

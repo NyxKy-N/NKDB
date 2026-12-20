@@ -53,6 +53,14 @@ fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e),
     }
+    // On Windows an EFS-protected profile may not be copyable to %TEMP%.
+    // Create a sibling with the parent's inherited ACL and EFS policy. Never
+    // change attributes or create scratch files inside the original profile.
+    #[cfg(windows)]
+    let tmp = tempfile::Builder::new()
+        .prefix("nkdb-import-")
+        .tempdir_in(source.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    #[cfg(not(windows))]
     let tmp = tempfile::Builder::new().prefix("nkdb-import-").tempdir()?;
     let mut locks = Vec::new();
     for name in ["Local Storage", "IndexedDB"] {
@@ -68,6 +76,8 @@ fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<
         .env_remove("ELECTRON_RUN_AS_NODE")
         .status()?;
     if !status.success() {
+        #[cfg(debug_assertions)]
+        eprintln!("Reader exited with {:?}",status.code());
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     Ok(serde_json::from_slice(&fs::read(
@@ -151,7 +161,11 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>
             {
                 return Err(String::from("invalid profile"));
             }
-            let rows = extract(&source, &exe, script.path()).map_err(|_| "legacy import failed")?;
+            let rows = extract(&source, &exe, script.path()).map_err(|e| {
+                #[cfg(debug_assertions)]
+                eprintln!("Migration read failure: {:?} {:?}",e.kind(),e.raw_os_error());
+                "legacy import failed"
+            })?;
             results.extend(rows);
         }
         Ok(results)
