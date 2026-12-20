@@ -67,6 +67,32 @@ assert.equal(metrics.partitionReads-count,2)
 assert.ok(metrics.partitionHits>metrics.partitionReads)
 doc.transact(()=>patch(map,nested,before,true))
 verify(before)
+// Sparse patches preserve concurrent sibling edits. An immutable cache
+// must invalidate even on nested changes, and never leak a caller's edits.
+const bulk = {entities:Array.from({length:160},(_,i)=>({id:'node'+i,name:'N'+i,attributes:[{id:'a'+i,name:'old'}]})),
+  relationships:Array.from({length:128},(_,i)=>({id:'rel'+i,name:'link'+i}))}
+doc.transact(()=>patch(map,before,bulk,true))
+function populate(){
+  Y.applyUpdate(replica,Y.encodeStateAsUpdate(doc,Y.encodeStateVector(replica)))
+  return immutable()
+}
+const full=populate()
+full.relationships.splice(2,1)
+full.entities[5]={id:'edited'}
+assert.equal(immutable().entities[5].id,'node5')
+assert.equal(immutable().relationships.length,128)
+const single={...bulk,entities:bulk.entities.slice()}
+single.entities[127]={...single.entities[127],name:'renamed'}
+doc.transact(()=>patch(map,bulk,single))
+assert.equal(populate().entities[127].name,'renamed')
+const after={...single,entities:[...single.entities,{id:'added',name:'new'}]}
+doc.transact(()=>patch(map,single,after))
+assert.equal(populate().entities[160].id,'added')
+doc.transact(()=>map.get('entities').get('node42').get('attributes').get('a42').get('name').insert(3,'!'))
+assert.equal(populate().entities[42].attributes[0].name,'old!')
+doc.transact(()=>patch(map,after,single))
+assert.equal(populate().entities.length,160)
+assert.equal(immutable().entities[42].attributes[0].name,'old!')
 doc.destroy()
 replica.destroy()
 `

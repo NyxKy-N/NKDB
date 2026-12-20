@@ -64,7 +64,7 @@ export type HostEditor={
   lock():void
 }
 type Callbacks=HostEditor & {
-  overview?(model:import('../tools/collab/overview').Overview,request:(x:number,y:number)=>void):void
+  overview?(model:import('../tools/collab/overview').Overview,request:(x:number,y:number,requestId?:number)=>void):void
   tile?(model:import('../tools/collab/overview').Overview):void
   historyFull():void
   initial(key:string):Model|null

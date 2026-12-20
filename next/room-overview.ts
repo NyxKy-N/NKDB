@@ -3,7 +3,7 @@ import type {Translate} from './projects'
 
 // A separate, read-only view over the canvas while the editor is inert.
 // Its camera and coordinates are not part of an editor draft or room state.
-export function roomOverview(model:Overview,t:Translate,request:(x:number,y:number)=>void){
+export function roomOverview(model:Overview,t:Translate,request:(x:number,y:number,requestId?:number)=>void){
   const area=document.querySelector<HTMLElement>('#erCanvas')
   if(!area)return
   const panel=document.createElement('section')
@@ -46,47 +46,75 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     ctx.font='600 18px system-ui'
     ctx.textAlign='center'
     ctx.textBaseline='middle'
+    const bg=color('panel'),ink=color('ink')
     for(const [u,v,name] of model.nodes){
-      ctx.fillStyle=color('panel')
+      if((u+94)*z+x<0||(u-94)*z+x>width||(v+24)*z+y<0||(v-24)*z+y>height)continue
+      ctx.fillStyle=bg
       ctx.beginPath()
       ctx.roundRect(u-94,v-24,188,48,8)
       ctx.fill()
       ctx.stroke()
-      ctx.fillStyle=color('ink')
+      ctx.fillStyle=ink
       ctx.fillText(name,u,v,168)
     }
     ctx.restore()
   }
   const schedule=()=>{frame ||= requestAnimationFrame(draw)}
-  let timer=0
+  let timer=0,retry=0,serial=0
   const initial=model
-  // The host limits region requests. Avoid spending the quota on repeated
-  // pointer-up events at the same centre. Permit retries after packet loss.
-  let target:{x:number,y:number,at:number,loaded:boolean}|undefined
-  function ask(){
-    clearTimeout(timer)
-    timer=window.setTimeout(()=>{
-      const u=Math.round((width/2-x)/z),v=Math.round((height/2-y)/z)
-      const now=performance.now()
-      if(target&&target.x===u&&target.y===v&&(target.loaded||now-target.at<1000))return
-      target={x:u,y:v,at:now,loaded:false}
-      request(u,v)
-    },220)
-  }
+  const cache=new Map<string,Overview>()
+  let target:{key:string,id:number,at:number,loaded:boolean}|undefined
+  let tagged=false,legacyInFlight=0
+  function key(){return Math.round((width/2-x)/z)+','+Math.round((height/2-y)/z)}
   function show(tile:Overview){
     model=tile
     xs=tile.nodes.map(n=>n[0]);ys=tile.nodes.map(n=>n[1])
     schedule()
   }
+  function ask(){
+    clearTimeout(timer)
+    timer=window.setTimeout(()=>{
+      const now=performance.now(),centre=key()
+      if(target&&target.key===centre&&(target.loaded||now-target.at<1000))return
+      clearTimeout(retry)
+      const id=++serial
+      target={key:centre,id,at:now,loaded:false}
+      delete panel.dataset.region
+      const cached=cache.get(centre)
+      if(cached){
+        target.loaded=true
+        panel.dataset.region='loaded'
+        show(cached)
+        return
+      }
+      const u=Math.round((width/2-x)/z),v=Math.round((height/2-y)/z)
+      request(u,v,id)
+      // Older hosts ignore extended requests. Never have two untagged
+      // requests in flight, as their replies cannot be distinguished.
+      retry=window.setTimeout(()=>{
+        if(target?.id!==id||target.loaded||key()!==centre)return
+        if(tagged)request(u,v,id)
+        else if(!legacyInFlight){legacyInFlight=id;request(u,v)}
+      },800)
+    },220)
+  }
   function update(tile:Overview){
-    // Fit, resize and dismissal invalidate replies still in transit.
-    if(!target)return
+    const id=tile.requestId??legacyInFlight
+    if(tile.requestId!==undefined)tagged=true
+    else legacyInFlight=0
+    // Also reject late replies during the debounce window before the
+    // next request has been sent, and after Fit, resize or dismissal.
+    if(!target||target.loaded||target.id!==id||target.key!==key())return
+    clearTimeout(retry)
     target.loaded=true
+    if(cache.size>=8)cache.delete(cache.keys().next().value!)
+    cache.set(target.key,tile)
     panel.dataset.region='loaded'
     show(tile)
   }
   const fit=()=>{
     clearTimeout(timer)
+    clearTimeout(retry)
     target=undefined
     show(initial)
     delete panel.dataset.region
@@ -94,7 +122,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     Object.assign(panel.style,{left:bounds.x+'px',top:bounds.y+'px',width:bounds.width+'px',height:bounds.height+'px'})
     width=canvas.clientWidth
     height=canvas.clientHeight
-    const pixel=Math.min(devicePixelRatio||1,2)
+    const pixel=Math.min(devicePixelRatio||1,2,4096/Math.max(1,width,height))
     canvas.width=Math.round(width*pixel)
     canvas.height=Math.round(height*pixel)
     ctx.setTransform(pixel,0,0,pixel,0,0)
@@ -108,6 +136,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     x=u+(x-u)*target/z
     y=v+(y-v)*target/z
     z=target
+    if(u!==width/2||v!==height/2)ask()
     schedule()
   }
   const controls:[string,string,()=>void][]=[
@@ -164,6 +193,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   fit()
   return Object.assign(()=>{
     clearTimeout(timer)
+    clearTimeout(retry)
     target=undefined
     resize.disconnect()
     cancelAnimationFrame(frame)

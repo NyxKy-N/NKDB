@@ -594,7 +594,7 @@ window.startCollab = async function (ui, invite) {
   // Bound paint coalescing from the first update; finish early when all
   // known writers contributed. Do not accelerate retries or initial sync.
   const writers=new Set<string>();
-  let coalescing=false;
+  let coalescing=false, lastLocalEdit=-Infinity;
   function queuePaint(origin: unknown) {
     if (!pending) {
       // Large models need one layout per concurrent burst, including
@@ -603,7 +603,12 @@ window.startCollab = async function (ui, invite) {
       coalescing=ready && (dense || members.size>=5) && valid(origin);
       // The initial document is already complete after assembly. There
       // is no local gesture to coalesce until the editor is unlocked.
-      pending=setTimeout(render,!ready ? 0 : dense && coalescing ? 40 : document.hidden || members.size>=5 ? 16 : 8);
+      // A local edit racing a room-wide burst can otherwise cause two
+      // complete editor passes. Give late writers up to two extra frames.
+      // A single incoming edit with no local activity keeps its usual delay.
+      const concurrent=coalescing && members.size>=5 && performance.now()-lastLocalEdit<80
+      const delay=dense && coalescing ? 40 : concurrent ? 48 : document.hidden || members.size>=5 ? 16 : 8
+      pending=setTimeout(render,ready ? delay : 0);
     }
     if (!coalescing || !valid(origin) || !members.has(origin)) return;
     writers.add(origin);
@@ -611,8 +616,13 @@ window.startCollab = async function (ui, invite) {
     for(const id of members.keys())if(!writers.has(id))return;
     coalescing=false;
     metrics.completeBursts++;
-    clearTimeout(pending);
-    pending=setTimeout(render,0);
+    // Do not pay a full timer turn (or a background-tab clamp) when every
+    // writer has contributed. Leave pending set until the microtask so other
+    // updates in this transaction still coalesce and teardown can cancel it.
+    const queued=pending;
+    queueMicrotask(()=>{
+      if(!stopped && pending===queued)render();
+    });
   }
   function render() {
     writers.clear();
@@ -925,6 +935,7 @@ window.startCollab = async function (ui, invite) {
       localTimer = undefined;
       save();
     }, 300);
+    if (origin==='local') lastLocalEdit=lastMutation;
     if (bytes && valid(origin) && direct.size && relay?.connected) {
       let packet;
       for (const id of peers.keys())
@@ -1201,10 +1212,10 @@ window.startCollab = async function (ui, invite) {
         const hint=overview(body);
         if (hint) {
           previewSender=id;
-          ui.overview(hint,(x,y)=>{
+          ui.overview(hint,(x,y,requestId)=>{
             const now=performance.now();
             if(stopped||ready||pending||now<requestAt||!partition.expecting(id))return;
-            const request=requestPoint(x,y);
+            const request=requestPoint(x,y,requestId);
             if(request){requestAt=now+200;void send(id,request)}
           });
           metrics.previewMs=Math.round(performance.now()-started);

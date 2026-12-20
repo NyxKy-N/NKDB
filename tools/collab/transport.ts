@@ -123,7 +123,11 @@ export async function frames(bytes:Bytes, threshold=4096) {
 }
 export function assembly() {
   const pool = new Map<string, Transfer>();
+  // A replay can arrive after the original completed. Do not allocate a
+  // second partial document or schedule repairs for the now "missing" rest.
+  const completed = new Map<string, number>();
   function prune() {
+    for (const [key, until] of completed) if (until <= Date.now()) completed.delete(key);
     for (const [key, v] of pool) if (v.until < Date.now()) pool.delete(key);
   }
   return {
@@ -145,6 +149,7 @@ export function assembly() {
         offset = h.getUint32(10);
       if (n > limit || offset >= n || offset % size || frame.length !== 14 + Math.min(size, n - offset))
         return;
+      if ((completed.get(key) ?? 0) > Date.now()) return;
       let v=pool.get(key);
       if (!v || v.until <= Date.now()) {
         if(v)pool.delete(key);
@@ -163,6 +168,8 @@ export function assembly() {
       v.data.set(frame.subarray(14), offset);
       if (v.seen.size !== Math.ceil(n / size)) return;
       pool.delete(key);
+      if(completed.size>=256)completed.delete(completed.keys().next().value!);
+      completed.set(key,Date.now()+6000);
       if (!v.gzip) return v.data;
       if (v.gzip !== 1) throw Error('Unknown compression');
       return globalThis.DecompressionStream ? gzip(v.data, DecompressionStream) : inflateBounded(v.data);

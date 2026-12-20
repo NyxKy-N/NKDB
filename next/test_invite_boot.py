@@ -47,21 +47,26 @@ with sync_playwright() as pw:
                 page.evaluate("""() => {
                   window.tile={nodes:[[40,40,'preview']],edges:[],total:2500,links:0}
                   window.requests=[]
-                  guest.overview(tile,(x,y)=>requests.push([x,y]))
+                  guest.overview(tile,(x,y,id)=>requests.push([x,y,id]))
                 }""")
                 canvas=page.locator('.nk-room-preview canvas')
                 canvas.press("ArrowRight")
                 page.wait_for_function("requests.length===1")
                 canvas.press("0")
-                page.evaluate("guest.tile(tile)")
+                page.evaluate("guest.tile({...tile,requestId:requests[0][2]})")
                 assert page.locator(".nk-room-preview").get_attribute("data-region") is None
                 canvas.press("ArrowRight")
                 page.wait_for_function("requests.length===2")
-                page.evaluate("guest.tile(tile)")
+                canvas.press("ArrowRight")
+                page.wait_for_function("requests.length===3")
+                page.evaluate("guest.tile({...tile,requestId:requests[1][2]})")
+                assert page.locator(".nk-room-preview").get_attribute("data-region") is None
+                page.evaluate("guest.tile({...tile,requestId:requests[2][2]})")
+                assert page.locator(".nk-room-preview").get_attribute("data-region")=="loaded"
                 canvas.press("ArrowLeft")
                 canvas.press("ArrowRight")
                 page.wait_for_timeout(350)
-                assert page.evaluate("requests.length") == 2
+                assert page.evaluate("requests.length") == 3
                 page.evaluate("guest.fail()")
                 assert not page.locator('.nk-room-preview').count()
             else:

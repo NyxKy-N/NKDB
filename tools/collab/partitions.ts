@@ -113,7 +113,9 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
       }
       const job=retry
       job.tail ||= tail
-      function schedule(delay=(job.tail?120:520)*2**job.round){
+      // An initial gap is cheap to report. Repeating it too quickly races
+      // the host while it builds the next guest's canvas or checkpoint.
+      function schedule(delay=job.round===0 ? (job.tail?120:520) : Math.min(2000,1600*2**(job.round-1))){
         clearTimeout(job.timer)
         if(job.round>=4)return
         job.timer=setTimeout(()=>{

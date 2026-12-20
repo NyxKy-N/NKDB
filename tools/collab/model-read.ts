@@ -4,7 +4,10 @@ import {sameSnapshot} from './snapshot'
 
 type Row = Y.Map<unknown>
 type Data = Record<string,unknown>
-type ReadRow = (row:Row) => Data
+type ReadRow = ((row:Row) => Data) & {
+  cachedList?(list:Row):Data[]|undefined
+  rememberList?(list:Row,entries:Data[]):void
+}
 type Metrics = {partitionReads:number,partitionHits:number}
 type Entry = [id:string,row:Row,order:number]
 
@@ -13,8 +16,12 @@ type Entry = [id:string,row:Row,order:number]
 // Invalidate all ancestors, including nested text, undo and remote deletes.
 export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false):ReadRow {
   const rows = new WeakMap<object,Data>();
+  const lists = new WeakMap<object,Data[]>();
   doc.on('afterTransaction', tx => {
-    for (const type of tx.changedParentTypes.keys()) rows.delete(type);
+    for (const type of tx.changedParentTypes.keys()) {
+      rows.delete(type);
+      lists.delete(type);
+    }
   });
   // A normalizing editor reads nested values and constructs its own tree.
   // Never expose mutable cache data, even when malformed input places an
@@ -35,7 +42,7 @@ export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false)
     for (const field in value) copy[field] = detach((value as Data)[field]);
     return copy;
   }
-  return (row) => {
+  const readOne:ReadRow = (row) => {
     let value = rows.get(row);
     if (!value) {
       value = read<Data>(row, 1, true);
@@ -47,6 +54,19 @@ export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false)
     // the fresh outer list, never a property of the frozen cache.
     return normalizesInput ? value : detach(value) as Data;
   };
+  if(normalizesInput) {
+    // All cached rows are immutable. Reuse an unchanged list's validated
+    // order without walking every Y.Map, but keep the caller's array writable
+    // for reference cleanup (dangling FK / participants after a delete).
+    readOne.cachedList=list=>{
+      const hit=lists.get(list);
+      if(!hit)return;
+      metrics.partitionHits+=hit.length;
+      return hit.slice();
+    };
+    readOne.rememberList=(list,entries)=>lists.set(list,entries.slice());
+  }
+  return readOne;
 }
 const listFields = new Set([
   'attributes','participants','entities','relationships','isas','collections',
@@ -81,6 +101,9 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
       }
       if (!value.size) { result[field]=[]; continue; }
       if (value.size > 50000) throw Error('List too long');
+      const reusable=field!=='childIds' && value.size>=128 && readRow?.cachedList;
+      const cached=reusable && reusable(value);
+      if(cached){result[field]=cached;continue;}
       // Retain deterministic tie-breaking for concurrent inserts, but avoid
       // repeated Y.Map lookups and sorting already-ordered large collections.
       const entries:Entry[] = [];
@@ -93,12 +116,14 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
         entries.push(last = [id,row,order]);
       }
       if (!sorted) entries.sort((a,b)=>a[2]-b[2] || (a[0]<b[0]?-1:1));
-      result[field] = entries.map(([id, row]) => {
+      const decoded = entries.map(([id, row]) => {
         if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id');
         if (field === 'childIds') return id;
         if (row.get('id') !== id) throw Error('Row reference mismatch');
         return readRow ? readRow(row) : read(row, depth + 1, reset);
       });
+      result[field]=decoded;
+      if(reusable)readRow.rememberList?.(value,decoded as Data[]);
     } else {
       if (listFields.has(field)) throw Error('Invalid list');
       if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Invalid number');
@@ -134,7 +159,8 @@ export function snapshotEditor<T extends object>(view:T,previous:T):T {
         next[i]=JSON.parse(JSON.stringify(current[i]));
       }
       snapshot[key]=next || (prior.length===current.length ? prior : prior.slice(0,current.length));
-    } else if (current && typeof current==='object') snapshot[key]=JSON.parse(JSON.stringify(current));
+    } else if (current && typeof current==='object')
+      snapshot[key]=sameSnapshot(current,prior) ? prior : JSON.parse(JSON.stringify(current));
     if (snapshot[key]!==prior || !Object.hasOwn(previous,key)) changed=true;
   }
   return changed ? snapshot as T : previous;

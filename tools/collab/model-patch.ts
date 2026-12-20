@@ -49,8 +49,21 @@ export function patch(map:Y.Map<unknown>, before:RecordData, after:RecordData, r
     // Preserve remote deletions of populated lists, but allow a first insertion.
     if (!list && old && (prior.length || !value.length)) continue;
     if (!list) map.set(field, (list = new Y.Map<Y.Map<unknown>>()));
-    const prev = new Map(prior.map((x) => [key(x), x]));
-    value.forEach((item, index) => {
+    // snapshotEditor shares unchanged detached rows. A single drag or
+    // append does not require indexing every sibling, nor should it touch
+    // rows concurrently deleted on a peer. A reorder falls back to the
+    // ordinary keyed diff for the affected range.
+    let start=0,end=value.length;
+    if(!restoringOrder) {
+      while(start<end && start<prior.length && prior[start]===value[start])start++;
+      if(prior.length===end)
+        while(end>start && prior[end-1]===value[end-1])end--;
+    }
+    const prev = new Map<string,Entry|string>();
+    const priorEnd=prior.length===value.length?end:prior.length;
+    for(let i=start;i<priorEnd;i++)prev.set(key(prior[i]),prior[i]);
+    for(let index=start;index<end;index++) {
+      const item=value[index];
       const id = key(item);
       let row = list.get(id);
       if (!row && !prev.has(id)) {
@@ -63,7 +76,7 @@ export function patch(map:Y.Map<unknown>, before:RecordData, after:RecordData, r
       if (row && field !== 'childIds' && (restoringOrder || !sameSnapshot(prev.get(id),item)))
         patch(row, record(prev.get(id)), item, restoringOrder);
       prev.delete(id);
-    });
+    }
     for (const id of prev.keys()) list.delete(id);
   }
 }

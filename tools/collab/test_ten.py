@@ -42,7 +42,15 @@ async def run(port):
        constructor(url,...args){super('ws://127.0.0.1:TEST_PORT',...args)}
      }
      Object.defineProperty(window,'startCollab',{set(fn){window.runTestRoom=(ui,invite)=>{
-       window.modelForTest=ui.get;window.sizeForTest=()=>ui.peek().entities.length;return fn(ui,invite)
+       window.modelForTest=ui.get;window.sizeForTest=()=>ui.peek().entities.length
+       const set=ui.set
+       ui.set=function(...args){
+         const result=set.apply(this,args)
+         if(window.editStarted && !window.editApplied && sizeForTest()===window.expectedSize)
+           window.editApplied=performance.now()-window.editStarted
+         return result
+       }
+       return fn(ui,invite)
      }},get(){return window.runTestRoom}})
    """.replace("TEST_PORT", str(port))
             )
@@ -129,7 +137,12 @@ async def run(port):
         edited=perf_counter()
         await asyncio.gather(
             *(
-                p.evaluate("document.querySelector('[data-act=add-entity]').click()")
+                p.evaluate("""n=>{
+                    window.expectedSize=n
+                    window.editStarted=performance.now()
+                    document.querySelector('[data-act=add-entity]').click()
+                    if(sizeForTest()===n&&!window.editApplied)window.editApplied=performance.now()-window.editStarted
+                }""",expected)
                 for p in clients
             )
         )
@@ -141,6 +154,10 @@ async def run(port):
         )
         converged=perf_counter()
         final=await sample()
+        # This local clock excludes coordinator IPC and paint polling. Keep
+        # the original end-to-end timer and full equality checks as well.
+        local_ms=await asyncio.gather(*(p.evaluate('window.editApplied') for p in clients))
+        assert all(t is not None and t>=0 for t in local_ms), local_ms
         # Transfer one JSON string per profile, avoiding huge CDP object
         # graphs. Still compare every field of each decoded document.
         async def documents():
@@ -163,7 +180,7 @@ async def run(port):
         assert not errors, errors
         print("Local relay, aggregate app WebSocket payload and sampled JS heaps",
               dict(join_ms=round((joined-start)*1000), editable_ms=editable_ms, batch_ms=round((converged-edited)*1000),
-                   sent_bytes=sum(x[0] for x in final),
+                   editor_apply_ms=[round(t,1) for t in local_ms],sent_bytes=sum(x[0] for x in final),
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         # Collect phase data after timing, without exporting member IDs, URLs or content.
         phases=await asyncio.gather(*(p.evaluate("""()=>{
