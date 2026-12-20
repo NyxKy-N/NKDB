@@ -1,0 +1,122 @@
+/* Keep the actual card box stable for FLIP, reordering and SharedView. */
+.ws-shell .ws-row:has(> #query) {
+  gap: 8px;
+  margin-block: 14px 18px;
+  flex-wrap: wrap;
+}
+.ws-shell .ws-row > #query {
+  flex: 1 1 15rem;
+  min-width: 0;
+  max-width: 32rem;
+}
+.ws-shell .ws-row:has(> #query) > :is(input, select, button) {
+  min-height: 36px;
+  margin: 0;
+}
+html[data-nk-motion] .ws-shell .ws-cards > article[data-card] {
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: clamp(12px, 1.3vw, 18px);
+}
+html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ws-shell .ws-cards > article > small {
+  display: block;
+  line-height: 1.5;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.ws-shell .ws-cards > article > h2 {
+  font-size: 1.15rem;
+  line-height: 1.3;
+  text-wrap: pretty;
+}
+.ws-shell .ws-cards:not(.ws-list) .ws-preview {
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb,var(--accent) 5%,var(--panel));
+}
+.ws-shell .ws-preview > span {
+  border-color: color-mix(in srgb,var(--accent) 46%,var(--panel));
+}
+.ws-shell .ws-cards .ws-fold[open] {
+  flex-basis: 100%;
+  min-width: 0;
+  background: color-mix(in srgb,var(--ink) 3%,var(--panel));
+}
+.ws-shell .ws-cards [data-do^="purge:"],
+.ws-shell .ws-cards [data-do^="delete:"] { color: var(--danger, var(--ink)); }
+.ws-shell .ws-versions > div {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding-inline-end: 4px;
+}
+.ws-shell .ws-versions > summary {
+  line-height: 1.5;
+  padding-block: 4px;
+}
+.ws-shell .ws-versions[open] > summary { color: var(--accent-ink,var(--accent)); }
+.ws-shell .ws-versions section { font-variant-numeric: tabular-nums; }
+html[data-nk-motion] .ws-shell .ws-cards.ws-list { gap: 8px; }
+html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px; }
+@media screen and (min-width: 1040px) {
+  .ws-shell .ws-cards.ws-list article:has([data-do^="open:"]):not(:has([data-order-handle], .ws-fold[open])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(14rem, 42%);
+    column-gap: 18px;
+    align-items: center;
+  }
+  .ws-shell .ws-list article > :is(small,h2,p) { grid-column: 1; }
+  .ws-shell .ws-list article > .ws-row:has([data-do^="open:"]) {
+    grid-area: 1 / 2 / 3 / 3;
+    justify-content: flex-end;
+  }
+  .ws-shell .ws-list article > details { grid-column: 1 / -1; }
+}
+@media screen {
+  html[data-nk-motion] .workspace-prefs > :is(article,details) {
+    padding: 14px;
+    margin-block: 10px;
+    min-width: 0;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background-color: var(--panel);
+    overflow-wrap: anywhere;
+  }
+  .workspace-prefs > details > summary {
+    margin: 0;
+    line-height: 1.55;
+  }
+  .workspace-prefs > details[open] > summary {
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace-prefs > article > h2 { line-height: 1.55; }
+  .workspace-prefs .ws-toggle { min-height: 32px; }
+  .workspace-prefs .ws-toggle input { flex-shrink: 0; }
+  .workspace-prefs :is(button,input,select) { max-width: 100%; box-sizing: border-box; }
+  .workspace-prefs .ws-row > * { min-width: 0; }
+  .workspace-prefs .ws-guide progress { width: 100%; accent-color: var(--accent); }
+  .workspace-prefs .ws-guide ol { padding-inline-start: 22px; line-height: 1.6; }
+  :is(.workspace-prefs,.ws-shell) :is(summary,button,input,select):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+@media screen and (hover:hover) and (pointer:fine) {
+  html[data-nk-hover] .ws-shell .ws-cards > article:not(.ws-active):hover {
+    border-color: color-mix(in srgb,var(--accent) 55%,var(--line));
+  }
+  html[data-nk-hover] .ws-cards article:hover .ws-preview > span { border-color: var(--accent); }
+  html[data-nk-hover] .workspace-prefs > details > summary:hover { color: var(--accent-ink,var(--accent)); }
+}
+@media screen and (max-width: 580px) {
+  .ws-shell .ws-row > #query { flex-basis: 100%; max-width: none; }
+  .ws-shell .ws-row:has(> #query) > select { min-width: 0; flex: 1 1 6rem; }
+  .workspace-prefs .ws-toggle { width: 100%; min-height: 40px; }
+  .workspace-prefs #nickname { display: block; margin: 8px 0 0; width: 100%; }
+  .workspace-prefs :is(button,summary),.ws-cards :is(button,summary) { min-height: 38px; }
+}

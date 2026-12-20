@@ -1,3 +1,4 @@
+import polish from './workspace-polish.css?inline'
 import {spring as makeSpring,createTimeline,stagger,type Timeline} from 'animejs'
 import {policy} from './motion-policy'
 import type {Category,Entry,Motion} from './motion-api'
@@ -11,7 +12,7 @@ const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'d
 const decel='cubic-bezier(.2,.8,.25,1)'
 const spring=makeSpring({mass:1,stiffness:300,damping:26}).ease
 const sheet=document.createElement('style')
-sheet.textContent=style+surface
+sheet.textContent=style+surface+polish
 const running=new Map<HTMLElement,Animation>()
 const ghosts=new Set<HTMLElement>()
 const visited=new Set<string>()

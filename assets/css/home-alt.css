@@ -1329,3 +1329,39 @@ html[data-motion="off"] .ah-keys .ah-key {cursor:default!important;}
 @media(min-width:861px) and (max-width:1280px) {
   .ah-footer .ah-fcols { grid-template-columns:repeat(3,minmax(0,16vw)); gap:3vw; }
 }
+
+/* Quiet drafting surface with grouped application shortcuts. */
+.ah-hero-bg::after {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(circle,#6648ac24 1px,transparent 1.2px) center / 24px 24px;
+  mask-image:radial-gradient(ellipse at 60% 44%,black,transparent 68%);
+  transform:translateX(var(--halo-x,0));
+}
+.ah-nav-left .ah-pill { background:#6236c9!important; color:white; box-shadow:0 6px 20px #4d319e28; }
+.ah-nav-left .ah-pill:hover { background:#5125ae!important; }
+.ah-hero .ah-dock-link {
+  align-items:center; min-height:40px; padding:0 clamp(8px,1vw,18px);
+  border:1px solid #6c549638; border-radius:12px; background:#ffffff8a;
+  letter-spacing:0; transition:background-color .2s, border-color .2s;
+}
+.ah-hero .ah-dock-link b {letter-spacing:.015em;font-weight:600}
+.ah-hero .ah-dock-link i {color:#5536ba; opacity:1}
+.ah-hero .ah-dock-link span {display:none}
+.ah-hero .ah-dock-link:is(:hover,:focus-visible) {background:white;border-color:#7146d1}
+.ah-hero .ah-dock {gap:8px}
+.ah-hero .ah-hero-meta .ah-tiny {color:#464057}
+@media(min-width:861px) and (min-height:680px){
+  .ah-hero .ah-word {top:max(108px,14svh);font-size:min(32vw,32svh,610px)}
+  .ah-hero .ah-prod {width:min(32vw,46svh,650px);top:22svh}
+  .ah-hero .ah-dock-link {font-size:clamp(12px,.9vw,18px);min-height:clamp(42px,4.6svh,64px)}
+}
+@media(max-height:570px),(max-width:359px){
+  .ah-hero .ah-dock-link {min-height:32px;padding:0 5px;gap:4px;font-size:10px}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  html:not([data-motion="off"]) .ah-key:hover:not(.is-dragging){rotate:x 9deg}
+  html:not([data-motion="off"]) .ah-key:active {scale:.93}
+}
+@media(max-width:600px) and (orientation:portrait){
+  .ah-hero .ah-dock {right:5vw;grid-template-columns:repeat(2,minmax(0,1fr));}
+}

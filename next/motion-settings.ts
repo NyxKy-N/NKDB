@@ -1,3 +1,4 @@
+import {profiles,currentProfile,setProfile,type Profile} from './performance-profile'
 import {defineComponent,h,reactive,ref} from 'vue'
 import {categories,modes,speeds,type Category,type Mode} from './motion-api'
 import {readPreferences} from './motion-policy'
@@ -5,6 +6,8 @@ import type {Translate} from './projects'
 declare const WS:{t:Translate}
 type Names=[string,string,string]
 const labels:Record<Category,Names>={
+  parallax:['Home parallax','Parallasse della home','首页视差'],
+  shared:['Shared transitions','Transizioni condivise','共享元素转场'],
   page:['Pages and panels','Pagine e pannelli','页面和面板'],
   nodes:['Nodes and fields','Nodi e campi','节点和字段'],
   camera:['Canvas camera','Movimento della tela','画布镜头'],
@@ -24,6 +27,12 @@ const names:Record<Mode,Names>={
 }
 export const MotionSettings=defineComponent({
   setup(){
+    const profile=ref(currentProfile())
+    const profileLabels:Record<Profile,Names>={
+      auto:['Auto','Automatico','自动'],fast:['High performance','Prestazioni elevate','高性能'],
+      balanced:['Balanced','Bilanciato','均衡'],saving:['Power saving','Risparmio energetico','省电'],
+      compatibility:['Compatibility','Compatibilità','兼容']
+    }
     const t=WS.t,config=reactive(window.nkMotion?.read()??readPreferences()),sample=ref<HTMLElement>()
     function preview(){if(sample.value)window.nkMotion?.preview(sample.value)}
     function save(){
@@ -40,6 +49,9 @@ export const MotionSettings=defineComponent({
     return ()=>h('details',{class:'ws-fold nk-motion-options'},[
       h('summary',t('Motion & animation','Movimento e animazioni','动效与动画')),
       h('div',{class:'nk-option-grid'},[
+        h('label',[t('Performance','Prestazioni','性能'),h('select',{'data-performance':'',value:profile.value,
+          onChange:(e:Event)=>{profile.value=(e.target as HTMLSelectElement).value as Profile;setProfile(profile.value)}},
+          profiles.map(k=>h('option',{value:k},t(...profileLabels[k]))))]),
         select('mode',t('Mode','Modalità','模式'),[...modes]),
         select('speed',t('Speed','Velocità','速度'),[...speeds])]),
       h('div',{class:'ws-row'},[

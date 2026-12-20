@@ -22,7 +22,17 @@ with sync_playwright() as pw:
     for rate in ('0.5','2','1.25'):
         speed.select_option(rate)
         assert p.evaluate('nkMotion.read().speed')==float(rate)
-    assert p.locator('[data-effect]').count()==12
+    effects=p.locator('[data-effect]').evaluate_all('els=>els.map(el=>el.dataset.effect)')
+    assert sorted(effects)==sorted('page nodes camera edges layout hover dialog cursor collaboration toast teaching decoration shared parallax'.split()),effects
+    for feature in ('shared','parallax'):
+        control=p.locator('[data-effect='+feature+']')
+        control.uncheck()
+        assert not p.evaluate('k=>nkMotion.enabled(k)',feature)
+        control.check()
+        assert p.evaluate('k=>nkMotion.enabled(k)',feature)
+    for profile in ('saving','compatibility','fast','balanced','auto'):
+        p.locator('[data-performance]').select_option(profile)
+        assert p.evaluate("localStorage.getItem('nkdb.performance.v1')")==profile
     p.locator('[data-effect=cursor]').uncheck()
     p.emulate_media(reduced_motion='reduce')
     p.wait_for_function("document.documentElement.dataset.motion==='reduced'")

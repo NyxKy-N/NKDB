@@ -1,3 +1,4 @@
+import {installSharedView,sharedView} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
 import {bindFileMenus} from './file-menus'
@@ -35,6 +36,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const ui = DDB.ui;
 
   const view = document.getElementById('view')!;
+  installSharedView()
   const nav = document.getElementById('appNav');
 
 
@@ -607,23 +609,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     motion?.before()
     if(route.key==='home')motion?.route('home')
     else motion?.prepare(route.key)
-    const fromHero = prevRouteKey==='home' && ['er','translater','ra','noer'].includes(route.key);
-    const origin = fromHero && !noMotion && !reduceMotion && document.querySelector('.ah-mark')?.getBoundingClientRect();
     applyRouteDom(route);
     if(route.key!=='home'){
       motion?.route(route.key)
       if(route.key==='about'||route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
     }
-    if (origin && origin.width) {
-      const brand=document.querySelector('.app-header .brand');
-      if(brand?.animate){
-        const dest=brand.getBoundingClientRect();
-        const dx=origin.left+origin.width/2-dest.left-dest.width/2;
-        const dy=origin.top+origin.height/2-dest.top-dest.height/2;
-        brand.animate([{translate:dx+'px '+dy+'px',opacity:.25,scale:'1.35'},
-          {translate:'0px 0px',opacity:1,scale:'1'}],{duration:380,easing:'cubic-bezier(.22,.8,.25,1)'});
-      }
-    }
+    sharedView(route.key)
     if ((route.key==='home'||!motion)&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
         view.classList.remove('is-entering');

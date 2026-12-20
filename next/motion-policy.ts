@@ -1,3 +1,4 @@
+import {currentProfile,economical} from './performance-profile'
 import {categories,modes,motionKey,speeds,type Category,type Preferences} from './motion-api'
 const legacy='designerdb:v1:motion'
 export function preferences(value:unknown):Preferences{
@@ -21,10 +22,12 @@ export function policy(cancel:()=>void){
   let config=readPreferences(),mounted=false,weight=0,pressure=false
   let old:string|undefined
   let effective='off'
+  let profile=currentProfile()
+  const refresh=()=>{profile=currentProfile();apply()}
   const weak=navigator.hardwareConcurrency<=4||((navigator as Navigator&{deviceMemory?:number}).deviceMemory??8)<=4
   function apply(){
     if(!mounted)return
-    const auto=weight>=2500?'reduced':pressure||weight>=500||small.matches||weak?'balanced':'full'
+    const auto=economical(profile)||weight>=2500?'reduced':pressure||weight>=500||profile==='balanced'||small.matches||weak&&profile!=='fast'?'balanced':'full'
     const mode=config.mode==='off'?'off':reduce.matches?'reduced':config.mode==='auto'?auto:config.mode
     if(mode!==effective)cancel()
     effective=mode
@@ -46,6 +49,8 @@ export function policy(cancel:()=>void){
     if(mounted)return
     old=root.dataset.motion
     mounted=true
+    profile=currentProfile()
+    window.addEventListener('nk:performance',refresh)
     config=readPreferences()
     reduce.addEventListener('change',apply)
     small.addEventListener('change',apply)
@@ -54,6 +59,7 @@ export function policy(cancel:()=>void){
   function unmount(){
     if(!mounted)return
     mounted=false
+    window.removeEventListener('nk:performance',refresh)
     reduce.removeEventListener('change',apply)
     small.removeEventListener('change',apply)
     delete root.dataset.nkMotion

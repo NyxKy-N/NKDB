@@ -1,4 +1,4 @@
-export const categories=['page','nodes','camera','edges','layout','hover','dialog','cursor','collaboration','toast','teaching','decoration'] as const
+export const categories=['page','parallax','shared','nodes','camera','edges','layout','hover','dialog','cursor','collaboration','toast','teaching','decoration'] as const
 export const modes=['auto','full','balanced','reduced','off'] as const
 export const speeds=[.5,.75,1,1.25,1.5,2]
 export const motionKey='nkdb.motion.v1'
