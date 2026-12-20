@@ -109,7 +109,7 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     const labeled=(label:string,node:ReturnType<typeof h>)=>h('label',{class:'ws-labeled'},[label,node])
     const field=(id:string,label:string)=>{
       const input=h('input',{id,placeholder:label,'aria-label':label,value:d[id]||''})
-      return id==='student'?labeled(t('Student or ID','Studente o matricola','学生姓名或学号'),input):input
+      return labeled(id==='student'?t('Student or ID','Studente o matricola','学生姓名或学号'):label,input)
     }
     const action=(id:string,label:string)=>h('button',{'data-do':id,class:id==='print'?'primary':''},label)
     const choice=(id:string,label:string,items:string[][])=>labeled(label,h('select',{id,'aria-label':label},
@@ -124,7 +124,7 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
         ]),
         action('erReport',t('Import ER diagram','Importa diagramma ER','导入 ER 图'))
       ]),
-      h('div',{class:'ws-row'},[
+      h('div',{class:'nk-paper-grid'},[
         field('cover',t('Report title','Titolo relazione','报告标题')),
         field('school',t('School / Class','Scuola / Classe','学校 / 班级')),
         field('student',t('Student / ID','Studente / ID','姓名 / 学号')),
@@ -132,6 +132,8 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
         choice('paper',t('Paper size','Formato carta','纸张大小'),[['A4'],['A3']]),
         choice('orientation',t('Orientation','Orientamento','方向'),[
           ['portrait',t('Portrait','Verticale','纵向')],['landscape',t('Landscape','Orizzontale','横向')]]),
+      ]),
+      h('div',{class:'ws-row nk-paper-actions'},[
         action('print','PDF / '+t('Print','Stampa','打印')),action('docx','Word (.docx)'),
         action('word',t('Save HTML','Salva HTML','保存 HTML'))
       ]),

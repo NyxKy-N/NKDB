@@ -16,7 +16,7 @@ function workspace(root:HTMLElement,key:string,menu:Module[],name:string,trail:s
       h('hr'),...tools.map(([m,label])=>h('a',{key:m,href:href(m)},label))
     ]),
     h('section',[
-      h('header',[h('small',name+' / '+trail),h('h1',menu.find(([m])=>m===key)?.[1]||''),h('p',{class:'ws-tip'},tip)]),
+      h('header',[h('small',name+' / '+trail),h('h1',menu.find(([m])=>m===key)?.[1]||''),key==='projects'||key==='report'?null:h('p',{class:'ws-tip'},tip)]),
       h('main',{key:Symbol()})
     ])
   ]),root)
@@ -36,20 +36,15 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
   const fold=(title:string,content:VNodeChild[])=>h('details',{class:'ws-fold'},[h('summary',title),...content])
   const trash=t('Trash','Cestino','回收站')
   render(h(Fragment,null,[
-    row(button('resume',t('Continue','Continua','继续编辑'),true),
+    h('div',{class:'ws-row nk-project-actions'},[button('resume',t('Continue','Continua','继续编辑'),true),
       button('new','＋ '+t('New project','Nuovo progetto','新建项目')),
       __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
+      h('span',{class:'ws-er-import'},[button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告'))]),
       fold(t('Export','Esporta','导出'),[row(button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出')))]),
       button('snap',t('Save version','Salva versione','保存版本')),
-      desktop?null:button('install',t('Install / Offline','Installa / Offline','安装与离线'))),
+      desktop?null:button('install',t('Install / Offline','Installa / Offline','安装与离线'))]),
     h('div',{class:'ws-tabs'}),
-    h('div',{class:'ws-er-import'},[h('div',[
-      h('strong',t('Report from an ER diagram','Relazione da un diagramma ER','用 ER 图生成报告')),
-      h('p',t('Choose .er, ER JSON or .nkdb. The report opens in a new project.',
-        'Scegli un file .er, JSON ER o .nkdb. La relazione si apre in un nuovo progetto.',
-        '选择 .er、ER JSON 或 .nkdb 文件，报告将在独立项目中打开。'))
-    ]),button('erReport',t('Import ER diagram','Importa diagramma ER','导入 ER 图'))]),
     row(h('input',{id:'query',placeholder:t('Search name or folder','Cerca nome o cartella','搜索名称或文件夹')}),
       h('select',{id:'card-view','aria-label':t('Project view','Vista progetti','项目视图')},[
         h('option',{value:'cards'},t('Cards','Schede','卡片')),h('option',{value:'list'},t('List','Elenco','列表'))

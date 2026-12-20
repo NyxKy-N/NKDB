@@ -2,6 +2,8 @@ import {spring as makeSpring,createTimeline,stagger,type Timeline} from 'animejs
 import {policy} from './motion-policy'
 import type {Category,Entry,Motion} from './motion-api'
 import style from './motion.css?inline'
+import surface from './tool-surface.css?inline'
+import {desktopMotion} from './desktop-motion'
 
 const times={card:280,member:175,menu:175,panel:225,dialog:220,toast:190,node:155,row:145,hint:125,lesson:320}
 const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'dialog',panel:'page',
@@ -9,7 +11,7 @@ const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'d
 const decel='cubic-bezier(.2,.8,.25,1)'
 const spring=makeSpring({mass:1,stiffness:300,damping:26}).ease
 const sheet=document.createElement('style')
-sheet.textContent=style
+sheet.textContent=style+surface
 const running=new Map<HTMLElement,Animation>()
 const ghosts=new Set<HTMLElement>()
 const visited=new Set<string>()
@@ -115,9 +117,13 @@ function entrance(first:boolean){
   if(!enabled('page')||!active||active==='home')return
   const header=view.querySelector<HTMLElement>('.about-title,.release-page h1,.ws-shell section>header,.tool-bar')
   const rows=Array.from(view.querySelectorAll<HTMLElement>('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')).slice(0,12).filter(visible)
-  if(!header&&!rows.length)return
+  const desktop=enabled('decoration')&&matchMedia('(min-width:1025px) and (pointer:fine)').matches
+  const actions=desktop?Array.from(view.querySelectorAll<HTMLElement>(
+    '.tool-bar > button,.tool-bar > details > summary,.nk-project-actions button,.nk-paper-grid > label,.tr-pane-head h2'
+  )).slice(0,12).filter(visible):[]
+  if(!header&&!rows.length&&!actions.length)return
   endTimeline()
-  targets=header?[header,...rows]:rows
+  targets=[...header?[header]:[],...rows,...actions]
   const begin=performance.now()
   let prev=begin,late=0
   const line=timeline=createTimeline({autoplay:false,onComplete:endTimeline,onUpdate:()=>{
@@ -126,6 +132,8 @@ function entrance(first:boolean){
     prev=now
   }})
   if(header)line.add(header,{opacity:[.65,1],duration:ms(first?225:150),ease:'outQuad'},0)
+  if(actions.length)line.add(actions,{opacity:[.55,1],y:[first?5:3,0],duration:ms(first?290:185),
+    ease:spring,delay:stagger(ms(first?17:9))},0)
   if(rows.length)line.add(rows,{opacity:[.45,1],y:[first?9:4,0],duration:ms(first?275:170),ease:'outCubic',
     delay:stagger(ms(first?22:10))},ms(30))
   line.play()
@@ -159,6 +167,7 @@ function route(key:string){
   pref.mount()
   scope=new AbortController()
   const signal=scope.signal
+  desktopMotion(view,signal,{enabled,play,cancel})
   const selected=document.querySelector<HTMLElement>(nav)
   if(indicator&&selected&&visible(selected)&&enabled('page')){
     const next=selected.getBoundingClientRect()
@@ -176,6 +185,8 @@ function route(key:string){
     }
   }
   indicator=undefined
+  // Interaction takes precedence over any entrance transform.
+  document.addEventListener('pointerdown',()=>{if(timeline)endTimeline()},{capture:true,signal})
   // Route-scoped delegation avoids listeners per card or field.
   document.addEventListener('toggle',event=>{
     const d=event.target

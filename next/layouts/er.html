@@ -24,23 +24,14 @@
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="layout" title="重新排布所有元素">自动布局</button>
   </div>
+  <shared-tools active="er"></shared-tools>
   <div class="tool-body">
     <aside class="tool-left">
-      <div class="panel-body">
-        <div class="panel-title">添加元素</div>
-        <button class="btn btn--sm btn--block er-add-btn" data-act="add-entity"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.3" y="4.5" width="11.4" height="7" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></i><span class="cn">实体</span><span class="en">Entity</span><span class="it">Entità</span></button>
-        <button class="btn btn--sm btn--block er-add-btn" data-act="add-rel"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 13.6 8 8 13.6 2.4 8Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></i><span class="cn">关系</span><span class="en">Relationship</span><span class="it">Associazione</span></button>
-        <button class="btn btn--sm btn--block er-add-btn" data-act="add-attr-sel" title="给选中的实体 / 关系添加属性"><i class="er-ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></svg></i><span class="cn">属性</span><span class="en">Attribute</span><span class="it">Attributo</span></button>
-        <div class="hint">属性以小球围绕实体；点击编辑，拖动移动。</div>
-      </div>
       <div class="panel-body">
         <div class="panel-title">模型结构 <span class="hint" id="erCount"></span></div>
         <div class="outline-list" id="erOutline"></div>
       </div>
-      <div class="panel-body">
-        <div class="panel-title">快捷键</div>
-        <div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除 · Esc 取消<br>双击改名 · 滚轮缩放 · 拖动平移</div>
-      </div>
+      <details class="nk-tool-help"><summary>快捷键</summary><div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除 · Esc 取消<br>双击改名 · 滚轮缩放 · 拖动平移</div></details>
     </aside>
     <div class="tool-canvas">
       <div class="canvas" id="erCanvas">
@@ -62,7 +53,7 @@
           <button data-act="zoom-out" title="缩小">−</button>
           <span class="zval" id="erZoom">100%</span>
           <button data-act="zoom-in" title="放大">＋</button>
-          <button data-act="zoom-fit" title="适应画布">⤢</button>
+          <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
       </div>
       <div class="canvas-legend">

@@ -70,9 +70,12 @@ const PreferencesPanel=defineComponent({
       prefs[key]=(event.currentTarget as HTMLInputElement).checked
       if(key==='auto'&&prefs.auto)prefs.dark=matchMedia('(prefers-color-scheme: dark)').matches
       if(key==='dark')prefs.auto=false
-      if(['auto','dark','contrast'].includes(key)&&window.nkMotion)
-        window.nkMotion.theme(save,event.target as HTMLElement)
-      else save()
+      // A transition can start after navigation. Persist synchronously and
+      // let its callback apply the latest saved theme, never an old form.
+      if(['auto','dark','contrast'].includes(key)&&window.nkMotion){
+        WS.set('prefs',{...prefs})
+        window.nkMotion.theme(()=>WS.prefs(),event.target as HTMLElement)
+      }else save()
     }
     function focus(event:Event){
       document.documentElement.classList.add('ws-focus')

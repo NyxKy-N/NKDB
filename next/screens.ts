@@ -1,8 +1,29 @@
 import {defineComponent,h,KeepAlive,onBeforeUnmount,onMounted,render,shallowRef} from 'vue'
 
 import layouts from 'virtual:layouts'
+declare const WS:{t:(en:string,it:string,zh:string)=>string}
+const SharedTools=defineComponent({
+  props:{active:{type:String,required:true}},
+  setup(props){
+    const t=WS.t
+    return ()=>h('nav',{class:'room-switch',hidden:true,'data-i18n-skip':'',
+      'aria-label':t('Shared tools','Strumenti condivisi','共享工具'),onClick:(e:Event)=>e.stopPropagation()},[
+      ...Object.entries({er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}).map(([key,name])=>
+        h('a',{href:'#/tools/'+key,'aria-current':key===props.active?'page':undefined},name)),
+      props.active==='translater'?[
+        h('button',{'data-history':'undo'},t('Undo','Annulla','撤销')),
+        h('button',{'data-history':'redo'},t('Redo','Ripeti','重做'))
+      ]:null
+    ])
+  }
+})
+function toggleSource(event:Event){
+  const button=event.currentTarget as HTMLElement
+  const source=button.closest('.tr-body')?.querySelector('.tr-src')
+  if(source)button.setAttribute('aria-expanded',String(source.classList.toggle('show-source')))
+}
 const components=Object.fromEntries(Object.entries(layouts).map(([name,view])=>[
-  name,defineComponent({name:'Workspace'+name,props:{isFull:Boolean},render:view})
+  name,defineComponent({name:'Workspace'+name,components:{SharedTools},props:{isFull:Boolean},setup:()=>({t:WS.t,toggleSource}),render:view})
 ]))
 function layout(host:HTMLElement,key:string,isFull:boolean){
   render(h(components[key],{isFull}),host)

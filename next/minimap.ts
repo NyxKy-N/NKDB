@@ -58,7 +58,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     bar.append(b);return b;
   }
   const fold=button(title,title,()=>prefs.collapsed=!prefs.collapsed);
-  button(t('Size','Dimensione','大小'),'⤢',()=>prefs.size=(prefs.size+1)%3);
+  button(t('Size','Dimensione','大小'),'▣',()=>prefs.size=(prefs.size+1)%3);
   button(t('Corner','Angolo','位置'),'◩',()=>prefs.corner=(prefs.corner+1)%4);
   button(t('Opacity','Opacità','透明度'),'◐',()=>prefs.opacity=prefs.opacity===95?65:prefs.opacity===65?40:95);
   for(const name of ['pointerdown','pointermove','pointerup','mousedown','touchstart','click','dblclick','keydown','wheel'])

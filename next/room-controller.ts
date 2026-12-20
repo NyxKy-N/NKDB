@@ -2,7 +2,6 @@ import {moveCursor,forgetCursor} from './peer-motion'
 import {sameSnapshot as same} from '../tools/collab/snapshot'
 import {peerColor,type App,type Workspace,type Binding,type Model,type Room,type Cursor,type Runtime} from './room-types'
 declare const window:Runtime, DDB:App, WS:Workspace
-declare const __EXAM__:boolean
 export function createRoom(){
   const tools:Record<string,string> = { er: 'designER', translater: 'translatER', noer: 'noER', ra: 'designQT' };
   const editors = new Map<string,Binding>(),
@@ -245,18 +244,7 @@ export function createRoom(){
     if (!tools[k]) return;
     const bar = root.querySelector('.tool-bar');
     if (!bar) return;
-    const nav = document.createElement('nav');
-    nav.className = 'room-switch';
-    nav.dataset.i18nSkip = '';
-    nav.setAttribute('aria-label', WS.t('Shared tools', 'Strumenti condivisi', '共享工具'));
-    if(window.nkTools)window.nkTools.room(nav,tools,k);
-    else for (const [key, name] of Object.entries(tools)) {
-      const link = document.createElement('a');
-      link.href = '#/tools/' + key;
-      link.textContent = name;
-      if (k === key) link.setAttribute('aria-current', 'page');
-      nav.append(link);
-    }
+    const nav=root.querySelector<HTMLElement>('.room-switch')!
     if (k === 'translater') {
       root.addEventListener('keydown', (e) => {
         if (!session || DDB.util.inField(e) || !(e.ctrlKey || e.metaKey)) return;
@@ -265,102 +253,10 @@ export function createRoom(){
         e.preventDefault();
         session.history(k)[key === 'y' || e.shiftKey ? 'redo' : 'undo']();
       });
-      for (const [op, label] of [
-        ['undo', WS.t('Undo', 'Annulla', '撤销')],
-        ['redo', WS.t('Redo', 'Ripeti', '重做')],
-      ]) {
-        const b = document.createElement('button');
-        b.textContent = label;
-        b.onclick = () => session?.history(k)[op==='undo'?'undo':'redo']();
-        nav.append(b);
-      }
-    }
-    bar.after(nav);
-    nav.addEventListener('click', (e) => e.stopPropagation());
-    if (k === 'ra') {
-      const ops = root.querySelector('.ra-ops');
-      const empty = root.querySelector<HTMLElement>('#raHint span');
-      if (empty) {
-        empty.dataset.i18nSkip = '';
-        empty.textContent = WS.t(
-          'Choose Relation to add your first table.',
-          'Scegli Relazione per aggiungere la prima tabella.',
-          '点击“关系”添加第一张表。',
-        );
-      }
-      if (ops) {
-        for (const [key, text] of [
-          ['relation', WS.t('Start here', 'Inizia qui', '起点')],
-          ['select', WS.t('Filter and shape', 'Filtra e trasforma', '筛选与变换')],
-          ['join', WS.t('Combine relations', 'Combina relazioni', '合并关系')],
-        ]) {
-          const label = document.createElement('strong');
-          label.textContent = text;
-          label.dataset.i18nSkip = '';
-          ops.querySelector('[data-kind="' + key + '"]' )?.before(label);
-        }
-      }
-    }
-    if (k === 'translater') {
-      const tools = root.querySelector<HTMLElement>('.tr-head-actions')!;
-      const menu = document.createElement('details');
-      menu.className = 'dd-file-menu tr-exports';
-      const title = document.createElement('summary');
-      title.className = 'btn btn--sm';
-      title.textContent = WS.t('Export', 'Esporta', '导出');
-      title.dataset.i18nSkip = '';
-      const pop = document.createElement('div');
-      pop.className = 'dd-file-pop';
-      for (const [cmd, label] of [
-        ['download', WS.t('Text file', 'File di testo', '文本文件')],
-        ...(__EXAM__?[]:[['download-sql','SQL']]),
-        ['download-md', 'Markdown'],
-      ]) {
-        const el = tools.querySelector<HTMLElement>('[data-tr="' + cmd + '"]')!;
-        el.textContent = label;
-        el.dataset.i18nSkip = '';
-        pop.append(el);
-      }
-      menu.append(title, pop);
-      tools.append(menu);
-      tools.querySelector('[data-tr=copy]')?.remove();
-      const tip = document.createElement('p');
-      tip.className = 'tr-guide';
-      tip.dataset.i18nSkip = '';
-      tip.textContent = WS.t(
-        'Name a table, then enter columns separated by commas. Press Enter to add them.',
-        'Dai un nome alla tabella, poi inserisci le colonne separate da virgole e premi Invio.',
-        '先填写表名，再用逗号分隔列名，按回车添加。',
-      );
-      tools.closest('.tr-pane-head')?.after(tip);
-      if(!__EXAM__){
-      const done = root.querySelector<HTMLElement>('[data-tr=done]')!;
-      done.dataset.i18nSkip = '';
-      done.textContent = WS.t('Check schema', 'Verifica schema', '检查模式');
-      }
-      const sourcePane = root.querySelector('.tr-src')!;
-      const toggle = document.createElement('button');
-      toggle.className = 'btn btn--sm source-toggle';
-      toggle.dataset.i18nSkip = '';
-      toggle.textContent = WS.t('Source ER', 'Schema ER', '查看 ER 图');
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.onclick = () =>
-        toggle.setAttribute('aria-expanded', String(sourcePane.classList.toggle('show-source')));
-      tools.prepend(toggle);
-    }
-    if (k === 'noer') {
-      const section = root.querySelector('.tool-left [data-act=ref-mode]');
-      if (section) {
-        const tip = document.createElement('p');
-        tip.className = 'hint';
-        tip.dataset.i18nSkip = '';
-        tip.textContent = WS.t(
-          'Add a collection, then add fields inside it. To link two collections, select the source first.',
-          'Crea una collezione e aggiungi i campi. Per collegarne due, seleziona prima la sorgente.',
-          '先新增集合，再在集合内添加字段。建立引用时先选来源，再选目标。',
-        );
-        section.after(tip);
-      }
+      nav.addEventListener('click',e=>{
+        const op=(e.target as HTMLElement).closest<HTMLElement>('[data-history]')?.dataset.history
+        if(op==='undo'||op==='redo')session?.history(k)[op]()
+      })
     }
     let btn = bar.querySelector<HTMLButtonElement>('[data-act=live]')!;
     if (k === 'er') {
@@ -377,11 +273,7 @@ export function createRoom(){
         }, 0);
       }
     } else {
-      btn = document.createElement('button');
-      btn.className = 'btn btn--sm';
-      btn.dataset.room = '';
-      btn.dataset.i18nSkip = '';
-      bar.querySelector('.tool-title')?.after(btn);
+      btn = bar.querySelector<HTMLButtonElement>('[data-room]')!
       btn.onclick = (e) => {
         e.stopPropagation();
         if (entry) entry?.click();

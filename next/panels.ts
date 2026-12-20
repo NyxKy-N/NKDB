@@ -2,15 +2,19 @@ import {h,render,type VNode} from 'vue'
 import {mountEdges} from './edges'
 type Item={id:string,name:string}
 type Model={entities:(Item&{attributes:unknown[]})[],relationships:(Item&{participants:unknown[]})[],isas:(Item&{childIds:string[]})[]}
-type Target={ntype:string,id:string,attrId?:string}
-type Issue={level:string,msg:string,target?:Target}
+type Target={ntype:string,id:string,attrId?:string,participantId?:string}
+type Issue={level:string,msg:string,target?:Target,fix?:string}
 type Translate=(en:string,it:string,zh:string)=>string
 
 function mountPanels(root:HTMLElement,t:Translate){
   let showingOverview=false
   const tree=root.querySelector<HTMLElement>('#erOutline')!
+  // The model labels are user data. Count suffixes and empty hints use t().
+  tree.dataset.i18nSkip=''
+  type Row={id:string,kind:string,name:string,count:string,active:boolean,vnode:VNode}
+  let previous:Row[]=[]
   const checks=root.querySelector<HTMLElement>('#erTabChecks')!
-  const locate=({ntype,id,attrId}:Target)=>({'data-attr-id':attrId,'data-act':'locate','data-ntype':ntype,'data-id':id})
+  const locate=({ntype,id,attrId,participantId}:Target)=>({'data-participant-id':participantId,'data-attr-id':attrId,'data-act':'locate','data-ntype':ntype,'data-id':id})
   return {
     overview(box:HTMLElement,m:Model&{name:string},count:number|null){
       if(!showingOverview)box.replaceChildren()
@@ -28,25 +32,48 @@ function mountPanels(root:HTMLElement,t:Translate){
           h('div',{class:'insp-title'},t('Current model','Modello corrente','当前模型')),
           h('div',{class:'kv-list'},data.map(([key,value])=>h('div',{class:'kv'},[h('span',{class:'k'},key),h('span',{class:'v'},value)])))
         ]),
-        h('div',{class:'insp-section'},[
-          h('div',{class:'insp-title'},t('Editing','Modifica','编辑')),
-          h('div',{class:'hint'},t('Use the toolbar to add entities. Double-click a name to rename it.','Usa la barra per aggiungere entità. Fai doppio clic su un nome per modificarlo.','通过工具栏添加实体，双击名称即可修改。'))
-        ])
       ]),box)
     },
     clearOverview(box:HTMLElement){if(showingOverview)render(null,box);showingOverview=false},
     outline(m:Model,selection?:Target){
-      const row=(item:Item,ntype:string,name:string,count:string)=>h('button',{
-        ...locate({ntype,id:item.id}),key:ntype+':'+item.id,
-        class:['outline-item',selection?.ntype===ntype&&selection.id===item.id?'active':'']
-      },[h('span',{class:'oi-name'},name),h('span',{class:'oi-meta'},count)])
-      const rows=[
-        ...m.entities.map(e=>row(e,'entity',e.name,String(e.attributes.length))),
-        ...m.relationships.map(r=>row(r,'relationship','◇ '+r.name,r.participants.length+t(' sides',' estremi','端'))),
-        ...m.isas.map(a=>row(a,'isa','△ '+a.name,a.childIds.length+t(' children',' figli',' 子')))
-      ]
-      // A fragment keeps existing delegated editor actions and list styling.
-      render(h(Fragment,null,rows.length?rows:[h('div',{class:'hint'},t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。'))]),tree)
+      const rows:Row[]=[]
+      let changed=false
+      function add(item:Item,kind:string,name:string,count:string){
+        const old=previous[rows.length]
+        const active=selection?.ntype===kind&&selection.id===item.id
+        if(old&&old.id===item.id&&old.kind===kind&&old.name===name&&old.count===count&&old.active===active){
+          rows.push(old)
+          return
+        }
+        changed=true
+        rows.push({id:item.id,name,kind,count,active,vnode:h('button',{
+          ...locate({ntype:kind,id:item.id}),key:kind+':'+item.id,
+          class:['outline-item',active?'active':'']
+        },[h('span',{class:'oi-name'},name),h('span',{class:'oi-meta'},count)])})
+      }
+      const sides=t(' sides',' estremi','端'),children=t(' children',' figli',' 子')
+      for(const e of m.entities)add(e,'entity',e.name,String(e.attributes.length))
+      for(const r of m.relationships)add(r,'relationship','◇ '+r.name,r.participants.length+sides)
+      for(const a of m.isas)add(a,'isa','△ '+a.name,a.childIds.length+children)
+      if(!changed&&rows.length&&rows.length===previous.length)return
+      previous=rows
+      const views=rows.map(row=>row.vnode)
+      if(!views.length)views.push(h('div',{class:'hint'},t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。')))
+      if(views.length<=256){
+        render(h(Fragment,null,views),tree)
+        return
+      }
+      // Browser-managed windowing keeps all names keyboard- and find-in-page
+      // reachable. Avoid forcing thousands of offscreen text layouts up front.
+      const pages=[]
+      for(let i=0;i<views.length;i+=32){
+        const page=views.slice(i,i+32)
+        pages.push(h('div',{key:i,style:{
+          display:'grid',gap:'2px',minWidth:0,contentVisibility:'auto',
+          containIntrinsicBlockSize:'auto '+(32*page.length-2)+'px'
+        }},page))
+      }
+      render(h(Fragment,null,pages),tree)
     },
     checks(m:Model,issues:Issue[],tables:number,options?:VNode){
       const stats=[
@@ -61,7 +88,7 @@ function mountPanels(root:HTMLElement,t:Translate){
           h('div',{class:'insp-title'},[t('Model checks','Controlli del modello','模型检查')+' ',h('span',{class:'hint'},issues.length)]),
           options,
           issues.length?h('div',{class:'check-list'},issues.map(c=>h('div',{class:['check-item',c.level]},[
-            h('span',{class:'cdot'}),h('span',{class:'cmsg'},[h('small',{class:'hint'},(c.level==='err'?t('Error','Errore','错误'):c.level==='warn'?t('Warning','Avviso','警告'):c.level==='suggestion'?t('Suggestion','Suggerimento','建议'):t('Info','Info','信息'))+' · '),c.msg]),
+            h('span',{class:'cdot'}),h('span',{class:'cmsg'},[h('small',{class:'hint'},(c.level==='err'?t('Error','Errore','错误'):c.level==='warn'?t('Warning','Avviso','警告'):c.level==='suggestion'?t('Suggestion','Suggerimento','建议'):t('Info','Info','信息'))+' · '),c.msg,c.fix?h('span',{class:'nk-resolution'},c.fix):null]),
             c.target?h('button',{class:'cgo',...locate(c.target)},t('Locate','Trova','定位')):null
           ]))):h('div',{class:'check-ok'},t('✓ No issues found.','✓ Nessun problema.','✓ 没有发现问题。'))
         ]),
@@ -106,12 +133,7 @@ function validation(host:HTMLElement,issues:{lv:string,msg:string}[]|null,t:Tran
     h('ul',{class:'tr-issues'},issues.map(x=>h('li',{class:['tr-issue',x.lv]},[h('span',{class:'tr-dot'}),h('span',x.msg)])))
   ]),host)
 }
-function room(host:HTMLElement,tools:Record<string,string>,active:string){
-  render(h(Fragment,null,Object.entries(tools).map(([key,name])=>h('a',{
-    key,href:'#/tools/'+key,'aria-current':active===key?'page':undefined
-  },name))),host)
-}
 declare const __EXAM__:boolean
-Object.assign(window,{nkTools:{collections,algebra,validation:__EXAM__?undefined:validation,room}})
+Object.assign(window,{nkTools:{collections,algebra,validation:__EXAM__?undefined:validation}})
 
 export type { mountPanels }

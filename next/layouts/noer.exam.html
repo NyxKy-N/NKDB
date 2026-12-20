@@ -1,6 +1,6 @@
 <div class="tool">
   <div class="tool-bar">
-    <div class="tool-title"><b>noER</b><span class="tool-mode">DOCUMENTS</span></div>
+    <div class="tool-title"><b>noER</b><span class="tool-mode">DOCUMENTS</span></div><button type="button" class="btn btn--sm" data-room data-i18n-skip>P2P</button>
     <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>
       <div class="dd-file-pop">
         <button class="btn btn--sm" data-act="new" title="新建空白文档模型">新建</button>
@@ -18,14 +18,9 @@
     <button class="btn btn--sm" data-act="ref-mode" title="引用模式：先点源集合，再点目标集合 (L)">引用</button>
     <button class="btn btn--sm" data-act="layout" title="重新排布所有集合">自动布局</button>
   </div>
+  <shared-tools active="noer"></shared-tools>
   <div class="tool-body">
     <aside class="tool-left">
-      <div class="panel-body">
-        <div class="panel-title">添加元素</div>
-        <button class="btn btn--sm btn--block" data-act="add-col">▤ 集合 Collection</button>
-        <button class="btn btn--sm btn--block" data-act="ref-mode">引用另一个集合</button>
-        <div class="hint">引用模式：先点来源集合，再点目标集合。</div>
-      </div>
       <div class="panel-body">
         <div class="panel-title">集合列表 <span class="hint" id="noerCount"></span></div>
         <div class="outline-list" id="noerOutline"></div>
@@ -47,7 +42,7 @@
           <button data-act="zoom-out" title="缩小">−</button>
           <span class="zval" id="noerZoom">100%</span>
           <button data-act="zoom-in" title="放大">＋</button>
-          <button data-act="zoom-fit" title="适应画布">⤢</button>
+          <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
       </div>
       <div class="canvas-legend">

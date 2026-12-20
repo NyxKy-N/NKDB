@@ -1,1 +1,25 @@
-<div class="tool tr-tool"><div class="tool-bar"><div class="tool-title">translatER <span class="tool-mode">ER → schema</span></div><details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary><div class="dd-file-pop"><button type="button" class="btn btn--sm" data-tr="new">New</button><button type="button" class="btn btn--sm" data-tr="open">Open saved ER</button><button type="button" class="btn btn--sm" data-tr="import">Import JSON</button></div></details><span class="spacer"></span></div><div class="tr-body"><section class="tr-pane tr-src"><div class="tr-pane-head"><h2>Source ER model</h2><span class="tr-badge" id="trModelName">—</span></div><div class="tr-src-body" id="trSrc"></div></section><section class="tr-pane tr-editor-pane"><div class="tr-pane-head"><h2>Relational schema</h2><div class="tr-head-actions"><button class="btn btn--sm" data-tr="add-table">+ Table</button><button class="btn btn--sm" data-tr="copy">Copy</button><button class="btn btn--sm" data-tr="download">Download</button><button class="btn btn--sm" data-tr="download-md" title="Download Markdown">MD</button></div></div><div class="tr-table-list" id="trTables"></div><div class="tr-out-wrap" id="trOutWrap">  <div class="tr-out-bar"><span>Schema</span>    <button type="button" class="btn btn--sm" data-tr="copy">Copy</button>  </div>  <div class="tr-out-schema" id="trOutSchema"></div></div></section></div></div><div class="tr-chip-menu" id="trMenu" hidden></div>
+<div class="tool tr-tool">
+<div class="tool-bar">
+<div class="tool-title">translatER <span class="tool-mode">ER → schema</span></div><button type="button" class="btn btn--sm" data-room data-i18n-skip>P2P</button><details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>
+<div class="dd-file-pop"><button type="button" class="btn btn--sm" data-tr="new">New</button>
+<button type="button" class="btn btn--sm" data-tr="open">Open saved ER</button>
+<button type="button" class="btn btn--sm" data-tr="import">Import JSON</button></div></details><span class="spacer"></span></div><shared-tools active="translater"></shared-tools>
+  <div class="tr-body"><section class="tr-pane tr-src">
+<div class="tr-pane-head"><h2>Source ER model</h2><span class="tr-badge" id="trModelName">—</span></div>
+<div class="tr-src-body" id="trSrc"></div></section><section class="tr-pane tr-editor-pane">
+<div class="tr-pane-head"><h2>Relational schema</h2>
+<div class="tr-head-actions">
+  <button type="button" class="btn btn--sm source-toggle" data-i18n-skip aria-expanded="false" @click="toggleSource">{{ t('Source ER','Schema ER','查看 ER 图') }}</button>
+  <button class="btn btn--sm" data-tr="add-table">+ Table</button>
+  <details class="dd-file-menu tr-exports" data-i18n-skip>
+    <summary class="btn btn--sm dd-file-sum">{{ t('Export','Esporta','导出') }}</summary>
+    <div class="dd-file-pop">
+      <button class="btn btn--sm" data-tr="download">{{ t('Text file','File di testo','文本文件') }}</button>
+
+      <button class="btn btn--sm" data-tr="download-md">Markdown</button>
+    </div>
+  </details>
+</div></div>
+<div class="tr-table-list" id="trTables"></div>
+<div class="tr-out-wrap" id="trOutWrap">  <div class="tr-out-bar"><span>Schema</span>    <button type="button" class="btn btn--sm" data-tr="copy">Copy</button>  </div>  <div class="tr-out-schema" id="trOutSchema"></div></div></section></div></div>
+<div class="tr-chip-menu" id="trMenu" hidden></div>

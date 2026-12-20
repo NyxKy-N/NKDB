@@ -89,6 +89,5 @@ export type Workspace={
 export type Runtime=Window & typeof globalThis & {
   startCollab:(ui:Callbacks,invite?:string)=>Promise<Room>
   deepdbDesktop?:object
-  nkTools?:{room(nav:HTMLElement,labels:Record<string,string>,active:string):void}
 }
 export const peerColor=(id:string)=>'hsl('+(parseInt(id.slice(0,6),16)%360)+' 65% 36%)'

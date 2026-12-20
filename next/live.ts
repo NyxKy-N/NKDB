@@ -405,11 +405,14 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         const key=JSON.stringify([room.host,history&&restoringVersion,rows]);
         if(rendered.get(body)===key) continue;
         rendered.set(body,key);
+        const first=body.firstElementChild?.firstChild?.textContent
         body.textContent=rows.length ? '' : history ? t('全员保存后在这里查看版本','Save for everyone to create a version','Salva per tutti per creare una versione') : '—';
         for(const entry of rows){
           const row=document.createElement('div');
           row.textContent=[new Date(entry.at).toLocaleString(),entry.author,'what' in entry?entry.what:(entry.label==='↶' ? t('↶ 恢复前','↶ Before restore','↶ Prima del ripristino') : entry.label)].filter(Boolean).join(' · ');
           body.append(row);
+          if(body.firstElementChild===row&&first!==row.textContent&&window.nkMotion?.enabled('collaboration'))
+            window.nkMotion.enter(row,'member')
           if(!history||!('id' in entry)) continue;
           function control(key:string,label:string,fn:()=>void){
             const b=document.createElement('button');
