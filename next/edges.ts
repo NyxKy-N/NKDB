@@ -243,6 +243,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // thousands of hidden SVG lines between consecutive frames forces a repaint.
     if(!disabled&&active&&!busy&&!frame)frame=requestAnimationFrame(draw)
   }
+  let width=0,height=0
   function draw(){
     frame=0
     if(!active||disabled||!host.isConnected)return
@@ -274,7 +275,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         host.prepend(canvas)
         host.append(style)
       }
-      const width=host.clientWidth,height=host.clientHeight
+      if(!width||!height){width=host.clientWidth;height=host.clientHeight}
       if(!width||!height)return
       const padX=cameraTimer?Math.min(128,Math.ceil(width*.1)):0
       const padY=cameraTimer?Math.min(96,Math.ceil(height*.1)):0
@@ -328,7 +329,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       worker.postMessage(job,transfer?[transfer.buffer]:[])
     }catch{failWorker()}
   }
-  const resize=new ResizeObserver(schedule)
+  const resize=new ResizeObserver(()=>{width=host.clientWidth;height=host.clientHeight;schedule()})
   resize.observe(host)
   function geometry(){
     active=!!(scene.length||routes.length||Object.keys(stems).length)

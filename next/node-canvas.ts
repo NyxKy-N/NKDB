@@ -63,9 +63,13 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     grid.clear()
     sheet.hidden=true
   }
+  // Geometry-only moves do not change the palette or viewport. Avoid
+  // synchronous style and layout queries after each pointer translation.
+  const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
+  let width=0,height=0
   function draw(){
     frame=0
-    const width=host.clientWidth,height=host.clientHeight
+    if(!width||!height){width=host.clientWidth;height=host.clientHeight}
     if(!width||!height)return clear()
     const {x,y,s}=view()
     const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
@@ -82,7 +86,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     c.textBaseline='middle'
     grid.rebuild()
     const next=new Set<HTMLElement>()
-    const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
+
     const visible:Shape[]=[],active:Shape[]=[]
     for(const shape of index.near(-x/s-340,-y/s-92,(width-x)/s,(height-y)/s)){
       const {node:n,x:a,y:b,w,h}=shape
@@ -103,6 +107,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         p={bg:rel?body.color:body.backgroundColor,line:rel?body.backgroundColor:body.borderColor,
           lw:parseFloat(rel?body.getPropertyValue("--weight"):body.borderTopWidth),r:parseFloat(body.borderRadius)||0,
           font:text.fontWeight+' '+text.fontSize+' '+text.fontFamily,ink:text.color}
+        if(styles.size>=64)styles.clear()
         styles.set(key,p)
       }
       if(p.bg==='none'||p.bg==='rgba(0, 0, 0, 0)'||!p.lw)continue
@@ -136,7 +141,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     sheet.hidden=false
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{try{draw()}catch{clear()}})}
-  function invalidate(){attrs?.reset();schedule()}
+  function invalidate(){styles.clear();attrs?.reset();schedule()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
     const moved=new Set<HTMLElement>()
@@ -162,16 +167,19 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const edges=host.querySelector('#erEdges')
   if(edges)observer.observe(edges,{childList:true})
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
-  observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style','data-motion']})
-  const size=new ResizeObserver(invalidate)
+  observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-accent','style','data-motion']})
+  const size=new ResizeObserver(()=>{
+    width=host.clientWidth;height=host.clientHeight
+    invalidate()
+  })
   size.observe(host)
   document.fonts.addEventListener('loadingdone',invalidate)
-  host.addEventListener('transitionend',schedule)
+  host.addEventListener('transitionend',invalidate)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
   return {mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
     attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
-    host.removeEventListener('transitionend',schedule)
+    host.removeEventListener('transitionend',invalidate)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
     clear();index.clear();grid.destroy();sheet.remove();css.remove();fallback.remove()
   }}

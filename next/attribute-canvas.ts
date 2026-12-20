@@ -29,6 +29,7 @@ function captions({el,w,h}:Mark,border:number){
 }
 export function attributes(host:HTMLElement,schedule:()=>void){
   const marks=new ViewportIndex<HTMLElement,Mark>()
+  const palette=new Map<string,{line:string,bg:string,border:number}>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
   // Positions and hit sizes come from the same world rows used by the edge
   // router. Ignore transform writes and retain the spatial index across pans.
@@ -53,13 +54,13 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-dir','contenteditable','data-owner-kind']})
   for(const type of ['pointerover','pointerout','focusin','focusout'])host.addEventListener(type,schedule)
   return {
-    mark,reset(){cache=new WeakMap()},
+    mark,reset(){palette.clear();cache=new WeakMap()},
     destroy(){
       observer.disconnect();marks.clear()
       for(const type of ['pointerover','pointerout','focusin','focusout'])host.removeEventListener(type,schedule)
     },
     draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void){
-      const palette=new Map<string,{line:string,bg:string,border:number}>()
+
       for(const mark of marks.near(-x/s-220,-y/s-90,(width-x)/s+220,(height-y)/s+90)){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
@@ -73,6 +74,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         if(!paint){
           const style=getComputedStyle(el)
           paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth)}
+          if(palette.size>=64)palette.clear()
           palette.set(kind,paint)
         }
         const {w,h}=mark

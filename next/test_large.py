@@ -87,6 +87,21 @@ with sync_playwright() as pw:
     page.wait_for_selector('line.e-line.attr',state='attached')
     assert page.locator('line.e-line.attr').count()==size*5
     assert page.evaluate("getComputedStyle(document.querySelector('line.e-line.attr')).visibility==='visible'")
+    # More distinct names than the old global cache could retain.
+    assert page.evaluate("""()=>{
+      const ctx=CanvasRenderingContext2D.prototype, measure=ctx.measureText
+      let calls=0
+      ctx.measureText=function(t){calls++;return measure.call(this,t)}
+      try{
+        const pass=()=>Array.from({length:5000},(_,i)=>nkSize.size('entity','Warm'+i).w)
+        const widths=pass()
+        calls=0
+        if(!pass().every((w,i)=>w===widths[i])||calls!==0)return false
+        document.fonts.dispatchEvent(new Event('loadingdone'))
+        calls=0
+        return pass().every((w,i)=>w===widths[i])&&calls===5000
+      }finally{ctx.measureText=measure}
+    }""")
     assert not errors, errors
     print(f'PASS {size} entities, {size*5} retained attribute lines, Vue zoom and insertion')
     browser.close()

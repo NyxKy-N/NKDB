@@ -632,6 +632,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return changed
     }
     function clipLabel(name:string,max:number) {
+      if(typeof name==='string' && name.length<=(max||14))return name
       var chars = Array.from(String(name == null ? '' : name));
       if (chars.length <= (max || 14)) return String(name == null ? '' : name);
       return chars.slice(0, max || 14).join('') + '\u2026';
