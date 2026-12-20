@@ -1,4 +1,5 @@
 import {MotionSettings} from './motion-settings'
+import {monitorLabel,openMonitor} from './runtime-monitor'
 import {Keymap} from './keymap'
 import {defineComponent,Fragment,h,reactive,ref,render,type VNodeChild} from 'vue'
 import type {Translate} from './projects'
@@ -141,6 +142,7 @@ const PreferencesPanel=defineComponent({
         h('small',words.length+' '+t('rows','righe','行'))
       ]),
       fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键'),h(Keymap)),
+      h('button',{type:'button',class:'btn btn--sm',onClick:(e:Event)=>openMonitor(e.currentTarget as HTMLElement)},monitorLabel()),
       h('h2',{class:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私'))
     ])
   }

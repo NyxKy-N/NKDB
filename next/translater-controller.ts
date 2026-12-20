@@ -252,6 +252,7 @@ root.addEventListener('click', function (e) {
     });
 
     function renderOut(animateSwitch=false,initial=false){
+      const sample=window.nkRenderSample,start=sample?performance.now():0
       DDB.room.change('translater')
       const snapshot:Snapshot={model:state.model,tables:state.tables}
       if(!__EXAM__)snapshot.sql=DDB.sqlUnlocked?.()?nkSchemaExport.ddlOf(state.tables,state.model?.name):''
@@ -275,6 +276,7 @@ root.addEventListener('click', function (e) {
       });
     }
 
+      sample?.(start)
     }
     function clear(){
       state.issues=[];state.checked=false

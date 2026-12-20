@@ -94,3 +94,11 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
   html[data-nk-details] #cloud-state[aria-busy=true]::before{animation:nk-cloud-activity 950ms linear infinite}
 }
 @keyframes nk-cloud-activity{to{transform:rotate(360deg)}}
+.nk-perf{position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;contain:layout paint;border:1px solid var(--border-strong);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:14px;font:500 13px/1.5 var(--sans,system-ui)}
+.nk-perf-left{right:auto;left:16px}
+.nk-perf header{display:flex;align-items:center;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.nk-perf header strong{margin-right:auto;font-size:15px}
+.nk-perf dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:12px 0 0}
+.nk-perf dt{color:var(--ink-2)}
+.nk-perf dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
+@media print{.nk-perf{display:none!important}}

@@ -522,6 +522,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     /* ---------------- 刷新 ---------------- */
     function refresh(opts?:Refresh) {
+      const sample=window.nkRenderSample,start=sample?performance.now():0
       opts = opts || {};
       renderNodes();
       renderEdges();
@@ -531,6 +532,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       updateToolbar();
       saveDraft();
       if (!opts.keepView) applyView();
+      sample?.(start)
     }
 
     /* ---------------- 数据操作 ---------------- */

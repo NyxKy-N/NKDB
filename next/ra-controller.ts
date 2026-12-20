@@ -678,6 +678,7 @@ declare const nkCardPointer:{
 
     /* ---------- 刷新 ---------- */
     function refresh(opts:{keepInspector?:boolean}={}) {
+      const sample=window.nkRenderSample,start=sample?performance.now():0
       opts = opts || {};
       renderNodes();
       renderEdges();
@@ -686,6 +687,7 @@ declare const nkCardPointer:{
       if (!opts.keepInspector) renderInspector();
       updateToolbar();
       saveDraft();
+      sample?.(start)
     }
 
     /* ---------- 事件 ---------- */

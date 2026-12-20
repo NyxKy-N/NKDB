@@ -1,0 +1,106 @@
+import {createApp,h,shallowRef} from 'vue'
+import type {Translate} from './projects'
+declare const WS:{t:Translate}
+type Metrics={
+  rttMs:number|null,peers:number,pendingBytes:number,pendingEdits:number,
+  sentBytes:number,receivedBytes:number,pendingSave:boolean,saveFailed:boolean,viewsPending:boolean
+}
+declare const DDB:{room?:{active:boolean,diagnostics():{metrics?:Metrics}}}
+declare global { interface Window {nkRenderSample?:(start:number)=>void} }
+
+const bytes=(n:number|undefined)=>n===undefined||!Number.isFinite(n)?'—':
+  n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB'
+const ms=(n?:number|null)=>n==null?'—':n.toFixed(1)+' ms'
+let closeCurrent:(()=>void)|undefined
+export function monitorLabel(){return WS.t('Performance','Prestazioni','性能诊断')}
+
+// A bounded session. No sampling outside the open monitor. Never serialize
+// events, room identifiers, model values or peer names into the display.
+export function openMonitor(trigger:HTMLElement){
+  closeCurrent?.()
+  const abort=new AbortController(),{signal}=abort
+  const host=document.createElement('aside')
+  host.className='nk-perf'
+  host.dataset.i18nSkip=''
+  host.setAttribute('aria-label',monitorLabel())
+  const target=trigger.closest('.modal')??document.fullscreenElement??document.body
+  target.append(host)
+  const rows=shallowRef<[string,string][]>([])
+  let samples:number[]=[],last=0,frame=0,lastPaint:number|undefined,interval=0
+  const t=WS.t
+  function report(){
+    if(!host.isConnected){close();return}
+    if(document.hidden)return
+    const m=DDB.room?.active?DDB.room.diagnostics().metrics:undefined
+    const heap=(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory
+    const sorted=samples.slice().sort((a,b)=>a-b)
+    const p95=sorted[Math.ceil(sorted.length*.95)-1]
+    const results:[string,string][]=[
+      [t('Frame interval · P95','Intervallo frame · P95','帧间隔 · P95'),ms(p95)],
+      [t('Last UI refresh','Ultimo aggiornamento UI','上次界面刷新'),ms(lastPaint)],
+      [t('JS heap','Heap JS','JS 堆'),bytes(heap?.usedJSHeapSize)]
+    ]
+    if(m){
+      const state=m.saveFailed?t('Save failed','Salvataggio fallito','保存失败'):
+        m.viewsPending||m.pendingEdits?t('Syncing','Sincronizzazione','同步中'):
+        m.pendingSave?t('Saving','Salvataggio','保存中'):t('Idle','In attesa','空闲')
+      results.push(['P2P',state],
+        [t('Other members','Altri membri','其他成员'),String(m.peers)],
+        [t('Highest RTT','RTT massimo','最高往返延迟'),ms(m.rttMs)],
+        [t('Edits waiting','Modifiche in attesa','待发增量'),m.pendingEdits+' · '+bytes(m.pendingBytes)],
+        [t('Sent','Inviati','已发送'),bytes(m.sentBytes)],
+        [t('Received','Ricevuti','已接收'),bytes(m.receivedBytes)])
+    }else results.push(['P2P',t('Not connected','Non connesso','未连接')])
+    rows.value=results
+  }
+  function tick(now:number){
+    if(last&&now>last){
+      if(samples.length>=240)samples.shift()
+      samples.push(now-last)
+    }
+    last=now
+    frame=requestAnimationFrame(tick)
+  }
+  function visibility(){
+    cancelAnimationFrame(frame)
+    clearInterval(interval)
+    last=0;samples=[]
+    if(document.hidden)return
+    report()
+    if(!signal.aborted){
+      frame=requestAnimationFrame(tick)
+      interval=window.setInterval(report,650)
+    }
+  }
+  function close(){
+    if(signal.aborted)return
+    abort.abort()
+    cancelAnimationFrame(frame)
+    clearInterval(interval)
+    const restore=host.contains(document.activeElement)
+    app.unmount()
+    host.remove()
+    delete window.nkRenderSample
+    closeCurrent=undefined
+    if(restore&&trigger.isConnected)trigger.focus({preventScroll:true})
+  }
+  const action=(label:string,run:()=>void,icon:string)=>h('button',{type:'button',class:'btn btn--sm',
+    title:label,'aria-label':label,onClick:run},icon)
+  const app=createApp(()=>[
+    h('header',[h('strong',monitorLabel()),
+      action(t('Switch side','Cambia lato','切换位置'),()=>host.classList.toggle('nk-perf-left'),'⇄'),
+      action(t('Close','Chiudi','关闭'),close,'×')]),
+    h('dl',rows.value.flatMap(([label,value])=>[h('dt',label),h('dd',value)]))
+  ])
+  closeCurrent=close
+  window.nkRenderSample=start=>{lastPaint=performance.now()-start}
+  app.mount(host)
+  host.querySelector('button')?.focus({preventScroll:true})
+  host.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}
+  },{signal})
+  document.addEventListener('visibilitychange',visibility,{signal})
+  for(const name of ['pagehide','hashchange','ddb:lang'])window.addEventListener(name,close,{signal})
+  document.addEventListener('fullscreenchange',close,{signal})
+  visibility()
+}

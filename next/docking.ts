@@ -1,4 +1,5 @@
 import type {Translate} from './projects'
+import {monitorLabel,openMonitor} from './runtime-monitor'
 declare const WS:{t:Translate}
 type Side='left'|'right'
 type Position={x:number,y:number}
@@ -9,7 +10,7 @@ const stylesheet=`
 .nk-grab,.nk-layout-open{display:none}
 @media screen and (min-width:1025px){
  .nk-dock{--left-slot:var(--lbw);--right-slot:var(--rbw);grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
- .nk-dock.tr-body{--left-slot:var(--tr-split);--right-slot:0px}
+ .nk-dock.tr-body{--left-slot:var(--tr-split,42%);--right-slot:0px}
  .tr-tool .nk-dock.tr-body{grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
  .nk-dock.nk-swapped{grid-template-columns:var(--right-slot) minmax(0,1fr) var(--left-slot)!important}
  .nk-dock.nk-float-left,.nk-dock.lb-collapsed{--left-slot:0px}
@@ -35,7 +36,17 @@ const stylesheet=`
  .nk-dock .nk-grab:active{cursor:grabbing}
  .nk-dock[data-target]::after{content:'';position:absolute;inset:0 auto 0 0;width:5%;background:var(--accent);opacity:.2;pointer-events:none;z-index:20}
  .nk-dock[data-target=right]::after{left:auto;right:0}
- .nk-dock.nk-focus>:is(.tool-left,.tool-right,.tr-src,.panel-divider),.nk-focus .side-toggles,.nk-dock.lb-collapsed>.tr-src{display:none}
+ .nk-dock.nk-focus>:is(.tool-left,.tool-right,.tr-src,.panel-divider),.nk-focus .side-toggles{display:none}
+ /* Both the dock and the saved panel widths used to animate different
+    properties. Interpolate the actual tracks, even when sides are swapped. */
+ .nk-dock.tool-body:not(.lb-resizing),.nk-dock.tr-body:not(.lb-resizing){transition:none}
+ .nk-dock:is(.lb-collapsed,.rb-collapsed)>:is(.tool-left,.tool-right,.tr-src):not(.nk-floating){width:auto;min-width:0}
+ .nk-dock.lb-collapsed>.tr-src{overflow:hidden;padding:0;opacity:0;border:0}
+ html:is([data-nk-motion=full],[data-nk-motion=balanced]) .nk-dock.nk-slide:not(.lb-resizing){
+   transition:grid-template-columns calc(245ms * var(--nk-rate,1)) cubic-bezier(.22,.74,.24,1)
+ }
+ .nk-dock:not(.nk-slide)>:is(.tool-left,.tool-right,.tr-src){transition:none}
+ .nk-dock.nk-slide>:is(.tool-left,.tool-right,.tr-src):not(.nk-floating){transition:opacity calc(195ms * var(--nk-rate,1)) ease}
  .nk-dock.nk-focus{--left-slot:0px;--right-slot:0px}
  .tool-bar .nk-layout-open{display:inline-flex}
  .tool:fullscreen{height:100vh;background:var(--surface-2)}
@@ -44,6 +55,18 @@ const stylesheet=`
 .nk-layout-menu::backdrop{background:#0003}
 .nk-layout-menu button{display:block;width:100%;margin:5px 0}
 `
+
+const slides=new WeakMap<HTMLElement,number>()
+export function slideDock(body:HTMLElement){
+  clearTimeout(slides.get(body))
+  const motion=window.nkMotion
+  const animate=innerWidth>1024&&!!motion?.enabled('page')
+  body.classList.toggle('nk-slide',animate)
+  if(animate)slides.set(body,window.setTimeout(()=>{
+    body.classList.remove('nk-slide')
+    slides.delete(body)
+  },Math.ceil(245/motion!.read().speed)+70))
+}
 
 export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:()=>void){
   if(!document.getElementById('nk-dock-style')){
@@ -98,11 +121,12 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       op.catch(()=>{focus=true;apply()})
     })
     item('swap',t('Swap sides','Inverti lati','交换左右布局'),()=>{layout={swapped:!layout.swapped};focus=false})
-    if(split)item('source',desktop.left?t('Show source','Mostra sorgente','显示源模型'):t('Hide source','Nascondi sorgente','隐藏源模型'),()=>{desktop.left=!desktop.left;focus=false})
+    if(split)item('source',desktop.left?t('Show source','Mostra sorgente','显示源模型'):t('Hide source','Nascondi sorgente','隐藏源模型'),()=>{slideDock(body);desktop.left=!desktop.left;focus=false})
     item('reset',t('Reset workspace layout','Ripristina disposizione','重置工作区布局'),()=>{
       layout={};focus=false
       Object.assign(desktop,{left:false,right:false,leftWidth:0,rightWidth:0})
     })
+    item('performance',monitorLabel(),()=>openMonitor(open))
     item('close',t('Close','Chiudi','关闭'),()=>{})
     menu.setAttribute('aria-label',open.textContent!)
     menu.showModal()

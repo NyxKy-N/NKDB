@@ -1,5 +1,5 @@
 import type {Translate} from './projects'
-import {mount as dock} from './docking'
+import {mount as dock,slideDock} from './docking'
 declare const DDB:{keys?:{panels?:string,lbw?:string}}
 declare const WS:{t:Translate}
 type Side='left'|'right'
@@ -36,8 +36,8 @@ const cache:Record<string,HTMLElement>={}
     for(const side of sides){
       const left=side==='left', hidden=!!p[side];
       body.classList.toggle(left?'lb-collapsed':'rb-collapsed',hidden);
-      const panel=body.querySelector<HTMLElement>('.tool-'+side);
-      if(panel)panel.inert=hidden;
+      const panel=body.querySelector<HTMLElement>(left?'.tool-left,.tr-src':'.tool-right');
+      if(panel)panel.inert=hidden&&(!compactLayout()||!panel.matches('.tr-src'));
       const button=body.querySelector<HTMLElement>('.side-toggle[data-side="'+side+'"]');
       if(!button)continue;
       const label=left
@@ -153,8 +153,11 @@ const cache:Record<string,HTMLElement>={}
     function sync(){
       const compact=compactLayout();
       if(compact&&drag)end(null,false);
-      grip.hidden=compact||(!split&&desktop[side]);
-      if(compact||grip.hidden){body.style.removeProperty(variable);return}
+      grip.hidden=compact||desktop[side];
+      if(compact){body.style.removeProperty(variable);return}
+      // The zero track belongs to the dock. Preserve the expanded width so
+      // a layout read while reopening cannot briefly invalidate the grid.
+      if(grip.hidden)return
       const title=split?WS.t('Source width','Larghezza sorgente','来源宽度'):left?
         WS.t('Tools width','Larghezza strumenti','工具栏宽度'):WS.t('Details width','Larghezza dettagli','详情栏宽度');
       grip.setAttribute('aria-label',title);
@@ -309,6 +312,7 @@ const cache:Record<string,HTMLElement>={}
       e.preventDefault();
       const p = readPanels(body);
       const side = btn.getAttribute('data-side') as Side;
+      slideDock(body)
       p[side] = !p[side];
       /* 平板 / 手机上同时只开一个抽屉：开一边自动收起另一边 */
       if (window.innerWidth <= 1024 && p[side] === false) {
