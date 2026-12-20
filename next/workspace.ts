@@ -55,9 +55,10 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
         h('option',{value:'cards'},t('Cards','Schede','卡片')),h('option',{value:'list'},t('List','Elenco','列表'))
       ]),
       h('select',{id:'sort','aria-label':t('Sort','Ordina','排序')},[
-        h('option',{value:'recent'},t('Recent','Recenti','最近')),h('option','A–Z'),h('option','★'),h('option',{value:'trash'},trash)
+        h('option',{value:'recent'},t('Recent','Recenti','最近')),h('option','A–Z'),h('option','★'),
+        h('option',{value:'manual'},t('Custom order','Ordine personalizzato','自定义排序')),h('option',{value:'trash'},trash)
       ]),button('showtrash',trash)),
-    h('div',{id:'trash-info'}),h('div',{class:'ws-cards'}),
+    h('div',{id:'trash-info'}),h('small',{'data-order-status':'',role:'status',hidden:true}),h('div',{class:'ws-cards'}),
     fold(t('Private server','Server privato','私人服务器'),[
       h('p',t('One workspace contains ER, relational, NoSQL and algebra data. Connect opens a separate local workspace. Only this workspace syncs.',
         'Un workspace contiene ER, schema relazionale, NoSQL e algebra. Collega apre uno spazio locale separato. Si sincronizza solo questo workspace, non l’intero sito.',

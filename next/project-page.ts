@@ -4,6 +4,7 @@ import {render as mountView} from 'vue'
 import {historyView,compareView} from './history-view'
 import {tabs as projectTabs,cards,type Project,type Translate} from './projects'
 import {projects} from './workspace'
+import {manualOrder,projectOrder,rearrange} from './project-order'
 type Archive={name:string,format:string,data:Record<string,{model?:{entities?:unknown[],relationships?:unknown[]}}>,database?:string}
 type Version={at:number,author:string,label:string,manual?:boolean,recovery?:boolean,obj:Archive}
 type Task=(...args:never[])=>unknown
@@ -15,10 +16,10 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
-declare const WS:{focusResult:object,tabs:()=>Project[],readProject:(id:string)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
+declare const WS:{focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
  cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string)=>Promise<string|null>,
  purge:(id:string)=>Promise<void>,syncSnapshot:()=>Promise<Archive>,header:()=>void,install:Task,kinds:string[],
- replaceVersion:(pid:string,o:Archive)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
+ replaceVersion:(pid:string,o:Archive,expected:Archive,valid:()=>boolean,manual:true)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
 declare const NKStorage:{restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>Promise<unknown>,
  migrate:(o:Archive,i:number)=>Promise<string>,remoteHistory:(el:HTMLElement,rows:Version[])=>void,cloud:(el:HTMLElement)=>void,
  privateMessage:()=>string,disconnectPrivate:()=>Promise<void>,syncPrivate:()=>Promise<void>,canPublish:()=>boolean,
@@ -67,21 +68,37 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       open(pid);
     };
     projects(main,t,endpoint,dockerDAV,!!desktop);
+    const grid=$('.ws-cards'),sort=$('#sort'),view=$('#card-view'),orderStatus=$('[data-order-status]')
+    const order=():unknown=>json('projectOrder','')
+    const applyView=()=>grid.classList.toggle('ws-list',view.value==='list')
     const render = () => {
-      versions.clear();
+      if(!main.isConnected)return
       const mode=v('sort'),query=v('query').trim().toLowerCase(),all=list()
       $('#trash-info').textContent=mode==='trash'?t('Restore any time. Permanent deletion is available after 30 days. Cloud files are kept.','Ripristino sempre disponibile. Eliminazione definitiva dopo 30 giorni. I file cloud restano intatti.','随时可恢复，满 30 天后可手动彻底删除。云端文件不会删除。'):'';
       $('#sort option[value="trash"]').textContent=t('Trash','Cestino','回收站')+' ('+all.filter(p=>p.deleted).length+')';
-      const items = all
+      const manual=mode==='manual'
+      orderStatus.hidden=!manual
+      orderStatus.textContent=manual?t('Drag the grip to reorder within pinned or unpinned projects.',
+        'Trascina la maniglia per riordinare i progetti fissati o non fissati.','拖动手柄调整排序，置顶与非置顶项目分别排序。'):''
+      const items = projectOrder(all,order(),mode)
         .filter(
           (p) =>
             !!p.deleted === (mode === 'trash') &&
             (mode !== '★' || p.star) &&
             [p.name, p.folder,p.tags,p.description].join(' ').toLowerCase().includes(query),
         )
-        .sort((x, y) => Number(!!y.pinned)-Number(!!x.pinned)||(mode === 'A–Z' ? x.name.localeCompare(y.name) : y.updated - x.updated));
       projectTabs($('.ws-tabs'),tabs(),id)
-      cards($('.ws-cards'),items,id,t,modules.report())
+      const visible=new Set(items.map(item=>item.id))
+      const patch=()=>{
+        applyView()
+        cards(grid,items,id,t,modules.report(),manual)
+      }
+      if(grid.firstElementChild)rearrange(grid,visible,patch)
+      else patch()
+      for(const [pid,{body}] of versions)if(!body.isConnected){
+        mountView(null,body)
+        versions.delete(pid)
+      }
     };
     main.addEventListener('toggle', async e => {
       const box = e.target as HTMLDetailsElement;
@@ -89,7 +106,9 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       const pid = box.dataset.project!, body = box.lastElementChild as HTMLElement;
       const token=Symbol()
       reads.set(box,token)
+      if(!box.isConnected)return
       if (!box.open) { versions.delete(pid); mountView(null,body);body.replaceChildren(); return; }
+      mountView(null,body)
       body.textContent = '…';
       try {
         const history = await file(pid + '/history') || [];
@@ -103,15 +122,28 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
           else compareView(output,left.obj.data,right.obj.data,(left.obj.database||'')!==(right.obj.database||''),t,title)
         })
         if(pid===id)NKStorage.remoteHistory(body,history);
+        window.nkMotion?.enter(body,'panel')
       } catch(err) { if(reads.get(box)===token&&box.isConnected){body.textContent='—';fail(err)} }
     }, true);
     NKStorage.cloud(main);
-    const view=$('#card-view');
-    const applyView=()=>$('.ws-cards').classList.toggle('ws-list',view.value==='list');
     view.value=json('projectView','cards')==='list'?'list':'cards';
-    applyView();
-    view.onchange=()=>{set('projectView',view.value);applyView();};
-    $('#sort').onchange = $('#query').oninput = render;
+    if(json('projectSort','recent')==='manual')sort.value='manual'
+    view.onchange=()=>{render();try{set('projectView',view.value)}catch(e){fail(e)}};
+    sort.onchange=()=>{
+      render()
+      if(sort.value!=='trash')try{set('projectSort',sort.value==='manual'?'manual':'recent')}catch(e){fail(e)}
+    }
+    $('#query').oninput=render
+    manualOrder(grid,t,ids=>{
+      if(!main.isConnected||sort.value!=='manual')return
+      const all=projectOrder(list(),order(),'manual')
+      const subset=new Set(ids)
+      const slots=all.filter(p=>subset.has(p.id)&&!p.deleted)
+      if(slots.length!==ids.length){render();return}
+      let i=0
+      set('projectOrder',all.map(p=>subset.has(p.id)?ids[i++]:p.id))
+      render()
+    },fail)
     render();
     main.ondragover = (e) => e.preventDefault();
     main.ondrop = (e) => {
@@ -288,15 +320,25 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
           await WS.file(pid+'/dav-v2',null);
         }
         meta({deleted,deletedAt:deleted?Date.now():null},pid);
-        if(!deleted)$('#sort').value='recent';
-        render();
+        if(!deleted){
+          sort.value=json('projectSort','recent')==='manual'?'manual':'recent'
+          $('#query').value=''
+        }
+        render()
+        toast(deleted?t('Moved to Trash','Spostato nel cestino','已移到回收站'):t('Project restored','Progetto ripristinato','项目已恢复'))
       },
       rename: async (pid:string) => {
         const p = find(pid),
           name = await WS.ask(t('Name', 'Nome', '名称'), p.name);
-        if (!name) return;
-        meta({ name, folder: await WS.ask(t('Folder', 'Cartella', '文件夹'), p.folder || '') ?? p.folder }, pid);
-        draw();
+        if (!name?.trim()) return;
+        const folder=await WS.ask(t('Folder', 'Cartella', '文件夹'), p.folder || '')
+        const latest=find(pid)
+        if(latest.deleted||latest.name!==p.name||latest.folder!==p.folder)
+          throw Error(t('Project changed. Please retry.','Progetto modificato. Riprova.','项目已改变，请重试。'))
+        meta({name:name.trim(),folder:folder??p.folder},pid)
+        WS.header()
+        if(pid===id)draw()
+        else render()
       },
       install: WS.install,
       untab:(pid:string)=>{set('tabs',tabs().map(p=>p.id).filter(k=>k!==pid)); WS.header();draw();},
@@ -339,24 +381,43 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       removeVersion: (i:number,pid:string)=>clean(pid,[versions.get(pid)!.history[i]]),
       trimVersions: (pid:string)=>clean(pid,versions.get(pid)!.history.filter((v:Version)=>!v.recovery && !(v.manual??v.label!=='Auto'))),
       restore: async (i:number,pid:string) => {
-        const {obj,label} = versions.get(pid)!.history[i];
+        const entry=versions.get(pid)
+        if(!entry)return
+        const {obj,label}=entry.history[i]
+        const current=await WS.readProject(pid,false)
+        const valid=()=>entry.body.isConnected&&versions.get(pid)===entry
+        if(!valid())return
+        const tools=new Map([['er','designER'],['translater','translatER'],['noer','noER'],['ra','designQT']])
+        const changes=WS.kinds.filter(k=>JSON.stringify(current.data[k])!==JSON.stringify(obj.data[k]))
+          .map(k=>tools.get(k)??k)
+        if((current.database||'')!==(obj.database||''))changes.push('SQLite')
+        const summary=changes.length?t('Changes','Modifiche','变更')+' · '+changes.join(', '):t('No changes','Nessuna modifica','无变化')
         if (!confirm(t('Replace this project? A recovery point will be kept.',
           'Sostituire il progetto? Verrà conservato un punto di ripristino.',
-          '替换此项目？系统会先保留恢复点。') + '\n' + find(pid).name + ' · ' + label)) return;
-        await WS.replaceVersion(pid,obj);
+          '替换此项目？系统会先保留恢复点。') + '\n' + find(pid).name + ' · ' + label + '\n' + summary)) return;
+        try{
+          await WS.replaceVersion(pid,obj,current,valid,true)
+        }catch(e){
+          if((e as {status?:number})?.status===412)
+            throw Error(t('Project changed. Review changes before restoring.','Progetto modificato. Controlla prima di ripristinare.','项目发生变化，请重新对比后再恢复。'))
+          throw e
+        }
         if (pid === id) return open(pid);
         toast(t('Project restored','Progetto ripristinato','项目已恢复'));
         draw();
       },
       graph: async (i:number,pid:string) => {
-        const version = versions.get(pid)!.history[i];
-        WS.compareER(version.obj.data.er?.model,(await WS.readProject(pid)).data.er?.model,version.label);
+        const entry=versions.get(pid)
+        if(!entry)return
+        const version=entry.history[i],now=await WS.readProject(pid,false)
+        if(entry.body.isConnected&&versions.get(pid)===entry)
+          WS.compareER(version.obj.data.er?.model,now.data.er?.model,version.label)
       },
       diff: async (i:number,pid:string) => {
         const {history,body} = versions.get(pid)!;
         const box = body.querySelector('[data-diff="' + i + '"]')!;
         if (box.childElementCount) return mountView(null,box);
-        const old = history[i].obj, now = await WS.readProject(pid);
+        const old = history[i].obj, now = await WS.readProject(pid,false);
         if(box.isConnected&&versions.get(pid)?.history===history)
           compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t,undefined,
             pid===id?target=>{WS.focusResult=target;go('er')}:undefined)

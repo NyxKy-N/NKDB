@@ -1,9 +1,10 @@
+import {checkSyncGraph} from './sync-graph'
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
 type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
 type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
-type RestoreHooks={busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void}
+type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void}
 type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 function compactHistory(rows:HistoryRow[]){
@@ -132,14 +133,14 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     const saved=await snapshot(id,includeHistory)
     return {format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:data(),...saved}
   }
-  async function readProject(pid:string){
-    if(pid===id)return pack()
+  async function readProject(pid:string,includeHistory=true){
+    if(pid===id)return pack({includeHistory})
     const content:Record<string,unknown>={}
     for(const k of kinds){
       const rec=JSON.parse(storage.getItem(original(k)+(pid==='local'?'':':'+pid))||'null')
       if(rec?.data)content[k]=rec.data
     }
-    return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,true)}
+    return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,includeHistory)}
   }
   function check(o:unknown,depth=0){
     if(depth>100)throw Error(t('Project nesting is too deep.','Troppi livelli nel progetto.','项目嵌套过深。'))
@@ -158,6 +159,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         Object.entries(obj.data).some(([k,v]) => !kinds.includes(k) || !v || typeof v !== 'object'))
       throw Error(t('Invalid version','Versione non valida','无效版本'));
     check(obj);
+    if(expected&&!hooks.manual)checkSyncGraph(obj.data.er)
     hooks.flush();
     if (hooks.failed()) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
     const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;

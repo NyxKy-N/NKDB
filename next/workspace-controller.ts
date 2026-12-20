@@ -97,12 +97,12 @@ declare const window:Window & typeof globalThis & {
   // Serialize durable writes, including the native mirror. Capture each caller's
   // drafts before waiting so a later edit cannot be attributed to an earlier save.
   let writes=Promise.resolve(), saving=0
-  function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false){
-    return restore(pid,obj,expected,valid,{
+  function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false,manual=false){
+    return restore(pid,obj,expected,valid,{manual,
       busy:()=>!!(saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
       replacing:v=>{replacing=v},complete(){
         clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
-        if(!expected)dispatchEvent(new Event('nkdb:changed'))
+        if(!expected||manual)dispatchEvent(new Event('nkdb:changed'))
       }
     })
   }

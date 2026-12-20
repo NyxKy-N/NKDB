@@ -108,4 +108,5 @@ export function compareView(box:Element,saved:Record<string,unknown>,now:Record<
     ]),box)
   }
   draw()
+  if(box instanceof HTMLElement)window.nkMotion?.enter(box,'panel')
 }
