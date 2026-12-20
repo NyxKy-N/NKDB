@@ -7,6 +7,10 @@ const source=fs.readFileSync(__dirname+'/session.js','utf8')
 const test=`
 const doc=new Y.Doc(), replica=new Y.Doc()
 const map=doc.getMap('er')
+const replicaER=replica.getMap('er')
+const metrics={partitionReads:0,partitionHits:0}
+const row=partitionReader(replica,metrics)
+const paint=()=>read(replicaER,0,true,row)
 const before={entities:[{id:'a',name:'A',attributes:[{id:'x'},{id:'y'}]},{id:'b',name:'B'}],
  isas:[{id:'i',childIds:['a','b']}]}
 const restored=structuredClone(before)
@@ -15,6 +19,11 @@ restored.entities.reverse()
 restored.isas[0].childIds.reverse()
 function verify(expected){
   Y.applyUpdate(replica,Y.encodeStateAsUpdate(doc,Y.encodeStateVector(replica)))
+  const value=paint()
+  assert.deepEqual(JSON.parse(JSON.stringify(value)),expected)
+  // Simulate normalization and local edits to a borrowed UI copy.
+  value.entities.find(e=>e.id==='a').attributes[0].name='local'
+  assert.deepEqual(JSON.parse(JSON.stringify(paint())),expected)
   for(const d of [doc,replica])assert.deepEqual(JSON.parse(JSON.stringify(read(d.getMap('er')))),expected)
 }
 doc.transact(()=>patch(map,{},before))
@@ -25,7 +34,17 @@ const renamed=structuredClone(restored)
 renamed.entities[1].name='Updated'
 doc.transact(()=>patch(map,restored,renamed))
 verify(renamed)
-doc.transact(()=>patch(map,renamed,before,true))
+const nested=structuredClone(renamed)
+nested.entities[1].attributes[1].name='Text'
+const count=metrics.partitionReads
+doc.transact(()=>patch(map,renamed,nested))
+verify(nested)
+nested.entities[1].attributes[1].name='Text 2'
+doc.transact(()=>map.get('entities').get('a').get('attributes').get('x').get('name').insert(4,' 2'))
+verify(nested)
+assert.equal(metrics.partitionReads-count,2)
+assert.ok(metrics.partitionHits>metrics.partitionReads)
+doc.transact(()=>patch(map,nested,before,true))
 verify(before)
 doc.destroy()
 replica.destroy()

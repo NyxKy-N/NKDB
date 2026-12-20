@@ -1,0 +1,134 @@
+// Optional encrypted v6 extension. Unknown control kinds are ignored by
+// previous clients. The sender falls back to the unmodified v1 seed.
+export const OFFER=19, ACCEPT=20, STATE_V2=21, REPAIR=22
+type Send=(to:string,packet:Uint8Array)=>unknown
+type Frames=Uint8Array[]
+type Stream={parts:Frames,recipients:Map<string,number>,until:number}
+type Timer=ReturnType<typeof setTimeout>
+type Retry={id:number,round:number,timer?:Timer}
+
+export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|undefined) {
+  const delayed=new Map<string,Timer>()
+  const accepted=new Set<string>()
+  const recent=new Map<number,Stream>()
+  const requests=new Map<string,Retry>()
+  let cleanup:Timer|undefined
+  function prune(){
+    const now=performance.now()
+    for(const [id,item] of recent)if(item.until<=now)recent.delete(id)
+    cleanup=recent.size?setTimeout(prune,1000):undefined
+  }
+  function stop(peer:string){
+    clearTimeout(requests.get(peer)?.timer)
+    requests.delete(peer)
+  }
+  function release(peer:string){
+    stop(peer)
+    clearTimeout(delayed.get(peer))
+    delayed.delete(peer)
+    accepted.delete(peer)
+    for(const item of recent.values())item.recipients.delete(peer)
+  }
+  function clear(){
+    for(const id of requests.keys())stop(id)
+    for(const timer of delayed.values())clearTimeout(timer)
+    clearTimeout(cleanup)
+    cleanup=undefined
+    accepted.clear()
+    delayed.clear()
+    recent.clear()
+  }
+  return {
+    clear, release,
+    offer(peer:string,legacy:()=>void){
+      if(delayed.has(peer))return
+      // A v6 client without this extension retries discovery at 320 ms.
+      // Leave room for encoding and transmitting its conventional seed.
+      delayed.set(peer,setTimeout(()=>{
+        delayed.delete(peer)
+        legacy()
+      },190))
+      send(peer,Uint8Array.of(OFFER))
+    },
+    accept(peer:string){
+      if(!delayed.has(peer))return false
+      clearTimeout(delayed.get(peer))
+      delayed.delete(peer)
+      return true
+    },
+    request(peer:string){
+      if(accepted.size>=64&&!accepted.has(peer))return
+      accepted.add(peer)
+      send(peer,Uint8Array.of(ACCEPT))
+    },
+    expecting(peer:string){return accepted.has(peer)},
+    // Reuse encrypted-channel framing. Retain at most two immutable sets
+    // of compressed fragments, never the clear project or invitation.
+    remember(peer:string,parts:Frames){
+      if(parts.length<2||parts[0][0]!==11)return
+      const first=parts[0]
+      const id=new DataView(first.buffer,first.byteOffset).getUint32(2)
+      const now=performance.now()
+      let item=recent.get(id)
+      if(!item||item.parts!==parts){
+        if(recent.size>=2)recent.delete(recent.keys().next().value!)
+        item={parts,recipients:new Map(),until:now+6000}
+        recent.set(id,item)
+      }
+      item.recipients.set(peer,0)
+      item.until=now+6000
+      cleanup??=setTimeout(prune,1000)
+    },
+    // Requests only address the requesting peer's own recent seed.
+    // Reject invalid indices, duplicates and repeat bursts in their entirety.
+    replay(peer:string,body:Uint8Array){
+      if(body.length<6||body.length>196||body.length%2)return
+      const view=new DataView(body.buffer,body.byteOffset,body.byteLength)
+      const item=recent.get(view.getUint32(0))
+      if(!item||item.until<=performance.now())return
+      const count=item.recipients.get(peer)
+      if(count===undefined||count>=4)return
+      const out:Frames=[]
+      let last=-1
+      for(let pos=4;pos<body.length;pos+=2){
+        const index=view.getUint16(pos)
+        if(index<=last||index>=item.parts.length)return
+        last=index
+        out.push(item.parts[index])
+      }
+      item.recipients.set(peer,count+1)
+      return out
+    },
+    // A partial sequence has no model visibility. Ask for gaps after the
+    // burst settles. The ordinary HELLO timer still covers a lost offer or
+    // an entirely lost seed, as well as an expired fragment cache.
+    progress(peer:string,id:number,complete:boolean){
+      if(!accepted.has(peer))return
+      if(complete){stop(peer);return}
+      let retry=requests.get(peer)
+      if(!retry||retry.id!==id){
+        stop(peer)
+        retry={id,round:0}
+        requests.set(peer,retry)
+      }
+      const job=retry
+      function schedule(){
+        clearTimeout(job.timer)
+        if(job.round>=4)return
+        job.timer=setTimeout(()=>{
+          const offsets=missing(peer,id)
+          if(!offsets?.length)return stop(peer)
+          const packet=new Uint8Array(5+offsets.length*2)
+          packet[0]=REPAIR
+          const view=new DataView(packet.buffer)
+          view.setUint32(1,id)
+          offsets.forEach((v,i)=>view.setUint16(5+i*2,v))
+          job.round++
+          send(peer,packet)
+          schedule()
+        },90*2**job.round)
+      }
+      schedule()
+    }
+  }
+}

@@ -13,12 +13,15 @@ class Link extends EventEmitter {
     super();
     links.add(this);
     this.connected = true;
+    this.options = {};
     setImmediate(() => this.emit('connect'));
   }
   subscribe([a, b], done) {
     this.inbox = a.slice(0, -1);
     this.room = b.slice(0, -1);
-    done();
+    // Match MQTT.js SUBACK. Omitting grants forces discovery through
+    // the 2.5 s heartbeat and times the wrong path.
+    done(null, [a,b].map(topic => ({topic, qos:0})));
   }
   publish(path, data) {
     traffic += data.length;

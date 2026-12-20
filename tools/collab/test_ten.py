@@ -12,6 +12,7 @@ async def run(port):
     async with async_playwright() as pw:
         b = await pw.chromium.launch(args=["--enable-precise-memory-info"],executable_path=os.getenv("CHROMIUM_PATH"))
         errors = []
+        editable_ms = []
 
         async def accept(dialog):
             await dialog.accept()
@@ -20,6 +21,9 @@ async def run(port):
             p = await b.new_page(
                 viewport={"width": 1440, "height": 920}, service_workers="block"
             )
+            other=os.getenv("NKDB_GUEST_BUNDLE" if "join=" in link else "NKDB_HOST_BUNDLE")
+            if other:
+                await p.route("**/assets/js/sync.min.js*", lambda route: route.fulfill(path=other))
             mode=os.getenv("NKDB_BENCH_MODE")
             if mode:
                 import json
@@ -38,7 +42,7 @@ async def run(port):
        constructor(url,...args){super('ws://127.0.0.1:TEST_PORT',...args)}
      }
      Object.defineProperty(window,'startCollab',{set(fn){window.runTestRoom=(ui,invite)=>{
-       window.modelForTest=ui.get;return fn(ui,invite)
+       window.modelForTest=ui.get;window.sizeForTest=()=>ui.peek().entities.length;return fn(ui,invite)
      }},get(){return window.runTestRoom}})
    """.replace("TEST_PORT", str(port))
             )
@@ -46,7 +50,15 @@ async def run(port):
                 await p.add_init_script("window.DecompressionStream=undefined")
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
-                await p.wait_for_selector("[data-edit-name]:visible" if seed else "[data-edit-name]")
+                # A virtualized canvas may have no mounted label for the first
+                # entity. Verify the complete seed and an unlocked edit action.
+                await p.wait_for_function("""n=>{
+                  const button=document.querySelector('[data-act=add-entity]')
+                  return button && button.getClientRects().length && !button.disabled &&
+                    !button.closest('[inert]') && window.DDB?.room?.diagnostics?.()?.metrics?.initialSyncMs!=null &&
+                    window.sizeForTest?.()===n
+                }""",arg=seed+1)
+                editable_ms.append(round((perf_counter()-start)*1000))
             return p
 
         seed=int(os.getenv("NKDB_LARGE_SEED","0"))
@@ -101,7 +113,7 @@ async def run(port):
         assert all(m == models[0] for m in models)
         assert not errors, errors
         print("Local relay, aggregate app WebSocket payload and sampled JS heaps",
-              dict(join_ms=round((joined-start)*1000), batch_ms=round((converged-edited)*1000),
+              dict(join_ms=round((joined-start)*1000), editable_ms=editable_ms, batch_ms=round((converged-edited)*1000),
                    sent_bytes=sum(x[0] for x in final),
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         # Collect phase data after timing, without exporting member IDs, URLs or content.
@@ -114,12 +126,22 @@ async def run(port):
         compact=await h.evaluate("DDB.room.diagnostics().metrics.compactSeeds")
         if not seed and os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
             assert compact and any(v[5] for v in phases), "Raw seed fallback was not exercised"
+        transfers=await h.evaluate("""()=>{
+          const {partitionSeeds,partitionRepairs,partitionReads}=DDB.room.diagnostics().metrics
+          return [partitionSeeds,partitionRepairs,partitionReads]
+        }""")
+        if os.getenv("NKDB_TEST_NETWORK") == "lost-part":
+            assert transfers[1] == 1, transfers
+            assert transfers[0] == people-1, "Repeated a full seed instead of repairing the dropped fragment"
+        if seed >= 128 and os.getenv("NKDB_GUEST_BUNDLE") and not os.getenv("NKDB_HOST_BUNDLE"):
+            assert transfers[0] == 0, "A legacy client received a negotiated extension"
         print("Guest timing and per-profile WebSocket bytes",
               dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],
                    remote_edits=[v[2] for v in phases],
                    editor_paints=[v[3] for v in phases],
                    seed_reuses=await h.evaluate("DDB.room.diagnostics().metrics.seedReuses"),
-                   compact_seeds=compact,
+                   compact_seeds=compact, partition_seeds=transfers[0], partition_repairs=transfers[1],
+                   partition_reads=transfers[2],
                    join_retries=[v[5] for v in phases],
                    complete_bursts=[v[4] for v in phases],
                    join_bytes=[v[0] for v in initial],

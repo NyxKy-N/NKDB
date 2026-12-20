@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import {setTimeout as wait} from 'node:timers/promises'
+import {buildSync} from 'esbuild'
+import {fileURLToPath} from 'node:url'
+import {assembly,frames} from './transport.js'
+
+const file=fileURLToPath(new URL('./partitions.ts',import.meta.url))
+const bundled=buildSync({entryPoints:[file],bundle:true,format:'esm',write:false})
+const {partitions,OFFER,ACCEPT,REPAIR}=await import('data:text/javascript;base64,'+
+    Buffer.from(bundled.outputFiles[0].contents).toString('base64'))
+const mailbox=[]
+const incoming=assembly()
+const session=partitions((to,packet)=>mailbox.push([to,packet]),incoming.missing)
+let legacy=0
+session.offer('modern',()=>legacy++)
+session.offer('modern',()=>legacy++)
+assert.deepEqual(mailbox.shift(),['modern',Uint8Array.of(OFFER)])
+assert.equal(mailbox.length,0)
+assert.equal(session.accept('modern'),true)
+assert.equal(session.accept('modern'),false)
+session.request('modern')
+assert.deepEqual(mailbox.shift(),['modern',Uint8Array.of(ACCEPT)])
+session.offer('old',()=>legacy++)
+session.offer('closed',()=>legacy++)
+session.release('closed')
+mailbox.length=0
+// Missing first and middle fragments. Reversed delivery and duplicates
+// should not expose partial state or trigger a full resync.
+const bytes=crypto.getRandomValues(new Uint8Array(64000))
+const parts=await frames(bytes)
+const id=new DataView(parts[0].buffer).getUint32(2)
+session.remember('modern',parts)
+for(const index of [5,4,3,1,1]){
+  const packet=await incoming.add('modern',parts[index])
+  assert.equal(packet,undefined)
+  session.progress('modern',id,false)
+}
+await wait(130)
+const [peer,request]=mailbox.shift()
+assert.equal(peer,'modern')
+assert.equal(request[0],REPAIR)
+const body=request.subarray(1)
+assert.equal(session.replay('other',body),undefined)
+assert.equal(session.replay(peer,body.slice(0,-1)),undefined)
+for(const tail of [[0,2,0,2],[0,2,0,1],[0,0,1,0]]){
+  const invalid=body.slice()
+  invalid.set(tail,4)
+  assert.equal(session.replay(peer,invalid),undefined)
+}
+const repair=session.replay(peer,body)
+assert.deepEqual(repair,[parts[0],parts[2]])
+assert.equal(await incoming.add(peer,repair[0]),undefined)
+assert.deepEqual(await incoming.add(peer,repair[1]),bytes)
+session.progress(peer,id,true)
+assert.equal(incoming.missing(peer,id),undefined)
+for(let i=0;i<3;i++)assert.equal(session.replay(peer,body).length,2)
+assert.equal(session.replay(peer,body),undefined)
+session.release(peer)
+assert.equal(session.expecting(peer),false)
+assert.equal(session.replay(peer,body),undefined)
+await wait(185)
+assert.equal(legacy,1)
+assert.equal(session.accept('old'),false)
+assert.equal(mailbox.length,0)
+session.clear()
+console.log('PASS negotiated seed, legacy fallback, bounded selective repair and cancellation')

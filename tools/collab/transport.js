@@ -110,6 +110,14 @@ export function assembly() {
   }
   return {
     prune,
+    missing(sender, id) {
+      const transfer = pool.get(sender + ':' + id);
+      if (!transfer || transfer.until <= Date.now()) return;
+      const indexes = [];
+      for (let offset = 0; offset < transfer.data.length && indexes.length < 96; offset += size)
+        if (!transfer.seen.has(offset)) indexes.push(offset / size);
+      return indexes;
+    },
     async add(sender, frame) {
       if (frame[0] !== 11) return frame;
       const h = new DataView(frame.buffer, frame.byteOffset, frame.length);

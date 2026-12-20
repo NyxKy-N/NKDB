@@ -4,7 +4,7 @@ import mqtt from 'mqtt-packet';
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 8000100 });
 server.on('listening', () => console.log(server.address().port));
 const faults = process.env.NKDB_TEST_NETWORK === 'jitter'
-let subscriptions=0
+let subscriptions=0, droppedPart=false
 const counts = { delivered:0, delayed:0, duplicated:0, dropped:0, reordered:0 }
 server.on('connection', (client) => {
   let last=0, dropDiscovery=false
@@ -15,6 +15,12 @@ server.on('connection', (client) => {
   client.deliver = ({ topic, payload }) => {
     if (![...sub].some(x => x === topic || (x.endsWith('/+') && topic.startsWith(x.slice(0,-1)))))return
     const packet = {cmd:'publish',topic,payload,qos:0}
+    // One encrypted 12 KB fragment, delivered to a single guest. The
+    // broker never sees transport control kinds or the invitation key.
+    if(!droppedPart && process.env.NKDB_TEST_NETWORK==='lost-part' && payload.length===12042){
+      droppedPart=true
+      return
+    }
     if(!faults)return send(packet)
     const n=++counts.delivered
     if(n%113===0){ counts.dropped++; return }
