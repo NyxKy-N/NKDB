@@ -1,6 +1,5 @@
-import {translation} from './translation'
+import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
-import {elementSize} from './dimensions'
 import {attach} from './hits'
 // Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
@@ -9,8 +8,18 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const sheet=document.createElement('canvas')
   const ctx=sheet.getContext('2d')
   const grid=attach(host,view)
+  // A CSS diamond also covers native editing, peer focus and Canvas failure.
+  const fallback=document.createElement('style')
+  fallback.textContent=`
+    #erNodes .nk-diamond{--weight:1.9px;clip-path:polygon(50% 5px,97.1% 50%,50% calc(100% - 5px),2.9% 50%);background:color-mix(in srgb,var(--ink) 78%,transparent);color:var(--panel)}
+    #erNodes .nk-diamond::before{content:'';position:absolute;inset:calc(1.2 * var(--weight)) calc(2 * var(--weight));clip-path:inherit;background:currentColor}
+    #erNodes .er-rel:hover .nk-diamond,#erNodes .er-rel.selected .nk-diamond{background:var(--accent)}
+    #erNodes .er-rel.selected .nk-diamond{--weight:2.6px;color:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+    html:not(.hide-peers) #erNodes .er-rel.peer-selected .nk-diamond{--weight:3px;background:var(--peer-color)}
+  `
+  host.append(fallback)
   if(!ctx||!ctx.roundRect){
-    return {view:grid.rebuild,destroy:grid.destroy,
+    return {view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
       setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
   }
   sheet.setAttribute('aria-hidden','true')
@@ -27,19 +36,14 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   }`
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0
-  type Shape={node:HTMLElement,x:number,y:number,w:number,h:number,rel:boolean}
+  type Shape=NodeShape
   const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
   const attrs=attrHost?attributes(attrHost,schedule):undefined
   const index=new ViewportIndex<HTMLElement,Shape>()
-  let dirty=true
-  function measure(){
+  function setNodes(rows:Shape[]){
     index.clear()
-    for(const n of nodes.children){
-      if(!(n instanceof HTMLElement)||!n.matches('.er-node'))continue
-      const matrix=translation(n.style.transform)
-      index.set(n,{node:n,x:matrix.e,y:matrix.f,...elementSize(n),rel:n.classList.contains('er-rel')})
-    }
-    dirty=false
+    for(const shape of rows)index.set(shape.node,shape)
+    invalidate()
   }
   function clear(){
     for(const n of painted)n.removeAttribute('data-raster')
@@ -51,7 +55,6 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     frame=0
     const width=host.clientWidth,height=host.clientHeight
     if(!width||!height)return clear()
-    if(dirty)measure()
     const {x,y,s}=view()
     const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
     const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio)
@@ -75,23 +78,22 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       if(n.classList.length===2)visible.push(shape)
       else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
-    for(const {node:n,x:a,y:b,w,h,rel} of visible.concat(active)){
+    for(const {node:n,x:a,y:b,w,h,rel,label} of visible.concat(active)){
       const title=n.querySelector<HTMLElement>('[data-edit-name]')
       if(!title||!w||!h)continue
       const editing=title.isContentEditable
       const key=n.className+(n.matches(':hover')?' hover':'')
       let p=styles.get(key)
       if(!p){
-        const body=getComputedStyle(rel?n.querySelector('polygon')!:n)
+        const body=getComputedStyle(rel?n.querySelector('.nk-diamond')!:n)
         const text=getComputedStyle(title)
-        p={bg:rel?body.fill:body.backgroundColor,line:rel?body.stroke:body.borderColor,
-          lw:parseFloat(rel?body.strokeWidth:body.borderTopWidth),r:parseFloat(body.borderRadius)||0,
+        p={bg:rel?body.color:body.backgroundColor,line:rel?body.backgroundColor:body.borderColor,
+          lw:parseFloat(rel?body.getPropertyValue("--weight"):body.borderTopWidth),r:parseFloat(body.borderRadius)||0,
           font:text.fontWeight+' '+text.fontSize+' '+text.fontFamily,ink:text.color}
         styles.set(key,p)
       }
       if(p.bg==='none'||p.bg==='rgba(0, 0, 0, 0)'||!p.lw)continue
       c.font=p.font
-      const label=title.textContent||''
       if(editing){
         // Native caret, selection and IME stay visible over the canvas focus ring.
         c.strokeStyle=p.line;c.lineWidth=2/s
@@ -122,7 +124,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     sheet.hidden=false
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{try{draw()}catch{clear()}})}
-  function invalidate(){attrs?.reset();dirty=true;schedule()}
+  function invalidate(){attrs?.reset();schedule()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
     const moved=new Set<HTMLElement>()
@@ -139,9 +141,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     for(const target of moved){
       const shape=index.get(target)
       if(!shape)continue
-      const m=translation(target.style.transform)
-      const {w,h}=elementSize(target)
-      shape.x=m.e;shape.y=m.f;shape.w=w;shape.h=h
+      shape.x=Math.round(shape.model.x)
+      shape.y=Math.round(shape.model.y)
       index.set(target,shape)
     }
     schedule()
@@ -155,12 +156,12 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   document.fonts.addEventListener('loadingdone',invalidate)
   host.addEventListener('transitionend',schedule)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
-  return {view:schedule,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+  return {view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
     attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',schedule)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
-    clear();grid.destroy();sheet.remove();css.remove()
+    clear();index.clear();grid.destroy();sheet.remove();css.remove();fallback.remove()
   }}
 }
 Object.assign(window,{nkNodeCanvas:nodeCanvas})

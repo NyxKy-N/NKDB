@@ -1,3 +1,4 @@
+declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
 export {}
@@ -924,18 +925,22 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     });
 
     /* 键盘 */
+    function removeSelection(){
+      if (state.sel?.fid) deleteField(state.sel.cid, state.sel.fid, state.sel.chid)
+      else if (state.sel?.cid) deleteCollection(state.sel.cid)
+    }
+    nkBindEditorKeys(root,{delete:removeSelection,'zoom-selection':()=>{if(state.sel?.cid)centerCol(state.sel.cid)}})
     function onKeyDown(e:KeyboardEvent) {
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;
-      if(e.isComposing||e.defaultPrevented)return
       if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey?redo():undo(); }
       else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
       else if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (state.sel && state.sel.fid) { e.preventDefault(); deleteField(state.sel.cid, state.sel.fid, state.sel.chid); }
-        else if (state.sel && state.sel.cid) { e.preventDefault(); deleteCollection(state.sel.cid); }
-      } else if (e.key.toLowerCase() === 'l') { setRefMode(!state.refMode); }
+        if (state.sel?.cid) { e.preventDefault(); removeSelection(); }
+      } else if (!ctrl && e.key.toLowerCase() === 'l') { setRefMode(!state.refMode); }
       else if (e.key === 'Escape') {
         if (state.refMode) setRefMode(false);
         else if (state.sel) { state.sel = null; refresh(); }

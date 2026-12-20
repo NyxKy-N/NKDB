@@ -426,7 +426,7 @@ declare const window:Window & typeof globalThis & {
   window.addEventListener(
     'keydown',
     (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (!e.defaultPrevented && !e.isComposing && e.keyCode!==229 && !e.altKey && !e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !DDB.util.inField(e) && !document.querySelector('dialog[open],#modalHost .modal-backdrop')) {
         e.preventDefault();
         palette();
       }
@@ -580,21 +580,6 @@ declare const window:Window & typeof globalThis & {
   });
   Object.assign(window.WS,{words});
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', prefs);
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (DDB.util.inField(e) || (!e.ctrlKey && !e.metaKey) || !e.altKey) return;
-      const shortcuts = json('shortcuts', {});
-      for (const [k, v] of Object.entries(shortcuts))
-        if (Object.hasOwn(modules,k) && v && e.key.toLowerCase() === v) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          location.hash = '#/tools/' + k;
-          return;
-        }
-    },
-    true,
-  );
   if (
     location.protocol === 'https:' ||
     location.hostname === 'localhost' ||

@@ -80,10 +80,10 @@ with sync_playwright() as pw:
     a.locator("[data-act=add-rel]").first.click()
     a.wait_for_timeout(80)
     a.mouse.move(650, 460)
-    h.locator(".er-rel.peer-selected polygon").first.wait_for(timeout=5000)
+    h.locator(".er-rel.peer-selected :is(.nk-diamond,polygon)").first.wait_for(timeout=5000)
     assert h.locator(".er-entity.peer-selected").count() == 0
-    assert h.locator(".er-rel.peer-selected polygon").first.evaluate(
-        "el=>getComputedStyle(el).stroke===getComputedStyle(document.querySelector('.board-cursors span')).backgroundColor")
+    assert h.locator(".er-rel.peer-selected :is(.nk-diamond,polygon)").first.evaluate(
+        "el=>(el.matches('.nk-diamond')?getComputedStyle(el).backgroundColor:getComputedStyle(el).stroke)===getComputedStyle(document.querySelector('.board-cursors span')).backgroundColor")
     await_cache = '''async()=>new Promise((resolve,reject)=>{
       const r=indexedDB.open('deepdb-rooms-v6');
       r.onsuccess=()=>{const db=r.result;const q=db.transaction('snapshots').objectStore('snapshots').getAll();

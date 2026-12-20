@@ -5,21 +5,33 @@ type Translate=(en:string,it:string,zh:string)=>string
 function layer(host:HTMLElement, children:VNode[]){
   render(h(Fragment,null,children),host)
 }
-function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,width:(s:string)=>number){
+export type NodeShape={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string,node:HTMLElement}
+function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>){
+  const scene:Omit<NodeShape,'node'>[]=[]
   const node=(n:Node,entity:boolean)=>{
     const label=clip(n.name,14)
     const {w,h:height}=size(entity?'entity':'relationship',label)
     const title={title:n.name,'data-edit-name':''}
+    const x=Math.round(n.x),y=Math.round(n.y)
+    scene.push({model:n,x,y,w,h:height,rel:!entity,label})
     return h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
-      style:{transform:'translate('+Math.round(n.x)+'px,'+Math.round(n.y)+'px)',width:w+'px',height:height+'px'}
+      style:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
     },entity?[h('div',{class:'er-entity-head'},[h('span',{...title,class:'er-entity-name'},label)])]:[
-      h('svg',{class:'er-diamond',width:w,height:92,viewBox:'0 0 160 92',preserveAspectRatio:'none','aria-hidden':'true'},
-        [h('polygon',{points:'80,6 154,46 80,86 6,46'})]),
+      h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'}),
       h('div',{...title,class:'er-rel-title'},label)
     ])
   }
-  layer(host,[...model.entities.map(e=>node(e,true)),...model.relationships.map(r=>node(r,false))])
+  const overlays=[...model.entities.map(e=>node(e,true)),...model.relationships.map(r=>node(r,false))]
+  layer(host,overlays)
+  // VNodes already own the accessible edit targets. Never scan element sizes or
+  // parse transforms to recover geometry, even when a model reuses existing IDs.
+  targets.clear()
+  return scene.map((shape,i)=>{
+    const node=overlays[i].el as HTMLElement
+    targets.set(shape.model.id,node)
+    return Object.assign(shape,{node})
+  })
 }
 type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}
 function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string){

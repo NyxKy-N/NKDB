@@ -167,7 +167,7 @@ function bind(c:Context){
   window.addEventListener('blur',()=>{finish(true);releaseSpace()},{signal})
   window.addEventListener('keyup',e=>{if(e.code==='Space')releaseSpace()},{signal})
   document.addEventListener('keydown',e=>{
-    if(!active()||c.inField(e)||document.querySelector('dialog[open]'))return
+    if(!active()||c.root.inert||e.altKey||e.isComposing||e.keyCode===229||e.defaultPrevented||c.inField(e)||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
     const k=e.key.toLowerCase()
     if(e.code==='Space'){stop(e);space=true;c.space(true);c.paint();return}
     if(e.ctrlKey||e.metaKey){

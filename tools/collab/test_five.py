@@ -24,7 +24,7 @@ def page(n, link, relay=False):
     p = b.new_page(viewport={"width": 1480, "height": 900})
     local_relay(p)
     p.set_default_timeout(16000)
-    p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept()))
+    p.on("dialog", lambda d: (print(n, "dialog", d.message[:55]), d.accept("Host") if n == "H" and d.type == "prompt" else d.accept()))
     p.on("pageerror", lambda e: errors.append((n, e.name, e.message)))
     p.on(
         "console",
@@ -88,10 +88,9 @@ h.evaluate(
     "token=>sessionStorage.setItem('ddb:vault',token)", os.environ["DEEPDB_TEST_TOKEN"]
 )
 act(h, "add-entity")
-# Cursor names come from presence. Advertise the host's name before joining.
-h.evaluate("()=>WS.set('nickname','Host')")
 act(h, "live")
 link = h.locator(".collab-panel input[readonly]").input_value()
+assert h.evaluate("WS.json('nickname')") == "Host"
 h.wait_for_function(
     """() => document.querySelector("[data-act=live]").title.includes("Encrypted relay")""",
     timeout=60000,

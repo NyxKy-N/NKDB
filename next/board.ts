@@ -1,3 +1,9 @@
+import {bindBoardKeys} from './keymap'
+import {placementDialog} from './component-placement'
+import {diagramTemplates} from './templates'
+import {size} from './dimensions'
+import type {Isa,Model} from './er-types'
+declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
 import {peerColor} from './room-types'
 import {guides as createGuides,type Snap} from './er-guides'
 declare const __EXAM__:boolean
@@ -8,11 +14,11 @@ type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
 type Mark=XY&{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
-  distribute:(ids:string[],fieldId:string|null,mode:string)=>void,
+  canvas:HTMLElement,distribute:(ids:string[],fieldId:string|null,mode:string)=>void,
   guides:Snap,geometry:()=>Record<string,XY&{w:number,h:number}>,siblings:(id:string)=>XY[],
   t:(a:string,b:string,c:string)=>string,root:HTMLElement,ids:Set<string>,list:()=>Item[],selected:()=>Item[],locked:(id:string)=>boolean,
   select:(type:string,id:string,attr?:string)=>void,jump:(x:number,y:number)=>void,
-  state:{model:{annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string|null},
+  state:{model:{isas?:Isa[],annotations?:Mark[],entities:Item[],relationships:Item[],locked?:{id:string}[]},selectedAttr:string|null},
   config:Record<string,string|boolean>&{color?:string,lines?:string},saveConfig:()=>void,
   findAttr:(id:string)=>Field|undefined,resetCache:()=>void,edges:()=>void,fitView:()=>void,changed:()=>void,paint:()=>void,
   ask:(prompt:string,old?:string)=>Promise<string|null>,members:()=>string[],nickname:()=>string,uid:(kind:string)=>string,center:()=>XY,
@@ -38,9 +44,9 @@ function controls(c:Board){
   let clip:Item[]=[]
   function copy(){clip=structuredClone(selected())}
   function paste(){insert(clip,false)}
-  function insert(source:Item[],template:boolean){
-    if(!source.length)return
-    const map=new Map<string,string>(),items=structuredClone(source)
+  function insert(source:Item[],template:boolean,at?:XY,branches:Isa[]=[]){
+    if(!source.length||!root.isConnected||root.closest('[inert]'))return
+    const map=new Map<string,string>(),{items,isas}=structuredClone({items:source,isas:branches})
     function walk(value:unknown,assign:boolean){
       if(!value||typeof value!=='object')return
       const record=value as Record<string,unknown>
@@ -49,15 +55,24 @@ function controls(c:Board){
       }
       for(const [key,v] of Object.entries(record)){
         if(!assign&&key.endsWith('Id')&&typeof v==='string'&&map.has(v))record[key]=map.get(v)
+        else if(!assign&&key==='childIds'&&Array.isArray(v))record[key]=v.map(id=>map.get(id)||id)
         else walk(v,assign)
       }
     }
-    walk(items,true);walk(items,false)
+    walk({items,isas},true);walk({items,isas},false)
     const existing=list()
     const names=existing.map(n=>n.name)
-    const center=c.center()
+    for(const n of items){
+      n.name=c.uniqueName(template?n.name:n.name+'_copy',names)
+      names.push(n.name)
+    }
     let dx=52,dy=52
-    if(template){
+    if(at){
+      const first=items[0],chars=Array.from(first.name)
+      const box=size(first.participants?'relationship':'entity',chars.length>14?chars.slice(0,14).join('')+'…':first.name)
+      dx=at.x-first.x-box.w/2;dy=at.y-first.y-box.h/2
+    }else if(template){
+      const center=c.center()
       dx=center.x-Math.min(...items.map(n=>n.x))-80
       dy=center.y-Math.min(...items.map(n=>n.y))-40
       const occupied=new Set(existing.map(n=>Math.round(n.x/220)+':'+Math.round(n.y/150)))
@@ -72,14 +87,17 @@ function controls(c:Board){
           if(a.y!=null&&a.oy==null)a.y+=dy
         }
       }
-      n.name=c.uniqueName(template?n.name:n.name+'_copy',names)
-      names.push(n.name);ids.add(n.id)
+      ids.add(n.id)
       const target=n.participants?state.model.relationships:state.model.entities
       target.push(n)
     }
+    for(const branch of isas){
+      branch.x+=dx;branch.y+=dy
+      ;(state.model.isas??=[]).push(branch)
+    }
     changed()
-    if(template)jump(items[0].x+80,items[0].y+40)
-    else clip=structuredClone(items)
+    if(template&&!at)jump(items[0].x+80,items[0].y+40)
+    if(!template)clip=structuredClone(items)
   }
   function lock(){
     const keys=new Set(selected().map(n=>n.id)),locked=state.model.locked||[]
@@ -331,7 +349,7 @@ function controls(c:Board){
       count > 0,
     );
     if(!__EXAM__){
-      type Component={id:string,name:string,items:Item[]}
+      type Component={id:string,name:string,items:Item[],isas?:Isa[]}
       function library(){
         const saved=WS.json<Component[]>('erComponents',[])
         return Array.isArray(saved)?saved.filter(v=>v&&typeof v.name==='string'&&Array.isArray(v.items)&&v.items.length&&
@@ -339,6 +357,13 @@ function controls(c:Board){
       }
       const showLibrary=()=>{
         const box=open('nk-components')
+        const {hint,gesture}=placementDialog(box,c.canvas,t)
+        const model=state.model
+        let examples:Component[]=[]
+        const place=(v:Component)=>h('button',{class:'btn',type:'button',...gesture(v.name,e=>{
+          if(!box.open||model!==state.model||root.closest('[inert]'))return
+          box.close();insert(v.items,true,e&&c.point(e),v.isas)
+        })},v.name+' · '+v.items.length)
         let query=''
         function draw(){
           const rows=library().filter(v=>[v.name,...v.items.map(item=>item.name)].some(s=>s.toLowerCase().includes(query)))
@@ -352,8 +377,9 @@ function controls(c:Board){
               'aria-label':t('Search components','Cerca componenti','搜索组件'),onInput:(e:Event)=>{
                 query=(e.target as HTMLInputElement).value.toLowerCase().trim();draw()
               }}),
+            h('p',hint),
             ...rows.map(v=>h('div',{class:'ws-row',key:v.id},[
-              button(v.name+' · '+v.items.length,()=>{box.close();insert(v.items,true)}),
+              place(v),
               button(t('Rename','Rinomina','重命名'),async()=>{
                 const name=(await c.ask(t('Component name','Nome componente','组件名称'),v.name))?.trim()
                 if(!box.isConnected||!name)return
@@ -370,10 +396,22 @@ function controls(c:Board){
                 }
               })
             ])),
+            h('details',[h('summary',t('Insert an ER template','Inserisci un modello ER','插入 ER 模板')),
+              h('div',{class:'ws-row'},examples.filter(v=>v.name.toLowerCase().includes(query)).map(place))]),
             button(t('Close','Chiudi','关闭'),()=>box.close())
           ]),box)
         }
         draw();box.showModal()
+        void diagramTemplates(t).then(entries=>{
+          if(!box.open)return
+          examples=entries.flatMap(({id,name,model})=>{
+            try{
+              const {entities,relationships,isas}=nkModels.er(model,c.uid)
+              return [{id,name,items:[...entities,...relationships],isas}]
+            }catch{return []}
+          })
+          draw()
+        })
       }
       const saveComponent=async()=>{
         const items=structuredClone(nodes)
@@ -388,7 +426,8 @@ function controls(c:Board){
         if(!name||!root.isConnected)return
         const id=c.uid('component')
         try{
-          WS.set('erComponents',[...library(),{id,name,items}])
+          const isas=(state.model.isas||[]).filter(i=>i.parentId&&included.has(i.parentId)&&i.childIds.every(x=>included.has(x)))
+          WS.set('erComponents',[...library(),{id,name,items,isas}])
           if(!library().some(v=>v.id===id))throw Error('storage')
           showLibrary()
         }catch{DDB.ui.toast(t('Component not saved','Componente non salvato','组件保存失败'))}
@@ -565,6 +604,7 @@ function controls(c:Board){
     d.showModal()
     d.querySelector<HTMLElement>(search?'input[type=search]':'.ct-tabs button')?.focus()
   }
+  bindBoardKeys(root,{copy,paste,lock,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
   return {copy,paste,lock,panel,annotations,busy:()=>moving,
     destroy:()=>{for(const d of dialogs)d.close();elements.clear()}}
 }
@@ -749,7 +789,7 @@ function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canva
     paint();
   }
 
-  const controller=controls({distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
+  const controller=controls({canvas,distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
       findAttr,resetCache,edges,fitView,changed,paint,marks,point,uid,center,
       ask:(...args)=>WS.ask(...args),members:()=>[...new Set(Array.from(remote.values(),p=>p.name))],nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
   const {copy,paste,lock,panel}=controller;

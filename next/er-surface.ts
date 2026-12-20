@@ -1,3 +1,4 @@
+declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {bindDraft} from './draft-lifecycle'
 import {render} from 'vue'
 import {createPlacement,type Cache} from './er-placement'
@@ -589,9 +590,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     function relWidth(name:string) {return nkSize.size('relationship',name).w}
     function renderNodes() {
-      nkNodes.er(nodesEl,state.model,clipLabel,relWidth);
-      nodeById.clear();
-      for(const element of nodesEl.children)if(element instanceof HTMLElement&&element.dataset.node)nodeById.set(element.dataset.node,element);
+      const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById);
+      nodeSheet?.setNodes(shapes);
       renderAttrNodes();
       paintSelection();
     }
@@ -1335,7 +1335,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       command(act, actBtn);
     }
 
+    nkBindEditorKeys(root,{delete:()=>{if(state.selected)deleteSelected()}})
     function onKeyDown(e:KeyboardEvent) {
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) {
         if (e.key === 'Escape' && e.target instanceof HTMLElement && e.target.isContentEditable) return;

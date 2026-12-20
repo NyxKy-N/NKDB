@@ -3,18 +3,32 @@ import type {Translate} from './projects'
 type Bindings=Record<string,string>
 declare const WS:{
   t:Translate,json<T>(key:string,fallback:T):T,set(key:string,value:unknown):void,
-  modules:Record<string,()=>string>
+  modules:Record<string,()=>string>,syncSnapshot():Promise<{name:string}>,manualSave():Promise<boolean|undefined>
 }
 const editors={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
-const shared=['save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json']
+declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<void>},ui:{toast(s:string,k?:string):void},io:{download(n:string,s:string,m:string):void}}
+declare const __EXAM__:boolean
+const shared=['save-as','delete','left','right','present','zoom-selection','save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json']
 const actions:Record<string,string[]>={
-  er:[...shared,'add-entity','add-rel','add-attr-sel','export-png','export-svg'],
-  noer:[...shared,'add-col','ref-mode'],
-  ra:[...shared,'gen'],
-  translater:['open','add-table','copy','download','download-md','import']
+  er:[...shared,'copy','paste','search','lock','select-all','comments','add-child','add-entity','add-rel','add-attr-sel','export-png','export-svg'],
+  noer:[...shared,'add-field','add-child','add-col','ref-mode'],
+  ra:[...shared,...(__EXAM__?[]:['gen'])],
+  translater:['save','save-as','present','open','add-table','copy','download','download-md','import']
 }
 function labels(t:Translate):Bindings{
   return {
+    'save-as':t('Save a project copy (.nkdb)','Salva copia progetto (.nkdb)','项目另存为 .nkdb'),
+    'add-child':t('Add subattribute','Aggiungi sottoattributo','添加子属性'),
+    'add-field':t('Add field','Aggiungi campo','添加字段'),
+    'zoom-selection':t('Locate selection','Trova selezione','定位选中对象'),
+    'select-all':t('Select all','Seleziona tutto','全选'),
+    delete:t('Delete selection','Elimina selezione','删除选中对象'),
+    lock:t('Lock / unlock','Blocca / sblocca','锁定或解锁'),
+    paste:t('Paste','Incolla','粘贴'),search:t('Search','Cerca','搜索'),
+    comments:t('Open comments','Apri commenti','打开评论'),
+    present:t('Presentation','Presentazione','演示模式'),
+    left:t('Toggle left sidebar','Pannello sinistro','显示隐藏左栏'),
+    right:t('Toggle right sidebar','Pannello destro','显示隐藏右栏'),
     save:t('Save','Salva','保存'),open:t('Open','Apri','打开'),undo:t('Undo','Annulla','撤销'),
     redo:t('Redo','Ripeti','重做'),layout:t('Auto layout','Layout automatico','自动布局'),
     'zoom-in':t('Zoom in','Ingrandisci','放大'),'zoom-out':t('Zoom out','Riduci','缩小'),
@@ -29,9 +43,10 @@ function labels(t:Translate):Bindings{
     'export-json':t('Export JSON','Esporta JSON','导出 JSON'),'export-png':'PNG','export-svg':'SVG'
   }
 }
+const navigation=()=>({...WS.modules,...Object.fromEntries(Object.entries(editors).map(([k,v])=>[k,()=>v]))})
 function allowed(id:string){
   const [scope,action,...extra]=id.split(':')
-  return !extra.length&&(action===undefined?Object.hasOwn(WS.modules,id):
+  return !extra.length&&(action===undefined?Object.hasOwn(navigation(),id):
     Object.hasOwn(actions,scope)&&actions[scope].includes(action))
 }
 function conflict(map:Bindings,id:string,value:string){
@@ -43,7 +58,7 @@ function decode(raw:unknown,strict:boolean){
   const map:Bindings={}
   for(const [id,value] of Object.entries(raw)){
     if(!value&&!strict)continue
-    if(!allowed(id)||typeof value!=='string'||!/^[a-z0-9]$/i.test(value)||conflict(map,id,value.toLowerCase())){
+    if(!allowed(id)||typeof value!=='string'||!/^(?:shift\+)?[a-z0-9]$/i.test(value)||conflict(map,id,value.toLowerCase())){
       if(strict)throw Error('shortcut')
       continue
     }
@@ -54,31 +69,81 @@ function decode(raw:unknown,strict:boolean){
 function current(){
   try{return decode(WS.json('shortcuts',{}),false)}catch{return {} as Bindings}
 }
-// Keep built-in editor shortcuts intact. User bindings are additional chords.
-window.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.repeat||!(e.ctrlKey||e.metaKey)||!e.altKey||e.shiftKey||
-     e.getModifierState('AltGraph')||!(e.target instanceof Element)||
-     e.target.closest('input,textarea,select,[contenteditable=true],dialog')||
-     document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
-  const tool=document.body.dataset.route||''
-  if(!Object.hasOwn(actions,tool))return
+// KeepAlive detaches inactive tools. Scope callbacks to their host, never to the last tool mounted.
+const bound=new WeakMap<HTMLElement,Record<string,()=>void>>()
+export function bindBoardKeys(root:HTMLElement,handlers:Record<string,()=>void>){
+  bound.set(root,{...bound.get(root),...handlers})
+}
+Object.assign(window,{nkBindEditorKeys:bindBoardKeys})
+const standard:Bindings={'mod+s':'save','mod+y':'redo','mod+shift+z':'redo','mod+z':'undo',delete:'delete',backspace:'delete'}
+const defaults:Record<string,Bindings>={
+  er:{...standard,'mod+c':'copy','mod+v':'paste','mod+l':'lock','mod+f':'search','shift+1':'zoom-fit','shift+2':'zoom-selection'},
+  noer:{...standard,l:'ref-mode'},ra:{...standard,l:'layout'},translater:{}
+}
+function display(key:string){
+  return key.replace('mod+','Ctrl/⌘ + ').replace('shift+','Shift + ').replace(/\b[a-z]\b/g,x=>x.toUpperCase())
+}
+function keyCode(e:KeyboardEvent){
   const code=e.code.match(/^(?:Key([A-Z])|Digit([0-9]))$/)
-  const key=(code?.[1]||code?.[2]||e.key).toLowerCase()
+  return (code?.[1]||code?.[2]||e.key).toLowerCase()
+}
+async function project(action:string){
+  const t=WS.t
+  try{
+    if(action==='save'){
+      if(DDB.room.active)await DDB.room.saveTogether()
+      else if(await WS.manualSave())DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
+      return
+    }
+    // A guest's draft store belongs to their private workspace, never to this room.
+    if(DDB.room.guest){DDB.ui.toast(t('Only the host can save a project copy','Solo l’host può salvare una copia del progetto','仅房主可另存项目副本'));return}
+    const snapshot=await WS.syncSnapshot()
+    DDB.io.download(snapshot.name+'.nkdb',JSON.stringify(snapshot),'application/json')
+  }catch{DDB.ui.toast(t('Save failed','Salvataggio non riuscito','保存失败'),'err')}
+}
+function execute(root:HTMLElement,tool:string,action:string){
+  if(action==='present'){document.documentElement.classList.toggle('ws-focus');return}
+  if(action==='save-as'||tool==='translater'&&action==='save'){void project(action);return}
+  const run=bound.get(root)?.[action]
+  if(run){run();return}
+  const selector=action==='left'||action==='right'?'.side-toggle[data-side="'+action+'"]':
+    'button['+(tool==='translater'?'data-tr':'data-act')+'="'+action+'"]'
+  const target=root.querySelector<HTMLButtonElement>(selector)
+  if(target&&!target.disabled&&!target.closest('[inert],[hidden]'))target.click()
+}
+// A one-character v1 entry still means Mod+Alt. Shift adds a second safe namespace.
+// Other modifiers, transient IME keys, browser navigation and text input stay native.
+window.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.getModifierState('AltGraph')||
+     !(e.target instanceof Element)||e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),dialog,[role=textbox]'))return
+  const tool=document.body.dataset.route||''
+  const mod=e.ctrlKey||e.metaKey,key=keyCode(e)
+  const chord=(e.shiftKey?'shift+':'')+key
+  if(!e.altKey){
+    const builtin=defaults[tool]?.[(mod?'mod+':'')+chord]
+    if(builtin&&current()[tool+':'+builtin]&&!document.querySelector('dialog[open],#modalHost .modal-backdrop')){
+      e.preventDefault();e.stopImmediatePropagation()
+    }
+    return
+  }
+  if(!mod||!/^[a-z0-9]$/.test(key)||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
   const map=current()
-  const action=actions[tool].find(a=>map[tool+':'+a]===key)
-  if(!action)return
-  const target=document.querySelector<HTMLButtonElement>('#view button['+(tool==='translater'?'data-tr':'data-act')+'="'+action+'"]')
-  if(!target||target.disabled||target.closest('[inert],[hidden]'))return
+  const route=Object.keys(navigation()).find(k=>map[k]===chord)
+  const action=actions[tool]?.find(a=>map[tool+':'+a]===chord)
+  if(!route&&!action)return
   e.preventDefault()
   e.stopImmediatePropagation()
-  target.click()
+  if(e.repeat)return
+  if(route){location.hash='#/tools/'+route;return}
+  const root=document.querySelector<HTMLElement>('#view .view-tool')
+  if(action&&root&&!root.closest('[inert]'))execute(root,tool,action)
 },true)
 export const Keymap=defineComponent({
   setup(){
     const t=WS.t,search=ref(''),map=ref(current()),notice=ref(''),file=ref<HTMLInputElement>()
     const names=labels(t)
     const groups:[string,string,string[]][]=[
-      ['',t('Navigation','Navigazione','页面导航'),Object.keys(WS.modules)],
+      ['',t('Navigation','Navigazione','页面导航'),Object.keys(navigation())],
       ...Object.entries(editors).map(([k,label]):[string,string,string[]]=>[k,label,actions[k]])]
     const bad=t('Invalid or conflicting shortcut','Scorciatoia non valida o in conflitto','按键无效或存在冲突')
     function save(next:Bindings){
@@ -90,10 +155,21 @@ export const Keymap=defineComponent({
         notice.value=t('Saved','Salvato','已保存')
       }catch{notice.value=t('Could not save','Salvataggio non riuscito','保存失败')}
     }
+    function record(id:string,e:KeyboardEvent){
+      if(e.isComposing||e.keyCode===229||e.getModifierState('AltGraph')||e.repeat)return
+      const input=e.target as HTMLInputElement
+      const key=keyCode(e)
+      if(key==='delete'||key==='backspace'){e.preventDefault();input.value='';update(id,e);return}
+      if(!/^[a-z0-9]$/.test(key))return
+      if(e.altKey!==!!(e.ctrlKey||e.metaKey)){notice.value=bad;return}
+      e.preventDefault()
+      input.value=(e.shiftKey?'shift+':'')+key
+      update(id,e)
+    }
     function update(id:string,event:Event){
       const el=event.target as HTMLInputElement
       const value=el.value.toLowerCase()
-      if(value&&(!/^[a-z0-9]$/.test(value)||conflict(map.value,id,value))){
+      if(value&&(!/^(?:shift\\+)?[a-z0-9]$/.test(value)||conflict(map.value,id,value))){
         notice.value=bad
         el.value=map.value[id]||''
         return
@@ -124,9 +200,9 @@ export const Keymap=defineComponent({
     }
     const searchLabel=t('Search commands','Cerca comandi','搜索命令')
     return ()=>h('section',{class:'nk-keymap'},[
-      h('p',t('Add Ctrl + Alt or ⌘ + Option and a letter or digit. Clear a field to remove the extra binding.',
-        'Usa Ctrl + Alt o ⌘ + Opzione e una lettera o cifra. Cancella il campo per rimuovere la scorciatoia aggiuntiva.',
-        '按 Ctrl + Alt 或 ⌘ + Option 加一个字母或数字。清空输入框可移除附加快捷键。')),
+      h('p',t('Enter a letter or digit, optionally with Shift. Use Ctrl + Alt or ⌘ + Option with it. Clear to restore the default.',
+        'Inserisci una lettera o cifra, anche con Maiusc. Usala con Ctrl + Alt o ⌘ + Opzione. Cancella per ripristinare.',
+        '输入字母或数字，可加 Shift。使用时搭配 Ctrl + Alt 或 ⌘ + Option。清空可恢复默认键位。')),
       h('input',{type:'search',placeholder:searchLabel,'aria-label':searchLabel,onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value.toLowerCase()}),
       h('div',{class:'ws-row'},[
         h('button',{class:'btn',onClick:()=>file.value?.click()},t('Import','Importa','导入')),
@@ -138,9 +214,11 @@ export const Keymap=defineComponent({
       ...groups.map(([scope,title,items])=>{
         const rows=items.flatMap(action=>{
           const id=scope?scope+':'+action:action
-          const label=scope?names[action]:WS.modules[action]()
-          if(!(title+' '+label+' '+(map.value[id]||'')).toLowerCase().includes(search.value))return []
-          return [h('label',{class:'ws-row',key:id},[label,h('input',{style:{width:'4em',marginInlineStart:'auto'},maxlength:1,
+          const label=scope?names[action]:navigation()[action]()
+          const key=Object.entries(defaults[scope]||{}).filter(([,v])=>v===action).map(([k])=>display(k)).join(' / ')
+          if(!(title+' '+label+' '+(map.value[id]||key)).toLowerCase().includes(search.value))return []
+          return [h('label',{class:'ws-row',key:id},[label,h('small',{style:{marginInlineStart:'auto'}},map.value[id]?'Ctrl + Alt / ⌘ + ⌥':key),h('input',{style:{width:'7em'},maxlength:7,
+            onKeydown:(e:KeyboardEvent)=>record(id,e),onFocus:(e:Event)=>(e.target as HTMLInputElement).select(),
             'data-shortcut':id,'aria-label':title+' '+label,value:map.value[id]||'',onInput:(e:Event)=>update(id,e)})])]
         })
         return rows.length?h('details',{key:title,open:!!search.value||!scope},[h('summary',title),...rows]):null

@@ -1,3 +1,4 @@
+declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
 export {}
@@ -792,7 +793,9 @@ declare const nkCardPointer:{
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
+    nkBindEditorKeys(root,{delete:()=>{if(state.sel)deleteNode(state.sel)},'zoom-selection':()=>{if(state.sel)scrollSelectedIntoView()}})
     function onKeyDown(e:KeyboardEvent) {
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;

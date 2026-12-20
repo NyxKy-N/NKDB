@@ -58,13 +58,22 @@ function clean(project:Archive){
   WS.check(project.data)
   return {name:project.name,format:'deepDB/2',data:project.data}
 }
+const storage='nkdb:template-library:1'
+export async function diagramTemplates(t:Translate){
+  const custom=await WS.file(storage).catch(()=>[]) as Entry[]|undefined
+  return [...(Array.isArray(custom)?custom:[]),...catalog(t)].flatMap(entry=>{
+    try{
+      const model=clean(entry.project).data.er?.model
+      return model?.entities?.length?[{id:entry.id,name:entry.name,model}]:[]
+    }catch{return []}
+  })
+}
 export async function templates({t,create,fail,dl,pick}:Context){
   const dialog=document.createElement('dialog')
   dialog.className='ws-dialog nk-templates'
   dialog.dataset.i18nSkip=''
   const mine=t('My templates','I miei modelli','我的模板')
   const title=t('Templates','Modelli','模板')
-  const storage='nkdb:template-library:1'
   const read=async()=>await WS.file(storage) as Entry[]|undefined
   const saved=shallowRef(await read()||[])
   const built=catalog(t)
