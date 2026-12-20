@@ -1,4 +1,7 @@
-"""Three real local RTC data channels. No external signalling, STUN or MQTT relay."""
+"""Three local RTC data channels, no external signalling, STUN or MQTT relay.
+
+Set NKDB_RTC_DROP to lookup or dial to lose one initial offer.
+"""
 import os
 import subprocess
 from pathlib import Path
@@ -75,6 +78,10 @@ with subprocess.Popen(
         assert len({e['id'] for e in models[0]['entities']})==4
         assert not errors,errors
         browser.close()
+        if os.environ.get("NKDB_RTC_DROP"):
+            server.terminate()
+            server.wait(timeout=5)
+            assert server.stdout.read().strip() == "dropped", "Expected one lost offer"
         print("PASS three local peers, full WebRTC mesh and identical ER models")
     finally:
         server.terminate()

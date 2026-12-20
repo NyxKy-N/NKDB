@@ -1471,6 +1471,11 @@ window.startCollab = async function (ui, invite) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(room + secret)));
   const prefix =
     'ddb6-' + Array.from(hash.slice(0, 16), (n) => n.toString(16).padStart(2, '0')).join('') + '-';
+  // A dropped first offer would otherwise wait for two 2.5s maintenance
+  // ticks. Hedge discovery and the initial dial only once per join. The
+  // original ICE negotiation stays alive on slow networks.
+  let lookupWatch, dialWatch, triedLookup = false, triedDial = false;
+  const waitingForPeer = () => !stopped && !ready && !direct.size && !peers.size && peer?.open;
   function dial(id, bootstrap = false) {
     if (
       stopped ||
@@ -1486,6 +1491,14 @@ window.startCollab = async function (ui, invite) {
     retries.set(id, attempt + 1);
     dialing.set(id, Date.now() + Math.min(45000, 4500 * 2 ** attempt) + Math.random() * 800);
     attach(peer.connect(prefix + id, { reliable: true }), id);
+    if (bootstrap && !triedDial && waitingForPeer()) {
+      triedDial = true;
+      dialWatch = setTimeout(() => {
+        if (!waitingForPeer() || retries.get(id) !== 1) return;
+        dialing.delete(id);
+        dial(id, true);
+      }, 1200);
+    }
   }
   // A well-known PeerJS address only redirects newcomers. Reclaim it after
   // a departure. No model or secret lives at this address.
@@ -1507,8 +1520,19 @@ window.startCollab = async function (ui, invite) {
     }
     if ((!ready || (!direct.size && !directory?.open && !relay?.connected)) && !lookup) {
       const conn = (lookup = peer.connect(prefix + 'entry', { reliable: true }));
+      if (!triedLookup && waitingForPeer()) {
+        triedLookup = true;
+        lookupWatch = setTimeout(() => {
+          if (!waitingForPeer() || triedDial) return;
+          if (lookup === conn) lookup = null;
+          discover();
+        }, 950);
+      }
       conn.on('data', (id) => {
-        if (valid(id)) dial(id, true);
+        if (valid(id)) {
+          clearTimeout(lookupWatch);
+          dial(id, true);
+        }
         conn.close();
       });
       conn.on('error', () => {
@@ -1830,6 +1854,8 @@ window.startCollab = async function (ui, invite) {
       const leave = pack(LEAVE, enc.encode(me));
       broadcast(leave);
       send('room', leave);
+      clearTimeout(lookupWatch);
+      clearTimeout(dialWatch);
       directory?.destroy();
       setTimeout(() => {
         peer?.destroy();
