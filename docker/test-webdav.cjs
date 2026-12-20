@@ -102,6 +102,13 @@ async function run() {
   const result = await request('sample');
   assert.equal(result.headers.get('etag'),'"v1"');
   assert.equal(await result.text(),project);
+  // This fake DAV host ignores If-Match for GET. Never pass a newer
+  // revision to a user who explicitly chose the older version.
+  assert.equal((await request('sample','GET',undefined,{'If-Match':'"old"'})).status,412);
+  assert.equal((await request('sample','GET',undefined,{'If-Match':'"v1"'})).status,200);
+  const malformed=JSON.stringify({format:'deepDB/2',data:[]});
+  assert.equal((await request('sample','POST',malformed,{'If-Match':'"v1"'})).status,400);
+  assert.equal(items.get('sample.json'),project);
   assert.equal((await request('sample','PUT',project,{'If-Match':'"old"'})).status,412);
   assert.equal((await request('sample','PUT',project,{'If-Match':'"v1"'})).status,201);
   assert.equal((await request('sample','PUT',project,{'If-None-Match':'*'})).status,412);
@@ -130,10 +137,20 @@ async function run() {
   assert.equal(await (await request('local')).text(),project);
   assert.equal(await (await fetch(base+'/assets/js/studio.js')).text(),fs.readFileSync(join(root,'assets/js/studio.js'),'utf8'));
   const tag=(await request('local')).headers.get('etag');
+  assert.equal((await request('local','POST',malformed,{'If-Match':tag})).status,400);
+  assert.equal((await request('local')).headers.get('etag'),tag);
   assert.equal((await request('local','GET',undefined,{'If-None-Match':tag})).status,304);
   const writes=await Promise.all([1,2].map(()=>request('local','POST',project,{'If-Match':tag})));
   assert.deepEqual(writes.map(r=>r.status).sort(),[201,412]);
   assert.equal((await request('local','POST',project,{'If-None-Match':'*'})).status,412);
+  // Simulate an undeletable stale entry without changing filesystem permissions.
+  fs.mkdirSync(join(tmp,'local','000-stale.json'));
+  for (let i=0;i<20;i++) {
+    const saved=await request('local','POST',project);
+    assert.equal(saved.status,201);
+    assert.equal(saved.headers.get('etag'),(await request('local')).headers.get('etag'));
+  }
+  assert.equal(fs.readdirSync(join(tmp,'local'),{withFileTypes:true}).filter(x=>x.isFile()).length,20);
   if(process.argv.includes('--local-browser')){
     console.log(JSON.stringify({base,token}));
     await once(process.stdin,'data');

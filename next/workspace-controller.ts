@@ -550,13 +550,19 @@ declare const window:Window & typeof globalThis & {
       if(row)delete row.outgoing;
       return {write:!!row};
     }),
-    get writeFailed() { return nativePending||failed.size > 0; },
+    get writeFailed() { return nativePending||!!disk?.failed||failed.size > 0; },
     async syncSnapshot() {
       flush();
       const ensure = () => {
         if (nativePending||failed.size || DDB.room?.saveFailed) throw Object.assign(Error('Draft write failed'),{draftFailed:true});
       };
       ensure();
+      // A stale native window can still read its private cache after a
+      // revision conflict. Do not publish those uncommitted drafts.
+      if(disk?.needsFlush){
+        try{await disk.flush()}
+        catch{throw Object.assign(Error('Draft write failed'),{draftFailed:true})}
+      }
       const snapshot = await pack({includeHistory:false});
       ensure();
       return snapshot;

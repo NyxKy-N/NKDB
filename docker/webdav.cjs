@@ -88,7 +88,7 @@ module.exports = function storage(env) {
       if(req.method==='DELETE'){
         const target=new URL(id+'.json',folder);
         const current=await send(target,'GET',{'If-Match':headers['if-match']});
-        if(current.status===404)return res.writeHead(404).end();
+        if(current.status===404){await current.body?.cancel();return res.writeHead(404).end();}
         if(current.status!==200||current.headers.get('etag')!==headers['if-match']){
           await current.body?.cancel();
           return res.writeHead(412).end();
@@ -121,6 +121,12 @@ module.exports = function storage(env) {
         return res.end(JSON.stringify(list));
       }
       if (id && (body ? [200, 201, 204].includes(r.status) : r.status === 200)) {
+        const expected = headers['if-match'];
+        if (!body && expected && expected !== '*' && /^"[^"]*"$/.test(expected) &&
+            r.headers.get('etag') !== expected) {
+          await r.body?.cancel();
+          return res.writeHead(412).end();
+        }
         let data;
         if (body) await r.body?.cancel();
         else {
@@ -135,7 +141,11 @@ module.exports = function storage(env) {
         // validator when the exact bytes we sent are still current.
         if (body && !tag && (headers['if-match'] || headers['if-none-match'])) {
           const check = await send(new URL(id + '.json', folder), 'GET', {});
-          if (check.status !== 200 || !Buffer.from(await read(check, limit)).equals(body))
+          if (check.status !== 200) {
+            await check.body?.cancel();
+            return res.writeHead(412).end();
+          }
+          if (!(await read(check, limit)).equals(body))
             return res.writeHead(412).end();
           tag = check.headers.get('etag');
         }

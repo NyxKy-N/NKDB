@@ -114,25 +114,36 @@ async function init(){
   indexedDB.deleteDatabase(nativeDB.name)
   await hydrate(nativeDB,rows)
   const records=new Map(rows.map(r=>[r.key,r]))
-  const dirty=new Map<string,string|null>()
+  // A queued A -> B -> A sequence may finish the first A while B is
+  // still waiting. Only acknowledge the exact edit captured by this flush.
+  const dirty=new Map<string,{value:string|null}>()
   const retryFiles=new Set<string>()
-  let running=Promise.resolve(),timer=0,pending=0
+  let failed=false
+  let running=Promise.resolve(),timer=0,pending=0,deadline=0
   function flush(keys:string[]=[]){
     clearTimeout(timer)
+    deadline=0
     const snapshot=new Map(dirty)
     pending++
     const run=running.then(async()=>{
       for(const key of keys)retryFiles.add(key)
-      if(retryFiles.size)for(const [k,v] of await files(nativeDB,[...retryFiles]))snapshot.set('file:'+k,encode(k,v))
+      if(retryFiles.size)for(const [k,v] of await files(nativeDB,[...retryFiles]))snapshot.set('file:'+k,{value:encode(k,v)})
       const changes:Entry[]=[]
-      for(const [key,value] of snapshot){
+      for(const [key,{value}] of snapshot){
         const prev=records.get(key)
         if((prev?.value??null)!==value)changes.push({key,value,revision:prev?.revision??0})
       }
       if(changes.length)await invoke('workspace_commit',{changes,migration:false})
       retryFiles.clear()
       for(const row of changes)records.set(row.key,{...row,revision:row.revision+1})
-      for(const [key,value] of snapshot)if(dirty.get(key)===value)dirty.delete(key)
+      for(const [key,edit] of snapshot)if(dirty.get(key)===edit)dirty.delete(key)
+      failed=false
+    }).catch(error=>{
+      if(!failed){
+        failed=true
+        window.dispatchEvent(new Event('nkdb:write-failed'))
+      }
+      throw error
     }).finally(()=>{pending--})
     running=run.catch(()=>{})
     return run
@@ -141,18 +152,25 @@ async function init(){
     document.documentElement.lang.startsWith('it')?'Salvataggio non riuscito. Esporta una copia.':'Local save failed. Export a copy.'
   const write=(key:string,value:string|null)=>{
     if(!isProject(key))return value===null?raw.removeItem(key):raw.setItem(key,value)
-    dirty.set(key,value)
+    dirty.set(key,{value})
+    // Debounce bursts, but don't postpone a continuously edited draft forever.
+    const now=performance.now()
+    if(!deadline)deadline=now+1200
     clearTimeout(timer)
-    timer=window.setTimeout(()=>flush().catch(()=>alert(warn())),180)
+    timer=window.setTimeout(()=>flush().catch(()=>alert(warn())),Math.max(0,Math.min(180,deadline-now)))
   }
   const storage=new Proxy(raw,{get(target,key){
-    if(key==='getItem')return (k:string)=>isProject(k)?dirty.has(k)?dirty.get(k):records.get(k)?.value??null:target.getItem(k)
+    if(key==='getItem')return (k:string)=>isProject(k)?dirty.has(k)?dirty.get(k)!.value:records.get(k)?.value??null:target.getItem(k)
     if(key==='setItem')return (k:string,v:string)=>write(k,String(v))
     if(key==='removeItem')return (k:string)=>write(k,null)
     const v=Reflect.get(target,key,target)
     return typeof v==='function'?v.bind(target):v
   }})
-  Object.assign(window,{nkDisk:{storage,db:nativeDB,flush}})
+  Object.assign(window,{nkDisk:{
+    storage,db:nativeDB,flush,
+    get failed(){return failed},
+    get needsFlush(){return !!(dirty.size||pending||retryFiles.size)}
+  }})
   // Let capture listeners finish committing debounced drafts before draining IPC.
   function checkpoint(){
     queueMicrotask(()=>{

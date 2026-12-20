@@ -287,6 +287,12 @@ function mount(){
         }
         const res=await call(job,'GET',concurrent?{}:job.mode==='pull'?{'If-Match':job.tag}:{'If-None-Match':job.tag});
         if(job!==binding)return;
+        // A provider ignoring If-Match may return another revision or an
+        // invalid 304. Neither confirms the version chosen for restoration.
+        if(job.mode==='pull' && (res.status===304 || res.headers.get('etag')!==job.tag)){
+          await res.body?.cancel();
+          throw problem(412);
+        }
         if(res.status===304 && concurrent)throw problem(412);
         if(res.status===304){
           if(!job.ancestor)await saveTag(job,job.tag,local,snapshot);

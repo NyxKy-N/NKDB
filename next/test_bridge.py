@@ -62,7 +62,14 @@ with sync_playwright() as pw:
     assert page.evaluate('''async()=>{
       window.failSave=true
       try{await WS.file('local/db',new Uint8Array([123]));return false}
-      catch{window.failSave=false;await nkDisk.flush();return true}
+      catch{
+        if(!WS.writeFailed)return false
+        try{await WS.syncSnapshot();return false}
+        catch(e){if(!e.draftFailed)return false}
+        window.failSave=false
+        await WS.syncSnapshot()
+        return !WS.writeFailed&&!nkDisk.needsFlush
+      }
     }''')
     page.evaluate("location.hash='#/tools/projects'")
     page.locator('[data-native] button').click()

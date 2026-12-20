@@ -1,6 +1,6 @@
 import {checkSyncGraph} from './sync-graph'
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
-type Disk={db:IDBDatabase,flush:(keys?:string[])=>Promise<void>}
+type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
 type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
 type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
@@ -87,6 +87,9 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     return result.result
   }
   async function checkpoint(row:HistoryRow,automatic:boolean,interval:number,content:(value:unknown)=>string){
+    // A previous IndexedDB checkpoint may be visible in the private cache
+    // even though its SQLite transaction failed. Retry before de-duplicating.
+    if(disk?.failed)await disk.flush()
     return historyTx<number>(id,rows=>{
       const prev=rows[0],obj=row.obj!
       if(automatic&&prev){

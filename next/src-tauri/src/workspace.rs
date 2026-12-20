@@ -268,6 +268,74 @@ mod tests {
     }
 
     #[test]
+    fn full_volume_rolls_back_drafts_and_history() {
+        // Limit this temporary SQLite database only, never the host volume.
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = connect(temp.path()).unwrap();
+        let draft = entry("draft:er", 0, "safe");
+        let history = Entry {
+            key: "file:local/history".into(),
+            revision: 0,
+            value: Some("[]".into()),
+        };
+        commit(&mut db, vec![draft.clone(), history.clone()], false).unwrap();
+        let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        let cap: i64 = db
+            .query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cap, pages);
+        let full = Entry {
+            revision: 1,
+            value: Some("x".repeat(1024 * 1024)),
+            ..history.clone()
+        };
+        assert_eq!(
+            commit(&mut db, vec![entry("draft:er", 1, "partial"), full], false).unwrap_err(),
+            "write failed"
+        );
+        drop(db);
+        let mut reopened = connect(temp.path()).unwrap();
+        let rows = load(&reopened).unwrap();
+        assert_eq!(rows.len(), 2);
+        for expected in [draft, history] {
+            let item = rows.iter().find(|r| r.key == expected.key).unwrap();
+            assert_eq!(item.revision, 1);
+            assert_eq!(item.value, expected.value);
+        }
+        commit(&mut reopened, vec![entry("draft:er", 1, "retry")], false).unwrap();
+    }
+
+    #[test]
+    fn simultaneous_windows_commit_only_one_full_batch() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = connect(temp.path()).unwrap();
+        commit(&mut db, vec![entry("draft:er", 0, "safe")], false).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let writer = |name: &str| {
+            let mut other = connect(temp.path()).unwrap();
+            barrier.wait();
+            commit(
+                &mut other,
+                vec![entry(name, 0, name), entry("draft:er", 1, name)],
+                false,
+            )
+        };
+        let (one, two) = std::thread::scope(|s| {
+            let a = s.spawn(|| writer("draft:a"));
+            let b = s.spawn(|| writer("draft:b"));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        let winner = match (one, two) {
+            (Ok(()), Err(e)) if e == "revision conflict" => "draft:a",
+            (Err(e), Ok(())) if e == "revision conflict" => "draft:b",
+            other => panic!("unexpected results: {other:?}"),
+        };
+        let rows = load(&db).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|e| e.value.as_deref() == Some(winner)));
+    }
+
+    #[test]
     fn interrupted_writer() {
         const MARKER: &str = "NKDB_TEST_WAL_CHILD";
         if let Some(root) = std::env::var_os(MARKER) {

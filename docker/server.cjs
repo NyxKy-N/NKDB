@@ -125,17 +125,16 @@ async function api(req, res, id) {
   const body = Buffer.concat(chunks);
   try {
     const o = JSON.parse(body);
-    if (!o.data || (!Array.isArray(o.iv) && o.format !== 'deepDB/2')) throw Error();
+    const plain = o.format === 'deepDB/2' && typeof o.data === 'object' && !Array.isArray(o.data);
+    if (!o.data || (!plain && !Array.isArray(o.iv))) throw Error();
   } catch {
     res.writeHead(400).end();
     return;
   }
   if (dav) return dav(req, res, id, body);
   await fs.mkdir(dir, { recursive: true });
-  const current = (await fs.readdir(dir))
-    .filter((n) => n.endsWith('.json'))
-    .sort()
-    .at(-1);
+  const existing = (await fs.readdir(dir)).filter(n => n.endsWith('.json')).sort();
+  const current = existing.at(-1);
   if (
     ((req.headers['if-none-match'] === '*' && current) ||
       (req.headers['if-match'] && (!current || req.headers['if-match'] !== '"' + current + '"')))
@@ -144,14 +143,19 @@ async function api(req, res, id) {
   const ts = Math.max(Date.now(), (parseInt(current, 10) || 0) + 1);
   const name = ts + '-' + randomUUID();
   const path = join(dir, name);
+  const staged = path + '.tmp';
+  try {
+    await fs.writeFile(staged, body, { mode: 0o600, flag: 'wx', flush: true });
+    await fs.rename(staged, path + '.json');
+  } catch (error) {
+    if (error.code !== 'EEXIST') await fs.rm(staged, { force: true }).catch(() => {});
+    if (error.code === 'ENOSPC' || error.code === 'EDQUOT') return res.writeHead(507).end();
+    throw error;
+  }
   res.setHeader('ETag', '"' + name + '.json"');
-  await fs.writeFile(path + '.tmp', body, { mode: 0o600 });
-  await fs.rename(path + '.tmp', path + '.json');
-  const files = (await fs.readdir(dir))
-    .filter((n) => n.endsWith('.json'))
-    .sort()
-    .reverse();
-  await Promise.all(files.slice(20).map((n) => fs.rm(join(dir, n), { force: true })));
+  // Prune from the pre-write list. A cleanup error must not turn a committed
+  // revision into an apparent failure and cause a stale retry.
+  await Promise.allSettled(existing.slice(0, -19).map(n => fs.rm(join(dir, n), { force: true })));
   res.writeHead(201).end();
 }
 createServer(async (req, res) => {
