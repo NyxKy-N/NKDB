@@ -39,10 +39,20 @@ def measure(page, url, size):
         }
       }
       window.expectedLinks=relationships.length
+      window.benchSize=size
       const start=performance.now();
       if(!WS.save('er',{model:{name:'Large',entities,relationships,isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
       window.renderStart=performance.now();
       window.writeTime=renderStart-start;
+      // Separate node readiness from the first complete worker frame.
+      window.firstNodeFrame=null
+      function sampleFrame(){
+        const first=document.querySelector('#erNodes [data-node="e0"][data-raster]')
+        const elapsed=performance.now()-window.renderStart
+        if(first&&!first.closest('[inert]'))window.firstNodeFrame=elapsed
+        else if(elapsed<90000)requestAnimationFrame(sampleFrame)
+      }
+      requestAnimationFrame(sampleFrame)
       location.hash='#/tools/er'
     }""", [size,topology])
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
@@ -53,6 +63,10 @@ def measure(page, url, size):
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(performance.now())));
       await frame();
       const render=await frame()-renderStart;
+      const first=window.firstNodeFrame;
+      if(first===null)throw Error('Missing first entity frame')
+      if(document.querySelector('#erNodes').childElementCount!==window.benchSize+expectedLinks)throw Error('incomplete node layer')
+      if(document.querySelector('#erAttrNodes').childElementCount!==window.benchSize*5)throw Error('incomplete fields')
       const select=document.querySelector('#erZoom select');
       const start=performance.now();
       select.value='75';select.dispatchEvent(new Event('change'));
@@ -77,7 +91,7 @@ def measure(page, url, size):
       const packed=JSON.parse(data).data.er.model
       if(packed.entities.length===0)throw Error('empty');
       if(packed.relationships.length!==expectedLinks)throw Error('missing links')
-      return {relationships:expectedLinks,render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
+      return {relationships:expectedLinks,first,render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
         load:performance.getEntriesByType('navigation')[0].loadEventEnd,
         requests:performance.getEntriesByType('resource').length,heapMiB:Math.max(...heap)/1048576,samples}
     }""",frames)

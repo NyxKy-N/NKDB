@@ -108,6 +108,34 @@ async def run(port):
                    join_bytes=[v[0] for v in initial],
                    batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))
         print("PASS 10 browser profiles, 11 distinct entities, identical ER JSON")
+        # Optional sustained run. Keep one room open and rotate the writer.
+        minutes = float(os.getenv("NKDB_SOAK_MINUTES", "0"))
+        if minutes > 0:
+            began = perf_counter()
+            timings = []
+            now = final
+            peak = sum(x[1] for x in final)
+            while perf_counter() - began < 60 * minutes:
+                await asyncio.sleep(min(15, max(0, 60 * minutes - (perf_counter() - began))))
+                writer = clients[len(timings) % len(clients)]
+                start = perf_counter()
+                await writer.evaluate("document.querySelector('[data-act=add-entity]').click()")
+                count = 12 + len(timings)
+                await asyncio.gather(*(p.wait_for_function(
+                    "n=>modelForTest().entities.length===n", arg=count
+                ) for p in clients))
+                timings.append(round((perf_counter() - start) * 1000))
+                saved = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
+                assert all(row == saved[0] for row in saved), count
+                assert len({e["id"] for e in saved[0]["entities"]}) == count
+                assert not errors, errors
+                now = await sample()
+                heap = sum(x[1] for x in now)
+                peak = max(peak, heap)
+                print("SOAK", len(timings), timings[-1], round(heap/1048576,1), flush=True)
+            print("PASS soak", dict(seconds=round(perf_counter()-began),
+                rounds=len(timings), peak_mib=round(peak/1048576,1),
+                sent_bytes=sum(x[0] for x in now), latency_ms=timings))
         await b.close()
 
 
