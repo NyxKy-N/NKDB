@@ -1,3 +1,4 @@
+import {seedDefaults} from './seed-defaults'
 import * as Y from 'yjs'
 import {watchText,textFields} from './text-merge'
 import {sameSnapshot} from './snapshot'
@@ -72,6 +73,15 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
   // iterator result and [key, value] pair for each scalar in a large seed.
   map.forEach((value,field) => {
     if (field === '_order') return;
+    if (field === '_erDefaults1') {
+      if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>=1<<seedDefaults.length)
+        throw Error('Invalid seed defaults');
+      for(let i=0;i<seedDefaults.length;i++)if(value&(1<<i)){
+        const [key,fallback]=seedDefaults[i];
+        if(!Object.hasOwn(result,key))result[key]=fallback;
+      }
+      return;
+    }
     if (field in Object.prototype || field === 'prototype') throw Error('Invalid field');
     if (value instanceof Y.Text) {
       if (!textFields.has(field) || value.length > 65536) throw Error('Invalid text');

@@ -1,3 +1,4 @@
+import {seedMask,defaultBit} from './seed-defaults'
 import * as Y from 'yjs'
 import {sameSnapshot} from './snapshot'
 import {editText,textFields,watchText} from './text-merge'
@@ -9,9 +10,20 @@ const key=(item:Entry|string)=>typeof item==='string'?item:item.id
 
 // Lists are maps keyed by persistent ER ids. Only touch fields changed locally
 // since the last render, even when remote edits arrived during a drag or IME.
-export function patch(map:Y.Map<unknown>, before:RecordData, after:RecordData, restoringOrder=false):void {
+export function patch(map:Y.Map<unknown>, before:RecordData, after:RecordData, restoringOrder=false,seed=false,compact=false):void {
+  const mask=compact?seedMask(after):0;
+  if(mask)map.set('_erDefaults1',mask);
+  // A restore may omit a formerly packed field. Only clear that bit,
+  // leaving concurrent explicit scalar writes authoritative.
+  const packed=map.get('_erDefaults1');
+  if(!mask && typeof packed==='number'){
+    let keep=packed;
+    for(const field of Object.keys(before))if(!Object.hasOwn(after,field))keep&=~defaultBit(field);
+    if(keep!==packed)map.set('_erDefaults1',keep);
+  }
   for (const field of Object.keys(before)) if (!Object.hasOwn(after, field)) map.delete(field);
   for (const [field, value] of Object.entries(after)) {
+    if(mask && (mask & defaultBit(field)))continue;
     const old = before[field];
     if (!restoringOrder && Array.isArray(value) && value === old) continue;
     if (field === '_uniqueGroups' && Array.isArray(value)) {
@@ -74,7 +86,7 @@ export function patch(map:Y.Map<unknown>, before:RecordData, after:RecordData, r
       // edits: simultaneous inserts on other peers must remain independent.
       if (row && restoringOrder && row.get('_order')!==index) row.set('_order',index);
       if (row && field !== 'childIds' && (restoringOrder || !sameSnapshot(prev.get(id),item)))
-        patch(row, record(prev.get(id)), item, restoringOrder);
+        patch(row, record(prev.get(id)), item, restoringOrder,seed,seed && (field==='attributes'||field==='participants'));
       prev.delete(id);
     }
     for (const id of prev.keys()) list.delete(id);

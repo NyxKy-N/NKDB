@@ -87,7 +87,7 @@ window.startCollab = async function (ui, invite) {
   let base:Shape = host ? readEditor() : {};
   // Initialize the host in one CRDT transaction. Per-field transactions were
   // quadratic in accumulated bookkeeping on very large normalized models.
-  if (host) doc.transact(() => patch(model, {}, base), 'seed');
+  if (host) doc.transact(() => patch(model, {}, base, false, ui.normalizesInput===true && (base.entities?.length??0)+(base.relationships?.length??0)>=128), 'seed');
   // Independent shared records prevent a table edit from replacing a collection or query.
   const channels = new Map<string,Y.Map<unknown>>();
   const histories = new Map<string,Y.UndoManager>();

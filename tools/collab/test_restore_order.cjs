@@ -11,6 +11,42 @@ assert.ok(sameSnapshot({a:1,b:[{c:'x'}]},{b:[{c:'x'}],a:1}))
 assert.ok(!sameSnapshot({x:undefined},{y:undefined}))
 assert.ok(!sameSnapshot({x:1,y:2},{x:1}))
 
+// Wire defaults must round-trip without aliasing explicit edits. Check
+// the pre-partition protocol's original 8 MB cap on a full grid.
+{
+  const host=new Y.Doc(), guest=new Y.Doc()
+  const labels={labelX:0,labelY:0,labelDir:''}
+  const entities=Array.from({length:2500},(_,i)=>({id:'e'+i,name:'Table'+i,type:'entity',
+    x:420*(i%15),y:300*Math.floor(i/15),weak:false,fks:[],
+    attributes:Array.from({length:5},(_,j)=>({...labels,id:'f'+i+'_'+j,name:'field'+j,
+      type:'AUTO',key:false,partial:false,multi:false,min:0,nocard:false,composite:false,
+      x:null,y:null,ox:null,oy:null,children:[]}))}))
+  const relationships=[]
+  for(let i=0;i<entities.length;i++)for(const step of [1,15]){
+    if(i+step>=entities.length||step===1&&i%15===14)continue
+    const id='r'+i+'_'+step
+    relationships.push({id,name:'Link'+i,type:'relationship',x:i*15,y:i*7,attributes:[],
+      participants:[i,i+step].map(n=>({...labels,id:id+'p'+n,bendX:0,bendY:0,role:'',min:0,max:'N',entityId:'e'+n}))})
+  }
+  const input={entities,relationships}
+  const root=host.getMap('er')
+  host.transact(()=>patch(root,{},input,false,true))
+  const wire=Y.encodeStateAsUpdate(host)
+  assert.equal(relationships.length,4818)
+  assert.ok(wire.length+41<=8000000)
+  Y.applyUpdate(guest,wire)
+  assert.ok(sameSnapshot(input,read(guest.getMap('er'))))
+  const changed=structuredClone(input)
+  changed.entities[0].attributes[0].key=true
+  delete changed.entities[1].attributes[0].x
+  host.transact(()=>patch(root,input,changed))
+  Y.applyUpdate(guest,Y.encodeStateAsUpdate(host,Y.encodeStateVector(guest)))
+  assert.ok(sameSnapshot(changed,read(guest.getMap('er'))))
+  host.transact(()=>patch(root,changed,input,true))
+  assert.ok(sameSnapshot(input,read(root)))
+  host.destroy();guest.destroy()
+}
+
 const doc=new Y.Doc(), replica=new Y.Doc()
 const map=doc.getMap('er')
 const replicaER=replica.getMap('er')

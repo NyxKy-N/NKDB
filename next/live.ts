@@ -546,6 +546,21 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           receive: (...args)=>{if(token===generation)return DDB.room.receive(...args)},
           set(m, first) {
             if(token!==generation)return;
+            // Older cached transports filter foreign keys against top-level
+            // attributes only. Read their unfiltered CRDT snapshot before
+            // normalizing in the editor, which validates nested references.
+            if(active && !active.sourceReader && editor.normalizesInput &&
+               Array.isArray(m.entities) && m.entities.some(e=>
+                 e.attributes?.some((a:{children?:unknown[]})=>a.children?.length))){
+              const raw=active.currentER()
+              if(Array.isArray(raw.entities)){
+                const original=new Map(raw.entities.map(e=>[e.id,e.fks]))
+                m={...m,entities:m.entities.map(e=>{
+                  const fks=original.get(e.id)
+                  return Array.isArray(fks)&&fks.length>(e.fks?.length??0)?{...e,fks}:e
+                })}
+              }
+            }
             editor.set(m, first);
             // Yjs produces a detached tree for each paint. The normalizer
             // creates a separate editor model so no future edits touch it.
