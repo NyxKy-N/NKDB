@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {gzipSync} from 'node:zlib'
-import {assembly,frames} from './transport.js'
+import {assembly,frames} from './transport.ts'
 
 // A compressible document with enough variety to exercise multiple frames.
 const bytes=new TextEncoder().encode(JSON.stringify(Array.from({length:25000},(_,i)=>({id:i,name:'entry '+i}))))

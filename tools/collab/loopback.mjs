@@ -21,6 +21,10 @@ server.on('connection', (client) => {
       droppedPart=true
       return
     }
+    if(process.env.NKDB_TEST_NETWORK==='slow-seed' && payload.length===12042){
+      setTimeout(()=>send(packet),1400)
+      return
+    }
     if(!faults)return send(packet)
     const n=++counts.delivered
     if(n%113===0){ counts.dropped++; return }

@@ -1,6 +1,7 @@
 """Ten isolated browser profiles. The broker and all clients are on localhost."""
 
 import asyncio
+import json
 import os
 import subprocess
 from time import perf_counter
@@ -26,7 +27,6 @@ async def run(port):
                 await p.route("**/assets/js/sync.min.js*", lambda route: route.fulfill(path=other))
             mode=os.getenv("NKDB_BENCH_MODE")
             if mode:
-                import json
                 await p.add_init_script("localStorage.setItem('nkdb.motion.v1',"+json.dumps(json.dumps({'mode':mode}))+")")
             p.on("dialog", accept)
             p.on("pageerror", lambda e: errors.append(e.name))
@@ -50,6 +50,22 @@ async def run(port):
                 await p.add_init_script("window.DecompressionStream=undefined")
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
+                if os.getenv("NKDB_TEST_NETWORK") == "slow-seed":
+                    await p.wait_for_selector(".nk-room-preview canvas", timeout=8000)
+                    assert await p.evaluate("""()=>{
+                      const el=document.querySelector('.nk-room-preview canvas')
+                      const ctx=el.getContext('2d')
+                      const locked=document.querySelector('[data-act=add-entity]').closest('[inert]')
+                      const isolated=window.sizeForTest()===0
+                      const bytes=()=>ctx.getImageData(0,0,el.width,el.height).data.reduce((count,n)=>count+(n>0),0)
+                      const before=bytes()
+                      el.parentElement.querySelectorAll('button')[1].click()
+                      return new Promise(resolve=>requestAnimationFrame(()=>{
+                        resolve(!!locked && isolated && before>0 && before!==bytes())
+                      }))
+                    }"""), "Preview was not independently interactive"
+                    await p.locator('.nk-room-preview canvas').press('ArrowDown')
+                    await p.wait_for_function("()=>DDB.room.diagnostics().metrics.previewTiles>0",timeout=5500)
                 # A virtualized canvas may have no mounted label for the first
                 # entity. Verify the complete seed and an unlocked edit action.
                 await p.wait_for_function("""n=>{
@@ -59,6 +75,7 @@ async def run(port):
                     window.sizeForTest?.()===n
                 }""",arg=seed+1)
                 editable_ms.append(round((perf_counter()-start)*1000))
+                assert not await p.locator(".nk-room-preview").count()
             return p
 
         seed=int(os.getenv("NKDB_LARGE_SEED","0"))
@@ -124,7 +141,13 @@ async def run(port):
         )
         converged=perf_counter()
         final=await sample()
-        models = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
+        # Transfer one JSON string per profile, avoiding huge CDP object
+        # graphs. Still compare every field of each decoded document.
+        async def documents():
+            return [json.loads(payload) for payload in await asyncio.gather(*(
+                p.evaluate("JSON.stringify(modelForTest())") for p in clients
+            ))]
+        models = await documents()
         assert len({e["id"] for e in models[0]["entities"]}) == expected
         if nested:
             for m in models:
@@ -144,8 +167,8 @@ async def run(port):
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         # Collect phase data after timing, without exporting member IDs, URLs or content.
         phases=await asyncio.gather(*(p.evaluate("""()=>{
-          const {firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries}=DDB.room.diagnostics().metrics
-          return [firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries]
+          const {firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries,previewMs}=DDB.room.diagnostics().metrics
+          return [firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries,previewMs]
         }""") for p in clients[1:]))
         if os.getenv("NKDB_TEST_NETWORK") == "lost-hello":
             assert any(v[5] > 0 for v in phases), "First discovery retry was not exercised"
@@ -156,13 +179,16 @@ async def run(port):
           const {partitionSeeds,partitionRepairs,partitionReads}=DDB.room.diagnostics().metrics
           return [partitionSeeds,partitionRepairs,partitionReads]
         }""")
+        if os.getenv("NKDB_TEST_NETWORK") == "slow-seed":
+            assert transfers[1] == 0, "In-flight parts were retransmitted before delivery"
+            assert all(v[6] is not None and v[6]<v[1] for v in phases)
         if os.getenv("NKDB_TEST_NETWORK") == "lost-part":
             assert transfers[1] == 1, transfers
             assert transfers[0] == people-1, "Repeated a full seed instead of repairing the dropped fragment"
         if seed >= 128 and os.getenv("NKDB_GUEST_BUNDLE") and not os.getenv("NKDB_HOST_BUNDLE"):
             assert transfers[0] == 0, "A legacy client received a negotiated extension"
         print("Guest timing and per-profile WebSocket bytes",
-              dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],
+              dict(first_peer_ms=[v[0] for v in phases], preview_ms=[v[6] for v in phases], initial_sync_ms=[v[1] for v in phases],
                    remote_edits=[v[2] for v in phases],
                    editor_paints=[v[3] for v in phases],
                    seed_reuses=await h.evaluate("DDB.room.diagnostics().metrics.seedReuses"),
@@ -174,6 +200,17 @@ async def run(port):
                    batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))
         print(f"PASS {people} browser profiles, {expected} distinct entities, identical ER JSON")
         # Optional sustained run. Keep one room open and rotate the writer.
+        if os.getenv("NKDB_CHECK_MONITOR"):
+            await h.locator(".nk-layout-open").click()
+            await h.locator('[data-dock="performance"]').click()
+            await h.wait_for_function("""n=>{
+              const cells=document.querySelectorAll('.nk-perf dd')
+              return cells.length===9&&Number(cells[4].textContent)===n-1&&
+                cells[6].textContent.startsWith('0 · 0 B')&&cells[7].textContent!=='0 B'&&cells[8].textContent!=='0 B'
+            }""",arg=people,timeout=5000)
+            await h.keyboard.press("Escape")
+            assert await h.evaluate("!window.nkRenderSample&&!document.querySelector('.nk-perf')")
+            print("PASS live room monitor, counters and shutdown")
         minutes = float(os.getenv("NKDB_SOAK_MINUTES", "0"))
         if minutes > 0:
             began = perf_counter()
@@ -190,7 +227,7 @@ async def run(port):
                     "n=>modelForTest().entities.length===n", arg=count
                 ) for p in clients))
                 timings.append(round((perf_counter() - start) * 1000))
-                saved = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
+                saved = await documents()
                 assert all(row == saved[0] for row in saved), count
                 assert len({e["id"] for e in saved[0]["entities"]}) == count
                 assert not errors, errors

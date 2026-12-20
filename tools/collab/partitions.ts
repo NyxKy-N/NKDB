@@ -5,7 +5,7 @@ type Send=(to:string,packet:Uint8Array)=>unknown
 type Frames=Uint8Array[]
 type Stream={parts:Frames,recipients:Map<string,number>,until:number}
 type Timer=ReturnType<typeof setTimeout>
-type Retry={id:number,round:number,tail:boolean,timer?:Timer}
+type Retry={id:number,round:number,tail:boolean,waited?:boolean,timer?:Timer}
 
 export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|undefined) {
   const delayed=new Map<string,Timer>()
@@ -113,12 +113,18 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
       }
       const job=retry
       job.tail ||= tail
-      function schedule(){
+      function schedule(delay=(job.tail?120:520)*2**job.round){
         clearTimeout(job.timer)
         if(job.round>=4)return
         job.timer=setTimeout(()=>{
           const offsets=missing(peer,id)
           if(!offsets?.length)return stop(peer)
+          // A short final frame may overtake an entire backlogged burst.
+          // Give broad gaps one extra window, not repeated near-full replays.
+          if(job.tail && offsets.length>2 && !job.waited){
+            job.waited=true
+            return schedule(1580)
+          }
           const packet=new Uint8Array(5+offsets.length*2)
           packet[0]=REPAIR
           const view=new DataView(packet.buffer)
@@ -129,7 +135,7 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
           schedule()
         // Until the last frame arrives, unobserved offsets could still
         // be queued behind the encrypted transport. Give them time.
-        },(job.tail?120:520)*2**job.round)
+        },delay)
       }
       schedule()
     }

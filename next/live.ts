@@ -1,3 +1,4 @@
+import {roomOverview} from './room-overview'
 import {createRoom} from './room-controller'
 import {peerColor,type App,type Cursor,type Entry,type HostEditor,type Room,type Runtime,type Workspace} from './room-types'
 declare const window:Runtime, WS:Workspace
@@ -33,6 +34,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     erCursors.clear();
   }
   let closePanel:(()=>void)|undefined;
+  let closeOverview:ReturnType<typeof roomOverview>;
   function dismiss(){
     closePanel?.();
     closePanel=undefined;
@@ -59,9 +61,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
   function stop() {
     generation++;
     joining = false;
+    closeOverview?.();closeOverview=undefined;
     clearTimeout(timeout);
     dismiss();
     clearER();
+    const wasActive=!!active
     active?.stop();
     DDB.room.end();
     active = null;
@@ -72,7 +76,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     if (invite && location.hash.endsWith('?join=' + invite))
       window.history.replaceState(null, '', location.hash.split('?')[0]);
     button.title = t('多人协作', 'Collaborate', 'Collabora');
-    if (guest) {
+    if (guest || wasActive) {
       guest = false;
       editor.restore();
     }
@@ -523,12 +527,19 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             );
           },
 
+          tile(model){if(token===generation)closeOverview?.update(model)},
+          overview(model,request) {
+            if(token!==generation || !id || closeOverview)return
+            closeOverview=roomOverview(model, WS.t,request)
+          },
           initial: DDB.room.initial,
           receive: (...args)=>{if(token===generation)return DDB.room.receive(...args)},
           set(m, first) {
             if(token!==generation)return;
             editor.set(m, first);
-            DDB.room.source(m);
+            // Yjs produces a detached tree for each paint. The normalizer
+            // creates a separate editor model so no future edits touch it.
+            DDB.room.source(m,editor.normalizesInput ? ()=>structuredClone(m) : undefined);
           },
           fail,
           removed() {
@@ -558,6 +569,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           status(ready, count, direct, relay, isHost, turns, syncing) {
             if (token !== generation) return;
             if (ready) {
+              closeOverview?.();closeOverview=undefined;
               clearTimeout(timeout);
               if (sharedReturn && id === sharedReturn[2] && !returned) {
                 returned = true;
@@ -619,7 +631,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       );
       if (token !== generation) return session.stop();
       active = session;
-      DDB.room.begin(session, guest, editor.get(),clearER);
+      DDB.room.begin(session, guest, session.sourceReader?.() || (()=>editor.get()),clearER);
       session.initTools();
       DDB.room.ready();
       joining = false;
@@ -726,7 +738,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       return active?.undo;
     },
     update(typing?:boolean) {
-      if(active && active.update(typing)!==false) DDB.room.source(editor.peek?.() ?? editor.get());
+      if(active && active.update(typing)!==false) DDB.room.source(editor.peek?.() ?? editor.get(), active.sourceReader?.());
     },
   };
 };

@@ -12,8 +12,16 @@ export function createRoom(){
     guest = false,
     applying = false,
     source:Model|null = null,
+    readSource:(()=>Model)|undefined,
     entry:HTMLButtonElement|null = null;
   const clone = structuredClone;
+  function materializeSource(){
+    if(readSource){
+      source=readSource()
+      readSource=undefined
+    }
+    return source
+  }
   function initial(k:string):Model|null {
     if (session && guest && buffers.has(k)) return clone(buffers.get(k)!);
     if (editors.has(k)) return editors.get(k)!.read();
@@ -60,7 +68,7 @@ export function createRoom(){
         adapter.last = clone(value);
         session.applied(k);
       }
-      if (k === 'translater') adapter.source?.(source);
+      if (k === 'translater') adapter.source?.(materializeSource());
       viewErrors.delete(k);
     } catch {
       // A delayed IME/drag refresh runs outside the Yjs observer. Keep the
@@ -78,7 +86,7 @@ export function createRoom(){
     buffers.set(k, clone(value));
     if (session && !guest && !editors.has(k) && !same(initial(k), value)) {
       const old = DDB.draft.load(k) || {};
-      if (k === 'translater') DDB.draft.save(k, { tables: value?.tables||[], model: source, sql: '' });
+      if (k === 'translater') DDB.draft.save(k, { tables: value?.tables||[], model: materializeSource(), sql: '' });
       else if (value) DDB.draft.save(k, { ...old, model: value });
       else DDB.draft.clear(k);
     }
@@ -191,11 +199,12 @@ export function createRoom(){
     resetER?.();
     for (const id of pointers.keys()) pointer(id,null);
   }
-  function begin(s:Room, isGuest:boolean, er:Model, clearER?:()=>void) {
+  function begin(s:Room, isGuest:boolean, er:()=>Model, clearER?:()=>void) {
     resetER=clearER;
     session = s;
     guest = isGuest;
-    source = er;
+    source = null;
+    readSource = isGuest ? undefined : er;
     for (const [k, a] of editors) {
       if (!personal.has(k)) personal.set(k, a.snapshot());
       a.last = undefined;
@@ -226,6 +235,7 @@ export function createRoom(){
       personal.clear();
       guest = false;
       source = null;
+      readSource=undefined;
     }
     for (const k of Object.keys(tools)) refresh(k);
   }
@@ -389,10 +399,19 @@ export function createRoom(){
     get active() {
       return !!session;
     },
-    source(m:Model) {
-      if (!session || same(m, source)) return;
-      source = clone(m);
-      editors.get('translater')?.source?.(source);
+    source(m:Model, read?:()=>Model) {
+      if (!session) return;
+      const adapter=editors.get('translater')
+      if(read && !adapter){
+        // Use the reader of a committed revision, never the live canvas.
+        source=null
+        readSource=read
+      }else{
+        if(same(m,materializeSource()))return
+        source=clone(m)
+        readSource=undefined
+        adapter?.source?.(source)
+      }
       const nav = bars.get('translater')?.nav;
       if (nav && !nav.querySelector('.source-change')) {
         const msg = document.createElement('button');

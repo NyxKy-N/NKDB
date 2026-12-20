@@ -1,134 +1,14 @@
+import {PREVIEW, REGION, TILE, requestPoint, readPoint, sample, overview} from './overview.ts';
 import { OFFER, ACCEPT, STATE_V2, REPAIR, partitions } from './partitions.ts';
 import {Lifecycle} from './lifecycle.ts';
 import {sameSnapshot} from './snapshot.ts';
-import { checkpoint, frames, assembly, network, relayAddress } from './transport.js';
+import { checkpoint, frames, assembly, network, relayAddress } from './transport.ts';
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
 
-// Retain the indices visible in a parked editor while remote transactions arrive.
-// Positions are UTF-16 offsets. Never delete characters inserted by a remote user.
-const shadows = new WeakMap();
-function watchText(text) {
-  if (shadows.has(text)) return;
-  shadows.set(text, null);
-  text.observe(trackText);
-}
-function trackText(event, tx) {
-  if (tx.local) return;
-  const text=event.target;
-  const prev = shadows.get(text);
-  const delta = event.delta;
-  const before = text.length + delta.reduce((n, d) => n + (d.delete || 0) - (d.insert?.length || 0), 0);
-  const indices = prev || Array.from({ length: before }, (_, i) => i);
-  let at = 0;
-  for (const d of delta) {
-    at += d.retain || 0;
-    if (d.insert) {
-      for (let i = 0; i < indices.length; i++) if (indices[i] >= at) indices[i] += d.insert.length;
-      at += d.insert.length;
-    } else if (d.delete) {
-      for (let i = 0; i < indices.length; i++)
-        if (indices[i] >= at) indices[i] = indices[i] < at + d.delete ? -1 : indices[i] - d.delete;
-    }
-  }
-  shadows.set(text, indices);
+import {watchText,textFields} from './text-merge.ts';
 
-}
-function editText(text, old, next) {
-  let a = 0,
-    b = 0;
-  while (a < old.length && old[a] === next[a]) a++;
-  while (b < Math.min(old.length, next.length) - a && old[old.length - b - 1] === next[next.length - b - 1])
-    b++;
-  if (a && /[\uD800-\uDBFF]/.test(old[a - 1])) a--;
-  if (b && /[\uDC00-\uDFFF]/.test(old[old.length - b])) b--;
-  const indices = shadows.get(text);
-  const added = next.slice(a, next.length - b);
-  if (!indices) {
-    if (old.length - a - b > 0) text.delete(a, old.length - a - b);
-    if (added) text.insert(a, added);
-    return;
-  }
-  const removed = indices.splice(a, old.length - a - b);
-  let count = 0;
-  for (let i = removed.length - 1; i >= 0; i--) {
-    if (removed[i] < 0) continue;
-    const end = removed[i] + 1;
-    while (i > 0 && removed[i - 1] === removed[i] - 1 && removed[i - 1] >= 0) i--;
-    const length = end - removed[i];
-    text.delete(removed[i], length);
-    count += length;
-  }
-  for (let i = a; i < indices.length; i++) if (indices[i] >= 0) indices[i] -= count;
-  const pos = indices.slice(a).find((x) => x >= 0) ?? text.length;
-  if (added) text.insert(pos, added);
-  shadows.set(text, [
-    ...indices.slice(0, a),
-    ...Array.from({ length: added.length }, (_, i) => pos + i),
-    ...indices.slice(a).map((x) => (x < 0 ? x : x + added.length)),
-  ]);
-}
-const textFields = new Set(['name', 'role', 'cols', 'pred', 'map', 'cond', 'groupBy', 'aggs', 'description']);
-// Lists are maps keyed by persistent ER ids. Only touch fields changed locally
-// since the last render, even when remote edits arrived during a drag or IME.
-function patch(map, before, after, restoringOrder=false) {
-  for (const field of Object.keys(before)) if (!Object.hasOwn(after, field)) map.delete(field);
-  for (const [field, value] of Object.entries(after)) {
-    const old = before[field];
-    if (!restoringOrder && Array.isArray(value) && value === old) continue;
-    if (field === '_uniqueGroups' && Array.isArray(value)) {
-      let groups = map.get(field);
-      if (!groups) map.set(field, (groups = new Y.Map()));
-      const prev = new Set((old || []).map((g) => JSON.stringify(g)));
-      for (const group of value) {
-        const id = JSON.stringify(group);
-        if (!prev.delete(id)) groups.set(id, true);
-      }
-      for (const id of prev) groups.delete(id);
-      continue;
-    }
-    if (field === '_fk' && value && typeof value === 'object') {
-      let fk = map.get(field);
-      if (!(fk instanceof Y.Map)) map.set(field, (fk = new Y.Map()));
-      patch(fk, old || {}, value, restoringOrder);
-      continue;
-    }
-    if (!Array.isArray(value)) {
-      if (value === old) continue;
-      if (textFields.has(field) && typeof value === 'string') {
-        let text = map.get(field);
-        if (!(text instanceof Y.Text)) {
-          text = new Y.Text(value);
-          map.set(field, text);
-          watchText(text);
-        } else editText(text, old || '', value);
-      } else map.set(field, value);
-      continue;
-    }
-    let list = map.get(field);
-    // Normalization can materialize optional empty lists absent in older rooms.
-    // Preserve remote deletions of populated lists, but allow a first insertion.
-    if (!list && old && (old.length || !value.length)) continue;
-    if (!list) map.set(field, (list = new Y.Map()));
-    const key = (item) => (typeof item === 'string' ? item : item.id);
-    const prev = new Map((old || []).map((x) => [key(x), x]));
-    value.forEach((item, index) => {
-      const id = key(item);
-      let row = list.get(id);
-      if (!row && !prev.has(id)) {
-        list.set(id, (row = new Y.Map()));
-        row.set('_order', index);
-      }
-      // A restore is an explicit ordered snapshot. Do not renumber ordinary
-      // edits: simultaneous inserts on other peers must remain independent.
-      if (row && restoringOrder && row.get('_order')!==index) row.set('_order',index);
-      if (row && field !== 'childIds' && (restoringOrder || !sameSnapshot(prev.get(id),item)))
-        patch(row, prev.get(id) || {}, item, restoringOrder);
-      prev.delete(id);
-    });
-    for (const id of prev.keys()) list.delete(id);
-  }
-}
+import {patch} from './model-patch.ts';
 
 // The editor may normalize or mutate an entire received model. Keep the
 // validated Yjs row private and detach only plain data before every handoff.
@@ -183,8 +63,7 @@ function read(map, depth = 0, reset = true, readRow) {
     if (field in Object.prototype || field === 'prototype') throw Error('Invalid field');
     if (value instanceof Y.Text) {
       if (!textFields.has(field) || value.length > 65536) throw Error('Invalid text');
-      watchText(value);
-      if (reset) shadows.set(value, null);
+      watchText(value,reset);
       result[field] = value.toString();
     } else if (value instanceof Y.Map) {
       if (field === '_uniqueGroups') {
@@ -284,7 +163,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null,initialSyncMs:null,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0};
+  const metrics={firstPeerMs:null,initialSyncMs:null,previewMs:null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -820,10 +699,13 @@ window.startCollab = async function (ui, invite) {
   let coalescing=false;
   function queuePaint(origin) {
     if (!pending) {
-      coalescing=ready && members.size>=5 && valid(origin);
+      // Large models need one layout per concurrent burst, including
+      // three-person rooms. One other writer still paints immediately.
+      const dense=ready && members.size>=2 && needsPartitions();
+      coalescing=ready && (dense || members.size>=5) && valid(origin);
       // The initial document is already complete after assembly. There
       // is no local gesture to coalesce until the editor is unlocked.
-      pending=setTimeout(render,!ready ? 0 : document.hidden || members.size>=5 ? 16 : 8);
+      pending=setTimeout(render,!ready ? 0 : dense && coalescing ? 40 : document.hidden || members.size>=5 ? 16 : 8);
     }
     if (!coalescing || !members.has(origin)) return;
     writers.add(origin);
@@ -1187,6 +1069,7 @@ window.startCollab = async function (ui, invite) {
     for (const id of direct.keys()) send(id, message);
   }
   function forget(id) {
+    regionReaders.delete(id);
     partition.release(id);
     inFlight.delete(id);
     admins.delete(id);
@@ -1319,18 +1202,32 @@ window.startCollab = async function (ui, invite) {
     return n>=128 || [...channels.values()].some(map=>
       (map.get('collections')?.size || map.get('tables')?.size || map.get('nodes')?.size || 0)>=128);
   }
+  const regionReaders=new Map();
+  let previewSender,requestAt=0;
   async function sendPartitions(id){
     if (!ready || stopped || departed.has(id)) return;
     if (inFlight.get(id)?.until > performance.now()) return;
-    if(!largeSeed || largeSeed.rank!==rank || largeSeed.highestRank!==highestRank || largeSeed.nominee!==nominee) {
-      const delta=Y.encodeStateAsUpdateV2(doc);
-      largeSeed={packet:seedHeader(STATE_V2,delta),rank,highestRank,nominee};
-      clearTimeout(largeTimer);
-      largeTimer=setTimeout(()=>{largeSeed=undefined},3500);
-    }else metrics.seedReuses++;
     const token={until:performance.now()+1200};
     inFlight.set(id,token);
     try {
+      // The preview has no Yjs state and is never persisted. Send it first
+      // so the guest can inspect the graph while we encode the complete seed.
+      if(ui.overview && !pending && !renderFailures){
+        try {
+          const hint=sample(base);
+          if(hint){
+            regionReaders.set(id,{until:performance.now()+15000,next:0,left:8});
+            await send(id,hint);
+          }
+        } catch { /* Optional hints never block the authoritative seed. */ }
+      }
+      if(stopped || departed.has(id) || inFlight.get(id)!==token)return;
+      if(!largeSeed || largeSeed.rank!==rank || largeSeed.highestRank!==highestRank || largeSeed.nominee!==nominee) {
+        const delta=Y.encodeStateAsUpdateV2(doc);
+        largeSeed={packet:seedHeader(STATE_V2,delta),rank,highestRank,nominee};
+        clearTimeout(largeTimer);
+        largeTimer=setTimeout(()=>{largeSeed=undefined},3500);
+      }else metrics.seedReuses++;
       metrics.partitionSeeds++;
       await send(id,largeSeed.packet);
     }finally{
@@ -1365,10 +1262,10 @@ window.startCollab = async function (ui, invite) {
   }
   // A run of new subscribers usually shares one small document. Compress
   // that immutable packet once and still address each guest separately.
-  // Leave the first arrival and every retry on the regular wire path.
+  // A retry still uses the original packet for older gzip-less WebViews.
   async function sendSeed(id, packet, first) {
     if (!first || packet!==seed?.packet || packet.length<=512 || packet.length>4096 ||
-        !relayFanout() || !globalThis.CompressionStream) return send(id,packet);
+        !globalThis.CompressionStream) return send(id,packet);
     const cached=seed;
     const compact=await (cached.compact ??= frames(packet,512)
       .then(([frame])=>frame.length<packet.length ? frame : packet,()=>packet));
@@ -1381,6 +1278,40 @@ window.startCollab = async function (ui, invite) {
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
       body = packet.subarray(1);
+    if(kind===REGION){
+      const grant=regionReaders.get(id),now=performance.now();
+      if(roomMessage||!grant||grant.until<now||grant.next>now||!grant.left||pending||renderFailures)return;
+      const centre=readPoint(body);
+      if(!centre)return;
+      grant.next=now+180;
+      grant.left--;
+      const tile=sample(base,centre);
+      if(tile)void send(id,tile);
+      return;
+    }
+    if(kind===TILE){
+      if(!roomMessage && id===previewSender && !ready && !pending && partition.expecting(id)){
+        const tile=overview(body);
+        if(tile){ui.tile?.(tile);metrics.previewTiles++}
+      }
+      return;
+    }
+    if (kind === PREVIEW) {
+      if (!roomMessage && !ready && !pending && ui.overview && metrics.previewMs===null && partition.expecting(id)) {
+        const hint=overview(body);
+        if (hint) {
+          previewSender=id;
+          ui.overview(hint,(x,y)=>{
+            const now=performance.now();
+            if(stopped||ready||pending||now<requestAt||!partition.expecting(id))return;
+            const request=requestPoint(x,y);
+            if(request){requestAt=now+200;void send(id,request)}
+          });
+          metrics.previewMs=Math.round(performance.now()-started);
+        }
+      }
+      return;
+    }
     if (kind === OFFER) {
       if(!roomMessage && !body.length && !ready){
         fragmentSeen=performance.now();
@@ -1758,7 +1689,7 @@ window.startCollab = async function (ui, invite) {
       if(stopped || ready || pending || relay.stream!==stream || !relay.connected)return;
       // A negotiated seed can take longer to encode than discovery itself.
       // Keep short retries for a lost HELLO, but do not reset a live stream.
-      if(performance.now()-fragmentSeen>=Math.max(1200,delay)) {
+      if(performance.now()-fragmentSeen>=Math.max(2000,delay)) {
         let target='room', oldest=Infinity;
         for(const [id,m] of members)if(m.rank<oldest){target=id;oldest=m.rank}
         metrics.joinRetries++;
@@ -1878,7 +1809,7 @@ window.startCollab = async function (ui, invite) {
         // Peers still awaiting a seed have no advertised revision. A
         // synchronised client need not request their empty state each tick.
         if (!ready) {
-          if (!pending && performance.now()-fragmentSeen>=1200) hello(id);
+          if (!pending && performance.now()-fragmentSeen>=2000) hello(id);
         } else if (ticks % 24 === 0) hello(id);
         else checkRevision(id);
         if (ticks % 4 === 0) send(id, pack(7, enc.encode(String(Date.now()))));
@@ -1889,7 +1820,7 @@ window.startCollab = async function (ui, invite) {
       relay.stream.destroy();
     }
     if (saveFailed && dirty && !writing) save();
-    if (!ready && !pending && performance.now()-fragmentSeen>=1200) hello('room');
+    if (!ready && !pending && performance.now()-fragmentSeen>=2000) hello('room');
     announce();
     persist();
     if (peer?.disconnected && !peer.destroyed)
@@ -1939,6 +1870,21 @@ window.startCollab = async function (ui, invite) {
   window.addEventListener('online', resume);
   window.addEventListener('pageshow', tick);
   status();
+  function viewsPending(){
+    return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering);
+  }
+  function diagnostics(){
+    // Exact bytes in the pre-merge Yjs edit queue. Excludes framing,
+    // in-flight transmissions, heartbeats, snapshots and cursor traffic.
+    const pendingBytes=batch.reduce((n,edit)=>n+edit.byteLength,0);
+    let rttMs=null;
+    for (const id of members.keys()) {
+      const ms=latency.get(id);
+      if (Number.isFinite(ms) && ms>=0 && ms<120000) rttMs=Math.max(ms,rttMs??0);
+    }
+    return {...life.diagnostics(),metrics:{...metrics,pendingBytes,pendingEdits:batch.length,
+      rttMs,peers:members.size,pendingSave:!!writing||dirty,saveFailed,viewsPending:viewsPending()}};
+  }
   return {
     lease,
     occupied,
@@ -1948,9 +1894,15 @@ window.startCollab = async function (ui, invite) {
       const job = outgoingSave;
       if(job)return {total:job.total,saved:job.total-job.waiting.size-(job.local?0:1)};
     },
-    get viewsPending(){return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering)},
+    get viewsPending(){return viewsPending()},
     get phase(){return life.phase},
-    diagnostics:()=>({...life.diagnostics(),metrics:{...metrics}}),
+    diagnostics,
+    // Snapshot rows are private and immutable between revisions. Defer
+    // cloning until a consumer actually opens the relational editor.
+    sourceReader(){
+      const snapshot=base;
+      return ()=>structuredClone(snapshot);
+    },
     currentER:()=>{life.assertActive();return read(model,0,false)},
     events:()=>events.slice(),
     get admin(){return admins.has(me);},
@@ -2036,6 +1988,7 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(joinTimer);
       clearTimeout(seedTimer);
       clearTimeout(largeTimer);
+      regionReaders.clear();
       partition.clear();
       inFlight.clear();
       largeSeed=seed=undefined;

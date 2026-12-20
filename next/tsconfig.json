@@ -1,1 +1,1 @@
-{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noUnusedLocals":true,"noUnusedParameters":true,"skipLibCheck":true},"include":["*.ts","../tools/collab/snapshot.ts"]}
+{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noUnusedLocals":true,"noUnusedParameters":true,"skipLibCheck":true},"include":["*.ts","../tools/collab/snapshot.ts","../tools/collab/transport.ts","../tools/collab/model-patch.ts"]}

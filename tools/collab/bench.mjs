@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
-import { frames, assembly } from './transport.js';
+import { frames, assembly } from './transport.ts';
 const links = new Set();
 let traffic = 0,
   seq = 0,

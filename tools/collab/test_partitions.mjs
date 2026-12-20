@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
 import {buildSync} from 'esbuild'
 import {fileURLToPath} from 'node:url'
-import {assembly,frames} from './transport.js'
+import {assembly,frames} from './transport.ts'
 
 const file=fileURLToPath(new URL('./partitions.ts',import.meta.url))
 const bundled=buildSync({entryPoints:[file],bundle:true,format:'esm',write:false})

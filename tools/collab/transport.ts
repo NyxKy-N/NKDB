@@ -1,8 +1,15 @@
 import { Gunzip } from 'fflate';
+type Bytes = Uint8Array<ArrayBuffer>
+type Recovery = {iv:Bytes,data:ArrayBuffer,time:number}
+type Transfer = {data:Bytes,until:number,seen:Set<number>,gzip:number}
+type NetworkConfig = {
+  signal?:{host:string,port?:number,path?:string}, stun?:string|string[], credentials?:string, relay?:string
+}
+declare global { interface Window { deepDBNetwork?: NetworkConfig } }
 // Room keys are never stored. Each checkpoint is useful only with the invite.
-export async function checkpoint(room, key, bytes) {
+export async function checkpoint(room:string, key:CryptoKey, bytes?:Bytes) {
   if (!globalThis.indexedDB) throw Error('Room storage unavailable');
-  const db = await new Promise((resolve, reject) => {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('deepdb-rooms-v6', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('snapshots');
     req.onsuccess = () => resolve(req.result);
@@ -13,21 +20,22 @@ export async function checkpoint(room, key, bytes) {
     if (bytes) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const data = await crypto.subtle.encrypt({ ...params, iv }, key, bytes);
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         const tx = db.transaction('snapshots', 'readwrite');
         const store = tx.objectStore('snapshots');
         store.put({ iv, data, time: Date.now() }, room);
-        store.openCursor().onsuccess = (e) => {
-          const cursor = e.target.result;
+        const sweep = store.openCursor();
+        sweep.onsuccess = () => {
+          const cursor = sweep.result;
           if (!cursor) return;
           if (Date.now() - cursor.value.time > 30 * 86400000) cursor.delete();
           cursor.continue();
         };
-        tx.oncomplete = resolve;
+        tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
       });
     } else {
-      const item = await new Promise((resolve, reject) => {
+      const item = await new Promise<Recovery | undefined>((resolve, reject) => {
         const req = db.transaction('snapshots').objectStore('snapshots').get(room);
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -42,23 +50,30 @@ export async function checkpoint(room, key, bytes) {
 
 const limit = 8000000,
   size = 12000;
-async function gzip(bytes, Stream) {
-  const stream = new Blob([bytes]).stream().pipeThrough(new Stream('gzip'));
-  const chunks = [];
+async function gzip(bytes:Bytes, Stream:typeof CompressionStream|typeof DecompressionStream) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new Stream('gzip')).getReader();
+  const chunks:Uint8Array[] = [];
   let total = 0;
-  for await (const part of stream) {
-    total += part.length;
-    if (total > limit) throw Error('Payload too large');
-    chunks.push(part);
-  }
-  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+  try {
+    for (;;) {
+      const {done,value}=await stream.read();
+      if(done)break;
+      total += value.length;
+      if (total > limit) {
+        await stream.cancel();
+        throw Error('Payload too large');
+      }
+      chunks.push(value);
+    }
+  } finally {stream.releaseLock()}
+  return join(chunks,total);
 }
 // Large seeds and later updates are always eligible for compression. A
 // repeated HELLO cannot force an older sender to emit uncompressed chunks.
 // Feed short segments so the output limit is checked while inflating, not
 // after allocating a buffer sized from the sender's gzip trailer.
-function inflateBounded(bytes) {
-  const chunks = [];
+function inflateBounded(bytes:Bytes) {
+  const chunks:Uint8Array[] = [];
   let total = 0;
   const stream = new Gunzip((chunk) => {
     total += chunk.length;
@@ -68,6 +83,9 @@ function inflateBounded(bytes) {
   for (let offset = 0; offset < bytes.length; offset += 1024) {
     stream.push(bytes.subarray(offset, offset + 1024), offset + 1024 >= bytes.length);
   }
+  return join(chunks,total);
+}
+function join(chunks:Uint8Array[],total:number){
   const result = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) {
@@ -76,7 +94,7 @@ function inflateBounded(bytes) {
   }
   return result;
 }
-export async function frames(bytes, threshold=4096) {
+export async function frames(bytes:Bytes, threshold=4096) {
   if (bytes.length > limit) throw Error('Payload too large');
   if (bytes.length <= threshold) return [bytes];
   let compressed = false;
@@ -104,13 +122,13 @@ export async function frames(bytes, threshold=4096) {
   return out;
 }
 export function assembly() {
-  const pool = new Map();
+  const pool = new Map<string, Transfer>();
   function prune() {
     for (const [key, v] of pool) if (v.until < Date.now()) pool.delete(key);
   }
   return {
     prune,
-    missing(sender, id) {
+    missing(sender:string, id:number) {
       const transfer = pool.get(sender + ':' + id);
       if (!transfer || transfer.until <= Date.now()) return;
       const indexes = [];
@@ -118,25 +136,28 @@ export function assembly() {
         if (!transfer.seen.has(offset)) indexes.push(offset / size);
       return indexes;
     },
-    async add(sender, frame) {
+    async add(sender:string, frame:Bytes) {
       if (frame[0] !== 11) return frame;
+      if (frame.length < 15) return;
       const h = new DataView(frame.buffer, frame.byteOffset, frame.length);
       const key = sender + ':' + h.getUint32(2),
         n = h.getUint32(6),
         offset = h.getUint32(10);
       if (n > limit || offset >= n || offset % size || frame.length !== 14 + Math.min(size, n - offset))
         return;
-      if (!pool.has(key)) {
+      let v=pool.get(key);
+      if (!v || v.until <= Date.now()) {
+        if(v)pool.delete(key);
         prune();
         if (pool.size >= 32 || [...pool.values()].reduce((a, v) => a + v.data.length, n) > 32000000) return;
-        pool.set(key, {
+        v = {
           data: new Uint8Array(n),
           until: Date.now() + 30000,
           seen: new Set(),
           gzip: frame[1],
-        });
+        };
+        pool.set(key,v);
       }
-      const v = pool.get(key);
       if (v.data.length !== n || v.seen.has(offset) || v.gzip !== frame[1]) return;
       v.seen.add(offset);
       v.data.set(frame.subarray(14), offset);
@@ -151,14 +172,14 @@ export function assembly() {
 
 export async function network() {
   const cfg = window.deepDBNetwork || {};
-  const peer = { secure: true };
+  const peer:{secure:boolean,config?:RTCConfiguration} = { secure: true };
   if (cfg.signal?.host)
     Object.assign(peer, {
       host: cfg.signal.host,
       port: cfg.signal.port || 443,
       path: cfg.signal.path || '/',
     });
-  const iceServers = [
+  const iceServers:RTCIceServer[] = [
     { urls: cfg.stun || ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
   ];
   if (cfg.credentials)
@@ -166,7 +187,8 @@ export async function network() {
       const url = new URL(cfg.credentials, location.href);
       if (url.origin !== location.origin || url.protocol !== 'https:') throw Error();
       const token = sessionStorage.getItem('ddb:vault');
-      const headers = token && url.pathname === '/api/turn' ? { Authorization: 'Bearer ' + token } : {};
+      const headers = new Headers();
+      if(token && url.pathname === '/api/turn')headers.set('Authorization','Bearer '+token);
       const res = await fetch(url, {
         headers,
         cache: 'no-store',
@@ -184,5 +206,5 @@ export async function network() {
 }
 export function relayAddress() {
   const relay=window.deepDBNetwork?.relay;
-  return /^wss:\/\//.test(relay) ? relay : 'wss://broker.hivemq.com:8884/mqtt';
+  return relay && /^wss:\/\//.test(relay) ? relay : 'wss://broker.hivemq.com:8884/mqtt';
 }

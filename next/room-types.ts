@@ -28,6 +28,7 @@ export type Room={
   history(key:string):History
   checkpoint():Promise<void>
   saveTogether(label?:string,restored?:boolean):Promise<{saved:number,total:number}>
+  sourceReader?():()=>Model
   currentER():Model
   diagnostics():unknown
   cursor(p:Omit<Cursor,'name'>):void
@@ -61,6 +62,8 @@ export type HostEditor={
   lock():void
 }
 type Callbacks=HostEditor & {
+  overview?(model:import('../tools/collab/overview').Overview,request:(x:number,y:number)=>void):void
+  tile?(model:import('../tools/collab/overview').Overview):void
   historyFull():void
   initial(key:string):Model|null
   receive(key:string,value:Model|null):void
