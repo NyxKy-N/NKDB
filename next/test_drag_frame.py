@@ -23,6 +23,13 @@ with sync_playwright() as pw:
     result=page.evaluate("""async () => {
       const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
       const node=document.querySelector('#erNodes [data-node=e0]')
+      // Repeated raster frames must reuse the Vue editor reference.
+      let scans=0
+      const query=node.querySelector
+      node.querySelector=function(selector){
+        if(selector==='[data-edit-name]')scans++
+        return query.call(this,selector)
+      }
       const lines=edgeFrame.lines
       if(lines.length!==10)throw Error('missing stems')
       const attrs=[...document.querySelectorAll('#erAttrNodes [data-attr-node]')]
@@ -59,6 +66,7 @@ with sync_playwright() as pw:
       await edgeFrame.until(()=>Math.abs(edgeFrame.lines[0]-before[0][0]-60)<.01)
       fire('pointerup',60)
       await frame()
+      if(scans)throw Error("drag rescanned the node title "+scans+" times")
       return {before,during,cancelled,after:snapshot(),retained:edgeFrame.patches>=2&&attrs.every(a=>a.isConnected)}
     }""")
     assert result["retained"] and result["cancelled"]==result["before"], result

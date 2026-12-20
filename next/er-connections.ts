@@ -44,7 +44,14 @@ function cardinalities(host:HTMLElement){
   let dirty=true,previous:CardBounds|undefined
   function move(view:Cardinality,x:number,y:number){
     if(view.x===x&&view.y===y)return
-    view.x=x;view.y=y;dirty=true
+    // The existing button moves in place. A rigid drag only needs to
+    // reconcile the visible set when a label crosses the camera boundary.
+    if(!dirty&&previous){
+      const {left,right,top,bottom}=previous
+      const wasOutside=view.x<left||view.x>right||view.y<top||view.y>bottom
+      dirty=wasOutside!==(x<left||x>right||y<top||y>bottom)
+    }
+    view.x=x;view.y=y
     const button=visible.get(view)
     if(button){
       button.style.left=x+'px'

@@ -1,3 +1,4 @@
+import {textWidth} from './dimensions'
 import {nodeFeedback,outline} from './er-motion'
 import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
@@ -19,7 +20,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     html:not(.hide-peers) #erNodes .er-rel.peer-selected .nk-diamond{--weight:3px;background:var(--peer-color)}
   `
   host.append(fallback)
-  const skipField=(_el:HTMLElement,_x:number,_y:number,_w:number,_h:number)=>{}
+  const skipField=(_el:HTMLElement,_x:number,_y:number,_w:number,_h:number,_translationOnly=false)=>{}
   if(!ctx||!ctx.roundRect){
     return {mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
       setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
@@ -91,13 +92,13 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     }
     for(const shape of visible.concat(active)){
       const {node:n,x:a,y:b,w,h,rel,label}=shape
-      const title=n.querySelector<HTMLElement>('[data-edit-name]')
+      const title=shape.title
       if(!title||!w||!h)continue
       const editing=title.isContentEditable
       const key=n.className+(n.matches(':hover')?' hover':'')
       let p=styles.get(key)
       if(!p){
-        const body=getComputedStyle(rel?n.querySelector('.nk-diamond')!:n)
+        const body=getComputedStyle(shape.diamond??n)
         const text=getComputedStyle(title)
         p={bg:rel?body.color:body.backgroundColor,line:rel?body.backgroundColor:body.borderColor,
           lw:parseFloat(rel?body.getPropertyValue("--weight"):body.borderTopWidth),r:parseFloat(body.borderRadius)||0,
@@ -112,7 +113,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.beginPath();c.roundRect(a-4/s,b-4/s,w+8/s,h+8/s,p.r+4/s);c.stroke()
         continue
       }
-      if(c.measureText(label).width>w-(rel?20:12))continue
+      if(textWidth(label,p.font)>w-(rel?20:12))continue
       c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
       outline(c,shape,p.lw/2,p.r)
       if(active.length+visible.length<=160)

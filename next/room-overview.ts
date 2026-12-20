@@ -59,20 +59,36 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   }
   const schedule=()=>{frame ||= requestAnimationFrame(draw)}
   let timer=0
+  const initial=model
+  // The host limits region requests. Avoid spending the quota on repeated
+  // pointer-up events at the same centre. Permit retries after packet loss.
+  let target:{x:number,y:number,at:number,loaded:boolean}|undefined
   function ask(){
     clearTimeout(timer)
-    timer=window.setTimeout(()=>request((width/2-x)/z,(height/2-y)/z),220)
+    timer=window.setTimeout(()=>{
+      const u=Math.round((width/2-x)/z),v=Math.round((height/2-y)/z)
+      const now=performance.now()
+      if(target&&target.x===u&&target.y===v&&(target.loaded||now-target.at<1000))return
+      target={x:u,y:v,at:now,loaded:false}
+      request(u,v)
+    },220)
   }
-  const initial=model
-  function update(tile:Overview){
+  function show(tile:Overview){
     model=tile
     xs=tile.nodes.map(n=>n[0]);ys=tile.nodes.map(n=>n[1])
-    panel.dataset.region='loaded'
     schedule()
+  }
+  function update(tile:Overview){
+    // Fit, resize and dismissal invalidate replies still in transit.
+    if(!target)return
+    target.loaded=true
+    panel.dataset.region='loaded'
+    show(tile)
   }
   const fit=()=>{
     clearTimeout(timer)
-    update(initial)
+    target=undefined
+    show(initial)
     delete panel.dataset.region
     const bounds=area.getBoundingClientRect()
     Object.assign(panel.style,{left:bounds.x+'px',top:bounds.y+'px',width:bounds.width+'px',height:bounds.height+'px'})
@@ -148,6 +164,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   fit()
   return Object.assign(()=>{
     clearTimeout(timer)
+    target=undefined
     resize.disconnect()
     cancelAnimationFrame(frame)
     panel.remove()

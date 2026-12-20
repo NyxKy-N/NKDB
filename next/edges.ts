@@ -439,7 +439,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // Complex keys, manual anchors and special routes need the general layout.
     get nativeStems(){return !disabled},
     onFailure(callback:()=>void){recover=callback},
-    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},moveCard:MoveCard,clip:(name:string,limit:number)=>string,mark:(el:HTMLElement,x:number,y:number,w:number,h:number)=>void){
+    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},moveCard:MoveCard,clip:(name:string,limit:number)=>string,mark:(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly:boolean)=>void){
       const entity=drag.model
       if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
          !model.entities.includes(entity)||entity.fks?.length||
@@ -474,7 +474,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         row.x+=dx;row.y+=dy
         const x=Math.round(row.x-row.w/2),y=Math.round(row.y-row.h/2)
         row.el.style.transform='translate('+x+'px,'+y+'px)'
-        mark(row.el,x,y,row.w,row.h)
+        mark(row.el,x,y,row.w,row.h,true)
         drawn.delete(row.el)
         for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
         pending.add(row.attrId)

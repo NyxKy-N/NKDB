@@ -189,6 +189,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     let personal:Draft|null = null, board:ReturnType<typeof boardTools>, composing=false;
     root.addEventListener('compositionstart',()=>composing=true,{signal});
     root.addEventListener('compositionend',()=>composing=false,{signal});
+    let deferredPaint=false
     const live = DDB.liveShare(root.querySelector<HTMLButtonElement>('[data-act=live]'), {
       normalizesInput:true,
       peek: () => state.model,
@@ -215,6 +216,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       set(model, first) {
         const next = normalize(model);
         if (first) {
+          deferredPaint=false
           personal = { model: state.model, view: { ...state.view } };
           state.selected = state.selectedAttr = null;
           root.inert = false;
@@ -240,6 +242,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       restore() {
         root.inert = false;
         if (!personal) {
+          if(deferredPaint&&!signal.aborted)paintPersonal()
           if(roomEdited){
             clearTimeout(histTimer)
             dirty=false
@@ -332,7 +335,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     /* ---------- 视图 ---------- */
     const panels = nkPanels(root,WS.t);
     function updateFontGeometry(){
-          if(!state.model||root.querySelector<HTMLElement>('[contenteditable=true]'))return
+          if(deferredPaint||!state.model||root.querySelector<HTMLElement>('[contenteditable=true]'))return
           attrLayoutCache=Object.create(null);renderNodes();drawEdges()
         }
         document.fonts?.addEventListener('loadingdone',updateFontGeometry)
@@ -658,9 +661,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function findAttrModel(id:string) {return nkRecords.find(state.model,id)}
 
     let attrLayoutCache:Record<string,Cache>=Object.create(null)
-    function markField(el:HTMLElement,x:number,y:number,w:number,h:number){
+    function markField(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly=false){
       board.track(el,x,y)
-      nodeSheet.mark(el,x,y,w,h)
+      nodeSheet.mark(el,x,y,w,h,translationOnly)
     }
     const {fieldBox,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
       get model(){return state.model},get groups(){return attrGroups},
@@ -1472,14 +1475,22 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     /* ---------- 启动 ---------- */
     if (loadDraft()) history.reset();
     WS?.beginModel('er', state.model);
-    if (live.guest) root.inert = true;
-    applyView();
-    refresh();
-    updateToolbar();
-    const initialModel=state.model
-    if(initialModel.entities.length||initialModel.relationships.length)later(function(){
-      if(initialModel===state.model&&(!state.view.s||state.view.s===1))fitView()
-    },60)
+    // Keep the draft and history intact but skip personal geometry, canvas
+    // and inspector work while an invited guest waits for the room snapshot.
+    function paintPersonal(){
+      deferredPaint=false
+      applyView()
+      refresh()
+      updateToolbar()
+      const initialModel=state.model
+      if(initialModel.entities.length||initialModel.relationships.length)later(function(){
+        if(!live.guest&&initialModel===state.model&&(!state.view.s||state.view.s===1))fitView()
+      },60)
+    }
+    if(live.guest){
+      deferredPaint=true
+      root.inert=true
+    }else paintPersonal()
 
     root.addEventListener("ddb:invite", live.join);
     const captureReport=()=>{

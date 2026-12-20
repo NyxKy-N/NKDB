@@ -10,9 +10,32 @@ const sharedReturn = location.hash.match(
 );
 if (sharedReturn) history.replaceState(null, '', '#/tools/er?join=' + sharedReturn[2]);
 
+const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
+const scripts = (DDB.collabScripts ||= {});
+function load(name:string) {
+  return (scripts[name] ||= new Promise<void>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.onload = ()=>resolve();
+    script.onerror = () => {
+      script.remove();
+      delete scripts[name];
+      reject(Error(name));
+    };
+    script.src = 'assets/js/' + name + '.js';
+    document.head.appendChild(script);
+  }));
+}
+function dependencies(){
+  const sync=load('sync.min')
+  if(typeof window.RTCPeerConnection!=='function')return sync
+  return Promise.all([sync,load('peerjs.min').catch(()=>{})])
+}
+// Prepare local bundles in parallel with the editor on a valid invitation.
+// No transport or project data is opened until the guest accepts.
+if(invitation())void dependencies().catch(()=>{})
+
 DDB.room=createRoom()
 function liveShare(button:HTMLButtonElement,editor:HostEditor) {
-  const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
   let invite = invitation(),
     previous:string|null|undefined = null;
   let suffix = guestId();
@@ -44,19 +67,6 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
   function recordPresence(what:string,author=''){
     presence.unshift({at:Date.now(),author,what});
     if(presence.length>100)presence.pop();
-  }
-  const scripts = (DDB.collabScripts ||= {});
-  function load(name:string) {
-    return (scripts[name] ||= new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.onload = ()=>resolve();
-      script.onerror = () => {
-        delete scripts[name];
-        reject(Error(name));
-      };
-      script.src = 'assets/js/' + name + '.js';
-      document.head.appendChild(script);
-    }));
   }
   function stop() {
     generation++;
@@ -499,7 +509,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     };
     timeout = setTimeout(fail, 25000);
     try {
-      await Promise.all([load('peerjs.min').catch(() => {}), load('sync.min')]);
+      await dependencies();
       if (token !== generation) return;
       const session = await window.startCollab(
         {
@@ -515,7 +525,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           yieldDrag(id) {
             if(token!==generation)return;
             editor.yieldDrag(id);
-            DDB.room.yieldDrag(id);
+            if(!Array.isArray(id))DDB.room.yieldDrag(id);
           },
           historyFull() { DDB.ui.toast(WS.t('Project too large for shared history. Saving locally.', 'Progetto troppo grande per la cronologia condivisa. Salvataggio locale.', '项目超出共享历史上限，仍保存本机快照。'),'warn'); },
           networkError() {
@@ -680,12 +690,13 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       'Anyone with the link can edit all four tools via WebRTC and an encrypted public relay. Enter your display name or leave blank for the default.',
       'Chi ha il link può modificare i quattro strumenti tramite WebRTC e relay pubblico cifrato. Inserisci il nome visibile o lascia vuoto per il nome predefinito.'
     );
+    const promptGeneration=generation
     const value = WS.json('nickname', '');
     const name = window.deepdbDesktop
       ? await DDB.ui.prompt({ title:t('创建房间','Create room','Crea stanza'),
           label:t('显示名称','Display name','Nome visibile'), hint:question, value:value || 'Host' })
       : prompt(question, value);
-    if (name == null || active || joining) return;
+    if (name == null || active || joining || generation!==promptGeneration) return;
     try { WS.set('nickname', name.trim().slice(0, 28)); } catch {}
     start();
   }
@@ -702,6 +713,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       owner = sessionStorage.getItem('ddb-owner-' + next.split('.')[0]) === '1';
     } catch {}
     if (resume !== true && !owner) {
+      // Desktop prompts are asynchronous. A route change or stop must
+      // invalidate them before they can open a stale session.
+      const promptGeneration=++generation
+      joining=true
+      void dependencies().catch(()=>{})
       const question = t(
         '加入四个共享编辑器？仅打开可信链接。输入显示名称，留空使用默认名称。',
         'Join all four shared editors? Only open trusted links. Enter a display name or leave blank for the default.',
@@ -713,7 +729,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             label: t('显示名称', 'Display name', 'Nome visibile'), hint: question,
             value: defaultName || 'Guest-' + suffix.slice(1) })
         : prompt(question, defaultName);
-      if (next !== invite) return;
+      if (next !== invite || generation!==promptGeneration) return;
       if (nickname === null) return stop();
       try { WS.set('nickname', nickname.trim().slice(0, 28)); } catch {}
     }
@@ -726,7 +742,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     get active() {
       return !!active;
     },
-    lease: (id:string) => active?.lease(id) ?? true,
+    lease: (id:string|string[]) => active?.lease(id) ?? true,
     cursor: (p:Omit<Cursor,'name'>) => active?.cursor(p),
     get suffix() {
       return guest ? suffix : '';

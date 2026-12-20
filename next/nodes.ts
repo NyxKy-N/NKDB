@@ -18,22 +18,21 @@ function layer(host:HTMLElement, children:VNode[]){
     }
   }
 }
-export type NodeShape={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string,node:HTMLElement}
+type NodeBounds={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string}
+export type NodeShape=NodeBounds&{node:HTMLElement,title:HTMLElement,diamond?:HTMLElement}
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>){
-  const scene:Omit<NodeShape,'node'>[]=[]
+  const scene:(NodeBounds&{title:VNode,diamond?:VNode})[]=[]
   const node=(n:Node,entity:boolean)=>{
     const label=clip(n.name,14)
     const {w,h:height}=size(entity?'entity':'relationship',label)
-    const title={title:n.name,'data-edit-name':''}
+    const title=h(entity?'span':'div',{title:n.name,'data-edit-name':'',class:entity?'er-entity-name':'er-rel-title'},label)
+    const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
     const x=Math.round(n.x),y=Math.round(n.y)
-    scene.push({model:n,x,y,w,h:height,rel:!entity,label})
+    scene.push({model:n,x,y,w,h:height,rel:!entity,label,title,diamond})
     return h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
       style:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
-    },entity?[h('div',{class:'er-entity-head'},[h('span',{...title,class:'er-entity-name'},label)])]:[
-      h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'}),
-      h('div',{...title,class:'er-rel-title'},label)
-    ])
+    },diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])])
   }
   const overlays=[...model.entities.map(e=>node(e,true)),...model.relationships.map(r=>node(r,false))]
   layer(host,overlays)
@@ -43,7 +42,7 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
   return scene.map((shape,i)=>{
     const node=overlays[i].el as HTMLElement
     targets.set(shape.model.id,node)
-    return Object.assign(shape,{node})
+    return {...shape,node,title:shape.title.el as HTMLElement,diamond:shape.diamond?.el as HTMLElement|undefined}
   })
 }
 type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}

@@ -11,7 +11,8 @@
 <meta name="theme-color" content="#f7f8fa">
 <script>
 if (/^#\/tools\/er\?join=/.test(location.hash)) {
-  for (const name of ['peerjs.min','sync.min','er-schema','er']) {
+  for (const name of ['sync.min','er-schema','er','peerjs.min']) {
+    if (name === 'peerjs.min' && typeof window.RTCPeerConnection !== 'function') continue;
     const hint = document.createElement('link');
     hint.rel = 'preload';
     hint.as = 'script';

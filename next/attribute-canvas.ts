@@ -32,8 +32,8 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   let cache=new WeakMap<HTMLElement,Caption[]>()
   // Positions and hit sizes come from the same world rows used by the edge
   // router. Ignore transform writes and retain the spatial index across pans.
-  function mark(el:HTMLElement,x:number,y:number,w:number,h:number){
-    cache.delete(el)
+  function mark(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly=false){
+    if(!translationOnly)cache.delete(el)
     marks.set(el,{el,x,y,w,h})
     schedule()
   }
@@ -50,7 +50,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
     }
     schedule()
   })
-  observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-dir','contenteditable']})
+  observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-dir','contenteditable','data-owner-kind']})
   for(const type of ['pointerover','pointerout','focusin','focusout'])host.addEventListener(type,schedule)
   return {
     mark,reset(){cache=new WeakMap()},
@@ -63,7 +63,11 @@ export function attributes(host:HTMLElement,schedule:()=>void){
       for(const mark of marks.near(-x/s-220,-y/s-90,(width-x)/s+220,(height-y)/s+90)){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
-        if(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','selected','dragging'].includes(k))||el.matches(':hover,:focus-within')||el.querySelector('[contenteditable=true]'))continue
+        if(el.matches(':hover,:focus-within'))continue
+        let labels=cache.get(el)
+        // Class, caption and editor mutations invalidate this entry. A pure
+        // translation leaves relative caption geometry and eligibility intact.
+        if(!labels&&(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','selected','dragging'].includes(k))||el.querySelector('[contenteditable=true]')))continue
         const kind=el.className+el.dataset.ownerKind
         let paint=palette.get(kind)
         if(!paint){
@@ -73,7 +77,6 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         }
         const {w,h}=mark
         if(!paint.border||w< h||h<=paint.border)continue
-        let labels=cache.get(el)
         if(!labels){labels=captions(mark,paint.border);cache.set(el,labels)}
         if(!labels.length)continue
         const d=paint.border/2
