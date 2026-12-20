@@ -9,7 +9,9 @@ type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
 type Drag={ntype:string,id:string,model:Entity}
 type Participant={id:string,entityId:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 export type RouteSegment={p1:Point,p2:Point,from:string,field:Participant,total:boolean}
+type Branch={owners:string[],count:number,move:(id:string,center:Point)=>boolean}
 export type ScenePath={
+  branch?:Branch,
   d:string,role:'keychain'|'cross'|'dot'|'triangle'|'isa'|'route'|'total'|'slot'|'reference'|'active'|'algebra',
   from?:string,to?:string,box?:{x:number,y:number,width:number,height:number}
 }
@@ -28,6 +30,15 @@ function rasterWorker(){
   let vectors:(Vector&{shape?:Path2D})[]=[]
   let lines:Float64Array=new Float64Array(0)
   let surface:OffscreenCanvas|undefined
+  // A stationary camera needs only patched offsets retested against the
+  // viewport. Never rescan tens of thousands of offscreen stems per drag.
+  const visible=new Set<number>()
+  let l=NaN,r=NaN,t=NaN,b=NaN
+  function classify(i:number){
+    const x=lines[i],y=lines[i+1],u=lines[i+2],v=lines[i+3]
+    if(Math.max(x,u)<l||Math.min(x,u)>r||Math.max(y,v)<t||Math.min(y,v)>b)visible.delete(i)
+    else visible.add(i)
+  }
   const arrow=new Path2D('M-9,-5 L1,0 L-9,5 Z')
   self.onmessage=({data}:MessageEvent<Job>)=>{
     const {view:{x,y,s},seq,ratio,w,h,ink}=data
@@ -46,9 +57,15 @@ function rasterWorker(){
     ctx.lineCap='round'
     const left=(-x-4)/s,right=(w-x+4)/s,top=(-y-4)/s,bottom=(h-y+4)/s
     const paths=ink.map(()=>new Path2D())
-    for(let i=0;i<lines.length;i+=5){
+    if(data.lines||l!==left||r!==right||t!==top||b!==bottom){
+      l=left;r=right;t=top;b=bottom
+      visible.clear()
+      for(let i=0;i<lines.length;i+=5)classify(i)
+    }else if(data.patch){
+      for(let i=0;i<data.patch.length;i+=6)classify(data.patch[i])
+    }
+    for(const i of visible){
       const a=lines[i],b=lines[i+1],c=lines[i+2],d=lines[i+3]
-      if(Math.max(a,c)<left||Math.min(a,c)>right||Math.max(b,d)<top||Math.min(b,d)>bottom)continue
       const path=paths[lines[i+4]]
       path.moveTo(a,b)
       path.lineTo(c,d)
@@ -183,6 +200,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   const slots=new Map<string,number>(), pending=new Set<string>()
   let ink:Ink[]|undefined
   let scene:ScenePath[]|undefined
+  const branches=new Map<string,number[]>()
   const curved=new Set<string>()
   let routes:RouteSegment[]=[],hover:string|undefined
   const byParticipant=new Map<Participant,number>()
@@ -427,24 +445,34 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       const entity=drag.model
       if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
          !model.entities.includes(entity)||entity.fks?.length||
-         config.bridges||(config.lines&&config.lines!=='straight')||
-         model.isas.some(i=>i.parentId===entity.id||i.childIds.includes(entity.id)))return false
-      const group=layout['entity:'+entity.id]
-      if(!group||!group.rows.length||group.rows.length!==entity.attributes.length)return false
-      for(const [i,row] of group.rows.entries()){
-        const a=entity.attributes[i],stem=stems[row.attrId]
-        if(row.model!==a||a.key||a.children?.length||a.x!=null||a.y!=null||
-          !stem||stem.attr!==row||!row.el.isConnected)return false
+         config.bridges||(config.lines&&config.lines!=='straight'))return false
+      // Validate the entire subtree before changing any cached coordinates.
+      const groups:Layout[]=[]
+      function collect(key:string,attrs:Field[]):boolean{
+        const layer=layout[key]
+        if(!layer?.rows.length||layer.rows.length!==attrs.length)return false
+        groups.push(layer)
+        for(const [i,row] of layer.rows.entries()){
+          const a=attrs[i],stem=stems[row.attrId]
+          if(row.model!==a||a.key||a.x!=null||a.y!=null||
+             !stem||stem.attr!==row||!row.el.isConnected)return false
+          if(a.children?.length&&!collect('attr:'+a.id,a.children))return false
+        }
+        return true
       }
+      if(!collect('entity:'+entity.id,entity.attributes))return false
+      const group=groups[0]
       const links=incident(drag,model,overlay,clip)
       if(!links||links.some(l=>!l.label.isConnected))return false
       const box=stems[group.rows[0].attrId].parent
       const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
       if(!dx&&!dy)return true
-      group.x+=dx;group.y+=dy
-      for(const row of group.rows){
+      for(const layer of groups){
+        layer.x+=dx;layer.y+=dy
+      }
+      for(const layer of groups)for(const row of layer.rows){
         const stem=stems[row.attrId]
-        stem.parent.x=group.x;stem.parent.y=group.y
+        stem.parent.x=layer.x;stem.parent.y=layer.y
         row.x+=dx;row.y+=dy
         const x=Math.round(row.x-row.w/2),y=Math.round(row.y-row.h/2)
         row.el.style.transform='translate('+x+'px,'+y+'px)'
@@ -454,6 +482,15 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         pending.add(row.attrId)
       }
       reroute(links,box)
+      // Each ISA owns consecutive vector slots for its triangle, trunk and drops.
+      // Only hit geometry waits for pointer-up, when capture ends.
+      if(scene)for(const index of branches.get(entity.id)||[]){
+        const branch=scene[index].branch!
+        if(!branch.move(entity.id,box))return false
+        if(vectorDirty)continue
+        const local=scenePaint(host,scene.slice(index,index+branch.count),hover)
+        local.vectors.forEach((v,i)=>changedVectors.set(index+i,v))
+      }
       patchFrame()
       return true
     },
@@ -461,6 +498,14 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(disabled)return
       if(scene?.length||special.length)vectorDirty=true
       scene=special
+      branches.clear()
+      for(const [i,path] of special.entries()){
+        for(const owner of path.branch?.owners||[]){
+          const indices=branches.get(owner)
+          if(indices)indices.push(i)
+          else branches.set(owner,[i])
+        }
+      }
       curved.clear()
       for(const path of scene){
         if(path.from)curved.add(path.from)

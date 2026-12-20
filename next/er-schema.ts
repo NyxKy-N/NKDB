@@ -1,3 +1,4 @@
+import {fields} from './field-tree'
 import type {Model,Entity,Field,Relation,FK,Issue,Target} from './er-types'
 declare const DDB:import('./core').Core
 type Column={
@@ -56,7 +57,7 @@ function analyze(source:Model){
     for (let i = 0; i < (ent.attributes || []).length; i += 1) {
       const a = ent.attributes[i];
       if (a.id === attrId) return a;
-      const kids = a.children || [];
+      const kids = fields(a.children || []);
       for (let j = 0; j < kids.length; j += 1) {
         if (kids[j].id === attrId) return kids[j];
       }
@@ -68,7 +69,7 @@ function analyze(source:Model){
     (ent.attributes || []).forEach(function (a) {
       if (a.multi) return;
       if (a.composite || (a.children && a.children.length)) {
-        (a.children || []).forEach(function (c) {
+        fields(a.children || []).forEach(function (c) {
           if (c.key && !c.multi) out.push(c);
         });
       } else if (a.key) {
@@ -358,9 +359,13 @@ function analyze(source:Model){
         if (a.multi) return;
         const optNote = (!a.nocard && !a.multi && a.min === 0) ? '可选 (0,1)' : '';
         if (a.composite) {
-          (a.children || []).forEach(function (c) {
-            cols.push({ name: ident(a.name + '_' + c.name), type: inferType(c.name, c.type), key: !!c.key, fromComposite: a.name, note: optNote });
-          });
+          function flatten(c:Field,path:string){
+            const name=path+'_'+c.name
+            if(c.children?.length){
+              for(const child of c.children)flatten(child,name)
+            }else cols.push({name:ident(name),type:inferType(c.name,c.type),key:!!c.key,fromComposite:a.name,note:optNote})
+          }
+          for(const child of a.children||[])flatten(child,a.name)
           if (!(a.children || []).length) {
             warnings.push('复合属性「' + ent.name + '.' + a.name + '」没有子属性，已忽略。');
           }

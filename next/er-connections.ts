@@ -1,8 +1,9 @@
+import {fields} from './field-tree'
 import {ViewportIndex} from './viewport-index'
 type Point={x:number,y:number}
 type Shape=Point&{w:number,h:number,ntype?:string}
 type Geo=Record<string,Shape>
-import type {Entity,Relation} from './er-types'
+import type {Entity,Relation,Field} from './er-types'
 type Owner=Entity|Relation
 type Participant={id:string,entityId:string,min:number,max:number|string,role?:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 type Link={pa:Point,pb:Point,lbl:Point,ctrl:Point|null}
@@ -134,12 +135,19 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         if(ln instanceof SVGLineElement)stemGeometry.set(ln, attrStems[attrId]);
       }
       // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
+      function descendants(parent:Field){
+        if(!parent.children?.length)return
+        for(const child of parent.children){
+          attrLink(pos[parent.id],child.id,'attr child')
+          descendants(child)
+        }
+      }
       state.model.entities.forEach(function (ent) {
         const g = geo[ent.id];
         if (!g) return;
         ent.attributes.forEach(function (a) {
           attrLink(g, a.id, 'attr');
-          (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
+          descendants(a);
         });
       });
       state.model.relationships.forEach(function (rel) {
@@ -147,7 +155,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         if (!g) return;
         rel.attributes.forEach(function (a) {
           attrLink(g, a.id, 'attr');
-          (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
+          descendants(a);
         });
       });
       function routePath(d:string,role:'keychain'|'total'|'route'){
@@ -360,7 +368,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             });
             usedAttrStems[a.id] = true;
           }
-          (a.children || []).forEach(function (c) {
+          fields(a.children || []).forEach(function (c) {
             if (!c.key) return;
             const st = attrStems[c.id] || (!usedAttrStems[a.id] && attrStems[a.id]);
             if (!st) return;

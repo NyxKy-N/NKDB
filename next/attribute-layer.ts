@@ -32,10 +32,11 @@ export function attributeLayer(host:HTMLElement){
           vnode:nkNodes.attribute(a,cls,kind,owner,rootKind,root)}
         dirty=true
       }
-      for(const a of node.attributes){
-        field(a,entity?'entity':'rel',root)
-        for(const child of a.children??[])field(child,'attr',a.id)
+      function visitField(a:Field,kind:string,owner:string){
+        field(a,kind,owner)
+        if(a.children)for(const child of a.children)visitField(child,'attr',a.id)
       }
+      for(const a of node.attributes)visitField(a,entity?'entity':'rel',root)
     }
     for(const node of model.entities)visit(node,true)
     for(const node of model.relationships)visit(node,false)

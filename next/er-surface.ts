@@ -1,7 +1,9 @@
+import {fields} from './field-tree'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
+import {camera} from './er-motion'
 import {review} from './model-review'
 import {bindDraft} from './draft-lifecycle'
-import {render} from 'vue'
+import {h,render,Fragment} from 'vue'
 import {createPlacement,type Cache} from './er-placement'
 import {createConnections} from './er-connections'
 import {arrange} from './er-layout'
@@ -235,7 +237,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         refresh();
       }
     });
-    board=boardTools({distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+    const heavyScene=()=>nodeById.size>160||attrElements.size>600
+    const lens=camera(canvasEl,signal,()=>state.view,paintView,heavyScene)
+    board=boardTools({moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
       all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
@@ -250,7 +254,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       draftTimer=undefined;
       if(live.guest)return;
         if (!DDB.draft) return;
-        DDB.draft.save('er', { model: state.model, view: state.view });
+        DDB.draft.save('er', { model: state.model, view: lens.snapshot() });
     }
     function flushDraft(){
       if(!root.isConnected||live.guest||(!draftTimer&&!(dirty)) )return;
@@ -314,6 +318,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     const zoomHost=$('#erZoom')
     const zoomControl = nkZoom?.(zoomHost, scale => zoomAt(scale/state.view.s));
     function applyView() {
+      lens.stop()
+      paintView()
+    }
+    function paintView(intermediate=false) {
       if(signal.aborted)return;
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
       board?.paint();
@@ -323,7 +331,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if (zoomControl) zoomControl.update(state.view.s);
       else if (z) z.textContent = Math.round(state.view.s * 100) + '%';
       // Pan and zoom are local, and never require a CRDT model comparison.
-      saveDraft(false);
+      if(!intermediate)saveDraft(false);
     }
     function viewCenter() {
       const r = canvasEl.getBoundingClientRect();
@@ -332,7 +340,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         y: (r.height / 2 - state.view.y) / state.view.s
       };
     }
-    function fitView(forceMin?:number) {
+    function fitView(forceMin?:number,animate=false) {
       const list = allNodes();
       if (!list.length) {
         state.view = { x: 40, y: 30, s: 1 };
@@ -363,9 +371,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const autoMin = r.width < 640 ? 0.2 : (r.width < 900 ? 0.34 : 0.62);
       const minFit = Math.min(forceMin || autoMin, autoMin);
       const s = util.clamp(Math.min((r.width - pad * 2) / bw, (r.height - pad * 2) / bh), minFit, 1.2);
-      state.view.s = s;
-      state.view.x = r.width / 2 - (minX + bw / 2) * s;
-      state.view.y = r.height / 2 - (minY + bh / 2) * s;
+      const target={s,x:r.width/2-(minX+bw/2)*s,y:r.height/2-(minY+bh/2)*s}
+      if(animate)return lens.to(target)
+      Object.assign(state.view,target)
       applyView();
     }
     function centerNode(ntype:string,id:string) {
@@ -377,11 +385,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
       const {w,h}=nkSize.size(ntype,clipLabel(n.name,14))
       const r = canvasEl.getBoundingClientRect();
-      state.view.x = r.width / 2 - (n.x + w / 2) * state.view.s;
-      state.view.y = r.height / 2 - (n.y + h / 2) * state.view.s;
-      applyView();
+      const s=state.view.s
+      lens.to({s,x:r.width/2-(n.x+w/2)*s,y:r.height/2-(n.y+h/2)*s})
     }
-    function zoomAt(factor:number,cx?:number,cy?:number) {
+    function zoomAt(factor:number,cx?:number,cy?:number,stepped=false) {
       if (!menuEl.hidden) hideNodeMenu(false);
       if (!edgeMenuEl.hidden) hideEdgeMenu(false);
       const r = canvasEl.getBoundingClientRect();
@@ -389,11 +396,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const sy = cy == null ? r.height / 2 : cy - r.top;
       const wx = (sx - state.view.x) / state.view.s;
       const wy = (sy - state.view.y) / state.view.s;
-      const ns = util.clamp(state.view.s * factor, 0.2, 2.2);
-      state.view.x = sx - wx * ns;
-      state.view.y = sy - wy * ns;
-      state.view.s = ns;
-      applyView();
+      const ns = util.clamp((stepped ? lens.targetScale() : state.view.s)*factor,0.2,2.2)
+      const target={x:sx-wx*ns,y:sy-wy*ns,s:ns}
+      if(stepped)return lens.to(target,96)
+      Object.assign(state.view,target)
+      applyView()
     }
 
     /* ---------- 渲染：节点 ---------- */
@@ -406,7 +413,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const names:string[] = [];
       (owner.attributes || []).forEach(function (a) {
         if (a.key) names.push(a.name);
-        (a.children || []).forEach(function (c) { if (c.key) names.push(c.name); });
+        fields(a.children || []).forEach(function (c) { if (c.key) names.push(c.name); });
       });
       return names;
     }
@@ -418,7 +425,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       let found:Field|null = null;
       (owner.attributes || []).forEach(function (a) {
         if (a.id === attrId) found = a;
-        (a.children || []).forEach(function (c) { if (c.id === attrId) found = c; });
+        fields(a.children || []).forEach(function (c) { if (c.id === attrId) found = c; });
       });
       return found;
     }
@@ -426,7 +433,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const out:Field[] = [];
       (entity.attributes || []).forEach(function (a) {
         if (a.key) out.push(a);
-        (a.children || []).forEach(function (c) { if (c.key) out.push(c); });
+        fields(a.children || []).forEach(function (c) { if (c.key) out.push(c); });
       });
       return out;
     }
@@ -592,8 +599,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function relWidth(name:string) {return nkSize.size('relationship',name).w}
     function renderNodes() {
       const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById);
-      nodeSheet?.setNodes(shapes);
       renderAttrNodes();
+      window.nkMotion?.scene(shapes.length,attrElements.size,state.model.relationships.length+state.model.isas.length)
+      nodeSheet?.setNodes(shapes);
       paintSelection();
     }
 
@@ -605,7 +613,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       let top = 0, child = 0;
       owner.attributes.forEach(function (a) {
         if (a.key) top++;
-        (a.children || []).forEach(function (c) { if (c.key) child++; });
+        fields(a.children || []).forEach(function (c) { if (c.key) child++; });
       });
       const stats={top,child,total:top+child};
       renderIndex?.keys.set(owner,stats);
@@ -854,12 +862,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
       if (state.linkFrom) {
         const n = getNode(state.linkFrom.ntype, state.linkFrom.id);
-        el.innerHTML = '<b>' + esc(nodeName(n)) + '</b>' +
-          '<span>' + (state.linking === 'part'
+        render(h(Fragment,null,[h('b',nodeName(n)),
+          h('span',state.linking === 'part'
             ? '　已选中 · 点击实体添加参与端 · Esc 取消'
-            : '　已选中 · 点击另一个实体设为父实体 · Esc 取消') + '</span>';
+            : '　已选中 · 点击另一个实体设为父实体 · Esc 取消')]),el)
       } else {
-        el.textContent = '链接模式 · 先点击起点，再点击目标 · Esc 取消';
+        render(h('span','链接模式 · 先点击起点，再点击目标 · Esc 取消'),el)
       }
     }
     function setTab(name:string) {
@@ -999,15 +1007,14 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(mode==='preview'){
         preview(state.model,()=>state.model,geo,board.selection(),WS.t,()=>{
           attrLayoutCache=Object.create(null)
-          commitChange();refresh();fitView(.35)
+          commitChange();refresh();fitView(.35,true)
         },signal)
         return
       }
       arrange(state.model,geo,id=>board.locked(id),name=>relWidth(clipLabel(name,14)))
       attrLayoutCache = Object.create(null);
       refresh();
-      fitView(0.35);
-      later(function () { fitView(0.35); }, 30);
+      fitView(0.35,true);
       ui.toast('已重新排布', 'ok');
     }
 
@@ -1071,7 +1078,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         ui.toast('先添加实体再转换', 'warn');
         return;
       }
-      if (!live.guest && DDB.draft) DDB.draft.save('er', { model: state.model, view: state.view });
+      if (!live.guest && DDB.draft) DDB.draft.save('er', { model: state.model, view: lens.snapshot() });
       const copyModel = util.clone(state.model);
       Object.assign(window,{DDB_TR_HANDOFF:copyModel});
       window.dispatchEvent(new CustomEvent('ddb:translater-load', { detail: { model: copyModel } }));
@@ -1165,8 +1172,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         if(model&&title)inlineRename(title,model.name,v=>model.name=v);}
     function wheel(e:WheelEvent) {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      zoomAt(factor, e.clientX, e.clientY);
+      if(!e.deltaY||drag||attrDrag||pan)return
+      const stepped=e.deltaMode!==0||Math.abs(e.deltaY)>=60
+      const delta=stepped?Math.sign(e.deltaY):e.deltaY/(e.ctrlKey?16:60)
+      zoomAt(1.12**(-delta), e.clientX, e.clientY,stepped);
     }
 
     /* ---------- 绑定 ---------- */
@@ -1195,7 +1204,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       } else if (spec.t === 'attr') {
         const owner = spec.owner === 'entity' ? getEntity(spec.ownerId) : getRel(spec.ownerId);
         if (!owner) return;
-        const a = owner.attributes.find(function (x) { return x.id === spec.attrId; });
+        const a = findAttrById(owner,spec.attrId);
         if (!a) return;
         if (spec.f === 'key') {
       if (!__EXAM__) {
@@ -1212,7 +1221,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       } else if (spec.t === 'child') {
         const owner = spec.owner === 'entity' ? getEntity(spec.ownerId) : getRel(spec.ownerId);
         if (!owner) return;
-        const a = owner.attributes.find(function (x) { return x.id === spec.attrId; });
+        const a = findAttrById(owner,spec.attrId);
         if (!a) return;
         const c = a.children?.find(function (x) { return x.id === spec.childId; });
         if (!c) return;
@@ -1269,7 +1278,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
 
-    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView,fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,schemaSqlOf,schemaTextOf})})}
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,schemaSqlOf,schemaTextOf})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh()
 
@@ -1414,7 +1423,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(!root.isConnected||live.guest||!state.model.entities.length)return;
       if(location.hash!=='#/tools/report'&&location.hash!=='#/tools/projects')return;
       clearTimeout(draftTimer);draftTimer=undefined;
-      DDB.draft.save('er',{model:state.model,view:state.view});
+      DDB.draft.save('er',{model:state.model,view:lens.snapshot()});
       WS.reportSvg={signature:JSON.stringify(state.model),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(buildStandaloneSvg().svg)};
     };
     window.addEventListener('hashchange',captureReport,true);

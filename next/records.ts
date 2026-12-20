@@ -1,3 +1,4 @@
+import {parentField} from './field-tree'
 import type {Field} from './er-types'
 type RecordNode={id:string,attributes?:Field[]}
 type Model={entities:RecordNode[],relationships:RecordNode[],isas:RecordNode[]}
@@ -7,8 +8,9 @@ type Lookup=(type:string,id:string)=>RecordNode|undefined
 function locate(owner:RecordNode|undefined,id:string){
   for(const a of owner?.attributes||[]){
     if(a.id===id)return {parent:null}
-    if(a.children?.some(child=>child.id===id))return {parent:a.id}
   }
+  const parent=parentField(owner?.attributes||[],id)
+  if(parent)return {parent:parent.id}
 }
 function normalize(state:State,get:Lookup){
   const sel=state.selected

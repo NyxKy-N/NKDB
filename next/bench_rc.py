@@ -14,11 +14,15 @@ def measure(page, url, size):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(90000)
+    mode=os.getenv('NKDB_BENCH_MODE','auto')
+    if mode not in ('auto','full','balanced','reduced','off','old'):raise ValueError(mode)
+    if mode!='old':
+        page.add_init_script("localStorage.setItem('nkdb.motion.v1',"+json.dumps(json.dumps({'mode':mode}))+")")
     page.goto(url + "#/about")
     page.wait_for_selector(".info-page")
     topology=os.getenv("NKDB_BENCH_TOPOLOGY","chain" if os.getenv("NKDB_BENCH_LINKS")=="1" else "none")
-    if topology not in ("grid","chain","none"):
-        raise ValueError("Choose grid, chain or none")
+    if topology not in ("grid","chain","none","complex"):
+        raise ValueError("Choose grid, chain, complex or none")
     page.evaluate("""([size,topology]) => {
       const entities=Array.from({length:size},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
@@ -28,7 +32,7 @@ def measure(page, url, size):
         id:'r'+i,name:'Link'+i,x:entities[i].x+192,y:entities[i].y+75,attributes:[],
         participants:[entities[i],e].map((n,j)=>({id:'p'+i+'_'+j,entityId:n.id,min:0,max:'N',role:''}))
       })):[];
-      if(topology==='grid'){
+      if(topology==='grid'||topology==='complex'){
         for(let i=0;i<size;i++){
           for(const step of [1,15]){
             if(i+step>=size||(step===1&&i%15===14))continue
@@ -38,10 +42,20 @@ def measure(page, url, size):
           }
         }
       }
+      const isas=[]
+      if(topology==='complex'){
+        for(let i=0;i<size;i++){
+          const field=entities[i].attributes[1]
+          field.composite=true
+          field.children=[{id:'inner'+i,name:'Address',composite:true,children:[{id:'nested'+i,name:'Street',min:0,max:1}]}]
+          if(i%3===0&&i+2<size)isas.push({id:'i'+i,parentId:'e'+i,childIds:['e'+(i+1),'e'+(i+2)],totality:'t',exclusivity:'e'})
+        }
+      }
+      window.expectedIsa=isas.length
       window.expectedLinks=relationships.length
       window.benchSize=size
       const start=performance.now();
-      if(!WS.save('er',{model:{name:'Large',entities,relationships,isas:[]},view:{x:120,y:100,s:.35}}))throw Error('save');
+      if(!WS.save('er',{model:{name:'Large',entities,relationships,isas},view:{x:120,y:100,s:.35}}))throw Error('save');
       window.renderStart=performance.now();
       window.writeTime=renderStart-start;
       // Separate node readiness from the first complete worker frame.
@@ -66,7 +80,7 @@ def measure(page, url, size):
       const first=window.firstNodeFrame;
       if(first===null)throw Error('Missing first entity frame')
       if(document.querySelector('#erNodes').childElementCount!==window.benchSize+expectedLinks)throw Error('incomplete node layer')
-      if(document.querySelector('#erAttrNodes').childElementCount!==window.benchSize*5)throw Error('incomplete fields')
+      if(document.querySelector('#erAttrNodes').childElementCount!==(window.expectedIsa?7:5)*window.benchSize)throw Error('incomplete fields')
       const select=document.querySelector('#erZoom select');
       const start=performance.now();
       select.value='75';select.dispatchEvent(new Event('change'));
@@ -78,11 +92,11 @@ def measure(page, url, size):
         clientX:r.x+r.width/2+x,clientY:r.y+r.height/2,button:0,buttons:type==='pointerup'?0:1}));
       fire('pointerdown',0);
       const samples=[],heap=[];
-      let prev=await frame();
+      let prev=await frame(),input;
       for(let i=1;i<=frames;i++){
         fire('pointermove',i===frames?60:2*(60-Math.abs(i%120-60)));
         const now=await frame();
-        samples.push(now-prev);prev=now;heap.push(performance.memory.usedJSHeapSize);
+        if(i===1)input=now-prev; samples.push(now-prev);prev=now;heap.push(performance.memory.usedJSHeapSize);
       }
       fire('pointerup',60);
       await frame();
@@ -91,7 +105,8 @@ def measure(page, url, size):
       const packed=JSON.parse(data).data.er.model
       if(packed.entities.length===0)throw Error('empty');
       if(packed.relationships.length!==expectedLinks)throw Error('missing links')
-      return {relationships:expectedLinks,first,render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
+      if(expectedIsa&&(packed.isas.length!==expectedIsa||!packed.entities.every(e=>e.attributes[1].children[0].children[0].name==='Street')))throw Error('missing compound model data')
+      return {isa:expectedIsa,input,activeAnimations:window.nkMotion?.count()??0,relationships:expectedLinks,first,render, zoom, save:writeTime,pack:b-a,parse:performance.now()-b,
         load:performance.getEntriesByType('navigation')[0].loadEventEnd,
         requests:performance.getEntriesByType('resource').length,heapMiB:Math.max(...heap)/1048576,samples}
     }""",frames)
@@ -103,9 +118,9 @@ def measure(page, url, size):
     page.wait_for_timeout(800)
     start=task()
     page.wait_for_timeout(1000)
-    stats.update(taskPct=(task()-start)*100,fps=1000/statistics.mean(times),frames=len(times),p95=sorted(times)[math.ceil(.95*len(times))-1],slowPct=100*sum(t>1000/30 for t in times)/len(times),drag=statistics.median(times))
+    stats.update(p99=sorted(times)[math.ceil(.99*len(times))-1],taskPct=(task()-start)*100,fps=1000/statistics.mean(times),frames=len(times),p95=sorted(times)[math.ceil(.95*len(times))-1],slowPct=100*sum(t>1000/30 for t in times)/len(times),drag=statistics.median(times))
     assert not errors,errors
-    return dict(size=size,topology=topology,**{k:round(v,2) for k,v in stats.items()})
+    return dict(mode=mode,size=size,topology=topology,**{k:round(v,2) for k,v in stats.items()})
 
 if len(sys.argv)<2:
     raise SystemExit("Usage: python next/bench_rc.py BUILD_DIR [ENTITY_COUNT ...]")

@@ -9,6 +9,10 @@ def observe_edges(page):
             probe.view=data.view
             if(data.lines)probe.lines=data.lines.slice()
             if(data.vectors)probe.vectors=data.vectors
+            if(data.changedVectors){
+              probe.vectorUpdates=(probe.vectorUpdates||0)+1
+              for(const [i,v] of data.changedVectors)probe.vectors[i]=v
+            }
             if(data.patch){
               probe.patches++
               for(let i=0;i<data.patch.length;i+=6)

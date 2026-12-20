@@ -1,3 +1,4 @@
+import {fields,parentField} from './field-tree'
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
 type Field={id:string,name:string,x?:number|null,y?:number|null,ox?:number,oy?:number,labelX?:number,labelY?:number,labelDir?:string,children?:Field[]}
@@ -79,7 +80,7 @@ export function createPlacement(ctx:Context){
     for(const owner of [...ctx.model.entities,...ctx.model.relationships]){
       for(const a of owner.attributes){
         index.set(a.id,a);
-        for(const c of a.children||[])index.set(c.id,c);
+        if(a.children?.length)for(const c of fields(a.children))index.set(c.id,c);
       }
     }
     function ownerBox(kind:string|null, id:string|null) {
@@ -229,7 +230,7 @@ export function createPlacement(ctx:Context){
     const owners=[...ctx.model.entities,...ctx.model.relationships].filter(o=>chosen.has(o.id))
     const clusters:{ownerId:string,owner:Box,root:Box,fields:Field[]}[]=[]
     for(const n of owners){
-      const parent=fieldId&&n.attributes.find(a=>a.children?.some(c=>c.id===fieldId))
+      const parent=fieldId&&parentField(n.attributes,fieldId)
       if(parent&&positions[parent.id]){
         clusters.push({ownerId:n.id,owner:positions[parent.id],root:geometry[n.id],fields:parent.children!})
       }else if(n.attributes.length)clusters.push({ownerId:n.id,owner:geometry[n.id],root:geometry[n.id],fields:n.attributes})

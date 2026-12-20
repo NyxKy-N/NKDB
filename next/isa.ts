@@ -4,41 +4,9 @@ type Box={x:number,y:number,w:number,h:number}
 type Line=(x:number,y:number,u:number,v:number,kind:string)=>SVGLineElement
 function constraint(isa:Isa){return (isa.totality||'t')+','+(isa.exclusivity||'e')}
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
-function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
-  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[]){
-  const scene:{id:string,d:string,filled:boolean}[]=[]
-  const factory=record||document
-  isas.forEach(function (isa) {
-    function line(x:number,y:number,u:number,v:number,kind:string){
-      if(paths){
-        const d='M'+x+','+y+'L'+u+','+v
-        scene.push({id:isa.id,d,filled:false})
-        paths.push({d,role:'isa'})
-        return
-      }
-      const shape=svgLine(x,y,u,v,kind)
-      if(!record){
-        shape.dataset.isa=isa.id
-        scene.push({id:isa.id,d:'M'+x+','+y+'L'+u+','+v,filled:false})
-      }
-      batch.appendChild(shape)
-    }
-    function curve(d:string){
-      if(paths){
-        scene.push({id:isa.id,d,filled:false})
-        paths.push({d,role:'isa'})
-        return
-      }
-      const path=factory.createElementNS('http://www.w3.org/2000/svg','path')
-      path.setAttribute('d',d)
-      path.setAttribute('class','e-line isa')
-      path.setAttribute('fill','none')
-      if(!record){
-        path.dataset.isa=isa.id
-        scene.push({id:isa.id,d,filled:false})
-      }
-      batch.appendChild(path)
-    }
+// Use one geometry calculation for Canvas, pointer previews and vector export.
+function geometry(isa:Isa,geo:Record<string,Box>,
+  line:(x:number,y:number,u:number,v:number,kind:string)=>void,curve:(d:string)=>void){
     if (!isa.parentId) return;
     const par = geo[isa.parentId];
     if (!par) return;
@@ -59,15 +27,6 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
       (ax + ux * TD - px * TW) + ',' + (ay + uy * TD - py * TW)
     ].join(' ')
     const d='M'+points+'Z'
-    if(!record)scene.push({id:isa.id,d,filled:true})
-    if(paths)paths.push({d,role:'triangle'})
-    else{
-      const tri=factory.createElementNS('http://www.w3.org/2000/svg','polygon')
-      tri.setAttribute('points',points)
-      tri.setAttribute('class','e-isa-tri')
-      tri.dataset.isa=isa.id
-      batch.appendChild(tri)
-    }
     const projs = kids.map(function (k) {
       const halfAlong = vertical ? (k.h || 64) / 2 : (k.w || 160) / 2;
       const along = (k.x - ax) * ux + (k.y - ay) * uy;
@@ -142,9 +101,51 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
       });
     }
     // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
-    const selected = selectedNode && selectedNode.ntype === 'isa' && selectedNode.id === isa.id;
     const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
     const x=Math.round(ax+ux*trunkMid+px*24),y=Math.round(ay+uy*trunkMid+py*24)
+    return {points,d,x,y}
+}
+function canvasGeometry(isa:Isa,geo:Record<string,Box>){
+  const segments:string[]=[]
+  const shape=geometry(isa,geo,(x,y,u,v)=>{segments.push('M'+x+','+y+'L'+u+','+v)},d=>{segments.push(d)})
+  if(shape)return {...shape,segments}
+}
+function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
+  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[]){
+  const scene:{id:string,d:string,filled:boolean}[]=[]
+  const factory=record||document
+  isas.forEach(function (isa) {
+    function line(x:number,y:number,u:number,v:number,kind:string){
+      const shape=svgLine(x,y,u,v,kind)
+      if(!record){
+        shape.dataset.isa=isa.id
+        scene.push({id:isa.id,d:'M'+x+','+y+'L'+u+','+v,filled:false})
+      }
+      batch.appendChild(shape)
+    }
+    function curve(d:string){
+      const path=factory.createElementNS('http://www.w3.org/2000/svg','path')
+      path.setAttribute('d',d)
+      path.setAttribute('class','e-line isa')
+      path.setAttribute('fill','none')
+      if(!record){
+        path.dataset.isa=isa.id
+        scene.push({id:isa.id,d,filled:false})
+      }
+      batch.appendChild(path)
+    }
+    const shape=paths?canvasGeometry(isa,geo):geometry(isa,geo,line,curve)
+    if(!shape)return
+    const {x,y,d,points}=shape
+    const selected = selectedNode && selectedNode.ntype === 'isa' && selectedNode.id === isa.id;
+    if(!record)scene.push({id:isa.id,d,filled:true})
+    if(!paths){
+      const tri=factory.createElementNS('http://www.w3.org/2000/svg','polygon')
+      tri.setAttribute('points',points)
+      tri.setAttribute('class','e-isa-tri')
+      tri.dataset.isa=isa.id
+      batch.appendChild(tri)
+    }
     if(record){record.labels.push({x,y,text:'('+constraint(isa)+')',isa:true});return}
     const lab = document.createElement('button');
     lab.type = 'button';
@@ -156,6 +157,28 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     lab.style.left=x+'px'
     lab.style.top=y+'px'
     labels.appendChild(lab);
+    if(paths&&'segments' in shape&&Array.isArray(shape.segments)){
+      const triangle:ScenePath={d,role:'triangle'}
+      const bus:ScenePath[]=shape.segments.map(d=>({d,role:'isa'}))
+      for(const path of bus)scene.push({id:isa.id,d:path.d,filled:false})
+      triangle.branch={
+        owners:[isa.parentId!,...isa.childIds],count:1+bus.length,
+        move(id,center){
+          const box=geo[id]
+          if(!box)return false
+          box.x=center.x;box.y=center.y
+          const next=canvasGeometry(isa,geo)
+          // An orientation change can introduce or remove the crossbar.
+          // Rebuild the scene if the worker slot count has changed.
+          if(!next||bus.length!==next.segments.length)return false
+          triangle.d=next.d
+          for(let i=0;i<bus.length;i++)bus[i].d=next.segments[i]
+          lab.style.left=next.x+'px';lab.style.top=next.y+'px'
+          return true
+        }
+      }
+      paths.push(triangle,...bus)
+    }
   });
   return scene
 }

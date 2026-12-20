@@ -1,6 +1,7 @@
+import {fields} from './field-tree'
 type Uid=(kind:string)=>string
 type Label={labelX?:number,labelY?:number,labelDir?:string}
-type Attr=Label&{id:string,name:string,type:string,key?:boolean,partial?:boolean,multi:boolean,min?:number,nocard:boolean,composite?:boolean,x?:number|null,y?:number|null,ox?:number,oy?:number,children?:Attr[]}
+type Attr=Label&{id:string,name:string,type:string,key?:boolean,partial?:boolean,multi:boolean,min?:number,nocard:boolean,composite?:boolean,x?:number|null,y?:number|null,ox?:number|null,oy?:number|null,children?:Attr[]}
 type RecordNode={id:string,name:string,x:number,y:number,attributes:Attr[]}
 type Entity=RecordNode&{weak:boolean,fks:{id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean|null}[]}
 type Relationship=RecordNode&{participants:(Label&{id:string,bendX:number,bendY:number,entityId:string,min:number,max:string,role:string})[]}
@@ -11,6 +12,13 @@ function normalizeER(value:ER,uid:Uid){
   function labelStyle(a:Label) {
     return { labelX:numOrNull(a.labelX)||0,labelY:numOrNull(a.labelY)||0,
       labelDir:['up','down','left','right'].includes(a.labelDir||'')?a.labelDir:'' };
+  }
+  function normalizeChild(c:Attr):Attr {
+    return { ...labelStyle(c), id:c.id||uid('c'),name:c.name||'child',type:c.type||'AUTO',
+      key:!!c.key,partial:!!c.partial,multi:!!c.multi,min:Number(c.min)===1?1:0,nocard:c.nocard!==false,
+      x:numOrNull(c.x),y:numOrNull(c.y),
+      ox:numOrNull(c.ox),oy:numOrNull(c.oy),
+      ...(c.children?.length?{children:c.children.map(normalizeChild),composite:true}:{}) }
   }
   function normalizeAttr(a:Attr) {
     return {
@@ -27,10 +35,7 @@ function normalizeER(value:ER,uid:Uid){
       y: numOrNull(a.y),
       ox: numOrNull(a.ox),
       oy: numOrNull(a.oy),
-      children: (a.children || []).map(function (c) {
-        return { ...labelStyle(c), id: c.id || uid('c'), name: c.name || 'child', type: c.type || 'AUTO', key: !!c.key, partial: !!c.partial, multi: !!c.multi, min: Number(c.min) === 1 ? 1 : 0, nocard: c.nocard !== false, x: numOrNull(c.x), y: numOrNull(c.y),
-          ox: numOrNull(c.ox), oy: numOrNull(c.oy) };
-      })
+      children: (a.children || []).map(normalizeChild)
     };
   }
   function normalize(m:ER) {
@@ -207,7 +212,7 @@ function editAttribute(model:Graph,kind:string,ownerId:string,attrId:string|unde
     items.push(a)
     return {selected:a.id}
   }
-  const a=items.find(v=>v.id===attrId)
+  const a=fields(items).find(v=>v.id===attrId)
   if(!a)return
   if(!add&&!childId){
     owner.attributes=items.filter(v=>v!==a)

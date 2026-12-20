@@ -1,3 +1,4 @@
+import {parentField} from './field-tree'
 import {h,type VNodeChild} from 'vue'
 import {actions,bind,button,check,danger,field,hint,input,options,section,show,type Named,type Choice,type Data} from './controls'
 
@@ -53,7 +54,10 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
   if(child){
     controls.push(check('作为复合主键的一部分',binding('key'),child.key,disabled))
     if(!__EXAM__)controls.push(hint(disabled?'先在实体里设置一个主键属性，子属性才能加入复合键。':'和其它主键属性一起组成复合键。'))
-    controls.push(actions(button('del-child','删除子属性',{...attrs,'data-child-id':child.id},danger)))
+    const branch={...attrs,'data-attr-id':child.id,'data-nk':kind,'data-nid':owner.id}
+    if(child.children?.length)controls.push(h('div',{class:'attr-children'},child.children.map(c=>
+      button('sel-child',c.name,{...branch,'data-child-id':c.id,title:'编辑子属性'}))))
+    controls.push(actions(button('add-child','＋ 添加子属性',branch),button('del-child','删除子属性',{...attrs,'data-child-id':child.id},danger)))
     return section('子属性',controls,child.key?'复合主键成员':'普通')
   }
   if(!composite)controls.push(check(owner.weak?'部分键（弱实体标识）':'主键 / 标识属性',binding('key'),a.key))
@@ -106,7 +110,7 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
   const {id,ntype:kind}=sel
   const entity=kind==='entity'
   const owner:Owner|undefined=entity?m.entities.find(e=>e.id===id):m.relationships.find(e=>e.id===id)
-  const attr=owner&&selectedAttr?owner.attributes.find(a=>a.id===selectedAttr||a.children?.some(c=>c.id===selectedAttr)):null
+  const attr=owner&&selectedAttr?(owner.attributes.find(a=>a.id===selectedAttr)??parentField(owner.attributes,selectedAttr)):null
   const key=kind+':'+id+':'+(selectedAttr||'')
   const children:VNodeChild[]=[]
   const names=()=>new Map(m.entities.map(e=>[e.id,e.name]))
