@@ -4,7 +4,7 @@ const assert=require('node:assert/strict')
 const esbuild=require('esbuild')
 const test=`
 import * as Y from 'yjs'
-import {partitionReader,read,snapshotEditor} from './model-read.ts'
+import {partitionReader,read,snapshotEditor,initialSnapshot} from './model-read.ts'
 import {patch} from './model-patch.ts'
 import {sameSnapshot} from './snapshot.ts'
 assert.ok(sameSnapshot({a:1,b:[{c:'x'}]},{b:[{c:'x'}],a:1}))
@@ -70,6 +70,17 @@ function verify(expected){
   assert.deepEqual(JSON.parse(JSON.stringify(frozen)),expected)
   const baseline={annotations:[],locked:[],...frozen}
   const view=structuredClone(baseline)
+  const handed={...frozen,entities:frozen.entities.slice()}
+  const first=initialSnapshot(view,handed)
+  assert.ok(sameSnapshot(first,view))
+  assert.equal(first.entities[0],frozen.entities[0])
+  // An adapter may shallow-freeze a repaired row but retain mutable fields.
+  const repaired=Object.freeze(structuredClone(owner))
+  const independent=initialSnapshot({entities:[structuredClone(owner)]},{entities:[repaired]})
+  repaired.attributes[0].name='changed after handoff'
+  assert.deepEqual(independent.entities[0],owner)
+  handed.entities.pop()
+  assert.equal(first.entities.length,view.entities.length)
   assert.equal(snapshotEditor(view,baseline),baseline)
   const updated=view.entities.findIndex(e=>e.id==='a')
   view.entities[updated].attributes[0].name='editor change'

@@ -12,6 +12,9 @@ type ReadRow = ((row:Row) => Data) & {
 type Metrics = {partitionReads:number,partitionHits:number}
 type Entry = [id:string,row:Row,order:number]
 
+// Only rows from our recursive decoder can be trusted as deeply immutable.
+const decodedRows=new WeakSet<object>()
+
 // The editor may normalize or mutate an entire received model. Keep the
 // validated Yjs row private and detach only plain data before every handoff.
 // Invalidate all ancestors, including nested text, undo and remote deletes.
@@ -38,6 +41,7 @@ export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false)
     let value = rows.get(row);
     if (!value) {
       value = read<Data>(row, 1, true, undefined, normalizesInput);
+      if(normalizesInput)decodedRows.add(value);
       rows.set(row, value);
       metrics.partitionReads++;
     } else metrics.partitionHits++;
@@ -68,7 +72,10 @@ const typeFields = new Set(['type','max','min','totality','exclusivity']);
 // its schema before the object is handed to an editor.
 export function read<T extends object=Data>(map:Row, depth = 0, reset = true, readRow?:ReadRow, immutable=false):T {
   if (depth > 40) throw Error('Invalid nesting');
-  const result:Data = Object.create(null);
+  // Schema keys are checked against Object.prototype before assignment.
+  // Stable hidden classes keep thousands of frozen view rows out of
+  // dictionary mode. Preserve null prototypes on mutable protocol reads.
+  const result:Data = immutable ? {} : Object.create(null);
   // Y.Map.forEach visits visible values directly. Avoid allocating an
   // iterator result and [key, value] pair for each scalar in a large seed.
   map.forEach((value,field) => {
@@ -109,6 +116,30 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
       if(cached){result[field]=cached;return;}
       // Retain deterministic tie-breaking for concurrent inserts, but avoid
       // repeated Y.Map lookups and sorting already-ordered large collections.
+      // Nested lists are almost always in insertion order. Decode directly
+      // into the final array and materialize an ordering index only if a
+      // concurrent insert or restore put rows out of order.
+      if (immutable && !readRow && field!=='childIds') {
+        const rows:Data[]=[]
+        let prev=-Infinity,previousId='',ordered=true
+        value.forEach((row,id)=>{
+          if (!(row instanceof Y.Map)) throw Error('Invalid row')
+          if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id')
+          if (row.get('id')!==id) throw Error('Row reference mismatch')
+          const order=row.get('_order')??0
+          if(typeof order!=='number'||!Number.isFinite(order))throw Error('Invalid row order')
+          if(order<prev||order===prev&&id<previousId)ordered=false
+          prev=order
+          previousId=id
+          rows.push(read<Data>(row,depth+1,reset,undefined,true))
+        })
+        if(!ordered)rows.sort((a,b)=>{
+          const x=a.id as string,y=b.id as string
+          return (value.get(x).get('_order')??0)-(value.get(y).get('_order')??0)||(x<y?-1:x>y?1:0)
+        })
+        result[field]=Object.freeze(rows)
+        return
+      }
       const entries:Entry[] = [];
       let sorted = true, last:Entry|undefined;
       for (const [id,row] of value) {
@@ -168,4 +199,16 @@ export function snapshotEditor<T extends object>(view:T,previous:T):T {
     if (snapshot[key]!==prior || !Object.hasOwn(previous,key)) changed=true;
   }
   return changed ? snapshot as T : previous;
+}
+
+// The initial partition read already owns detached, recursively frozen
+// rows. Reuse those matching the normalized editor, never the outer arrays
+// handed to UI code or mutable rows produced by dangling-reference cleanup.
+export function initialSnapshot<T extends object>(view:T,decoded:object):T {
+  const prior:Data={}
+  for(const [key,value] of Object.entries(decoded)){
+    if(Array.isArray(value))prior[key]=value.map(row=>
+      decodedRows.has(row) ? row : null)
+  }
+  return snapshotEditor(view,prior as T)
 }

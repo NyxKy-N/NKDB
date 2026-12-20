@@ -6,7 +6,7 @@ import { checkpoint, frames, assembly, network, relayAddress } from './transport
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
 
-import {partitionReader,read,snapshotEditor} from './model-read.ts';
+import {partitionReader,read,snapshotEditor,initialSnapshot} from './model-read.ts';
 
 import {patch} from './model-patch.ts';
 
@@ -691,8 +691,8 @@ window.startCollab = async function (ui, invite) {
       metrics.editorPaints++;
       // A regular remote delta alters very few rows. Keep independent
       // baseline rows whose value already matches the normalized view.
-      base = !first && ui.normalizesInput===true && ui.peek && needsPartitions()
-        ? snapshotEditor(ui.peek(), base)
+      base = ui.normalizesInput===true && ui.peek && needsPartitions()
+        ? (first ? initialSnapshot(ui.peek(), value) : snapshotEditor(ui.peek(), base))
         : readEditor();
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
