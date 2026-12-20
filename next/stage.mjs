@@ -70,7 +70,7 @@ async function prepare(){
   writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1'; self.NKDB_NEXT=true;\n")
   const editors=['er','translater','ra','noer']
   if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app']))
-  await Promise.all([...editors,"live","app"].map(async name=>{
+  await Promise.all([...editors,"live","app","site-update"].map(async name=>{
     const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
