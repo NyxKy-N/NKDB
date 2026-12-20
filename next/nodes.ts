@@ -1,3 +1,4 @@
+import {deferPose,clearPose} from './marker-position'
 import {size} from './dimensions'
 import {h, render, Fragment, type VNode} from 'vue'
 type Node={id:string,name:string,x:number,y:number,weak?:boolean}
@@ -22,14 +23,29 @@ type NodeBounds={model:Node,x:number,y:number,w:number,h:number,rel:boolean,labe
 export type NodeShape=NodeBounds&{node:HTMLElement,title:HTMLElement,diamond?:HTMLElement}
 type Overlay=NodeBounds&{key:string,name:string,weak:boolean,vnode:VNode,title:VNode,diamond?:VNode}
 const layers=new WeakMap<HTMLElement,Overlay[]>()
-function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>){
+function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>,defer=false){
+  const initial=defer&&!layers.has(host)
   const scene:Overlay[]=[],before=layers.get(host)??[]
   let changed=false
+  // Inserting entities shifts every following relationship. Match the old
+  // suffix by ID on the first mismatch, then use the same scalar guards.
+  let shifted:Map<string,Overlay>|undefined
   const node=(n:Node,entity:boolean)=>{
     const label=clip(n.name,14)
     const {w,h:height}=size(entity?'entity':'relationship',label)
     const x=Math.round(n.x),y=Math.round(n.y),weak=!!n.weak
-    const old=before[scene.length]
+    let old:Overlay|undefined=before[scene.length]
+    if(old&&old.key!==n.id){
+      changed=true
+      if(!shifted){
+        shifted=new Map()
+        for(let i=scene.length;i<before.length;i++)shifted.set(before[i].key,before[i])
+      }
+    }
+    if(shifted){
+      old=shifted.get(n.id)
+      shifted.delete(n.id)
+    }
     // Preserve native edit targets on remote object replacement. Compare
     // scalar snapshots since a drag mutates its model row in place.
     if(old&&old.key===n.id&&old.name===n.name&&old.weak===weak&&old.rel!==entity&&
@@ -43,7 +59,7 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
     const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
     const vnode=h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
-      style:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
+      style:initial?undefined:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
     },diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])])
     scene.push({key:n.id,name:n.name,weak,vnode,model:n,x,y,w,h:height,rel:!entity,label,title,diamond})
   }
@@ -53,7 +69,12 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
     layer(host,scene.map(item=>item.vnode))
     layers.set(host,scene)
     targets.clear()
-    for(const item of scene)targets.set(item.key,item.vnode.el as HTMLElement)
+    for(const item of scene){
+      const el=item.vnode.el as HTMLElement
+      if(initial)deferPose(el,item.x,item.y,item.w,item.h)
+      else if(item.vnode.props?.style)clearPose(el)
+      targets.set(item.key,el)
+    }
   }
   return scene.map(({model,x,y,w,h,rel,label,vnode,title,diamond})=>({model,x,y,w,h,rel,label,
     node:vnode.el as HTMLElement,title:title.el as HTMLElement,diamond:diamond?.el as HTMLElement|undefined}))

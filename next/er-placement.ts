@@ -1,3 +1,4 @@
+import {deferPose,clearPose} from './marker-position'
 import {fields,parentField} from './field-tree'
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
@@ -13,6 +14,7 @@ export type Cache=Point&{sig:string,rows:Row[],map:Record<string,{dx:number,dy:n
 type Geometry=Record<string,Box>
 type Context={
   model:Model,groups:import("./attribute-layer").Group[],cache:Record<string,Cache>,fan:boolean,
+  deferMarkers?:()=>boolean
   mark:(el:HTMLElement,x:number,y:number,w:number,h:number)=>void
   computeGeo:()=>Geometry
 }
@@ -213,8 +215,15 @@ export function createPlacement(ctx:Context){
         else if(label.hasAttribute('style'))label.style.removeProperty('translate')
       }
       ctx.mark(el,x,y,rec.w,rec.h)
-      if(!prev || prev.x!==x || prev.y!==y)
-        el.style.transform='translate('+x+'px,'+y+'px)';
+      if(!prev || prev.x!==x || prev.y!==y){
+        // Keep offscreen markers in the spatial index without forcing unique
+        // inline style resolution for the whole collaboration seed.
+        if(!prev&&ctx.deferMarkers?.())deferPose(el,x,y)
+        else {
+          clearPose(el)
+          el.style.transform='translate('+x+'px,'+y+'px)'
+        }
+      }
       if(!prev || prev.x!==x || prev.y!==y || prev.lx!==lx || prev.ly!==ly)
         drawnAttrs.set(el,{x,y,lx,ly});
   }

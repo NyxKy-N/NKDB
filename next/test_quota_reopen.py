@@ -22,5 +22,21 @@ with sync_playwright() as pw:
     page.reload()
     page.wait_for_selector(".info-page")
     assert page.evaluate("async()=> (await WS.pack()).data.er.model.name==='原文😀'.repeat(1450000)")
+    assert page.evaluate("""async()=>{
+      const k=DDB.draft.key('er')
+      const broken=localStorage.getItem(k).slice(0,-40)
+      localStorage.setItem(k,broken)
+      const rejected=await WS.pack().then(()=>false,()=>true)
+      return rejected && !DDB.draft.clear('er') && localStorage.getItem(k)===broken
+    }""")
+    for broken in ['{"data":', '{}']:
+        page.evaluate("raw=>localStorage.setItem(DDB.draft.key('er'),raw)", broken)
+        page.reload()
+        page.wait_for_selector(".info-page")
+        assert page.evaluate("""raw=>{
+          DDB.draft.load('er')
+          return !DDB.draft.save('er',{model:{name:'empty'}}) &&
+            !DDB.draft.clear('er') && localStorage.getItem(DDB.draft.key('er'))===raw
+        }""", broken)
     browser.close()
     print("PASS oversized plain export after independent reads and reload")

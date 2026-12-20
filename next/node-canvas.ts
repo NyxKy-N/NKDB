@@ -107,7 +107,10 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       if(n.classList.length===2)visible.push(shape)
       else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
-    for(const shape of visible.concat(active)){
+    const count=visible.length+active.length
+    let font:string|undefined
+    for(let i=0;i<count;i++){
+      const shape=i<visible.length?visible[i]:active[i-visible.length]
       const {node:n,x:a,y:b,w,h,rel,label}=shape
       const title=shape.title
       if(!title||!w||!h)continue
@@ -124,7 +127,6 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         styles.set(key,p)
       }
       if(p.bg==='none'||p.bg==='rgba(0, 0, 0, 0)'||!p.lw)continue
-      c.font=p.font
       if(editing){
         // Native caret, selection and IME stay visible over the canvas focus ring.
         c.strokeStyle=p.line;c.lineWidth=2/s
@@ -134,7 +136,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       if(!fast&&textWidth(label,p.font)>w-(rel?20:12))continue
       c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
       outline(c,shape,p.lw/2,p.r)
-      if(active.length+visible.length<=160)
+      if(count<=160)
         feedback.mark(shape.model.id,shape,p.r,p.line,n.classList.contains('selected'))
       c.fill();c.stroke()
       if(n.classList.contains('weak')){
@@ -143,6 +145,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.lineWidth=1.4;c.stroke()
       }
       c.fillStyle=p.ink
+      if(font!==p.font)c.font=font=p.font
       if(fast)c.fillText(label,a+w/2,b+h/2,w-(rel?20:12))
       else c.fillText(label,a+w/2,b+h/2)
       grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})

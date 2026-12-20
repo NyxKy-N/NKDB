@@ -1,10 +1,24 @@
 import {deflateSync,inflateSync} from 'fflate'
 
+// Older projects may omit kind/savedAt. Only the data envelope is required.
+export function draftData(raw:string|null,t:(en:string,it:string,zh:string)=>string){
+  if(raw===null)return null
+  const rec=JSON.parse(raw)
+  if(!rec || typeof rec!=='object' || !Object.hasOwn(rec,'data') || !rec.data || typeof rec.data!=='object')
+    throw Error(t('Unreadable draft','Bozza illeggibile','草稿无法读取'))
+  return rec.data
+}
+export function draftRecord(kind:string,data:unknown){
+  if(!data || typeof data!=='object')throw Error('Invalid draft')
+  return JSON.stringify({kind,data,savedAt:Date.now()})
+}
+
 // The project interchange format stays plain JSON. This encoding is local
 // to the browser draft slot, only after an oversized plain write fails.
 const prefix='NKDB-DRAFT-1:'
 const limit=64*1024*1024
-const large=5*1024*1024
+// Quota is shared across workspaces. A large draft can fail below 5 MiB.
+const large=1024*1024
 function checksum(bytes:Uint8Array){
   let a=1,b=0
   for(let i=0;i<bytes.length;i++){a=(a+bytes[i])%65521;b=(b+a)%65521}
@@ -64,6 +78,10 @@ export function draftPort(raw:Storage){
   const port=new Proxy(raw,{get(target,key){
     if(key==='getItem')return get
     if(key==='setItem')return put
+    if(key==='removeItem')return (k:string)=>{
+      raw.removeItem(k)
+      if(k.startsWith('designerdb:v1:draft:'))last=value=''
+    }
     const v=Reflect.get(target,key,target)
     return typeof v==='function'?v.bind(target):v
   }})

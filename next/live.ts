@@ -491,6 +491,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         ),
       );
     }
+    let presenceTimer=0
     let previousCount:number|null = null,
       previousConnection:boolean|undefined, previousStatus:string|undefined;
     const token = ++generation;
@@ -626,13 +627,18 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             if (ready && previousCount !== null && previousCount !== count) {
               const joined = count > previousCount;
               recordPresence((joined ? t('成员加入','Member joined','Partecipante entrato') : t('成员离开','Member left','Partecipante uscito'))+' · '+(count+1));
-              DDB.ui.toast(
-                (joined
-                  ? t('成员加入', 'Member joined', 'Partecipante entrato')
-                  : t('成员离开', 'Member left', 'Partecipante uscito')) +
-                  ' · ' +
-                  (count + 1),
-              );
+              // Keep the roster and event log immediate. A wave of joins
+              // should animate one notice per client, not one per member.
+              if(!presenceTimer){
+                const from=previousCount
+                presenceTimer=window.setTimeout(()=>{
+                  presenceTimer=0
+                  if(token!==generation||previousCount===null||from===previousCount)return
+                  DDB.ui.toast((previousCount>from
+                    ? t('成员加入','Member joined','Partecipante entrato')
+                    : t('成员离开','Member left','Partecipante uscito'))+' · '+(previousCount+1))
+                },240)
+              }
             }
             if (ready) previousCount = count;
             const connected = !!(direct || relay);

@@ -1,3 +1,4 @@
+import {captureSelection} from './er-input-selection'
 import {sameSnapshot} from '../tools/collab/snapshot'
 import {fields} from './field-tree'
 import {impactPreview,removeFieldKeys} from './er-impact'
@@ -198,13 +199,28 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const prev=state.model
       if(!heavyScene()||dirty||next.entities.length<=prev.entities.length||
          next.entities.length-prev.entities.length>64)return false
-      const extra=next.entities.slice(prev.entities.length)
-      if(extra.some(e=>e.attributes.length||e.fks.length||nodeById.has(e.id)))return false
-      const ids=new Set(extra.map(e=>e.id))
-      if(ids.size!==extra.length||next.relationships.some(r=>r.participants.some(p=>ids.has(p.entityId)))||
+      // Concurrent writers may insert *before* our local append. Match the
+      // previous rows as an ordered subsequence, preserving the CRDT order.
+      const ids=new Set<string>()
+      const entities:Entity[]=[]
+      let cursor=0
+      for(const row of next.entities){
+        const old=prev.entities[cursor]
+        if(old&&old.id===row.id){
+          if(!sameSnapshot(old,row))return false
+          entities.push(old)
+          cursor++
+        }else{
+          if(row.attributes.length||row.fks.length||nodeById.has(row.id)||ids.has(row.id))return false
+          ids.add(row.id)
+          entities.push(row)
+        }
+      }
+      if(cursor!==prev.entities.length||
+         next.relationships.some(r=>r.participants.some(p=>ids.has(p.entityId)))||
          next.isas.some(i=>ids.has(i.id)||i.parentId&&ids.has(i.parentId)||i.childIds.some(id=>ids.has(id))))return false
-      if(!sameSnapshot(prev,{...next,entities:next.entities.slice(0,prev.entities.length)}))return false
-      next.entities=prev.entities.concat(extra)
+      if(!sameSnapshot(prev,{...next,entities:prev.entities}))return false
+      next.entities=entities
       next.relationships=prev.relationships
       next.isas=prev.isas
       return true
@@ -245,19 +261,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         const input=document.activeElement instanceof HTMLInputElement?document.activeElement:null;
         const typing=input&&input.matches('#erTabInsp input[type=text]');
         const binding=typing&&input.dataset.bind;
-        const pos=input?.selectionStart??0;
+        const restoreSelection=binding&&input?captureSelection(input):null;
         clearTimeout(histTimer);
         dirty = false;
         state.model = next;
         roomEdited=true
         refresh(first?{fit:true}:{isolated});
-        if(binding&&input){
+        if(restoreSelection){
           const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
-          if(field){
-            field.focus({preventScroll:true});
-            const at=Math.max(0,pos+field.value.length-input.value.length);
-            field.setSelectionRange(at,at);
-          }
+          if(field)restoreSelection(field);
         }
       },
       restore() {
@@ -658,8 +670,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return chars.slice(0, max || 14).join('') + '\u2026';
     }
     function relWidth(name:string) {return nkSize.size('relationship',name).w}
-    function renderNodes(geometry?:Geometry) {
-      const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById);
+    function renderNodes(geometry?:Geometry,isolated=false) {
+      const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById,live.guest&&state.model.entities.length+state.model.relationships.length>1000);
       for(const row of shapes){
         board.track(row.node,row.x,row.y)
         if(geometry){
@@ -668,7 +680,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         }
       }
       if(geometry)for(const {id,x,y} of state.model.isas)geometry[id]={x,y,w:0,h:0,ntype:'isa'}
-      renderAttrNodes();
+      if(!isolated)renderAttrNodes();
       window.nkMotion?.scene(shapes.length,attrElements.size,state.model.relationships.length+state.model.isas.length)
       nodeSheet?.setNodes(shapes);
       paintSelection();
@@ -704,6 +716,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     const {fieldBox,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
       get model(){return state.model},get groups(){return attrGroups},
+      deferMarkers:()=>live.guest&&!outlineRendered&&nodeById.size>1000,
       mark:markField,
       get cache(){return attrLayoutCache},get fan(){return !!board.config.fan},
       computeGeo
@@ -715,9 +728,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     // Limit indexes to a synchronous paint. Undo and remote edits replace arrays.
     function indexedPaint<T>(paint:(arg?:T)=>void,arg?:T) {
       if(renderIndex)return paint(arg);
-      renderIndex = {entities:new Map(state.model.entities.map(e=>[e.id,e])),
-                     rels:new Map(state.model.relationships.map(r=>[r.id,r])),
-                     keys:new Map(),external:new Map()};
+      const entities=new Map<string,Entity>(),rels=new Map<string,Relation>()
+      for(const e of state.model.entities)entities.set(e.id,e)
+      for(const r of state.model.relationships)rels.set(r.id,r)
+      renderIndex = {entities,rels,keys:new Map(),external:new Map()};
       try { return paint(arg); } finally { renderIndex = null; }
     }
     function drawEdges(preGeo?:Geometry) {return indexedPaint(paintEdges,preGeo);}
@@ -727,7 +741,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function isaConstraint(isa:Isa) {return nkIsa.constraint(isa)}
 
     /* ---------- 渲染：左侧结构树 ---------- */
+    let outlineRendered=false
     function renderOutline() {
+        outlineRendered=true
         panels.outline(state.model,state.selected??undefined);
         const cnt=$('#erCount');
         if(cnt)cnt.textContent=state.model.entities.length+WS.t(' entities',' entità',' 个实体')+' · '+state.model.relationships.length+WS.t(' relationships',' relazioni',' 个关系');
@@ -933,11 +949,23 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       normalizeSelection();
       const pruned=pruneFks();
       const geometry:Geometry|undefined=opts.isolated&&!pruned?undefined:Object.create(null)
-      renderNodes(geometry);
+      renderNodes(geometry,!geometry);
       if(viewport)paintEdges(geometry,undefined,undefined,()=>fitView(undefined,false,viewport,geometry))
       else if(!geometry)board.paint()
       else drawEdges(geometry);
-      renderOutline();
+      // A fresh invitation has no personal outline to replace. Let the fitted
+      // canvas paint before mounting thousands of keyboard-accessible buttons.
+      // Any intervening refresh (edit, language change, leave) wins immediately.
+      if(opts.fit&&!outlineRendered&&state.model.entities.length+state.model.relationships.length>256){
+        const mountOutline=()=>{
+          if(!outlineRendered&&root.isConnected)renderOutline()
+        }
+        const fallback=later(mountOutline,120)
+        requestAnimationFrame(()=>{
+          clearTimeout(fallback)
+          if(!signal.aborted&&!outlineRendered)later(mountOutline,0)
+        })
+      }else renderOutline();
       if (!__EXAM__) {
       rebuildOutputs();
       renderChecks();

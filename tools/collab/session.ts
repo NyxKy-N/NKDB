@@ -57,7 +57,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null as number|null,initialSyncMs:null as number|null,previewMs:null as number|null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0,seedApplyMs:0,firstDecodeMs:0,firstPaintMs:0,lastDecodeMs:0,lastPaintMs:0,lastCheckpointEncodeMs:0};
+  const metrics={firstPeerMs:null as number|null,initialSyncMs:null as number|null,previewMs:null as number|null,previewTiles:0,sentFragments:0,receivedFragments:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0,seedApplyMs:0,firstDecodeMs:0,firstPaintMs:0,lastDecodeMs:0,lastPaintMs:0,lastCheckpointEncodeMs:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -490,6 +490,7 @@ window.startCollab = async function (ui, invite) {
   let stamp:number|undefined, announceTimer:Timer|undefined, cachedVector:Uint8Array|undefined, rosterTimer:Timer|undefined, repairTimer:Timer|undefined;
   let lastMutation = -Infinity;
   const deferredChecks = new Set<string>();
+  const earlyRequests=new Set<string>();
   function checkRevision(id: string) {
     const member = members.get(id);
     if (!member || member.stamp === revision()) return;
@@ -601,6 +602,10 @@ window.startCollab = async function (ui, invite) {
   // known writers contributed. Do not accelerate retries or initial sync.
   const writers=new Set<string>();
   let coalescing=false;
+  // A slow tab can split one burst across two paint windows. Keep a short
+  // record of the writers already painted, only for small busy rooms.
+  let partialUntil=0;
+  const paintedWriters=new Set<string>();
   function queuePaint(origin: unknown) {
     if (!pending) {
       // Large models need one layout per concurrent burst, including
@@ -613,11 +618,22 @@ window.startCollab = async function (ui, invite) {
       // wait to one frame for ordinary rooms, even with inactive members.
       const delay=dense && coalescing ? 40 : document.hidden || members.size>=5 ? 16 : 8
       pending=setTimeout(render,ready ? delay : 0);
+      if(!ready && valid(origin)){
+        // Mount the complete seed after this transaction without waiting
+        // for the next (potentially background-clamped) timer turn.
+        const firstPaint=pending;
+        queueMicrotask(()=>{if(!stopped && pending===firstPaint)render()});
+      }
     }
     if (!coalescing || !valid(origin) || !members.has(origin)) return;
     writers.add(origin);
-    if(writers.size<members.size)return;
-    for(const id of members.keys())if(!writers.has(id))return;
+    const continuing=performance.now()<partialUntil;
+    if(!continuing&&writers.size<members.size)return;
+    for(const id of members.keys()){
+      if(!writers.has(id)&&!(continuing&&paintedWriters.has(id)))return;
+    }
+    partialUntil=0;
+    paintedWriters.clear();
     coalescing=false;
     metrics.completeBursts++;
     // Do not pay a full timer turn (or a background-tab clamp) when every
@@ -629,6 +645,14 @@ window.startCollab = async function (ui, invite) {
     });
   }
   function render() {
+    if(coalescing&&members.size>=5&&!needsPartitions()){
+      const now=performance.now();
+      if(now>=partialUntil){
+        paintedWriters.clear();
+        partialUntil=now+80;
+      }
+      for(const id of writers)paintedWriters.add(id);
+    }
     writers.clear();
     coalescing=false;
     clearTimeout(pending);
@@ -702,6 +726,7 @@ window.startCollab = async function (ui, invite) {
         doc.off('afterTransaction', initialChange);
         doc.on('update', changed);
         ready = true;
+        earlyRequests.clear();
         metrics.initialSyncMs=Math.round(performance.now()-started);
         queueMicrotask(mergeCache);
         if (deferredChecks.size) {
@@ -857,6 +882,7 @@ window.startCollab = async function (ui, invite) {
           if (channel.bufferedAmount > 524288) throw Error('Congestion');
         }
         conn.send(packet);
+        if(bytes[0]===11)metrics.sentFragments++;
         metrics.sentBytes+=packet.byteLength;
         return;
       } catch {
@@ -865,6 +891,7 @@ window.startCollab = async function (ui, invite) {
     }
     if (relay?.connected){
       publishBytes(target, packet);
+      if(bytes[0]===11)metrics.sentFragments++;
       metrics.sentBytes+=packet.byteLength;
     }
   }
@@ -1013,6 +1040,8 @@ window.startCollab = async function (ui, invite) {
     for (const id of direct.keys()) send(id, message);
   }
   function forget(id: string) {
+    deferredChecks.delete(id);
+    earlyRequests.delete(id);
     regionReaders.delete(id);
     partition.release(id);
     inFlight.delete(id);
@@ -1502,8 +1531,13 @@ window.startCollab = async function (ui, invite) {
       if (!ready && kind === EDIT) {
         // Avoid racing a full replacement against a large seed in transit.
         // Reconcile edits against the actual vector as soon as it lands.
-        if (pending || performance.now()-fragmentSeen<640) deferredChecks.add(id);
-        else hello(id);
+        // Avoid one empty-vector request per edit in a drag burst.
+        // Reconcile this writer once seeded, even if another peer replied.
+        deferredChecks.add(id);
+        if (!pending && performance.now()-fragmentSeen>=640 && !earlyRequests.has(id)){
+          earlyRequests.add(id);
+          hello(id);
+        }
         return;
       }
       if (kind === SYNC || kind === STATE_V2) {
@@ -1530,7 +1564,7 @@ window.startCollab = async function (ui, invite) {
   function attach(conn: PeerLink, id: string) {
     conn.on('open', () => {
       dialing.delete(id);
-      if (!peers.has(id) && peers.size >= 64) return;
+      if (!peers.has(id) && peers.size >= 64) return conn.close();
       if (stopped || departed.has(id) || direct.has(id)) return conn.close();
       direct.set(id, conn);
       retries.delete(id);
@@ -1552,6 +1586,8 @@ window.startCollab = async function (ui, invite) {
         });
         pc.getStats()
           .then((stats) => {
+            // A late sample from the previous connection must not relabel its replacement.
+            if(stopped || direct.get(id)!==conn)return;
             stats.forEach((r) => {
               if (
                 r.type === 'candidate-pair' &&
@@ -1758,6 +1794,7 @@ window.startCollab = async function (ui, invite) {
       metrics.receivedBytes+=data.byteLength;
       metrics.firstPeerMs??=Math.round(performance.now()-started);
       const frame=new Uint8Array(bytes);
+      if(frame[0]===11)metrics.receivedFragments++;
       if(!ready && frame[0]===11) {
         fragmentSeen=performance.now();
         // An older WebView may lack gzip streams. Retry a compact seed
@@ -2005,6 +2042,7 @@ window.startCollab = async function (ui, invite) {
       inFlight.clear();
       largeSeed=seed=undefined;
       deferredChecks.clear();
+      earlyRequests.clear();
       window.removeEventListener('pageshow', tick);
       clearInterval(interval);
       clearTimeout(pending);

@@ -1,7 +1,7 @@
 import {ViewportIndex} from './viewport-index'
 import {captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
-type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
+type Caption={metrics?:{half:number,descent:number},underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
 type TextPaint=Pick<Caption,'font'|'underline'|'offset'|'ink'|'bg'|'h'>&{pad:number}
 function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
   const labels:Caption[]=[]
@@ -42,8 +42,13 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   // Positions and hit sizes come from the same world rows used by the edge
   // router. Ignore transform writes and retain the spatial index across pans.
   function mark(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly=false){
-    if(!translationOnly)cache.delete(el)
-    marks.set(el,{el,x,y,w,h})
+    const old=marks.get(el)
+    if(!translationOnly||old?.w!==w||old.h!==h)cache.delete(el)
+    if(!old)marks.set(el,{el,x,y,w,h})
+    else if(old.x!==x||old.y!==y||old.w!==w||old.h!==h){
+      old.x=x;old.y=y;old.w=w;old.h=h
+      marks.set(el,old)
+    }else if(translationOnly)return
     schedule()
   }
   const observer=new MutationObserver(records=>{
@@ -69,6 +74,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
     },
     draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void){
 
+      let panel:string|undefined,font:string|undefined
       for(const mark of marks.near(-x/s-220,-y/s-90,(width-x)/s+220,(height-y)/s+90)){
         const {el,x:a,y:b}=mark
         if((a+220)*s+x<0||(a-220)*s+x>width||(b+90)*s+y<0||(b-90)*s+y>height)continue
@@ -94,19 +100,26 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill();c.stroke()
         if(el.classList.contains('is-multi')&&h>8){
           c.beginPath();c.roundRect(a+3,b+3,w-6,h-6,h/2-3)
-          c.strokeStyle=el.matches('.is-key,.is-partial')?getComputedStyle(host).getPropertyValue('--panel').trim()||'#fff':paint.line
+          c.strokeStyle=el.matches('.is-key,.is-partial')?(panel??=getComputedStyle(host).getPropertyValue('--panel').trim()||'#fff'):paint.line
           c.lineWidth=1;c.stroke()
         }
         for(const l of labels){
-          c.font=l.font;c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
+          if(font!==l.font)c.font=font=l.font
+          c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
           c.fillStyle=l.ink;c.fillText(l.text,a+l.x+l.w/2,b+l.y+l.h/2,l.w)
           if(l.underline){
-            const m=c.measureText(l.text),half=Math.min(m.width,l.w)/2
-            const mid=a+l.x+l.w/2,base=b+l.y+l.h/2+m.actualBoundingBoxDescent+l.offset
+            // The cache already follows text, theme, font and size changes.
+            // Descent and width are in world units, independent of pan/zoom.
+            if(!l.metrics){
+              const m=c.measureText(l.text)
+              l.metrics={half:Math.min(m.width,l.w)/2,descent:m.actualBoundingBoxDescent}
+            }
+            const {half,descent}=l.metrics
+            const mid=a+l.x+l.w/2,base=b+l.y+l.h/2+descent+l.offset
             c.strokeStyle=l.ink;c.lineWidth=1
             if(l.underline==='dashed')c.setLineDash([3,2])
             c.beginPath();c.moveTo(mid-half,base);c.lineTo(mid+half,base);c.stroke()
-            c.setLineDash([])
+            if(l.underline==='dashed')c.setLineDash([])
           }
         }
         add({kind:'pill',el,x:a,y:b,w,h})

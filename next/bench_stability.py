@@ -63,14 +63,29 @@ def run(pw,url,size,run,seconds):
           }}).observe({type:'longtask'})""")
         meta=dict(size=size,run=run)
         bench=measure(page,url,size)
-        emit(**meta,cold=bench,chrome=browser.version)
+        # Sample only outside timed frames, without wrapping Worker or
+        # requesting a canvas context, which could change the renderer.
+        def observe():
+            state=page.evaluate("""()=>{
+              let profile
+              try{profile=localStorage.getItem('nkdb.performance.v1')||'auto'}catch{}
+              return {
+                markers:document.querySelector('#erCanvas canvas[data-markers]')?.dataset.markers??null,
+                edges:document.querySelector('#erCanvas canvas[data-edge-renderer]')?.dataset.edgeRenderer??null,
+                nodes:document.querySelector('#erCanvas .nk-node-sheet:not([hidden])')?'canvas':'native',
+                profile,motion:document.documentElement.dataset.nkMotion??null
+              }
+            }""")
+            count=next((x['value'] for x in cd.send("Performance.getMetrics")['metrics'] if x['name']=='Nodes'),None)
+            return dict(renderer=state,workers=len(page.workers),domNodes=count)
+        emit(**meta,cold=bench,chrome=browser.version,**observe())
         start=time.monotonic()
         index=0
         while True:
             result=page.evaluate(cycle,[240,index%2==0])
             elapsed=time.monotonic()-start
             assert not errors,errors
-            emit(**meta,elapsed=elapsed,step=index,rss=memory(browser_cd),**result)
+            emit(**meta,elapsed=elapsed,step=index,rss=memory(browser_cd),**result,**observe())
             index+=1
             if elapsed>=seconds:break
         assert page.evaluate("""async n=>{const m=(await WS.pack()).data.er.model

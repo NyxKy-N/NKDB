@@ -1,3 +1,4 @@
+import {draftData} from './draft-port'
 import {checkSyncGraph} from './sync-graph'
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
@@ -141,8 +142,8 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     if(pid===id)return pack({includeHistory})
     const content:Record<string,unknown>={}
     for(const k of kinds){
-      const rec=JSON.parse(storage.getItem(original(k)+(pid==='local'?'':':'+pid))||'null')
-      if(rec?.data)content[k]=rec.data
+      const value=draftData(storage.getItem(original(k)+(pid==='local'?'':':'+pid)),t)
+      if(value!==null)content[k]=value
     }
     return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,includeHistory)}
   }
@@ -183,7 +184,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         try {
           const old = keys.map(k => storage.getItem(k));
           const data:Record<string,unknown> = {};
-          old.forEach((v,i) => { if (v) data[kinds[i]] = JSON.parse(v).data; });
+          old.forEach((v,i) => { if (v!==null) data[kinds[i]] = draftData(v,t); });
           const project = list().find(p => p.id === pid && !p.deleted);
           if(!project || hooks.busy())throw Error('Project unavailable')
           const before = {format:'deepDB/2', name:project.name, data, created:new Date().toISOString(),
@@ -340,9 +341,11 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     }
     function conflict(k:string,value:Draft|null) {
       const raw = stored(k);
-      if (!baseline.has(k) || baseline.get(k) === raw) return false;
+      if (baseline.has(k) && baseline.get(k) === raw) return false;
+      const currentData=draftData(raw,t)
+      if (!baseline.has(k)) { baseline.set(k,raw); return false; }
       const next = JSON.stringify(value);
-      if (next === JSON.stringify(JSON.parse(raw||"null")?.data ?? null)) { baseline.set(k,raw); return false; }
+      if (next === JSON.stringify(currentData)) { baseline.set(k,raw); return false; }
       // A stale tab that only changed its zoom must not replace a newer model.
       const base = JSON.parse(baseline.get(k)||"null")?.data ?? null;
       if (next === JSON.stringify(base) || (value?.model && k !== 'translater' &&

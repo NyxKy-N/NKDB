@@ -1,3 +1,4 @@
+import {mountPose} from './marker-position'
 import {boardViews} from './board-views'
 import {fields} from './field-tree'
 import {bindBoardKeys} from './keymap'
@@ -801,8 +802,11 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
       const fullScan=!canvas.dataset.culling
       if(fullScan){
         canvas.dataset.culling='1'
-        // A small scene may already contain markers before crossing the threshold.
-        for(const {el} of markers.near(-Infinity,-Infinity,Infinity,Infinity))pendingMarkers.add(el)
+        // Pending is a subset of the index: track adds to both, removal
+        // retires both. Only a previous small-scene paint can leave gaps.
+        if(pendingMarkers.size!==markers.size){
+          for(const {el} of markers.near(-Infinity,-Infinity,Infinity,Infinity))pendingMarkers.add(el)
+        }
       }
       // A 350 unit marker footprint scales with the diagram. A small screen-space
       // margin prevents flicker without laying out a second viewport at low zoom.
@@ -828,7 +832,10 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
         if(!p)continue
         const outside=p.x<region.left||p.x>region.right||p.y<region.top||p.y>region.bottom
         if(outside)onScreen.delete(el)
-        else onScreen.add(el)
+        else {
+          onScreen.add(el)
+          mountPose(el,p.x,p.y)
+        }
         if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
       }
       renderCards?.(region)

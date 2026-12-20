@@ -1,3 +1,4 @@
+import {pendingPose} from './marker-position'
 import {currentProfile,economical} from './performance-profile'
 import {markerPass} from './marker-pass'
 import {translation} from './translation'
@@ -29,7 +30,27 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   const layer=document.createElement('canvas')
   let profile=currentProfile()
   let gpu:ReturnType<typeof markerPass>|undefined
-  const release=()=>{gpu?.dispose();gpu=null}
+  let retryGPU=0,losses=0
+  const release=()=>{
+    clearTimeout(retryGPU)
+    retryGPU=0
+    gpu?.dispose()
+    gpu=null
+  }
+  function recoverGPU(){
+    // Discard all stale GL handles. Keep painting with Canvas while the
+    // driver recovers, and bound retries if it keeps dropping contexts.
+    release()
+    dirty=true
+    schedule()
+    if(++losses<=2)retryGPU=window.setTimeout(()=>{
+      retryGPU=0
+      if(!canvas.isConnected||profile!=='fast')return
+      gpu=undefined
+      dirty=true
+      schedule()
+    },1000*losses)
+  }
   type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
   let stems:StemLayer|null=null,routes:StemLayer[string][]|undefined
   let scene:{d:string}[]|undefined
@@ -73,13 +94,14 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       if(!world.contains(el)){nodes.delete(el);paths.delete(el);continue}
       if(el instanceof HTMLElement&&el.matches(selector)){
         const minor=el.matches('[data-attr-node],.er-attr')
-        const pose=el.style.transform?translation(el.style.transform):undefined
+        const pose=el.style.transform?translation(el.style.transform):pendingPose(el)
         const x=pose?.e??(parseFloat(el.style.left)||0), y=pose?.f??(parseFloat(el.style.top)||0)
         const diameter=el.dataset.ownerKind==='attr'?12:18
         // Dynamic cards and comments can wrap. Only read their border box
         // when their own content changes, never on a camera update.
-        const w=minor?(el.classList.contains('is-composite')?34:diameter):parseFloat(el.style.width)||el.offsetWidth
-        const h=minor?diameter:parseFloat(el.style.height)||el.offsetHeight
+        const deferred=pendingPose(el)
+        const w=minor?(el.classList.contains('is-composite')?34:diameter):deferred?.w||parseFloat(el.style.width)||el.offsetWidth
+        const h=minor?diameter:deferred?.h||parseFloat(el.style.height)||el.offsetHeight
         if(!w||!h)nodes.delete(el)
         else nodes.set(el,{x,y,w,h,minor,selected:el.matches('.selected,.ws-selected,.is-selected'),locked:el.classList.contains('ws-locked')})
       }else if((el instanceof SVGPathElement||el instanceof SVGLineElement)&&!el.closest('defs,button,[data-node],.noer-node')){
@@ -108,6 +130,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     frame=0;
     if(!canvas.isConnected)return;
     if(!enabled()){
+      if(gpu||retryGPU){release();gpu=undefined}
       box.hidden=true
       changed.clear();nodes.clear();paths.clear()
       bounds=undefined
@@ -138,7 +161,11 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       }
     }
     box.hidden=!nodes.size;
-    if(box.hidden||prefs.collapsed)return;
+    if(nodes.size<512&&(gpu||retryGPU)){release();gpu=undefined;dirty=true}
+    if(box.hidden||prefs.collapsed){
+      if(gpu||retryGPU){release();gpu=undefined;dirty=true}
+      return
+    }
     const w=map.clientWidth,h=map.clientHeight,d=economical(profile)?1:devicePixelRatio||1;
     if(!w||!h)return;
     if(map.width!==Math.round(w*d)||map.height!==Math.round(h*d)){map.width=Math.round(w*d);map.height=Math.round(h*d)}
@@ -213,10 +240,13 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       // Opt in until comparable runs show a gain over the cached Canvas layer.
       if(profile==='fast'&&nodes.size>=512){
         try{
-          if(gpu===undefined)gpu=markerPass()
+          if(gpu===undefined)gpu=markerPass(recoverGPU)
           batched=!!gpu?.paint(bg,nodes,a,d,accent,ink)
-          if(!batched)release()
-        }catch{release()}
+          if(!batched&&gpu){
+            if(gpu.lost())recoverGPU()
+            else release()
+          }
+        }catch{if(gpu?.lost())recoverGPU();else release()}
       }
       map.dataset.markers=batched?'webgl2':'canvas'
       for(const n of nodes.values()){
@@ -302,6 +332,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   observer.observe(world,{subtree:true,childList:true,attributes:true,characterData:true,attributeFilter:['class','style','d','transform','x1','y1','x2','y2']});
   const refreshProfile=()=>{
     profile=currentProfile()
+    losses=0
     release()
     gpu=undefined
     dirty=true

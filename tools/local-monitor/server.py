@@ -8,9 +8,16 @@ r=Path(os.environ.get('TEMP','/tmp'))/'nk4-rc28'
 psutil.cpu_percent()
 
 labels=dict(extreme2='10000 实体修复复测',extra='旧版对照',latest='自动模式初测',full='完整动效初测',balanced='标准动效',reduced='轻量动效',off='关闭动效',throttle='CPU 二倍限速',complex='复杂拓扑',extreme='10000 实体极限测试',soak2500='2500 实体持续操作',soak5000='5000 实体压力测试',**{'room-soak':'三人持续编辑'},full2='完整动效复测',auto2='自动模式复测')
+followup={
+ 'prior-host':'历史版本房主', 'prior-guest':'历史版本来宾', 'feedback':'缩放画面反馈',
+ **{'opt-'+n:'新版 · '+n for n in ('quota_reopen','interaction','large','edit','board','shapes','selection_motion','test_draft_recovery','test_save_sync','test_storage','test_tabs_offline')},
+ **{'exam-final-'+n:'Exam · '+n for n in ('large','edit','compatibility')},
+ 'candidate-final':'新版大图基准'
+}
+labels.update(followup)
 def name(x):
- m=re.fullmatch(r'ab-(new|end|rc|opt)(\d+)-(join|dense)',x)
- if m:return {'new':'基线','end':'集成','rc':'复测','opt':'节点复用'}[m[1]]+(' · 十人加入' if m[3]=='join' else ' · 三人密集图')+' · '+m[2]+'/10'
+ m=re.fullmatch(r'ab-(new|end|rc|opt|view|burst|tail|notice)(\d+)-(join|dense)',x)
+ if m:return {'new':'基线','end':'集成','rc':'复测','opt':'节点复用','view':'可见区域','burst':'并发绘制','tail':'分批到达','notice':'成员通知'}[m[1]]+(' · 十人加入' if m[3]=='join' else ' · 三人密集图')+' · '+m[2]+'/10'
  return html.escape(labels.get(x,x))
 import subprocess,threading,urllib.parse
 cache={}
@@ -153,6 +160,16 @@ def queue_eta(finished,now,active=None):
  jobs.extend([('extreme2',cost*10 if cost else None),('soak2500',1800),('soak5000',900),('room-soak',300)])
  for i in range(1,11):
   for scenario,cost in costs.items():jobs.append((f'ab-opt{i}-{scenario}',cost))
+ for k in followup:
+  alias=k.removeprefix('opt-')
+  prior=['auto2'] if k=='candidate-final' else [alias,'retest-'+alias,'test_'+alias,k.replace('exam-final-','exam-'),k.replace('prior-','previous-')]
+  jobs.append((k,estimate([a for a in prior if a!=k])))
+ for i in range(1,11):
+  for scenario,cost in costs.items():jobs.append((f'ab-view{i}-{scenario}',cost))
+ for i in range(1,11):jobs.append((f'ab-burst{i}-join',costs['join']))
+ for i in range(1,11):jobs.append((f'ab-tail{i}-join',costs['join']))
+ for i in range(1,11):jobs.append((f'ab-notice{i}-join',costs['join']))
+ for i in range(1,11):jobs.append((f'ab-notice{i}-dense',costs['dense']))
  queue=[]
  for key,cost in jobs:
   if key in finished:continue
@@ -178,7 +195,7 @@ def metrics():
  finished=dict(groups['stages'])
  logs={}
  for p in r.glob('*.log'):
-  if p.stem not in labels and not re.fullmatch('ab-(new|end|rc|opt)[0-9]+-(join|dense)|retest-[a-z_]+',p.stem):continue
+  if p.stem not in labels and not re.fullmatch('ab-(new|end|rc|opt|view|burst|tail|notice)[0-9]+-(join|dense)|retest-[a-z_]+',p.stem):continue
   try:logs[p.stem]=p.stat()
   except OSError:continue
  files={k:st.st_mtime for k,st in logs.items()}
@@ -202,7 +219,7 @@ def metrics():
  stats['age']=round(now-files.get(canvas,now))
  network={}
  for tag in ('join','dense'):
-  for part in ('opt','rc','end','new'):
+  for part in ('notice','tail','burst','view','opt','rc','end','new'):
    keys=[k for k in files if re.fullmatch(f'ab-{part}[0-9]+-{tag}',k) and finished.get(k)==0]
    if not keys:continue
    rows=[x for k in sorted(keys,key=files.get) for x in samples(k)]
@@ -250,7 +267,12 @@ def snapshot():
 class Handler(BaseHTTPRequestHandler):
  def do_GET(self):
   if self.headers.get('Sec-Fetch-Site')=='cross-site' and self.path not in ('/','/code','/status'):return self.send_error(403)
-  if self.headers.get("Host") not in ("127.0.0.1:4176","localhost:4176"):return self.send_error(403)
+  host_header=self.headers.get("Host","")
+  host_name=host_header.rsplit(":",1)[0].strip("[]") if ":" in host_header else host_header
+  local_hosts={"127.0.0.1","localhost"}
+  for addresses in psutil.net_if_addrs().values():
+   local_hosts.update(address.address.split("%",1)[0] for address in addresses if address.family in (socket.AF_INET,socket.AF_INET6))
+  if not host_header.endswith(":4176") or host_name not in local_hosts:return self.send_error(403)
   if self.path=='/events':
    self.send_response(200)
    self.send_header('Content-Type','text/event-stream; charset=utf-8')
@@ -283,4 +305,4 @@ class Handler(BaseHTTPRequestHandler):
   body=content.encode()
   self.send_response(200);self.send_header('Content-Type',('application/json' if self.path.split('?')[0] in ('/diff','/metrics','/context') else 'text/html')+'; charset=utf-8');self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','SAMEORIGIN');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
  def log_message(self,*a):pass
-if __name__=='__main__':ThreadingHTTPServer(('127.0.0.1',4176),Handler).serve_forever()
+if __name__=='__main__':ThreadingHTTPServer((os.environ.get('NKDB_MONITOR_HOST','127.0.0.1'),4176),Handler).serve_forever()

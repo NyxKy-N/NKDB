@@ -1,4 +1,4 @@
-import {draftPort} from './draft-port'
+import {draftPort,draftData,draftRecord} from './draft-port'
 import {compareDiagram} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
@@ -67,7 +67,10 @@ declare const window:Window & typeof globalThis & {
   const {controller,purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
   const get = (k:string) => DDB.draft.load(k);
 
-  const data = () => Object.fromEntries(kinds.map((k) => [k, readDraft(k)]).filter((x) => x[1]));
+  // A tolerant editor load may show an empty view on a failed read. Never
+  // propagate that as deletion in exports, shared snapshots or cloud uploads.
+  const checkedDraft = (k:string) => draftData(stored(k),t)
+  const data = () => Object.fromEntries(kinds.map((k) => [k, checkedDraft(k)]).filter((x) => x[1]));
 
   async function manualSave(label?:string) {
     try {
@@ -195,12 +198,20 @@ declare const window:Window & typeof globalThis & {
   const baseline = new Map<string,string|null>();
   const readDraft = DDB.draft.load;
   function stored(k:string) {
-    try { return localStorage.getItem(DDB.draft.key(k)); } catch { return null; }
+    return localStorage.getItem(DDB.draft.key(k));
   }
   DDB.draft.load = function(k) {
-    const value = readDraft(k);
-    if (!baseline.has(k)) baseline.set(k,stored(k));
-    return value;
+    // Capture the exact bytes that produced this editor's model. A second
+    // storage read could already belong to a different window.
+    try {
+      const raw=stored(k)
+      const value=draftData(raw,t)
+      if (!baseline.has(k)) baseline.set(k,raw)
+      return value
+    } catch {
+      if (!baseline.has(k)) baseline.set(k,null)
+      return null
+    }
   };
 
   const {open,create,conflict}=controller({snapshot,pending:()=>unconfirmed.size>0||failed.size>0,
@@ -273,15 +284,17 @@ declare const window:Window & typeof globalThis & {
   };
   let timer:number|undefined,
     changed = false;
-  const save = DDB.draft.save;
   DDB.draft.save = function (k, v, initial = false) {
     if(replacing||nativePending)return false;
     let ok = false;
     try {
+      const raw=draftRecord(k,v)
       if (conflict(k,v)) return false;
-      ok = save(k,v);
-      record(k, v, ok, initial);
-      if (ok) baseline.set(k,stored(k));
+      localStorage.setItem(DDB.draft.key(k),raw)
+      record(k, v, true, initial)
+      // A read after setItem could misattribute another tab's edit to us.
+      baseline.set(k,raw)
+      ok=true
     } catch { ok = false; }
     if (!ok) {
       failed.add(k);

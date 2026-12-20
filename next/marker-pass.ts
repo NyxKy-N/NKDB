@@ -3,12 +3,14 @@ type Pose={x:number,y:number,k:number}
 
 // Render dense marker layers in one instanced pass. The Canvas compositor
 // owns the cached image and remains usable even if the driver loses context.
-export function markerPass(){
+export function markerPass(lost?:()=>void){
   const target=document.createElement('canvas')
   const gl=target.getContext('webgl2',{alpha:true,antialias:true,failIfMajorPerformanceCaveat:true,powerPreference:'low-power'})
   if(!gl)return null
+  if(lost)target.addEventListener('webglcontextlost',lost,{once:true})
   const program=gl.createProgram(),buffer=gl.createBuffer()
   const dispose=()=>{
+    if(lost)target.removeEventListener('webglcontextlost',lost)
     gl.deleteBuffer(buffer)
     gl.deleteProgram(program)
     gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -92,9 +94,8 @@ export function markerPass(){
     ctx.save()
     ctx.resetTransform()
     ctx.globalAlpha=1
-    ctx.drawImage(target,0,0)
-    ctx.restore()
+    try{ctx.drawImage(target,0,0)}finally{ctx.restore()}
     return true
   }
-  return {paint,dispose}
+  return {paint,dispose,lost:()=>gl.isContextLost()}
 }

@@ -5,6 +5,14 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(channel="chrome")
     for profile in ("fast","compatibility"):
         page=browser.new_page(service_workers="block")
+        page.add_init_script("""{
+          const get=HTMLCanvasElement.prototype.getContext
+          HTMLCanvasElement.prototype.getContext=function(...args){
+            const ctx=get.apply(this,args)
+            if(args[0]==='webgl2'&&ctx&&!this.isConnected)window.lastMarkerContext=ctx
+            return ctx
+          }
+        }""")
         errors=[];kernels=[]
         page.on("pageerror",lambda e: errors.append(str(e)))
         page.on("response",lambda r: kernels.append(r.status) if r.url.endswith("/relax.wasm") else None)
@@ -21,6 +29,18 @@ with sync_playwright() as pw:
         mode=layer.get_attribute('data-markers')
         if profile=='compatibility':
             assert mode=='canvas',mode
+        if mode=='webgl2':
+            assert page.evaluate("""()=>{
+              const ext=window.lastMarkerContext?.getExtension("WEBGL_lose_context")
+              if(!ext)return false
+              window.lostMarkerContext=window.lastMarkerContext
+              ext.loseContext()
+              return true
+            }""")
+            page.wait_for_selector('canvas[data-markers=canvas]',state='attached',timeout=3000)
+            page.wait_for_selector('canvas[data-markers=webgl2]',state='attached',timeout=5000)
+            assert page.evaluate('lastMarkerContext!==lostMarkerContext&&!lastMarkerContext.isContextLost()')
+            print("PASS context loss, Canvas fallback and restored GL",flush=True)
         print(profile,mode,flush=True)
         page.locator('[data-act=layout]').first.click()
         dialog=page.locator('.nk-layout-preview')

@@ -15,6 +15,7 @@ export class ViewportIndex<K,T extends {x:number,y:number}> {
     bucket.add(id)
     this.entries.set(id,{item,key,order:old?.order??this.order++})
   }
+  get size(){return this.entries.size}
   get(id:K){return this.entries.get(id)?.item}
   private unlink(id:K,key:string){
     const bucket=this.tiles.get(key)

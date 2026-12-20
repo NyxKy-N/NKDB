@@ -13,7 +13,8 @@ async def run(port):
     async with async_playwright() as pw:
         b = await pw.chromium.launch(args=["--enable-precise-memory-info"],executable_path=os.getenv("CHROMIUM_PATH"))
         errors = []
-        editable_ms = []
+        editable_ms = {}
+        navigation_ms = {}
 
         async def accept(dialog):
             await dialog.accept()
@@ -33,13 +34,21 @@ async def run(port):
             await p.add_init_script(
                 """window.RTCPeerConnection=undefined;
      window.sentBytes=0;
+     window.receivedBytes=window.sentMessages=window.receivedMessages=0;
      const bytes=new TextEncoder();
      window.WebSocket=class extends WebSocket{
        send(data){
          super.send(data);
+         window.sentMessages++;
          window.sentBytes+=typeof data==='string'?bytes.encode(data).length:data.byteLength??data.size;
        }
-       constructor(url,...args){super('ws://127.0.0.1:TEST_PORT',...args)}
+       constructor(url,...args){
+         super('ws://127.0.0.1:TEST_PORT',...args)
+         this.addEventListener('message',({data})=>{
+           window.receivedMessages++;
+           window.receivedBytes+=typeof data==='string'?bytes.encode(data).length:data.byteLength??data.size;
+         })
+       }
      }
      Object.defineProperty(window,'startCollab',{set(fn){window.runTestRoom=(ui,invite)=>{
        window.modelForTest=ui.get;window.sizeForTest=()=>ui.peek().entities.length
@@ -56,6 +65,7 @@ async def run(port):
             )
             if "join=" in link and os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
                 await p.add_init_script("window.DecompressionStream=undefined")
+            navigation_start = perf_counter()
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
                 if os.getenv("NKDB_TEST_NETWORK") == "slow-seed":
@@ -82,7 +92,9 @@ async def run(port):
                     !button.closest('[inert]') && window.DDB?.room?.diagnostics?.()?.metrics?.initialSyncMs!=null &&
                     window.sizeForTest?.()===n
                 }""",arg=seed+1)
-                editable_ms.append(round((perf_counter()-start)*1000))
+                now = perf_counter()
+                editable_ms[p] = round((now-start)*1000)
+                navigation_ms[p] = round((now-navigation_start)*1000)
                 assert not await p.locator(".nk-room-preview").count()
             return p
 
@@ -132,7 +144,7 @@ async def run(port):
         )
         joined=perf_counter()
         async def sample():
-            return await asyncio.gather(*(p.evaluate("[sentBytes, performance.memory.usedJSHeapSize]") for p in clients))
+            return await asyncio.gather(*(p.evaluate("[sentBytes, performance.memory.usedJSHeapSize,receivedBytes,sentMessages,receivedMessages]") for p in clients))
         initial=await sample()
         edited=perf_counter()
         await asyncio.gather(
@@ -148,7 +160,7 @@ async def run(port):
         )
         await asyncio.gather(
             *(
-                p.wait_for_function("n=>modelForTest().entities.length===n",arg=expected)
+                p.wait_for_function("n=>sizeForTest()===n",arg=expected)
                 for p in clients
             )
         )
@@ -179,7 +191,8 @@ async def run(port):
         assert all(m == models[0] for m in models)
         assert not errors, errors
         print("Local relay, aggregate app WebSocket payload and sampled JS heaps",
-              dict(join_ms=round((joined-start)*1000), editable_ms=editable_ms, batch_ms=round((converged-edited)*1000),
+              dict(join_ms=round((joined-start)*1000), editable_ms=[editable_ms[p] for p in clients[1:]],
+                   navigation_ms=[navigation_ms[p] for p in clients[1:]], batch_ms=round((converged-edited)*1000),
                    editor_apply_ms=[round(t,1) for t in local_ms],sent_bytes=sum(x[0] for x in final),
                    heap_mib=[round(sum(x[1] for x in samples)/1048576,1) for samples in (initial,final)]))
         # Collect phase data after timing, without exporting member IDs, URLs or content.
@@ -223,7 +236,37 @@ async def run(port):
                    complete_bursts=[v[4] for v in phases],
                    join_bytes=[v[0] for v in initial],
                    batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))
+        fragments=await asyncio.gather(*(p.evaluate("""()=>{
+          const m=DDB.room.diagnostics().metrics
+          return [m.sentFragments??null,m.receivedFragments??null]
+        }""") for p in clients))
+        # Legacy bundles have no fragment telemetry. Never report missing as zero.
+        print("Transport counters",json.dumps(dict(
+            people=people, transport="loopback-websocket", consistent=True,
+            received_bytes=sum(x[2] for x in final),sent_messages=sum(x[3] for x in final),
+            received_messages=sum(x[4] for x in final),
+            sent_fragments=sum(v[0] for v in fragments) if all(v[0] is not None for v in fragments) else None,
+            received_fragments=sum(v[1] for v in fragments) if all(v[1] is not None for v in fragments) else None
+        )),flush=True)
         print(f"PASS {people} browser profiles, {expected} distinct entities, identical ER JSON")
+        if os.getenv("NKDB_CHECK_DISTANT"):
+            guest=clients[1]
+            await guest.evaluate("""()=>{
+              const el=document.querySelector('#erNodes .er-entity[data-er-culled]')
+              if(!el)throw Error('Missing offscreen entity')
+              window.distant=el.dataset.node
+              const row=Array.from(document.querySelectorAll('#erOutline button')).find(e=>e.dataset.id===distant)
+              if(!row)throw Error('Missing outline row')
+              row.click()
+            }""")
+            await guest.wait_for_function("""()=>{
+              const el=document.querySelector('#erNodes [data-node="'+CSS.escape(distant)+'"]')
+              const attrs=Array.from(document.querySelectorAll('#erAttrNodes [data-nid="'+CSS.escape(distant)+'"]'))
+              return el && !el.hasAttribute('data-er-culled') && el.style.transform &&
+                el.offsetWidth && attrs.length && attrs.every(a=>a.style.transform && a.offsetWidth)
+            }""",timeout=6000)
+            assert all(m==models[0] for m in await documents())
+            print("PASS distant entity and attributes restored on navigation")
         # Optional sustained run. Keep one room open and rotate the writer.
         if os.getenv("NKDB_CHECK_MONITOR"):
             await h.locator(".nk-layout-open").click()
@@ -249,7 +292,7 @@ async def run(port):
                 await writer.evaluate("document.querySelector('[data-act=add-entity]').click()")
                 count = expected + 1 + len(timings)
                 await asyncio.gather(*(p.wait_for_function(
-                    "n=>modelForTest().entities.length===n", arg=count
+                    "n=>sizeForTest()===n", arg=count
                 ) for p in clients))
                 timings.append(round((perf_counter() - start) * 1000))
                 saved = await documents()

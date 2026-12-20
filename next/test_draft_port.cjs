@@ -30,3 +30,10 @@ assert.equal(raw,'old')
 assert.equal(b.getItem(key),'old')
 assert.throws(()=>a.setItem('ordinary',text))
 console.log('PASS quota rollback, Unicode, cold load, cross-reader refresh and damaged draft guard')
+
+// A second workspace can leave less quota than the nominal origin limit.
+limit=300000
+const smaller=JSON.stringify({name:'payload'.repeat(200000)})
+a.setItem(key,smaller)
+assert.ok(raw.startsWith('NKDB-DRAFT-1:'))
+assert.equal(b.getItem(key),smaller)

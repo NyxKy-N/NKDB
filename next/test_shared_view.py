@@ -46,6 +46,24 @@ with sync_playwright() as pw:
     snap("shared")
     page.keyboard.press("Escape")
     assert not page.locator('[data-shared-view]').count()
+    # A broken animation runtime must never leave the reverse overlay attached.
+    page.evaluate("""()=>{
+      const animate=Element.prototype.animate
+      window.restoreMotion=()=>{Element.prototype.animate=animate}
+      Element.prototype.animate=function(...args){
+        if(this.dataset.sharedView==='projects')throw Error('Reverse WAAPI unavailable')
+        return animate.apply(this,args)
+      }
+    }""")
+    page.goto(base+'#/tools/projects')
+    page.wait_for_selector('#sort')
+    assert not page.locator('[data-shared-view]').count()
+    page.evaluate("restoreMotion()")
+    page.locator('[data-card] [data-do^="open:"]').first.click()
+    page.wait_for_selector('[data-shared-view="er"]')
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_selector('[data-shared-view]',state='detached',timeout=500)
+    page.emulate_media(reduced_motion="no-preference")
     page.evaluate("nkMotion.configure({mode:'auto',speed:1,disabled:[]})")
     for route,selector in [('er','#erCanvas'),('translater','#trSrc'),('noer','#noerCanvas'),('ra','#raCanvas'),('settings','.nk-motion-options'),('projects','#sort')]:
         visit(route,selector)

@@ -1,4 +1,4 @@
-import {draftPort} from './draft-port'
+import {draftPort,draftRecord} from './draft-port'
 type StoragePort=Pick<Storage,'getItem'|'setItem'|'removeItem'>
 type Entry={name:string,savedAt:number}
 const PREFIX='designerdb:v1:'
@@ -58,7 +58,7 @@ export const draft = {
   key(kind:string) { return PREFIX + 'draft:' + kind; },
   save(kind:string, data:unknown) {
     try {
-      port().setItem(draft.key(kind), JSON.stringify({ kind: kind, data: data, savedAt: Date.now() }));
+      port().setItem(draft.key(kind), draftRecord(kind,data));
       return true;
     } catch (e) { return false; }
   },
