@@ -1,3 +1,4 @@
+import {moveCursor,forgetCursor} from './peer-motion'
 import {sameSnapshot as same} from '../tools/collab/snapshot'
 import {peerColor,type App,type Workspace,type Binding,type Model,type Room,type Cursor,type Runtime} from './room-types'
 declare const window:Runtime, DDB:App, WS:Workspace
@@ -102,14 +103,16 @@ export function createRoom(){
   }
   let lastPointer = 0,
     following:string|null = null;
-  const pointers = new Map<string,HTMLSpanElement & {expiry?:number}>();
+  const pointers = new Map<string,HTMLSpanElement>();
+  const lastView = new Map<string,Cursor>();
   function pointer(id:string, p:Cursor|null) {
     const old = pointers.get(id);
-    if (old) clearTimeout(old.expiry);
+
     const a = p && editors.get(p.tool);
     if (!a || !p || p.tool !== document.body.dataset.route || document.documentElement.classList.contains('hide-peers')) {
-      old?.remove();
+      if(old)forgetCursor(old);
       pointers.delete(id);
+      lastView.delete(id);
       return;
     }
     const target =
@@ -128,9 +131,11 @@ export function createRoom(){
       else if (target) target.scrollIntoView({ block: 'nearest' });
     }
     const rect = (target || a.root).getBoundingClientRect();
-    const el:HTMLSpanElement & {expiry?:number} = old || document.createElement('span');
+    lastView.set(id,p);
+    const el = old || document.createElement('span');
     if (!old) {
       el.className = 'peer-pointer';
+      el.style.inset = '0 auto auto 0';
       el.dataset.i18nSkip = '';
       el.style.background = peerColor(id);
       document.body.append(el);
@@ -138,11 +143,9 @@ export function createRoom(){
     }
     const label = '➤ ' + p.name + (p.editing ? ' ✎' : '');
     if (el.textContent !== label) el.textContent = label;
-    el.style.left = Math.min(innerWidth - 100, rect.left + rect.width * p.x) + 'px';
-    el.style.top = Math.min(innerHeight - 32, rect.top + rect.height * p.y) + 'px';
-    el.expiry = setTimeout(() => {
-      if (pointers.get(id) === el) pointer(id, null);
-    }, 3500);
+    const x=Math.max(0,Math.min(innerWidth-100,rect.left+rect.width*p.x));
+    const y=Math.max(0,Math.min(innerHeight-32,rect.top+rect.height*p.y));
+    moveCursor(el,'translate3d('+x+'px,'+y+'px,0)',p,()=>pointer(id,null));
   }
   function attach(k:string, a:Binding) {
     a.root.addEventListener('pointermove', (e) => {
@@ -184,7 +187,13 @@ export function createRoom(){
       sync(k);
     }
   }
-  function begin(s:Room, isGuest:boolean, er:Model) {
+  let resetER:(()=>void)|undefined;
+  function clearCursors(){
+    resetER?.();
+    for (const id of pointers.keys()) pointer(id,null);
+  }
+  function begin(s:Room, isGuest:boolean, er:Model, clearER?:()=>void) {
+    resetER=clearER;
     session = s;
     guest = isGuest;
     source = er;
@@ -199,7 +208,8 @@ export function createRoom(){
   function end() {
     session = null;
     following = null;
-    for (const id of pointers.keys()) pointer(id, null);
+    clearCursors();
+    resetER=undefined;
     document.documentElement.classList.remove('in-room');
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
@@ -384,18 +394,58 @@ export function createRoom(){
     bars.set(k, { btn, nav });
     refresh(k);
   }
+  // A CRDT commit may precede the corresponding redraw by an IME session
+  // or a failed adapter write. Never copy those stale drafts into history.
+  function pendingViews(room:Room){
+    return room.viewsPending || timers.size>0 || viewErrors.size>0
+      || Array.from(editors.values()).some(a=>a.composing)
+  }
+  async function awaitViews(room:Room){
+    const deadline=performance.now()+4000
+    while(pendingViews(room)){
+      if(room!==session || performance.now()>=deadline)throw Error('Editors not ready')
+      await new Promise(resolve=>setTimeout(resolve,30))
+    }
+    if(room!==session)throw Error('Room changed')
+  }
+  async function localVersion(room:Room,label:string) {
+    if(room!==session||guest)return false
+    if(pendingViews(room))await awaitViews(room)
+    if(room!==session||guest)throw Error('Room changed')
+    return !!await WS.manualSave(label)
+  }
+  type Result={saved:number,total:number}
+  // The protocol intentionally shares a promise for repeated save commands
+  // at the same revision. Share the local version and notification as well.
+  const barriers=new WeakMap<Promise<Result>,Promise<Result|undefined>>()
+  async function confirm(room:Room,barrier:Promise<Result>,label:string){
+    try{
+      const history=guest ? true : localVersion(room,label)
+      const [{saved,total},ok]=await Promise.all([barrier,history])
+      if(room!==session)return
+      if(!ok)throw Error('Checkpoint failed')
+      const count = saved + '/' + total
+      DDB.ui.toast(WS.t('Confirmed saves: ', 'Salvataggi confermati: ', '已确认保存：') + count,
+        saved === total ? 'ok' : 'warn')
+      return {saved,total}
+    }catch{
+      if(room===session)DDB.ui.toast(WS.t('Room save failed', 'Salvataggio stanza fallito', '房间保存失败'), 'err')
+    }
+  }
   let pending:string|false = false;
   function route(k:string) {
-    for (const id of pointers.keys()) pointer(id, null);
+    clearCursors();
     session?.announce();
     if (session && tools[k] && !location.hash.includes('?join=')) {
       history.replaceState(null, '', location.hash + '?join=' + session.link.split('?join=')[1]);
     }
   }
   return {
-    pointer,
+    pointer,clearCursors,
     follow(id:string) {
       following = following === id ? null : id;
+      const p=lastView.get(id);
+      if(following&&p)pointer(id,p);
     },
     get phase(){return session ? session.phase : 'IDLE'},
     diagnostics:()=>session ? session.diagnostics() : {phase:'IDLE',events:[]},
@@ -416,33 +466,23 @@ export function createRoom(){
     end,
     decorate,
     route,
+    localVersion,
     async saveTogether(label?:string,restored=false) {
-      if (!session) return;
+      const room=session;
+      if (!room) return;
       try {
-        if(session.phase==="RESTORING")throw Error("Restore in progress");
+        if(room.phase==='RESTORING')throw Error('Restore in progress');
         if(!restored)for (const k of editors.keys()) change(k);
-        const room=session;
-        if(restored||timers.size||viewErrors.size||room.viewsPending){
-          // The CRDT checkpoint is durable before all editor adapters have
-          // necessarily redrawn. Never flush a stale adapter into local history.
-          const deadline=performance.now()+4000;
-          while(room.viewsPending||timers.size||viewErrors.size){
-            if(room!==session||performance.now()>=deadline)throw Error('Editors not ready');
-            await new Promise(resolve=>setTimeout(resolve,30));
-          }
-          if(room!==session)throw Error('Room changed');
-        }
-        const result = room.saveTogether(label,restored);
-        const history = !guest && WS.manualSave(label || WS.t('Shared save','Salva per tutti','全员保存'));
-        const { saved, total } = await result;
+        if(pendingViews(room))await awaitViews(room);
         if(room!==session)return;
-        if (!guest && !await history) throw Error("Checkpoint failed");
-        const count = saved + '/' + total;
-        DDB.ui.toast(WS.t('Confirmed saves: ', 'Salvataggi confermati: ', '已确认保存：') + count,
-          saved === total ? 'ok' : 'warn');
-        return { saved, total };
+        const barrier=room.saveTogether(label,restored);
+        const duplicate=barriers.get(barrier);
+        if(duplicate)return duplicate;
+        const result=confirm(room,barrier,label || WS.t('Shared save','Salva per tutti','全员保存'));
+        barriers.set(barrier,result);
+        return result;
       } catch {
-        DDB.ui.toast(WS.t('Room save failed', 'Salvataggio stanza fallito', '房间保存失败'), 'err');
+        if(room===session)DDB.ui.toast(WS.t('Room save failed', 'Salvataggio stanza fallito', '房间保存失败'), 'err');
       }
     },
     get saveFailed() { return !!session?.storage.failed; },

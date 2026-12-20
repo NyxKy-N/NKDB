@@ -1,7 +1,7 @@
 import type {Translate} from './projects'
 export type Model=Record<string,unknown>
 export type Camera={x:number,y:number,s:number}
-export type Cursor={tool:string,name:string,x:number,y:number,editing:boolean,selected:string,view:Camera}
+export type Cursor=import('./peer-motion').Timing & {tool:string,name:string,x:number,y:number,editing:boolean,selected:string,view:Camera}
 export type Editor={
   root:HTMLElement
   snapshot():unknown
@@ -21,6 +21,7 @@ type Member={name:string,id:string,leader:boolean,admin:boolean,tool:string,turn
 type History={undo():void,redo():void,canUndo():boolean,canRedo():boolean}
 export type Room={
   link:string,phase:string,host:boolean,admin:boolean,undo:History,viewsPending:boolean
+  acknowledgements?:{saved:number,total:number}
   storage:{pending:boolean,failed:boolean,savedAt?:number}
   toolEdit(key:string,prev:Model|null|undefined,next:Model|null):Model|null|undefined
   applied(key:string):void

@@ -1123,7 +1123,7 @@ window.startCollab = async function (ui, invite) {
     const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
     let resolve, reject, timer, retry;
     const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
-    const job = outgoingSave = { nonce, stamp: revision(), waiting, promise, local: false, finish, cancel };
+    const job = outgoingSave = { nonce, stamp: revision(), total, waiting, promise, local: false, finish, cancel };
     function cancel(){
       if(outgoingSave!==job)return;
       clearTimeout(timer);clearTimeout(retry);outgoingSave=null;reject(Error("Room save interrupted"));
@@ -1307,6 +1307,8 @@ window.startCollab = async function (ui, invite) {
       if (!v || ![p.x, p.y, v.x, v.y, v.s].every(Number.isFinite) || v.s < 0.1 || v.s > 5) return;
       if(!incomingFrame)incomingFrame=requestAnimationFrame(paintCursors);
       cursorInbox.set(id, {
+        // Receiver-only motion hints: avoid sender clock skew and extra bytes.
+        receivedAt: performance.now(), rtt: latency.get(id),
         x: p.x,
         y: p.y,
         view: { x: v.x, y: v.y, s: v.s },
@@ -1353,7 +1355,13 @@ window.startCollab = async function (ui, invite) {
       if (typeof name === 'string') names.set(who, name.slice(0, 28));
       // A seed may arrive before the first presence. Its provisional
       // rank is enough for election, but must not suppress a direct dial.
-      const fresh = !members.get(who)?.serial;
+      const previous = members.get(who);
+      const fresh = !previous?.serial;
+      if (previous?.tool && previous.tool !== tool) {
+        const queued = cursorInbox.get(who);
+        if (queued && queued.tool !== tool) cursorInbox.delete(who);
+        ui.cursor(who,null);
+      }
       members.set(who, {
         rank: order,
         stamp: Number.isSafeInteger(remoteStamp) ? remoteStamp : null,
@@ -1756,6 +1764,10 @@ window.startCollab = async function (ui, invite) {
     occupied,
     link: link.href,
     saveTogether, versions, versionData, restoreVersion, grant,
+    get acknowledgements(){
+      const job = outgoingSave;
+      if(job)return {total:job.total,saved:job.total-job.waiting.size-(job.local?0:1)};
+    },
     get viewsPending(){return !!(renderFailures||pending||retriesByTool.size||changedTools.size||rendering)},
     get phase(){return life.phase},
     diagnostics:()=>({...life.diagnostics(),metrics:{...metrics}}),

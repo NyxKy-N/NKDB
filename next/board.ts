@@ -1,9 +1,11 @@
+import {fields} from './field-tree'
 import {bindBoardKeys} from './keymap'
 import {placementDialog} from './component-placement'
 import {diagramTemplates} from './templates'
 import {size} from './dimensions'
 import type {Isa,Model} from './er-types'
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
+import {moveCursor,forgetCursor,type Timing} from './peer-motion'
 import {peerColor} from './room-types'
 import {guides as createGuides,type Snap} from './er-guides'
 declare const __EXAM__:boolean
@@ -82,7 +84,7 @@ function controls(c:Board){
     for(const n of items){
       n.x+=dx;n.y+=dy
       for(const field of n.attributes){
-        for(const a of [field,...(field.children||[])]){
+        for(const a of fields([field])){
           if(a.x!=null&&a.ox==null)a.x+=dx
           if(a.y!=null&&a.oy==null)a.y+=dy
         }
@@ -495,7 +497,7 @@ function controls(c:Board){
       () => {
         resetCache();
         for (const n of selected().filter(n=>!locked(n.id)))
-          for (const attr of n.attributes.flatMap((a) => [a, ...(a.children || [])]))
+          for (const attr of fields(n.attributes))
             attr.x = attr.y = attr.ox = attr.oy = null;
         changed();
       },
@@ -581,7 +583,7 @@ function controls(c:Board){
     const results=()=>{
       const matches:VNode[]=[],q=needle.value.toLowerCase()
       if(q)for(const n of list()){
-        const attr=n.attributes.flatMap(a=>[a,...(a.children||[])]).find(a=>a.name.toLowerCase().includes(q))
+        const attr=fields(n.attributes).find(a=>a.name.toLowerCase().includes(q))
         if(attr||n.name.toLowerCase().includes(q))btn(n.name+(attr?' / '+attr.name:''),()=>{
           ids.clear();select(n.participants?'relationship':'entity',n.id,attr?.id);jump(n.x+80,n.y+40)
         },matches)
@@ -610,15 +612,16 @@ function controls(c:Board){
 }
 
 import {bind,point as worldPoint,type Context} from './board-pointer'
-type Peer=XY&{name:string,editing?:boolean,selected?:string,view?:XY&{s:number}}
+type Peer=XY&Timing&{name:string,editing?:boolean,selected?:string,view?:XY&{s:number}}
 type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
   findAttr:(id:string)=>Field|undefined
+  moveView?:(v:XY&{s:number})=>void
 }
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
@@ -783,6 +786,7 @@ function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canva
   }
   function jump(x:number,y:number) {
     const r = rect();
+    if(moveView)return moveView({x:r.width/2-x*state.view.s,y:r.height/2-y*state.view.s,s:state.view.s});
     state.view.x = r.width / 2 - x * state.view.s;
     state.view.y = r.height / 2 - y * state.view.s;
     applyView();
@@ -805,7 +809,8 @@ function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canva
     const previous = remote.get(id);
     if (!p) {
       remote.delete(id);
-      labels.get(id)?.remove();
+      const label=labels.get(id);
+      if(label)forgetCursor(label);
       labels.delete(id);
       if (follow === id) follow = null;
     } else {
@@ -819,7 +824,14 @@ function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canva
       }
       const text = '➤ ' + p.name + (p.editing ? ' ✎' : '');
       if (el.textContent !== text) el.textContent = text;
-      el.style.transform = 'translate3d(' + p.x + 'px,' + p.y + 'px,0) scale(var(--pointer-scale,1)) translate(5px,7px)';
+      moveCursor(el,'translate3d(' + p.x + 'px,' + p.y + 'px,0) scale(var(--pointer-scale,1)) translate(5px,7px)',p,()=>{
+        // Idle expiry clears stale selection paint, not the user's follow choice.
+        if(labels.get(id)!==el)return;
+        forgetCursor(el);
+        labels.delete(id);
+        remote.delete(id);
+        if(p.selected)highlight();
+      });
     }
     if (previous?.selected !== p?.selected) highlight();
     if (follow === id && p?.view) {
@@ -834,9 +846,12 @@ function boardTools({distribute,geometry,siblings,occupied,resetCache,root,canva
     cursor,
     follow: (id:string) => {
       follow = follow === id ? null : id;
+      const view=follow && remote.get(follow)?.view;
+      if(view&&moveView)moveView(view);
+      else if(view){Object.assign(state.view,view);applyView()}
       paint();
     },
-    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

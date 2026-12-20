@@ -20,6 +20,10 @@ async def run(port):
             p = await b.new_page(
                 viewport={"width": 1440, "height": 920}, service_workers="block"
             )
+            mode=os.getenv("NKDB_BENCH_MODE")
+            if mode:
+                import json
+                await p.add_init_script("localStorage.setItem('nkdb.motion.v1',"+json.dumps(json.dumps({'mode':mode}))+")")
             p.on("dialog", accept)
             p.on("pageerror", lambda e: errors.append(e.name))
             await p.add_init_script(
@@ -42,20 +46,33 @@ async def run(port):
                 await p.add_init_script("window.DecompressionStream=undefined")
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
-                await p.wait_for_selector("[data-edit-name]")
+                await p.wait_for_selector("[data-edit-name]:visible" if seed else "[data-edit-name]")
             return p
 
-        h = await visit(os.environ["TEST_URL"] + "#/tools/er")
+        seed=int(os.getenv("NKDB_LARGE_SEED","0"))
+        people=int(os.getenv("NKDB_BENCH_PEERS","10"))
+        assert 2<=people<=10 and 0<=seed<=5000
+        h = await visit(os.environ["TEST_URL"] + ("#/about" if seed else "#/tools/er"))
+        if seed:
+            await h.wait_for_selector('.info-page')
+            await h.evaluate("""size=>{
+              const entities=Array.from({length:size},(_,i)=>({id:'e'+i,name:'Table'+i,x:420*(i%15),y:300*Math.floor(i/15),
+                attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]}))
+              if(!WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:120,y:100,s:.35}}))throw Error('seed')
+              location.hash='#/tools/er'
+            }""",seed)
+            await h.wait_for_selector('#erNodes [data-node=e0]')
+        expected=seed+people+1
         await h.locator("[data-act=add-entity]").first.click()
         await h.locator("[data-act=live]").click()
         link = await h.locator(".collab-panel input[readonly]").input_value()
         await h.locator(".collab-panel button").last.click()
         start=perf_counter()
-        clients = [h, *await asyncio.gather(*(visit(link) for _ in range(9)))]
+        clients = [h, *await asyncio.gather(*(visit(link) for _ in range(people-1)))]
         await asyncio.gather(
             *(
                 p.wait_for_function(
-                    "document.querySelector('[data-act=live]').textContent.includes('10')"
+                    "n=>document.querySelector('[data-act=live]').textContent.includes(String(n))",arg=people
                 )
                 for p in clients
             )
@@ -73,14 +90,14 @@ async def run(port):
         )
         await asyncio.gather(
             *(
-                p.wait_for_function("modelForTest().entities.length===11")
+                p.wait_for_function("n=>modelForTest().entities.length===n",arg=expected)
                 for p in clients
             )
         )
         converged=perf_counter()
         final=await sample()
         models = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
-        assert len({e["id"] for e in models[0]["entities"]}) == 11
+        assert len({e["id"] for e in models[0]["entities"]}) == expected
         assert all(m == models[0] for m in models)
         assert not errors, errors
         print("Local relay, aggregate app WebSocket payload and sampled JS heaps",
@@ -107,7 +124,7 @@ async def run(port):
                    complete_bursts=[v[4] for v in phases],
                    join_bytes=[v[0] for v in initial],
                    batch_bytes=[b[0]-a[0] for a,b in zip(initial,final)]))
-        print("PASS 10 browser profiles, 11 distinct entities, identical ER JSON")
+        print(f"PASS {people} browser profiles, {expected} distinct entities, identical ER JSON")
         # Optional sustained run. Keep one room open and rotate the writer.
         minutes = float(os.getenv("NKDB_SOAK_MINUTES", "0"))
         if minutes > 0:
@@ -120,7 +137,7 @@ async def run(port):
                 writer = clients[len(timings) % len(clients)]
                 start = perf_counter()
                 await writer.evaluate("document.querySelector('[data-act=add-entity]').click()")
-                count = 12 + len(timings)
+                count = expected + 1 + len(timings)
                 await asyncio.gather(*(p.wait_for_function(
                     "n=>modelForTest().entities.length===n", arg=count
                 ) for p in clients))

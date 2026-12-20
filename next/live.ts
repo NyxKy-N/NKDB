@@ -27,6 +27,18 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     dialog:HTMLDialogElement|undefined;
   // Only transient events belong here. Saved revisions come from the room itself.
   const presence:Entry[] = [];
+  const erCursors=new Set<string>();
+  function clearER(){
+    for(const id of erCursors)editor.cursor(id,null);
+    erCursors.clear();
+  }
+  let closePanel:(()=>void)|undefined;
+  function dismiss(){
+    closePanel?.();
+    closePanel=undefined;
+    dialog?.remove();
+    dialog=undefined;
+  }
   function recordPresence(what:string,author=''){
     presence.unshift({at:Date.now(),author,what});
     if(presence.length>100)presence.pop();
@@ -48,12 +60,14 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     generation++;
     joining = false;
     clearTimeout(timeout);
-    dialog?.remove();
+    dismiss();
+    clearER();
     active?.stop();
     DDB.room.end();
     active = null;
     button.textContent = 'P2P';
     delete button.dataset.host;
+    delete button.dataset.vault;
     delete button.dataset.sync;
     if (invite && location.hash.endsWith('?join=' + invite))
       window.history.replaceState(null, '', location.hash.split('?')[0]);
@@ -66,7 +80,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
   }
   function show() {
     if (!active) return;
-    dialog?.remove();
+    dismiss();
     const panel = dialog = document.createElement('dialog');
     const room=active;
     panel.className = 'collab-panel';
@@ -108,15 +122,27 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       previous = invite;
       stop();
     });
-    const saveRoom = action(t('全员保存', 'Save for everyone', 'Salva per tutti'), async () => {
+    const saveLabel=t('全员保存', 'Save for everyone', 'Salva per tutti');
+    const saveRoom = action(saveLabel, async () => {
       saveRoom.disabled = true;
-      const result = await DDB.room.saveTogether();
-      saveRoom.disabled = false;
-      if (result) saveRoom.textContent = t('全员保存', 'Save for everyone', 'Salva per tutti') + ' · ' + result.saved + '/' + result.total;
+      saveRoom.setAttribute('aria-busy','true');
+      saveRoom.textContent=t('正在保存…','Saving…','Salvataggio…');
+      try{
+        const result = await DDB.room.saveTogether();
+        const retry=t('重试保存','Retry save','Riprova il salvataggio');
+        saveRoom.textContent=result
+          ? (result.saved===result.total?'✓ '+saveLabel:retry)+' · '+result.saved+'/'+result.total
+          : retry;
+      }finally{
+        saveRoom.disabled = false;
+        saveRoom.removeAttribute('aria-busy');
+      }
     });
     saveRoom.dataset.roomSave = '';
+    saveRoom.setAttribute('aria-live','polite');
     const roster = document.createElement('section'),
       diagnostic = document.createElement('p');
+    const rows=new Map<string,HTMLElement>();
     function list() {
       if (active!==room || !roster.isConnected) return;
       const storage = room.storage;
@@ -126,12 +152,27 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       const members=room.roster();
       const high=members.filter(m=>Number.isFinite(m.ms)&&(m.ms??0)>300).length;
       const lag=high?t('高延迟成员','High latency','Latenza elevata')+' (>300 ms) · '+high:'';
-      diagnostic.textContent = [button.title, saved, lag, button.dataset.vault].filter(Boolean).join(' · ');
-      roster.replaceChildren();
+      const ack=room.acknowledgements;
+      const waiting=ack && t('等待成员确认','Waiting for acknowledgements','In attesa di conferma')+' '+ack.saved+'/'+ack.total;
+      if(waiting&&saveRoom.disabled)saveRoom.textContent=waiting;
+      const state=[button.title, saved, waiting, lag, button.dataset.vault].filter(Boolean).join(' · ');
+      if(diagnostic.textContent!==state)diagnostic.textContent=state;
+      const activeIds=new Set(members.map(m=>m.id));
+      const motion=window.nkMotion?.enabled('collaboration')?window.nkMotion:undefined;
+      const layout=motion&&[...rows.keys()].some(id=>!activeIds.has(id));
+      const from=new Map<HTMLElement,number>();
+      if(layout)for(const el of rows.values())from.set(el,el.offsetTop);
+      for(const [id,row] of rows){
+        if(activeIds.has(id))continue;
+        motion?.exit(row);
+        row.remove();
+        rows.delete(id);
+      }
       for (const member of members) {
-        const b = document.createElement('button');
+        const row=rows.get(member.id)||document.createElement('article');
+        const b = row.querySelector('button')||document.createElement('button');
         b.className = 'btn btn--sm';
-        b.textContent =
+        const text =
           (member.leader ? '★ ' : '') +
           member.name +
           ' · ' +
@@ -143,11 +184,15 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           (member.ms ?? '…') +
           ' ms · ' +
           WS.t('Follow', 'Segui', '跟随');
-        const avatar = document.createElement('span');
-        avatar.className = 'peer-avatar';
-        avatar.textContent = Array.from(member.name)[0]?.toUpperCase() || '•';
-        avatar.style.background = peerColor(member.id);
-        b.prepend(avatar);
+        const title=text+(member.admin?' · Admin':'');
+        const avatar = b.querySelector('span')||document.createElement('span');
+        if(b.title!==title){
+          b.title=title;
+          avatar.className = 'peer-avatar';
+          avatar.textContent = Array.from(member.name)[0]?.toUpperCase() || '•';
+          avatar.style.background = peerColor(member.id);
+          b.replaceChildren(avatar,title);
+        }
         b.onclick = () => {
           const dest = member.tool || 'er';
           if (document.body.dataset.route !== dest) location.hash = '#/tools/' + dest;
@@ -155,8 +200,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           else DDB.room.follow(member.id);
           panel.close();
         };
-        roster.append(b);
-        if (member.admin) b.append(' · Admin');
+        const roleKey=[room.host,room.admin,member.leader,member.admin,member.tool].join('|');
+        if(row.dataset.roles===roleKey)continue;
+        const isNew=!rows.has(member.id);
+        row.dataset.roles=roleKey;
+        row.replaceChildren(b);
         if (room.host || (room.admin && !member.leader && !member.admin)) {
           const hand = document.createElement('button'),
             remove = document.createElement('button');
@@ -187,10 +235,18 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           role.onclick=()=>{room.grant(member.id,!member.admin);list();};
           for (const el of room.host ? [role, hand, remove] : [remove]) {
             el.className = 'btn btn--sm';
-            roster.append(el);
+            row.append(el);
           }
         }
-        roster.append(document.createElement('br'));
+        if(isNew){
+          rows.set(member.id,row);
+          roster.append(row);
+        }
+        motion?.enter(isNew?row:avatar,'member');
+      }
+      if(layout)for(const el of rows.values()){
+        const before=from.get(el);
+        if(before!==undefined&&before!==el.offsetTop)motion.move(el,0,before-el.offsetTop);
       }
     }
     action(WS.t('Read-only link', 'Link sola lettura', '只读链接'), async () => {
@@ -271,6 +327,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         'ddb-hide-peers',
         document.documentElement.classList.contains('hide-peers') ? '1' : '0',
       );
+      if(document.documentElement.classList.contains('hide-peers'))DDB.room.clearCursors();
       label();
     });
     function label() {
@@ -287,12 +344,12 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       '只读预览、二维码与备份',
     );
     const extra = document.createElement('div');
-    for (const node of Array.from(actions.children).slice(2)) extra.append(node);
+    for (const node of Array.from(actions.children).slice(3)) extra.append(node);
     more.append(summary, extra);
     const members = document.createElement('h4');
     members.textContent = WS.t('Participants', 'Partecipanti', '在线成员');
     const shared = document.createElement('p');
-    shared.textContent = 'designER · translatER · noER · designQT';
+    shared.textContent = t('我','You','Tu')+' · '+WS.json('nickname','')+' · designER · translatER · noER · designQT';
     shared.className = 'room-targets';
     const privacy = document.createElement('p');
     privacy.textContent = WS.t(
@@ -389,14 +446,20 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
 
     const close = action(t('关闭', 'Close', 'Chiudi'), () => panel.close());
     panel.append(close);
+    document.body.append(panel);
+    panel.showModal();
     room.ping();
     list();
     const poll = setInterval(() => {
       if (!roster.isConnected || !panel.open) clearInterval(poll);
-      else {list();logs();}
-    }, 1200);
-    document.body.append(panel);
-    panel.showModal();
+      else if(!document.hidden){list();logs();}
+    }, 900);
+    closePanel=()=>{
+      clearInterval(poll);
+      for(const row of rows.values())window.nkMotion?.cancel(row);
+      rows.clear();
+    };
+    panel.addEventListener('close',()=>{if(dialog===panel)dismiss()},{once:true});
     input.select();
   }
   async function start(id?:string) {
@@ -437,8 +500,10 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           cursor(id, p) {
             if(token!==generation)return;
             DDB.room.pointer(id, p);
-            if (!p || p.tool === 'er') editor.cursor(id, p);
-            else editor.cursor(id, null);
+            if(p?.tool==='er'&&document.body.dataset.route==='er'&&!document.documentElement.classList.contains('hide-peers')){
+              erCursors.add(id);
+              editor.cursor(id,p);
+            }else if(erCursors.delete(id))editor.cursor(id,null);
           },
           yieldDrag(id) {
             if(token!==generation)return;
@@ -479,7 +544,13 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
               ? t('全员保存 · 本机已保存', 'Shared save · Saved locally', 'Salva per tutti · Salvato in locale')
               : t('本机保存未确认，请重试', 'Local save unconfirmed. Retry.', 'Salvataggio locale non confermato. Riprova.')),
               ok ? 'ok' : 'err', 5000);
-            if (ok && !guest) WS.manualSave(WS.t('Shared save','Salva per tutti','全员保存') + ' · ' + name);
+            if (ok && !guest && active) {
+              const room=active;
+              DDB.room.localVersion(room,WS.t('Shared save','Salva per tutti','全员保存')+' · '+name)
+                .catch(()=>{
+                  if(active===room)DDB.ui.toast(t('编辑器尚未就绪，请重试保存','Editor not ready. Retry save.','Editor non pronto. Riprova il salvataggio.'),'warn');
+                });
+            }
           },
           status(ready, count, direct, relay, isHost, turns, syncing) {
             if (token !== generation) return;
@@ -545,7 +616,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       );
       if (token !== generation) return session.stop();
       active = session;
-      DDB.room.begin(session, guest, editor.get());
+      DDB.room.begin(session, guest, editor.get(),clearER);
       session.initTools();
       DDB.room.ready();
       joining = false;
