@@ -274,7 +274,16 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
       clearTimeout(draftTimer);draftTimer=undefined;
       if (live.guest) return;
-      draftTimer = setTimeout(writeDraft, 200);
+      draftTimer = setTimeout(saveSettledDraft, 200);
+    }
+    function saveSettledDraft(){
+      // Never persist an intermediate drag that can still be cancelled.
+      // Explicit flushes on lifecycle transitions bypass this delay.
+      if(heavyScene() && (drag || attrDrag || board?.busy())){
+        draftTimer=setTimeout(saveSettledDraft,120)
+        return
+      }
+      writeDraft()
     }
     function writeDraft() {
       draftTimer=undefined;

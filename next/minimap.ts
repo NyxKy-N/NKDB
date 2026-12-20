@@ -9,7 +9,7 @@ declare const WS:{
   json:(key:string,base:object)=>Partial<Preferences>
   set:(key:string,value:Preferences)=>void
 }
-export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true) {
+export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true, moving = () => false) {
   const t = WS.t, small = matchMedia('(max-width:640px)').matches;
   const key = 'map:'+kind+(small?':compact':':wide');
   const prefs = {size:1,corner:3,collapsed:small,opacity:95,...WS.json(key,{})};
@@ -109,6 +109,13 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       return
     }
     if(box.hidden&&!changed.size&&!nodes.size)collect(world)
+    // Keep the last complete overview while a pointer owns a dense graph.
+    // Repainting every stroke for a transient pose costs more than a frame.
+    // The timer also catches cancellation without a final geometry mutation.
+    if(changed.size && nodes.size>10000 && rasterPose && !drag && moving()){
+      if(!deferred)deferred=window.setTimeout(()=>{deferred=0;schedule()},100)
+      return
+    }
     if(changed.size){
       // Many thousands of subpixel strokes should not compete with dragging.
       // Keep camera updates live, and always flush the final batch on idle.

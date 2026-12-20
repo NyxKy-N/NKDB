@@ -1,6 +1,6 @@
 import {size} from './dimensions'
 import {edgePoint} from './geometry'
-import {commandBounds,pathBounds} from './path-geometry'
+import {commandBounds} from './path-geometry'
 type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
@@ -143,63 +143,24 @@ function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
   return {strokes,vectors}
 }
 
-function vectorsFor(edges:SVGElement,cache:WeakMap<Element,Vector>,indices:WeakMap<Element,number>){
-  const vectors:Vector[]=[]
-  // Plain relationship paths share a stylesheet and an SVG parent. Resolve
-  // their paint once per class for this pass only. Keep special/inline
-  // strokes independent and rebuild the palette on the next theme pass.
-  const palette=new Map<string,Omit<Vector,'bounds'|'path'|'arrow'>>()
-  for(const node of edges.querySelectorAll<SVGGeometryElement>(':scope > :not(.attr):not(defs):not([data-route-ink])')){
-    indices.set(node,vectors.length)
-    const known=cache.get(node)
-    if(known){vectors.push(known);continue}
-    const num=(key:string)=>Number(node.getAttribute(key))
-    const cls=node.getAttribute('class')||''
-    const uniform=node.localName==='path'&&node.hasAttribute('data-from')&&
-      (cls==='e-line '||cls==='e-line total')&&node.getAttribute('fill')==='none'&&
-      !node.matches('[style],[stroke],[stroke-width],[marker-end],[opacity],[stroke-dasharray],:hover')
-    let paint=uniform?palette.get(cls):undefined
-    if(!paint){
-      const css=getComputedStyle(node)
-      if(css.display==='none'||css.visibility==='hidden'){indices.delete(node);continue}
-      paint={stroke:css.stroke,fill:css.fill,width:parseFloat(css.strokeWidth),
-        dash:css.strokeDasharray==='none'?[]:css.strokeDasharray.split(/[, ]+/).map(v=>parseFloat(v)),
-        cap:css.strokeLinecap as CanvasLineCap,join:css.strokeLinejoin as CanvasLineJoin,
-        alpha:Number(css.opacity),strokeAlpha:Number(css.strokeOpacity),fillAlpha:Number(css.fillOpacity)}
-      if(uniform)palette.set(cls,paint)
-    }
-    let path:string
-    if(node.localName==='path')path=node.getAttribute('d')||''
-    else if(node.localName==='line')path='M'+num('x1')+','+num('y1')+'L'+num('x2')+','+num('y2')
-    else if(node.localName==='polygon')path='M'+node.getAttribute('points')+'Z'
-    else if(node.localName==='circle'){
-      const x=num('cx'),y=num('cy'),r=num('r')
-      path='M'+(x-r)+','+y+'a'+r+','+r+' 0 1,0 '+(2*r)+',0a'+r+','+r+' 0 1,0 '+(-2*r)+',0'
-    }else throw Error('Unsupported shape')
-    const box=pathBounds(node,path),width=paint.width
-    const arrow=node.hasAttribute('marker-end')?box.arrow:undefined
-    const pad=Math.max(2,width*(arrow?10:2))
-    const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
-    const vector={bounds,path,arrow,...paint}
-    cache.set(node,vector)
-    vectors.push(vector)
-  }
-  return vectors
-}
 export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!window.Worker||!window.OffscreenCanvas)return
   const canvas=document.createElement('canvas')
   canvas.style.cssText='position:absolute;inset:0;pointer-events:none;transform-origin:0 0'
   canvas.setAttribute('aria-hidden','true')
-  const ctx=canvas.getContext('2d')
-  if(!ctx)return
+  // Consume the worker bitmap directly where supported. The 2D fallback
+  // replaces the whole frame in one pass so cleared routes never linger.
+  let presenter:ImageBitmapRenderingContext|null=null
+  try{presenter=canvas.getContext('bitmaprenderer')}catch{}
+  const ctx=presenter?null:canvas.getContext('2d')
+  if(!ctx&&!presenter)return
   let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
   // Slot ownership changes only when the stem set changes. Coalesce multiple
   // pointer moves while a worker job is in flight.
   const slots=new Map<string,number>(), pending=new Set<string>()
   let ink:Ink[]|undefined
-  let scene:ScenePath[]|undefined
+  let scene:ScenePath[]=[]
   const branches=new Map<string,number[]>()
   const curved=new Set<string>()
   let routes:RouteSegment[]=[],hover:string|undefined
@@ -219,12 +180,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   }
   host.addEventListener('pointerover',hoverRoutes)
   const changedVectors=new Map<number,Vector>()
-  let indices=new WeakMap<Element,number>()
-  let vectorDirty=true,cache=new WeakMap<Element,Vector>()
+  let vectorDirty=true
   const style=document.createElement('style')
-  // Keep the geometry and interaction paths mounted, but skip layout of
-  // attribute strokes once the worker bitmap covers them. Removing the
-  // raster flag immediately restores all strokes during fallback.
+  // Screen geometry arrives exclusively through update(). The fallback
+  // surface is populated by the owning editor only on worker failure.
   style.textContent=`#${edges.id}[data-raster]{opacity:0!important}
     @media screen {#${edges.id}[data-raster]>line.attr{display:none!important}}`
   type Frame={view:View,w:number,h:number,padX:number,padY:number}
@@ -293,20 +252,24 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
         worker.onerror=failWorker
         worker.onmessage=({data:{seq:id,bitmap}})=>{
-          busy=false
-          if(id===seq&&active&&!disabled&&requested&&position(requested)){
-            if(canvas.width!==bitmap.width)canvas.width=bitmap.width
-            if(canvas.height!==bitmap.height)canvas.height=bitmap.height
-            ctx!.clearRect(0,0,canvas.width,canvas.height)
-            ctx!.drawImage(bitmap,0,0)
-            presented=requested
-            canvas.style.width=presented.w+'px'
-            canvas.style.height=presented.h+'px'
-            canvas.hidden=false
-            if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
-            if(pending.size||pendingRoutes.size||changedVectors.size)patchFrame()
-          }else patchFrame()
-          bitmap.close()
+          try{
+            busy=false
+            if(id===seq&&active&&!disabled&&requested&&position(requested)){
+              if(canvas.width!==bitmap.width)canvas.width=bitmap.width
+              if(canvas.height!==bitmap.height)canvas.height=bitmap.height
+              if(presenter)presenter.transferFromImageBitmap(bitmap)
+              else{
+                ctx!.globalCompositeOperation='copy'
+                ctx!.drawImage(bitmap,0,0)
+              }
+              presented=requested
+              canvas.style.width=presented.w+'px'
+              canvas.style.height=presented.h+'px'
+              canvas.hidden=false
+              if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
+              if(pending.size||pendingRoutes.size||changedVectors.size)patchFrame()
+            }else patchFrame()
+          }catch{failWorker()}finally{bitmap.close()}
         }
         host.prepend(canvas)
         host.append(style)
@@ -318,12 +281,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       const w=width+2*padX,h=height+2*padY
       const view={...getView()}
       requested={view,w,h,padX,padY}
-      const paint=scene&&(!ink||vectorDirty)?scenePaint(host,scene,hover):undefined
+      const paint=(!ink||vectorDirty)?scenePaint(host,scene,hover):undefined
       if(paint)ink=paint.strokes
       const job:Job={seq,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){
-        indices=new WeakMap()
-        job.vectors=paint?.vectors??vectorsFor(edges,cache,indices)
+        job.vectors=paint!.vectors
         vectorDirty=false
       }else if(changedVectors.size)job.changedVectors=[...changedVectors]
       changedVectors.clear()
@@ -369,35 +331,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   const resize=new ResizeObserver(schedule)
   resize.observe(host)
   function geometry(){
-    active=scene?!!(scene.length||routes.length||Object.keys(stems).length):edges.childElementCount>0&&!!edges.querySelector(':scope > :not(defs)')
+    active=!!(scene.length||routes.length||Object.keys(stems).length)
     vectorDirty=true
-    if(active&&scene&&presented&&position(presented)){++seq;patchFrame()}
+    if(active&&presented&&position(presented)){++seq;patchFrame()}
     else if(active)schedule()
     else {seq++;fallback()}
   }
-  const changes=new MutationObserver(records=>{
-    let rebuild=false
-    for(const record of records){
-      const node=record.target
-      if(record.type!=='attributes'||!(node instanceof SVGElement)){rebuild=true;continue}
-      const attr=record.attributeName
-      if(node instanceof SVGLineElement&&node.classList.contains('attr')&&
-        ['x1','x2','y1','y2'].includes(attr!))continue
-      const slot=indices.get(node),old=cache.get(node)
-      if(!vectorDirty&&attr==='d'&&node instanceof SVGPathElement&&slot!==undefined&&old&&!old.arrow){
-        const path=node.getAttribute('d')||''
-        const box=pathBounds(node,path),pad=Math.max(2,old.width*2)
-        const bounds=[box.x-pad,box.y-pad,box.x+box.width+pad,box.y+box.height+pad]
-        const updated={...old,path,bounds}
-        cache.set(node,updated)
-        changedVectors.set(slot,updated)
-      }else{cache.delete(node);rebuild=true}
-    }
-    if(rebuild)geometry()
-    else if(changedVectors.size)patchFrame()
-  })
-  changes.observe(edges,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','d','points','x1','y1','x2','y2','cx','cy','r','stroke','stroke-width','fill','marker-end']})
-  const theme=new MutationObserver(()=>{cache=new WeakMap();vectorDirty=true;schedule()})
+  const theme=new MutationObserver(()=>{vectorDirty=true;schedule()})
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-accent','class','style']})
   // During a gesture only simple straight links can be re-routed locally.
   // Cache references for this gesture only. Reconciliation, remote updates
@@ -409,10 +349,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     if(known)return known
     const links:Link[]=[]
     for(const rel of model.relationships){
-      const endpoints=rel.participants.filter(p=>p.entityId===drag.id)
-      if(!endpoints.length)continue
-      const field=endpoints[0]
-      if(endpoints.length!==1||field.bendX||field.bendY)return
+      let field:Participant|undefined
+      for(const participant of rel.participants){
+        if(participant.entityId!==drag.id)continue
+        if(field||participant.bendX||participant.bendY)return
+        field=participant
+      }
+      if(!field)continue
       const route=byParticipant.get(field)
       if(route===undefined)return
       const {w,h}=size('relationship',clip(rel.name,14))
@@ -482,7 +425,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       reroute(links,box,moveCard)
       // Each ISA owns consecutive vector slots for its triangle, trunk and drops.
       // Only hit geometry waits for pointer-up, when capture ends.
-      if(scene)for(const index of branches.get(entity.id)||[]){
+      for(const index of branches.get(entity.id)||[]){
         const branch=scene[index].branch!
         if(!branch.move(entity.id,box))return false
         if(vectorDirty)continue
@@ -494,7 +437,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     },
     update(next:Record<string,Stem>,segments:RouteSegment[]=[],special:ScenePath[]=[]){
       if(disabled)return
-      if(scene?.length||special.length)vectorDirty=true
+      if(scene.length||special.length)vectorDirty=true
       scene=special
       branches.clear()
       for(const [i,path] of special.entries()){
@@ -536,6 +479,6 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       else if(pending.size)patchFrame()
     },
     view:camera,
-    destroy(){recover=undefined;changes.disconnect();resize.disconnect();theme.disconnect();stop()}
+    destroy(){recover=undefined;resize.disconnect();theme.disconnect();stop()}
   }
 }

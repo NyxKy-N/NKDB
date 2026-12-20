@@ -646,7 +646,7 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
 }
 declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
 function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
@@ -664,7 +664,7 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
   status.dataset.i18nSkip = '';
   canvas.append(status);
   config.map ??= true;
-  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map);
+  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map,occupied);
   const marks = document.createElement('div');
   marks.className = 'board-marks';
   marks.dataset.i18nSkip = '';
@@ -718,7 +718,8 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
   const markers=new ViewportIndex<HTMLElement,XY&{el:HTMLElement}>()
   const onScreen=new Set<HTMLElement>()
   const pendingMarkers=new Set<HTMLElement>()
-  let lastCamera=""
+  type Region={left:number,top:number,right:number,bottom:number}
+  let region:Region|undefined
   // The selected and locked sets are generally tiny compared with the board.
   // Refresh only those targets, including keyed replacements after undo.
   const marked=new Map<string,HTMLElement>()
@@ -771,26 +772,30 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
       // A 350 unit marker footprint scales with the diagram. A small screen-space
       // margin prevents flicker without laying out a second viewport at low zoom.
       const box=viewportSize??viewport(),pad=350*v.s+20
-      const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
-      // Include previously visible markers to retire those just outside the
-      // new camera. Unchanged distant tiles need no class reads or writes.
-      if(!fullScan&&camera!==lastCamera){
-        for(const el of onScreen)pendingMarkers.add(el)
-        for(const {el} of markers.near((-pad-v.x)/v.s,(-pad-v.y)/v.s,
-          (box.width+pad-v.x)/v.s,(box.height+pad-v.y)/v.s))pendingMarkers.add(el)
+      const left=(-pad-v.x)/v.s,top=(-pad-v.y)/v.s
+      const right=(box.width+pad-v.x)/v.s,bottom=(box.height+pad-v.y)/v.s
+      // A zoom into an already materialized tile needs no layout work.
+      // Keep at most one wider region. Refit on a pan beyond its boundary
+      // or a large scale jump so inert edit targets remain bounded.
+      if(fullScan||!region||left<region.left||top<region.top||
+          right>region.right||bottom>region.bottom||
+          region.right-region.left>2.5*(right-left)||
+          region.bottom-region.top>2.5*(bottom-top)){
+        region={left,top,right,bottom}
+        if(!fullScan){
+          for(const el of onScreen)pendingMarkers.add(el)
+          for(const {el} of markers.near(left,top,right,bottom))pendingMarkers.add(el)
+        }
       }
       for(const el of pendingMarkers){
         const p=markers.get(el)
         if(!p)continue
-        const x=p.x*v.s+v.x,y=p.y*v.s+v.y
-        const outside=x < -pad||x>box.width+pad||y < -pad||y>box.height+pad
+        const outside=p.x<region.left||p.x>region.right||p.y<region.top||p.y>region.bottom
         if(outside)onScreen.delete(el)
         else onScreen.add(el)
         if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
       }
-      renderCards?.({left:(-pad-v.x)/v.s,top:(-pad-v.y)/v.s,
-        right:(box.width+pad-v.x)/v.s,bottom:(box.height+pad-v.y)/v.s})
-      lastCamera=camera
+      renderCards?.(region)
       pendingMarkers.clear()
     }else {pendingMarkers.clear();renderCards?.()}
     if(ids.size||state.model.locked?.length||marked.size)markSelection()

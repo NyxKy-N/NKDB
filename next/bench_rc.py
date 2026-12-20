@@ -2,6 +2,7 @@
 
 python next/bench_rc.py next/dist             # classroom, then stress
 python next/bench_rc.py next/dist 5000 10000  # reproduce the previous sizes
+NKDB_BENCH_CPU=2 applies Chrome CPU throttling from navigation through drag.
 """
 import math, os, functools, http.server, json, statistics, sys, threading
 from playwright.sync_api import sync_playwright
@@ -18,6 +19,12 @@ def measure(page, url, size):
     if mode not in ('auto','full','balanced','reduced','off','old'):raise ValueError(mode)
     if mode!='old':
         page.add_init_script("localStorage.setItem('nkdb.motion.v1',"+json.dumps(json.dumps({'mode':mode}))+")")
+    rate=float(os.getenv('NKDB_BENCH_CPU','1'))
+    if not 1<=rate<=8:
+        raise ValueError("Choose a CPU slowdown between 1 and 8")
+    if rate!=1:
+        throttle=page.context.new_cdp_session(page)
+        throttle.send("Emulation.setCPUThrottlingRate",{"rate":rate})
     page.goto(url + "#/about")
     page.wait_for_selector(".info-page")
     topology=os.getenv("NKDB_BENCH_TOPOLOGY","chain" if os.getenv("NKDB_BENCH_LINKS")=="1" else "none")
@@ -81,7 +88,7 @@ def measure(page, url, size):
               performance.getEntriesByType('navigation')[0].transferSize})""")
         page.keyboard.press('Escape')
         assert not errors,errors
-        return dict(mode=mode,size=size,topology=topology,**stats)
+        return dict(mode=mode,size=size,topology=topology,cpuRate=rate,**stats)
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     frames=int(os.getenv("NKDB_BENCH_FRAMES","30"))
     if not 30<=frames<=3600:
@@ -133,7 +140,7 @@ def measure(page, url, size):
     page.wait_for_timeout(1000)
     stats.update(p99=sorted(times)[math.ceil(.99*len(times))-1],taskPct=(task()-start)*100,fps=1000/statistics.mean(times),frames=len(times),p95=sorted(times)[math.ceil(.95*len(times))-1],slowPct=100*sum(t>1000/30 for t in times)/len(times),drag=statistics.median(times))
     assert not errors,errors
-    return dict(mode=mode,size=size,topology=topology,**{k:round(v,2) for k,v in stats.items()})
+    return dict(mode=mode,size=size,topology=topology,cpuRate=rate,**{k:round(v,2) for k,v in stats.items()})
 
 if len(sys.argv)<2:
     raise SystemExit("Usage: python next/bench_rc.py BUILD_DIR [ENTITY_COUNT ...]")

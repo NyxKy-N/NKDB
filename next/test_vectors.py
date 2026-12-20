@@ -26,9 +26,21 @@ with sync_playwright() as pw:
       for(const node of svg.children)for(const method of ['getBBox','getTotalLength','getPointAtLength']){
         node[method]=()=>{throw Error('Unexpected shape measurement: '+method)}
       }
+      // Screen commands no longer come from reading the fallback SVG.
+      holder.style.cssText+=';--edge:blue;--accent:red;--panel:red;--ink:green;--edge-strong:red'
+      raster.update({},[],[
+        {role:'active',d:'M10 20 L110 20'},
+        {role:'algebra',d:'M10 100 C10 120 110 120 110 100'},
+        {role:'triangle',d:'M180 10 L200 50 L160 50 Z'},
+        {role:'dot',d:'M242 50 A8 8 0 1 0 258 50 A8 8 0 1 0 242 50'}
+      ])
+      const copy=document.createElement('canvas'),ctx=copy.getContext('2d')
       const original=svg.innerHTML
       window.testCanvas={svg,holder,view,raster,original,pixel(x,y){
-        return [...holder.querySelector('canvas').getContext('2d').getImageData(2*x,2*y,1,1).data]
+        const c=holder.querySelector('canvas')
+        copy.width=c.width;copy.height=c.height
+        ctx.drawImage(c,0,0)
+        return [...ctx.getImageData(2*x,2*y,1,1).data]
       }}
     }""")
     page.wait_for_function("testCanvas.svg.hasAttribute('data-raster')")

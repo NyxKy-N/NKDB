@@ -1,20 +1,6 @@
 // Control points enclose each absolute Bezier segment. Conservative bounds
 // are sufficient for culling and spatial lookup, Path2D handles exact hits.
 type Bounds={x:number,y:number,width:number,height:number,arrow?:number[]}
-const memo=new WeakMap<Element,{path:string,box:Bounds}>()
-export function pathBounds(el:Element,path:string):Bounds{
-  const prev=memo.get(el)
-  if(prev?.path===path)return prev.box
-  let box:Bounds
-  if(el.localName==='circle'){
-    const r=Number(el.getAttribute('r'))
-    box={x:Number(el.getAttribute('cx'))-r,y:Number(el.getAttribute('cy'))-r,width:r*2,height:r*2}
-  }else{
-    box=commandBounds(path)
-  }
-  memo.set(el,{path,box})
-  return box
-}
 export function commandBounds(path:string):Bounds{
     const points=(path.match(/[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:e[-+]?[0-9]+)?/gi)||[]).map(Number)
     const n=points.length

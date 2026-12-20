@@ -26,8 +26,38 @@ with sync_playwright() as pw:
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     assert page.evaluate("""() => {
       const c=document.querySelector('#erCanvas > canvas')
-      return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x)
+      // Sample actual output regardless of 2D or ImageBitmap presentation.
+      const copy=document.createElement('canvas')
+      copy.width=c.width;copy.height=c.height
+      const ctx=copy.getContext('2d')
+      ctx.drawImage(c,0,0)
+      return ctx.getImageData(0,0,c.width,c.height).data.some(x=>x)
     }""")
+    # Zoom schedules a draft. Holding a drag past the save timer and
+    # cancelling it must never leave the transient pose in the draft.
+    page.evaluate("""() => {
+      const node=document.querySelector('#erNodes [data-node=e0]')
+      const r=node.getBoundingClientRect()
+      const fire=(type,x)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:100,
+        clientX:r.x+r.width/2+x,clientY:r.y+r.height/2,button:0,buttons:1}))
+      const save=DDB.draft.save
+      const poses=[]
+      DDB.draft.save=function(k,d){
+        if(k==='er')poses.push(d.model.entities[0].x)
+        return save.apply(this,arguments)
+      }
+      window.dragProbe={fire,poses,node,initial:node.style.transform}
+      const z=document.querySelector('#erZoom select')
+      z.value='50';z.dispatchEvent(new Event('change'))
+      fire('pointerdown',0)
+      fire('pointermove',44)
+    }""")
+    page.wait_for_function('dragProbe.node.style.transform!==dragProbe.initial')
+    page.wait_for_timeout(360)
+    assert page.evaluate('dragProbe.poses')==[]
+    page.evaluate("dragProbe.fire('pointercancel',44)")
+    page.wait_for_function('dragProbe.poses.length>0')
+    assert set(page.evaluate('dragProbe.poses'))=={0}
     page.locator('#erZoom select').select_option('75')
     page.wait_for_function("document.querySelector('#erZoom select').value==='75'")
     page.evaluate("window.beforeLines=edgeFrame.lines.slice()")
@@ -36,8 +66,11 @@ with sync_playwright() as pw:
     assert page.locator('#erNodes [data-node]').count()==size+1
     page.wait_for_selector('#erEdges[data-raster]', state='attached')
     assert page.locator('#erOutline .outline-item').count()==size+1
-    page.locator('[data-tab="checks"]').click()
-    page.wait_for_selector('#erTabChecks .insp')
+    if os.environ.get('NKDB_TEST_EDITION') == 'exam':
+        assert not page.locator('[data-tab="checks"]').count()
+    else:
+        page.locator('[data-tab="checks"]').click()
+        page.wait_for_selector('#erTabChecks .insp')
     page.evaluate("document.documentElement.dataset.theme='dark'")
     page.set_viewport_size({'width':990,'height':680})
     page.wait_for_function("""()=>{
