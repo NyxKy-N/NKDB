@@ -71,7 +71,7 @@ async function prepare(){
   cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
   const editors=['er','translater','ra','noer']
   if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app','core']))
-  await Promise.all([...editors,"motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
+  await Promise.all([...editors,"recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
     const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))

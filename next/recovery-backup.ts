@@ -1,0 +1,211 @@
+/** Recovery copies never overwrite an open project. */
+type Fields = Record<string, unknown>
+type Project = {name:string, format:string, data:Fields, database?:string, history?:unknown[]}
+type ElementNode = {id?:string, attributes?:ElementNode[], children?:ElementNode[], participants?:{entityId:string}[]}
+type ER = {model?:{entities:ElementNode[], relationships:ElementNode[]}}
+type Settings = Record<string, boolean | string | number>
+type Services = {
+  WS: {
+    id:string
+    kinds:readonly string[]
+    t:(en:string,it:string,zh:string)=>string
+    base64:(bytes:Uint8Array)=>string
+    list:()=>{id:string,name:string,migration?:string,deleted?:boolean}[]
+    create:(name:string, project:Project, route:null)=>Promise<string>
+    meta:(data:{migration:string},id:string)=>void
+    readProject:(id:string)=>Promise<Pick<Project,'data'|'database'|'history'>>
+    check:(value:unknown)=>void
+    file:(key:string)=>Promise<unknown>
+    json:<T>(key:string, fallback:T)=>T
+    set:(key:string,value:number|Settings)=>void
+    syncSnapshot:()=>Promise<{history?:unknown,data:Fields & {er?:ER}}>
+    prefs:()=>void
+    mountPreferences:(main:HTMLElement)=>void
+  }
+  DDB: {
+    ui:{toast:(message:string)=>void}
+    io:{download:(name:string,content:string,mime:string)=>void}
+  }
+}
+declare const DEEPDB_VERSION:string
+const record=(v:unknown):v is Fields=>!!v&&typeof v==='object'&&!Array.isArray(v)
+function project(value:unknown,kinds:readonly string[]):asserts value is Project {
+  if(!record(value)||value.format!=='deepDB/2'||!record(value.data)||typeof value.name!=='string'||!value.name.trim())throw Error()
+  if(Object.entries(value.data).some(([k,v])=>!kinds.includes(k)||!v||typeof v!=='object'))throw Error()
+  if(value.history!==undefined&&(!Array.isArray(value.history)||value.history.length>30))throw Error()
+}
+
+export function createBackup({WS,DDB}:Services){
+  const {t, create, list} = WS;
+  const bytes = (s:string) => new TextEncoder().encode(s);
+  const b64=(data:Uint8Array|ArrayBuffer)=>WS.base64(new Uint8Array(data));
+  const decode=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  const digest=async (s:string)=>b64(await crypto.subtle.digest('SHA-256',bytes(s)));
+  async function key(password:string,salt:Uint8Array<ArrayBuffer>){
+    const material=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  }
+  async function encode(data:unknown,password=""){
+    const raw=JSON.stringify(data);
+    if(!password)return {format:'nkdb/backup-1',data,hash:await digest(raw)};
+    const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(password,salt),bytes(raw));
+    return {format:'nkdb/locked-1',salt:b64(salt),iv:b64(iv),cipher:b64(cipher)};
+  }
+  async function unpack(file:unknown,password=""):Promise<unknown>{
+    if(!record(file))return file;
+    if(file.format==='nkdb/locked-1'){
+      if(typeof file.iv!=='string'||typeof file.salt!=='string'||typeof file.cipher!=='string')throw Error()
+      const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(file.iv)},await key(password,decode(file.salt)),decode(file.cipher));
+      return JSON.parse(new TextDecoder().decode(data));
+    }
+    if(file?.format==='nkdb/backup-1'){
+      if(await digest(JSON.stringify(file.data))!==file.hash)throw Error();
+      return file.data;
+    }
+    return file;
+  }
+  async function migrate(data:unknown,index:number){
+    project(data,WS.kinds);
+    const fingerprint=await digest(JSON.stringify([index,data.name,data.data,data.database||'',data.history||[]]));
+    const work=async()=>{
+      const existing=list().find(row=>row.migration===fingerprint&&!row.deleted);
+      if(existing){
+        DDB.ui.toast(t('Already imported. The existing project was preserved.','Progetto già importato e conservato.','已导入过该项目，保留已有内容。'));
+        return existing.id;
+      }
+      const pid=await restore(data,true);
+      WS.meta({migration:fingerprint},pid);
+      return pid;
+    };
+    return navigator.locks?navigator.locks.request('nkdb-import-'+fingerprint,work):work();
+  }
+  async function restore(data:unknown,originalName=false){
+    project(data,WS.kinds);
+    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),data,null);
+    const copy=await WS.readProject(id);
+    if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
+    return id;
+  }
+  function section(main:HTMLElement,title:string){
+    const box=document.createElement('details'),head=document.createElement('summary'),body=document.createElement('div'),status=document.createElement('p');
+    box.className='nk-section';head.textContent=title;status.setAttribute('role','status');
+    box.append(head,body,status);main.append(box);
+    body.oninput=e=>e.stopPropagation();
+    function field(label:string,type='text'){
+      const row=document.createElement('label'),input=document.createElement('input');
+      input.type=type;input.autocomplete=type==='password'?'new-password':'off';
+      row.append(label,input);body.append(row);return input;
+    }
+    function button(label:string,fn:()=>void|string|Promise<void|string>,container:HTMLElement=body){
+      const btn=document.createElement('button');btn.type='button';btn.className='btn btn--sm';btn.textContent=label;
+      btn.onclick=async e=>{
+        e.stopPropagation();btn.disabled=true;status.textContent='…';
+        try{status.textContent=await fn()||t('Completed','Completato','已完成')}
+        catch(error){
+          const err=record(error)?error:{};
+          status.textContent=err.cancelled?t('Cancelled','Annullato','已取消'):
+            err.status===412?t('HTTP 412 · File changed. Reload the list.', 'HTTP 412 · File modificato. Ricarica la lista.', 'HTTP 412 · 文件已变更，请刷新列表。'):
+            err.name==='QuotaExceededError'?t('Storage full. Export a copy.','Spazio esaurito. Esporta una copia.','存储空间不足，请导出副本。'):
+            t('Operation failed. Check the file, password and permissions.','Operazione non riuscita. Controlla file, password e permessi.','操作失败，请检查文件、密码和访问权限。')+(err.status?' HTTP '+err.status:'');
+        }finally{btn.disabled=false}
+      };
+      container.append(btn);
+    }
+    return {body,field,button,status,box};
+  }
+  function settings(main:HTMLElement){
+    const {field,button,box,status,body}=section(main,t('Storage and recovery','Archiviazione e ripristino','存储与恢复'));
+    const pw=field(t('Optional backup password. Keep it safe.','Password facoltativa. Conservala al sicuro.','可选备份密码，请妥善保管。'),'password');
+    const interval=document.createElement('select');
+    const policy=document.createElement('label');
+    policy.textContent=t('Automatic version interval (minutes)','Intervallo versioni automatiche (minuti)','自动版本间隔（分钟）');
+    for(const n of [1,5,15])interval.add(new Option(String(n),String(n)));
+    interval.value=String(WS.json('backupMinutes',1));
+    interval.onchange=()=>WS.set('backupMinutes',Number(interval.value));
+    policy.append(interval);body.append(policy);
+    const includeHistory=field(t('Include local history','Includi cronologia locale','包含本地历史'),'checkbox');
+    includeHistory.checked=true;
+    button(t('Back up current project','Backup del progetto corrente','备份当前项目'),async()=>{
+      const project=await WS.syncSnapshot();
+      if(includeHistory.checked)project.history=await WS.file(WS.id+'/history')||[];
+      const data=await encode(project,pw.value);
+      if(new Blob([JSON.stringify(data)]).size>64*1024*1024)
+        return t('Over 64 MiB. Exclude history and retry.','Oltre 64 MiB. Escludi la cronologia e riprova.','超过 64 MiB，请取消包含历史后重试。');
+      DDB.io.download('NKDB-backup.nkdb',JSON.stringify(data),'application/json');pw.value='';
+    });
+    const input=field(t('Backup file','File di backup','备份文件'),'file');input.accept='.nkdb,.deepdb,.json';
+    button(t('Verify and restore a copy','Verifica e ripristina una copia','校验并恢复副本'),async()=>{
+      const file=input.files?.[0];if(!file||file.size>64*1024*1024)throw Error();
+      const data=await unpack(JSON.parse(await file.text()),pw.value);pw.value='';
+      await restore(data);
+      return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');
+    });
+    button(t('Check ER integrity','Controlla integrità ER','检查 ER 完整性'),async()=>{
+      const project=await WS.syncSnapshot();
+      WS.check(project.data);
+      const model=project.data.er?.model;
+      if(!model)return t('No ER model','Nessun modello ER','没有 ER 模型');
+      const ids=new Set<string|undefined>(), entities=new Set(model.entities.map(e=>e.id));
+      let duplicates=0,broken=0;
+      function visit(el:ElementNode){
+        if(!el.id||ids.has(el.id))duplicates++;
+        ids.add(el.id);
+        for(const child of el.attributes||el.children||[])visit(child);
+      }
+      for(const el of [...model.entities,...model.relationships])visit(el);
+      for(const rel of model.relationships)for(const edge of rel.participants||[])if(!entities.has(edge.entityId))broken++;
+      return t('Missing or duplicate IDs','ID mancanti o duplicati','缺失或重复 ID')+' · '+duplicates+' / '+
+        t('Broken relationship links','Collegamenti non validi','失效的关系引用')+' · '+broken;
+    });
+    box.ontoggle=async()=>{
+      if(!box.open){pw.value='';return}
+      const q=await navigator.storage?.estimate?.().catch(()=>null);
+      if(q?.quota)status.textContent=t('Storage used','Spazio utilizzato','已用存储')+' '+Math.round((q.usage??0)/1048576)+' / '+Math.round(q.quota/1048576)+' MiB';
+    };
+    const transfer=section(main,t('Display settings','Preferenze di visualizzazione','显示偏好管理'));
+    function safePrefs(source:unknown){
+      const clean:Settings={};
+      if(!record(source))return clean;
+      for(const field of ['auto','dark','compact','contrast','grid','dual'])
+        if(typeof source?.[field]==='boolean')clean[field]=source[field];
+      if(typeof source.font==='number'&&Number.isInteger(source.font)&&source.font>=12&&source.font<=21)clean.font=source.font;
+      if(typeof source.bg==='string'&&/^#[a-f0-9]{6}$/i.test(source.bg))clean.bg=source.bg;
+      return clean;
+    }
+    function applyOptions(value:Settings){
+      WS.set('prefs',value);WS.prefs();WS.mountPreferences(main);
+    }
+    transfer.button(t('Export settings','Esporta preferenze','导出偏好'),()=>{
+      DDB.io.download('NKDB-settings.json',JSON.stringify({format:'nkdb/preferences-1',prefs:safePrefs(WS.json('prefs',{}))}),'application/json');
+    });
+    const options=transfer.field(t('Settings file','File delle preferenze','偏好文件'),'file');options.accept='.json';
+    transfer.button(t('Import settings','Importa preferenze','导入偏好'),async()=>{
+      if(!options.files?.[0]||options.files[0].size>16384)throw Error();
+      const content:unknown=JSON.parse(await options.files[0].text());
+      if(!record(content)||content.format!=='nkdb/preferences-1'||typeof content.prefs!=='object')throw Error();
+      applyOptions({...WS.json('prefs',{}),...safePrefs(content.prefs)});
+    });
+    transfer.button(t('Reset display settings','Ripristina visualizzazione','恢复默认显示'),()=>{
+      if(confirm(t('Reset display settings?','Ripristinare la visualizzazione?','确认恢复默认显示？')))applyOptions({});
+    });
+    const search=document.createElement('input');search.type='search';
+    search.placeholder=t('Find a setting','Cerca nelle impostazioni','搜索设置');
+    search.setAttribute('aria-label',search.placeholder);
+    search.oninput=e=>{
+      e.stopPropagation();
+      for(const el of main.children)if(el!==search&&el instanceof HTMLElement)el.hidden=!(el.textContent||'').toLowerCase().includes(search.value.trim().toLowerCase());
+    };
+    main.prepend(search);
+    const diagnostics=section(main,t('Diagnostics','Diagnostica','诊断'));
+    const pre=document.createElement('pre');diagnostics.body.append(pre);
+    diagnostics.box.ontoggle=async()=>{
+      const db=await WS.file(WS.id+'/history').then(()=>true,()=>false);
+      const agent=navigator.userAgent.match(/(Edg|Firefox|Chrome|Version)\/[\d.]+/g);
+      pre.textContent=JSON.stringify({version:DEEPDB_VERSION,edition:(window as Window & {NKDB_EDITION?:string}).NKDB_EDITION||'standard',browser:agent,platform:(navigator as Navigator & {userAgentData?:{platform:string}}).userAgentData?.platform||navigator.platform,viewport:[innerWidth,innerHeight],language:document.documentElement.lang,theme:document.documentElement.dataset.theme,online:navigator.onLine,indexedDB:db},null,2);
+    };
+    diagnostics.button(t('Copy diagnostics','Copia diagnostica','复制诊断信息'),()=>navigator.clipboard.writeText(pre.textContent||''));
+    const link=document.createElement('a');link.textContent='GitHub Issues';link.href='https://github.com/NyxKy-N/deepDB/issues';link.target='_blank';link.rel='noopener noreferrer';diagnostics.body.append(link);
+  }
+  return {bytes,b64,decode,digest,encode,unpack,restore,migrate,settings,section}
+}
