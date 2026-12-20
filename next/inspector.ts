@@ -1,4 +1,4 @@
-import {h,render,Fragment,type VNode,type VNodeChild} from 'vue'
+import {h,render,Fragment,type VNode} from 'vue'
 import {inspectER} from './inspect-er'
 
 import {show,bind,hint,field,check,actions,button,options,section,input,danger,type Named,type T,type Choice} from './controls'

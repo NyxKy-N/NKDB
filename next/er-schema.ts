@@ -140,7 +140,7 @@ function analyze(source:Model){
   }
 
   /** 有效外键：引用的实体/属性存在且是被引用实体的主键，关系存在且包含双方 */
-  function validFks(model:Model, ent:Entity) {
+  function validFks(ent:Entity) {
     const out:Reference[] = [];
     (ent.fks || []).forEach(function (f) {
       const target = getEntity(f.refEntityId);
@@ -197,7 +197,7 @@ function analyze(source:Model){
         else attrNames[al] = true;
       });
       const keyAttrs = entityKeyAttrs(ent);
-      const extFks = validFks(model, ent);
+      const extFks = validFks(ent);
       extFks.forEach(function (x) {
         if (x.rel.participants.length !== 2) return;
         const mine = x.rel.participants.find(function (p) { return p.entityId === ent.id; });
@@ -482,7 +482,7 @@ function analyze(source:Model){
 
       if (!pkSet) {
         const keyCols = cols.filter(function (c) { return c.key; });
-        const extFks = validFks(model, ent);
+        const extFks = validFks(ent);
         const idFks = extFks.filter(function (x) { return fkIsIdentifying(x.fk, keyCols.length > 0); });
         if (keyCols.length) {
           keyCols.forEach(function (c) { addColumn(table, { name: c.name, type: c.type, pk: true, nn: true }); });

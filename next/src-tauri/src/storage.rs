@@ -110,7 +110,7 @@ fn list(root: &Path) -> Result<Rows> {
     if !root.exists() {
         return Ok(result);
     }
-    for entry in fs::read_dir(&root)
+    for entry in fs::read_dir(root)
         .map_err(|_| "cannot list backups")?
         .flatten()
     {

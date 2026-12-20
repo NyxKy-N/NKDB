@@ -477,7 +477,6 @@ declare const nkCardPointer:{
       const list:Issue[]=[];
       (function walk(n:Expr) {
         if (!n) return;
-        const def = KINDS[n.kind] || KINDS.slot;
         if (n.kind === 'slot') {
           list.push({ level: 'err', msg: '存在未填充的占位符，表达式不完整。', target: n.id });
           return;

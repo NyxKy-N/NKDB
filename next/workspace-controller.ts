@@ -63,7 +63,7 @@ declare const window:Window & typeof globalThis & {
   ];
   const original = DDB.draft.key;
   DDB.draft.key = (k) => original(k) + (id === 'local' ? '' : ':' + id);
-  const {controller,purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  const {controller,purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
   const get = (k:string) => DDB.draft.load(k);
 
   const data = () => Object.fromEntries(kinds.map((k) => [k, readDraft(k)]).filter((x) => x[1]));
