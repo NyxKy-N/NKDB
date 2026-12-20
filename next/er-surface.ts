@@ -182,6 +182,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     root.addEventListener('compositionstart',()=>composing=true,{signal});
     root.addEventListener('compositionend',()=>composing=false,{signal});
     const live = DDB.liveShare(root.querySelector<HTMLButtonElement>('[data-act=live]'), {
+      normalizesInput:true,
       peek: () => state.model,
       get: () => util.clone(state.model),
       cursor:(id,p)=>board?.cursor(id,p),
@@ -841,7 +842,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       opts = opts || {};
       // On room entry, take the viewport measurement before mounting thousands
       // of editable targets. Fit once after geometry, before the first cull.
-      const viewport=opts.fit?canvasEl.getBoundingClientRect():undefined
+      const viewport=opts.fit?board.viewport():undefined
       normalizeSelection();
       pruneFks();
       renderNodes();

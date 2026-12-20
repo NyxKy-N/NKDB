@@ -24,7 +24,7 @@ import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{track:(el:HTMLElement,x:number,y:number)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  board:{cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
@@ -34,54 +34,87 @@ type Hooks<Entry extends {fk:unknown}>={
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
 // Keep model anchors independent from CSS and preserve focused controls during
 // drags. A vector export must never replace the mounted screen coordinates.
-type Cardinality=Point&{button:HTMLButtonElement,text:string,total:boolean,role?:string,title:string}
-function cardinalities(host:HTMLElement,track:(el:HTMLElement,x:number,y:number)=>void){
+type CardBounds={left:number,top:number,right:number,bottom:number}
+type Cardinality=Point&{relId:string,pid:string,text:string,total:boolean,role?:string,title:string}
+function cardinalities(host:HTMLElement){
   type Rows=Map<string,Map<string,Cardinality>>
   let rows:Rows=new Map()
+  let cards:Cardinality[]=[]
+  const visible=new Map<Cardinality,HTMLButtonElement>()
+  let dirty=true,previous:CardBounds|undefined
   function move(view:Cardinality,x:number,y:number){
     if(view.x===x&&view.y===y)return
-    view.x=x;view.y=y
-    view.button.style.left=x+'px'
-    view.button.style.top=y+'px'
-    track(view.button,x,y)
+    view.x=x;view.y=y;dirty=true
+    const button=visible.get(view)
+    if(button){
+      button.style.left=x+'px'
+      button.style.top=y+'px'
+    }
+  }
+  function mount(view:Cardinality){
+    const {x,y,text,total,relId,pid,role,title}=view
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='er-edge-label er-card'+(total?' total':'')
+    button.style.left=x+'px'
+    button.style.top=y+'px'
+    Object.assign(button.dataset,{act:'edit-card',relId,pid})
+    button.title=title
+    const card=document.createElement('span')
+    card.className='card'+(total?' total':'')
+    card.textContent=text
+    button.append(card)
+    if(role){
+      const detail=document.createElement('span')
+      detail.className='role'
+      detail.textContent=role
+      button.append(detail)
+    }
+    visible.set(view,button)
+    return button
+  }
+  // Large scenes retain all model anchors, but only the viewport needs DOM
+  // controls. Keep the focused button mounted across pan, zoom and drag.
+  function render(bounds?:CardBounds){
+    if(!dirty&&previous?.left===bounds?.left&&previous?.top===bounds?.top&&
+        previous?.right===bounds?.right&&previous?.bottom===bounds?.bottom)return
+    previous=bounds;dirty=false
+    const virtual=!!bounds&&cards.length>512
+    const outside=({x,y}:Cardinality)=>!!bounds&&
+      (x<bounds.left||x>bounds.right||y<bounds.top||y>bounds.bottom)
+    const focused=document.activeElement
+    for(const [view,button] of visible){
+      if(rows.get(view.relId)?.get(view.pid)!==view||(virtual&&button!==focused&&outside(view))){
+        visible.delete(view)
+        button.remove()
+      }
+    }
+    let cursor=host.firstChild
+    for(const view of cards){
+      const hidden=outside(view)
+      if(virtual&&hidden&&!visible.has(view))continue
+      const button=visible.get(view)??mount(view)
+      button.toggleAttribute('data-er-culled',hidden)
+      if(cursor===button)cursor=cursor.nextSibling
+      else host.insertBefore(button,cursor)
+    }
   }
   function frame(){
-    const next:Rows=new Map()
+    const next:Rows=new Map(),list:Cardinality[]=[]
     const title=WS.t('Edit cardinality','Modifica cardinalità','点击修改基数')
-    let cursor=host.firstChild
-    const appended=document.createDocumentFragment()
     function add(x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
       let group=next.get(relId)
       if(!group)next.set(relId,group=new Map())
       let view=rows.get(relId)?.get(pid)
       if(!view||view.text!==text||view.total!==total||view.role!==role||view.title!==title){
-        const button=document.createElement('button')
-        button.type='button'
-        button.className='er-edge-label er-card'+(total?' total':'')
-        Object.assign(button.dataset,{act:'edit-card',relId,pid})
-        button.title=title
-        const card=document.createElement('span')
-        card.className='card'+(total?' total':'')
-        card.textContent=text
-        button.append(card)
-        if(role){
-          const detail=document.createElement('span')
-          detail.className='role'
-          detail.textContent=role
-          button.append(detail)
-        }
-        view={button,x:NaN,y:NaN,text,total,role,title}
-      }
+        view={relId,pid,x,y,text,total,role,title}
+      }else move(view,x,y)
       group.set(pid,view)
-      move(view,x,y)
-      if(cursor===view.button)cursor=cursor.nextSibling
-      else if(cursor)host.insertBefore(view.button,cursor)
-      else appended.append(view.button)
+      list.push(view)
     }
     function finish(){
-      rows=next
-      if(appended.firstChild)host.append(appended)
-      return cursor
+      rows=next;cards=list;dirty=true
+      return host.querySelector('.isa-label')
     }
     return {add,finish}
   }
@@ -93,11 +126,12 @@ function cardinalities(host:HTMLElement,track:(el:HTMLElement,x:number,y:number)
     const view=rows.get(relId)?.get(pid)
     if(view)move(view,x,y)
   }
-  return {frame,centre,reposition}
+  return {frame,render,centre,reposition}
 }
 export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>){
   const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
-    const cards=cardinalities(overlayEl,board.track)
+    const cards=cardinalities(overlayEl)
+    board.cardViewport(cards.render)
     const retained=new WeakMap<HTMLElement,HTMLElement>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }

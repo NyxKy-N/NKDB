@@ -24,7 +24,7 @@ export interface Runtime {
   util:{uid:(p:string)=>string,clone:<T>(v:T)=>T,esc:(v:string)=>string,uniqueName:(base:string,list:string[])=>string,fmtAgo:(t:number)=>string,clamp:(n:number,a:number,b:number)=>number,inField:(e:KeyboardEvent)=>boolean}
   createHistory:(options:{get:()=>Model,set:(m:Model)=>void,limit:number})=>History
   sqlUnlocked:()=>boolean
-  liveShare:(button:Element|null,hooks:{preview:()=>string,peek:()=>Model,get:()=>Model,cursor:(id:string,p:(Point&{name:string})|null)=>void,follow:(id:string)=>void,yieldDrag:(id:string)=>void,busy:()=>unknown,toolbar:()=>void,lock:()=>void,set:(m:Model,first:boolean)=>void,restore:()=>void})=>Live
+  liveShare:(button:Element|null,hooks:{normalizesInput?:boolean,preview:()=>string,peek:()=>Model,get:()=>Model,cursor:(id:string,p:(Point&{name:string})|null)=>void,follow:(id:string)=>void,yieldDrag:(id:string)=>void,busy:()=>unknown,toolbar:()=>void,lock:()=>void,set:(m:Model,first:boolean)=>void,restore:()=>void})=>Live
   ui:{popFrom:(...args:unknown[])=>void,toast:(s:string,status?:string)=>void,confirm:(p:{title:string,message:string,okLabel:string,danger?:boolean})=>Promise<boolean>,
     prompt:(p:{title:string,label:string,value:string,hint?:string})=>Promise<string|null>,
     switchPanel?:(panels:HTMLElement[],target:HTMLElement)=>void,

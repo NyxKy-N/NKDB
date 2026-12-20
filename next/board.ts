@@ -671,6 +671,9 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
   // Culling only uses the viewport size. Reading layout after changing
   // transforms forces a style pass over every retained marker on each drag.
   let viewportSize:Pick<DOMRect,'width'|'height'>|undefined
+  // A guest starts on an empty board. Reuse its viewport for the first large
+  // model so culling never asks layout to measure uncropped edit targets.
+  function viewport(){return viewportSize=rect()}
   const viewportObserver=new ResizeObserver(()=>{
     viewportSize=undefined
     if(canvas.isConnected)paint()
@@ -746,7 +749,8 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
       markers.delete(el);pendingMarkers.delete(el);onScreen.delete(el)
     }
   })
-  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes,#erOverlay'))observer.observe(layer,{childList:true})
+  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes'))observer.observe(layer,{childList:true})
+  let renderCards:((bounds?:{left:number,top:number,right:number,bottom:number})=>void)|undefined
   function paint() {
     const v=state.view
     cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
@@ -760,7 +764,7 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
       }
       // A 350 unit marker footprint scales with the diagram. A small screen-space
       // margin prevents flicker without laying out a second viewport at low zoom.
-      const box=viewportSize??(viewportSize=rect()),pad=350*v.s+20
+      const box=viewportSize??viewport(),pad=350*v.s+20
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
       // Include previously visible markers to retire those just outside the
       // new camera. Unchanged distant tiles need no class reads or writes.
@@ -778,9 +782,11 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
         else onScreen.add(el)
         if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
       }
+      renderCards?.({left:(-pad-v.x)/v.s,top:(-pad-v.y)/v.s,
+        right:(box.width+pad-v.x)/v.s,bottom:(box.height+pad-v.y)/v.s})
       lastCamera=camera
       pendingMarkers.clear()
-    }else pendingMarkers.clear()
+    }else {pendingMarkers.clear();renderCards?.()}
     if(ids.size||state.model.locked?.length||marked.size)markSelection()
     if(remote.size||highlights.size)highlight();
     updateMap();
@@ -855,7 +861,7 @@ function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,res
     }
   }
   return {
-    paint,track,guides,selection:()=>selected().map(n=>n.id),
+    paint,track,viewport,guides,cardViewport(render:typeof renderCards){renderCards=render},selection:()=>selected().map(n=>n.id),
     config,
     locked,
     cursor,

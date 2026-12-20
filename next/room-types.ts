@@ -50,6 +50,7 @@ export type Room={
 }
 export type HostEditor={
   get():Model
+  normalizesInput?:boolean
   peek?():Model
   cursor(id:string,p:Cursor|null):void
   follow(id:string):void
