@@ -65,14 +65,30 @@ async def run(port):
         people=int(os.getenv("NKDB_BENCH_PEERS","10"))
         assert 2<=people<=10 and 0<=seed<=5000
         h = await visit(os.environ["TEST_URL"] + ("#/about" if seed else "#/tools/er"))
+        grid = os.getenv("NKDB_LARGE_GRID") == "1"
+        nested = os.getenv("NKDB_NESTED_REFERENCE") == "1"
+        if nested:
+            assert seed >= 2
         if seed:
             await h.wait_for_selector('.info-page')
-            await h.evaluate("""size=>{
+            await h.evaluate("""([size,grid,nested])=>{
               const entities=Array.from({length:size},(_,i)=>({id:'e'+i,name:'Table'+i,x:420*(i%15),y:300*Math.floor(i/15),
                 attributes:Array.from({length:5},(_,j)=>({id:'a'+i+'_'+j,name:'field'+j})),fks:[]}))
-              if(!WS.save('er',{model:{name:'Large',entities,relationships:[],isas:[]},view:{x:120,y:100,s:.35}}))throw Error('seed')
+              if(nested){
+                Object.assign(entities[0].attributes[0],{composite:true,children:[
+                  {id:'inner',name:'Region',composite:true,children:[{id:'leaf',name:'Code',key:true}]}]})
+                entities[1].fks=[{id:'fk',refEntityId:'e0',refAttrId:'leaf',relId:'',inPk:false}]
+              }
+              const relationships=[]
+              if(grid)for(let i=0;i<size;i++)for(const step of [1,15]){
+                if(i+step>=size||(step===1&&i%15===14))continue
+                const a=entities[i],b=entities[i+step],id='grid'+i+'_'+step
+                relationships.push({id,name:'Link'+i,x:(a.x+b.x)/2,y:(a.y+b.y)/2,attributes:[],
+                  participants:[a,b].map((n,j)=>({id:id+'p'+j,entityId:n.id,min:0,max:'N',role:''}))})
+              }
+              if(!WS.save('er',{model:{name:'Large',entities,relationships,isas:[]},view:{x:120,y:100,s:.35}}))throw Error('seed')
               location.hash='#/tools/er'
-            }""",seed)
+            }""",[seed,grid,nested])
             await h.wait_for_selector('#erNodes [data-node=e0]')
         expected=seed+people+1
         await h.locator("[data-act=add-entity]").first.click()
@@ -110,6 +126,16 @@ async def run(port):
         final=await sample()
         models = await asyncio.gather(*(p.evaluate("modelForTest()") for p in clients))
         assert len({e["id"] for e in models[0]["entities"]}) == expected
+        if nested:
+            for m in models:
+                owner=next(e for e in m["entities"] if e["id"]=="e1")
+                assert [fk["refAttrId"] for fk in owner["fks"]]==["leaf"], "Nested foreign key lost"
+        if grid:
+            edges = models[0]["relationships"]
+            assert len(edges) == max(seed-15,0) + seed - (seed+14)//15
+            assert len({link["id"] for link in edges}) == len(edges)
+            assert all(len(link["participants"])==2 for link in edges)
+            print("Grid relationships",len(edges))
         assert all(m == models[0] for m in models)
         assert not errors, errors
         print("Local relay, aggregate app WebSocket payload and sampled JS heaps",

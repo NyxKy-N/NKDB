@@ -824,8 +824,21 @@ window.startCollab = async function (ui, invite) {
         if (r.participants) r.participants = r.participants.filter((p) => !p.entityId || ids.has(p.entityId));
       const targets=new Map();
       function hasAttribute(id,attr){
-        if(!targets.has(id))targets.set(id,new Set((ids.get(id).attributes||[]).map(a=>a.id)));
-        return targets.get(id).has(attr);
+        // Composite keys can point to any nested leaf in an older model.
+        // Index only referenced entities and never change their field lists.
+        let fields=targets.get(id);
+        if(!fields){
+          fields=new Set();
+          const pending=[ids.get(id).attributes||[]];
+          while(pending.length){
+            for(const field of pending.pop()){
+              fields.add(field.id);
+              if(field.children?.length)pending.push(field.children);
+            }
+          }
+          targets.set(id,fields);
+        }
+        return fields.has(attr);
       }
       for (const e of ids.values())
         if (e.fks?.length)
