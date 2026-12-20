@@ -958,6 +958,7 @@ window.startCollab = async function (ui, invite) {
     if (stopped) return;
     ++mutation;
     stamp = cachedVector = seed = largeSeed = undefined;
+    if(origin==='local' && !peers.size)primeInvitation()
     lastMutation = performance.now();
     clearTimeout(announceTimer);
     announceTimer = setTimeout(() => {
@@ -1184,6 +1185,34 @@ window.startCollab = async function (ui, invite) {
     }
     warming=requestIdleCallback(slice);
   }
+  function partitionSeed(){
+    if(largeSeed && largeSeed.rank===rank && largeSeed.highestRank===highestRank && largeSeed.nominee===nominee){
+      metrics.seedReuses++
+      return largeSeed.packet
+    }
+    const packet=seedHeader(STATE_V2,Y.encodeStateAsUpdateV2(doc))
+    largeSeed={packet,rank,highestRank,nominee}
+    clearTimeout(largeTimer)
+    largeTimer=setTimeout(()=>{largeSeed=undefined},3500)
+    return packet
+  }
+  // Prime one invitation during the idle period before the first peer
+  // connects. changed() invalidates the seed synchronously on any mutation.
+  let primeTimer:Timer|undefined, primed=false
+  function primeInvitation(){
+    if(!host||primed||members.size||!needsPartitions())return
+    clearTimeout(primeTimer)
+    primeTimer=setTimeout(()=>{
+      if(stopped||members.size||largeSeed||ui.busy()||pending||document.hidden)return
+      primed=true
+      try{
+        const packet=partitionSeed()
+        const work=frames(owned(packet))
+        prepared.set(packet,work)
+        work.catch(()=>prepared.delete(packet))
+      }catch{largeSeed=undefined}
+    },250)
+  }
   async function sendPartitions(id: string){
     if (!ready || stopped || departed.has(id)) return;
     if ((inFlight.get(id)?.until ?? 0) > performance.now()) return;
@@ -1202,14 +1231,9 @@ window.startCollab = async function (ui, invite) {
         } catch { /* Optional hints never block the authoritative seed. */ }
       }
       if(stopped || departed.has(id) || inFlight.get(id)!==token)return;
-      if(!largeSeed || largeSeed.rank!==rank || largeSeed.highestRank!==highestRank || largeSeed.nominee!==nominee) {
-        const delta=Y.encodeStateAsUpdateV2(doc);
-        largeSeed={packet:seedHeader(STATE_V2,delta),rank,highestRank,nominee};
-        clearTimeout(largeTimer);
-        largeTimer=setTimeout(()=>{largeSeed=undefined},3500);
-      }else metrics.seedReuses++;
+      const packet=partitionSeed()
       metrics.partitionSeeds++;
-      await send(id,largeSeed.packet);
+      await send(id,packet);
       warmHostRows();
     }finally{
       if(inFlight.get(id)===token)inFlight.delete(id);
@@ -1870,6 +1894,7 @@ window.startCollab = async function (ui, invite) {
     return {...life.diagnostics(),metrics:{...metrics,pendingBytes,pendingEdits:batch.length,
       rttMs,peers:members.size,pendingSave:!!writing||dirty,saveFailed,viewsPending:viewsPending()}};
   }
+  primeInvitation()
   return {
     lease,
     occupied,
@@ -1973,6 +1998,7 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(joinTimer);
       clearTimeout(seedTimer);
       clearTimeout(largeTimer);
+      clearTimeout(primeTimer);
       if(warming!==undefined)cancelIdleCallback(warming);
       regionReaders.clear();
       partition.clear();

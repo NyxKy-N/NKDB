@@ -823,7 +823,26 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     /* ---------- 渲染：检查与输出 ---------- */
+    let badgeTimer:number|undefined
+    const cancelBadge=()=>{
+      clearTimeout(badgeTimer)
+      badgeTimer=undefined
+    }
+    signal.addEventListener('abort',cancelBadge,{once:true})
     renderChecks = function() {
+      if(heavyScene() && state.tab!=='checks'){
+        // Keep one bounded refresh for the badge. Read the current model
+        // when it runs, and cancel it if the full panel is opened first.
+        badgeTimer??=window.setTimeout(()=>{
+          badgeTimer=undefined
+          if(!signal.aborted && root.isConnected)checkCurrentModel()
+        },600)
+        return
+      }
+      cancelBadge()
+      checkCurrentModel()
+    }
+    function checkCurrentModel(){
 
       const cnt = $('#erCheckCnt');
       let checks:Issue[] = [];

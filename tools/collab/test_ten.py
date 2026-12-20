@@ -266,6 +266,12 @@ async def run(port):
         await b.close()
 
 
+if (os.getenv("NKDB_TEST_NETWORK") in {"slow-seed", "lost-part"}
+        and os.getenv("NKDB_GUEST_BUNDLE") and os.getenv("NKDB_GUEST_PARTITIONS") != "1"):
+    raise SystemExit("Partition fault injection needs a partition-capable guest. "
+                     "Clear NKDB_GUEST_BUNDLE to use the current build.")
+
+
 with subprocess.Popen(
     ["node", "tools/collab/loopback.mjs"],
     stdin=subprocess.PIPE,
