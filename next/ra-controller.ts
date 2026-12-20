@@ -1,6 +1,7 @@
 import {validation,expression} from './editor-feedback'
 import {render} from 'vue'
 import {algebraTour} from './algebra-tour'
+import {list as parseList,renameRule,type Expression} from './algebra-engine'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
@@ -8,7 +9,7 @@ export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
 type View=XY&{s:number}
-type Expr={id:string,kind:string,name:string,cols:string,pred:string,map:string,cond:string,groupBy:string,aggs:string,children:Expr[],ox:number,oy:number,bx?:number,by?:number,x?:number,y?:number}
+type Expr=Omit<Expression,'children'>&{children:Expr[],ox:number,oy:number,bx?:number,by?:number,x?:number,y?:number}
 type Model={name:string,root:Expr,version:number}
 type Snapshot={model:Model,view:View}
 type State=Snapshot&{sel:string|null,tab:string}
@@ -100,7 +101,7 @@ declare const nkCardPointer:{
   }
 
   /* 选课系统示例：
-     π_{sname, dept} ( σ_{score > 90} ( Student ⋈_{Student.sid = Enrolls.sid} Enrolls ) ) */
+     π_{sname, dept} ( σ_{Enrolls.score > 90} ( Student ⋈_{Student.sid = Enrolls.sid} Enrolls ) ) */
   function sampleModel() {
       if(__EXAM__)return emptyModel();
     const student = mkNode('relation');
@@ -111,7 +112,7 @@ declare const nkCardPointer:{
     join.cond = 'Student.sid = Enrolls.sid';
     join.children = [student, enroll];
     const sel = mkNode('select');
-    sel.pred = 'score > 90';
+    sel.pred = 'Enrolls.score > 90';
     sel.children = [join];
     const proj = mkNode('project');
     proj.cols = 'sname, dept';
@@ -120,9 +121,9 @@ declare const nkCardPointer:{
   }
 
   /* ---------------- 工具函数 ---------------- */
-  function parseList(s:string) {
-    return String(s || '').split(',').map(function (x) { return x.trim(); })
-      .filter(Boolean);
+  function reference(s:string) {
+    const dot=s.lastIndexOf('.')
+    return {name:s.slice(dot+1),src:dot<0?'':s.slice(0,dot)}
   }
 
   function findNode(n:Expr,id:string,parent?:Expr) {return nkFields.findNode(n,id,parent)}
@@ -144,16 +145,13 @@ declare const nkCardPointer:{
         return parseList(n.cols).map(function (x) { return { name: x, src: n.name || '?' }; });
       case 'select': return schemaOf(c[0], depth + 1);
       case 'project':
-        return parseList(n.cols).map(function (x) { return { name: x, src: '' }; });
+        return parseList(n.cols).map(reference)
       case 'rename': {
         const sub = schemaOf(c[0], depth + 1);
-        const map = String(n.map || '').trim();
-        const m = map.match(/^([A-Za-z_][\w]*)\s*\(([^)]*)\)/);
-        if (m) {
-          const cols = parseList(m[2]);
-          return cols.map(function (x) { return { name: x, src: m[1] }; });
-        }
-        return sub;
+        const rule=renameRule(n.map)
+        if(!rule)return sub
+        const names=rule.names??sub?.map(c=>c.name)
+        return names?.map(name=>({name,src:rule.src}))??null
       }
       case 'join': case 'product': {
         const a = schemaOf(c[0], depth + 1), b = schemaOf(c[1], depth + 1);
@@ -163,9 +161,9 @@ declare const nkCardPointer:{
       case 'union': case 'intersect': case 'diff':
         return schemaOf(c[0], depth + 1);
       case 'group': {
-        const out = parseList(n.groupBy).map(function (x) { return { name: x, src: '' }; });
+        const out = parseList(n.groupBy).map(reference);
         parseList(n.aggs).forEach(function (a) {
-          const mm = String(a).match(/\bas\s+([A-Za-z_]\w*)/i);
+          const mm = a.match(/\bas\s+([\p{L}_][\p{L}\d_]*)$/iu);
           out.push({ name: mm ? mm[1] : a.split('(')[0].trim().toLowerCase() || 'agg', src: '' });
         });
         return out;
@@ -204,7 +202,7 @@ declare const nkCardPointer:{
       case 'union': return '(' + sub(0) + ' ∪ ' + sub(1) + ')';
       case 'intersect': return '(' + sub(0) + ' ∩ ' + sub(1) + ')';
       case 'diff': return '(' + sub(0) + ' − ' + sub(1) + ')';
-      case 'group': return 'γ_{' + (n.groupBy || '?') + '; ' + (n.aggs || '?') + '}(' + sub(0) + ')';
+      case 'group': return 'γ_{' + (n.groupBy ? n.groupBy+'; ' : '') + (n.aggs || '?') + '}(' + sub(0) + ')';
       case 'division': return '(' + sub(0) + ' ÷ ' + sub(1) + ')';
       default: return '?';
     }
@@ -495,7 +493,6 @@ declare const nkCardPointer:{
         if (n.kind === 'rename' && !String(n.map || '').trim()) list.push({ level: 'warn', msg: 'ρ 重命名缺少规则。', target: n.id });
         if (n.kind === 'join' && !String(n.cond || '').trim()) list.push({ level: 'err', msg: '⋈ 连接缺少连接条件。', target: n.id });
         if (n.kind === 'group') {
-          if (!String(n.groupBy || '').trim()) list.push({ level: 'warn', msg: 'γ 聚合未指定分组字段。', target: n.id });
           if (!String(n.aggs || '').trim()) list.push({ level: 'err', msg: 'γ 聚合缺少聚合函数。', target: n.id });
         }
         n.children.forEach(walk);

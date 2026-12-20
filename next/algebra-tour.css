@@ -1,0 +1,28 @@
+.nk-tour:not([hidden]){max-height:min(65dvh,580px);overflow:auto;overscroll-behavior:contain}
+.nk-tour .qt-header,.nk-tour .qt-actions,.nk-tour .qt-summary,.nk-tour .qt-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk-tour .qt-header{flex-wrap:nowrap;justify-content:space-between;margin-bottom:10px}
+.nk-tour .qt-header output{margin-bottom:0;min-width:0;max-width:min(52ch,70vw)}
+.nk-tour .qt-header button{flex:none}
+.nk-tour .qt-entry,.nk-tour .qt-result{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;width:min(560px,78vw);overflow-wrap:anywhere;line-height:1.45}
+.nk-tour .qt-comparison{display:grid;gap:3px;padding:8px 10px;background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:8px;font-size:13px}
+.nk-tour .qt-entry textarea{box-sizing:border-box;font:13px/1.5 monospace;width:100%;height:min(185px,24dvh);resize:vertical;padding:10px;overflow:auto;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.nk-tour .qt-error{color:var(--err,var(--ink));font-weight:600}
+.nk-tour .qt-result{padding-block:10px;border-block:1px solid var(--line);margin-bottom:10px}
+.nk-tour .qt-summary,.nk-tour .qt-entry label{font-size:13px}
+.nk-tour .qt-pages{margin-inline-start:auto}
+.nk-tour .qt-scroll{max-height:24dvh;overflow:auto}
+.nk-tour .qt-scroll table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.25;color:var(--ink)}
+.nk-tour .qt-scroll th,.nk-tour .qt-scroll td{padding:5px 8px;white-space:pre;text-align:start}
+.nk-tour .qt-scroll th{position:sticky;top:0;background:var(--surface);font-size:12px}
+.nk-tour .qt-scroll tr:nth-child(even){background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.nk-tour .qt-null{font-style:italic}
+.nk-tour .qt-null,.nk-tour small{font-size:12px;color:var(--ink-2,var(--ink))}
+.nk-tour [data-tour=data]{margin-inline-start:auto}
+.nk-tour select{width:auto}
+@media(max-width:640px){
+ .nk-tour:not([hidden]){padding:10px 12px;bottom:calc(10px + env(safe-area-inset-bottom));max-height:72dvh}
+ .nk-tour .qt-header output{max-width:54vw;font-size:12px}
+ .nk-tour .qt-actions{gap:5px}
+ .nk-tour [data-tour=data]{margin-inline-start:0}
+ .nk-tour .qt-entry,.nk-tour .qt-result{width:min(420px,80vw)}
+}

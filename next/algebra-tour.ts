@@ -1,101 +1,229 @@
+import {h,render,Fragment} from 'vue'
 import type {Translate} from './projects'
-type Node={id:string,kind:string,name:string,cols:string,pred:string,cond:string,children:Node[]}
+import {evaluate,type Expression,type Relation} from './algebra-engine'
+import tourStyle from './algebra-tour.css?inline'
+
 type Labels=Record<string,{sym:string,label:string}>
-// Post-order traversal reads the live query, never replaces an expression
-// and never pretends that the tree contains rows from a running database.
-export function algebraTour(root:HTMLElement,tree:()=>Node,kinds:Labels,t:Translate){
+const pageSize=6
+
+function detail(item:Expression,t:Translate){
+  switch(item.kind){
+    case 'relation':return item.name||t('Name the relation','Dai un nome alla relazione','请填写关系名')
+    case 'select':return t('Filter rows','Filtra righe','筛选行')+' · '+item.pred
+    case 'project':return t('Choose columns','Scegli colonne','选择列')+' · '+item.cols
+    case 'join':return t('Join matching rows','Unisci righe corrispondenti','连接匹配行')+' · '+item.cond
+    case 'product':return t('Pair every row','Combina tutte le righe','列出所有行对')
+    case 'union':return t('Keep rows from either side','Conserva le righe di entrambi gli insiemi','保留任一侧存在的行')
+    case 'intersect':return t('Keep rows in both sets','Conserva le righe comuni','保留两侧共有的行')
+    case 'diff':return t('Keep left-only rows','Conserva le righe solo a sinistra','保留仅左侧存在的行')
+    case 'division':return t('Match every divisor row','Trova le corrispondenze con ogni riga del divisore','匹配除数中的每一行')
+    case 'rename':return t('Rename relation or columns','Rinomina relazione o colonne','重命名关系或列')+' · '+item.map
+    case 'group':return [t('Summarize groups','Riepiloga gruppi','按组汇总'),item.groupBy,item.aggs].filter(Boolean).join(' · ')
+    default:return ''
+  }
+}
+
+// Only generate practice rows on an explicit request. No edits to the model.
+function template(steps:Expression[]){
+  const tables=new Map<string,Record<string,unknown>[]>()
+  for(const node of steps){
+    if(node.kind!=='relation'||!node.name.trim())continue
+    const names=node.cols.split(',').map(s=>s.trim()).filter(Boolean)
+    const rows=[0,1,2].map(i=>Object.fromEntries(names.map(name=>{
+      const sample:Record<string,unknown[]>={sname:['Ada','Luca','Mei'],dept:['CS','Math','CS'],
+        score:node.name==='Enrolls'?[96,85,97]:[81,95,84],cid:['DB','Math','DB']}
+      return [name,Object.hasOwn(sample,name)?sample[name][i]:i+1]
+    })))
+    tables.set(node.name.trim(),rows)
+  }
+  return JSON.stringify(Object.fromEntries(tables),null,2)
+}
+
+export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:Translate){
   const toolbar=root.querySelector<HTMLElement>('.tool-bar')!
   const start=document.createElement('button')
   start.type='button'
   start.className='btn btn--sm'
   start.dataset.tour='start'
-  start.textContent=t('Walk through tree','Esplora albero','分步看查询树')
+  const title=()=>t('Walk through tree','Esplora albero','分步看查询树')
+  start.dataset.i18nSkip=''
+  start.textContent=title()
+  start.setAttribute('aria-expanded','false')
   toolbar.append(start)
   const controls=document.createElement('section')
   controls.dataset.i18nSkip=''
   controls.className='nk-tour'
   controls.hidden=true
   controls.ariaLabel=start.textContent
-  const label=document.createElement('output')
-  label.setAttribute('aria-live','polite')
-  controls.append(label)
-  const buttons=document.createElement('div')
-  controls.append(buttons)
-  root.append(controls)
-  // Clicks in the lesson are not blank canvas clicks.
+  const style=document.createElement('style')
+  style.textContent=tourStyle
+  root.append(style,controls)
+  // Controls inside the lesson must not trigger canvas commands.
   for(const el of [start,controls])el.addEventListener('click',e=>e.stopPropagation())
   const marker=document.createElement('div')
   marker.ariaHidden='true'
   marker.className='nk-tour-marker'
-  function button(id:string,name:string,run:()=>void){
-    const el=document.createElement('button')
-    el.dataset.tour=id
-    el.type='button'
-    el.textContent=name
-    el.className='btn btn--sm'
-    el.onclick=run
-    buttons.append(el)
-    return el
+  let timer=0,index=0,steps:Expression[]=[],running=false
+  let page=0,speed=1,editing=false,source='',draft='',error=''
+  let current:Expression|undefined,results:Map<Expression,Relation>|undefined
+  function button(id:string,name:string,run:()=>void,disabled=false,primary=false){
+    return h('button',{'data-tour':id,type:'button',disabled,onClick:run,
+      class:['btn','btn--sm',primary?'btn--primary':'']},name)
   }
-  let timer=0,index=0,steps:Node[]=[],running=false
-  const back=button('back',t('Back','Indietro','上一步'),()=>show(index-1))
-  const play=button('play','',()=>{running=!running;show(index)})
-  const next=button('next',t('Next','Avanti','下一步'),()=>show(index+1))
-  const speed=document.createElement('select')
-  speed.ariaLabel=t('Speed','Velocità','速度')
-  for(const s of [.5,1,1.5,2])speed.add(new Option(s+'×',String(s)))
-  speed.value='1'
-  speed.onchange=()=>show(index)
-  buttons.append(speed)
-  button('close',t('Close','Chiudi','关闭'),close)
   function close(){
+    const focused=controls.contains(document.activeElement)
     running=false
     clearTimeout(timer)
     controls.hidden=true
+    start.setAttribute('aria-expanded','false')
     steps=[]
+    editing=false
+    draft=''
+    results=undefined
     marker.remove()
+    render(null,controls)
+    if(focused)start.focus({preventScroll:true})
+  }
+  function load(){
+    error=''
+    try{
+      results=evaluate(tree(),draft,t)
+      source=draft
+      editing=false
+      show(0)
+    }catch(e){
+      error=e instanceof Error?e.message:String(e)
+      paint()
+    }
+  }
+  function input(){
+    const names=[...new Set(steps.filter(n=>n.kind==='relation').map(n=>n.name.trim()))]
+    return h('div',{class:'qt-entry'},[
+      h('label',{for:'qt-rows'},t('Paste JSON rows','Incolla righe JSON','粘贴 JSON 数据')+' · '+names.join(', ')),
+      h('textarea',{id:'qt-rows',value:draft,spellcheck:false,autocomplete:'off',autocapitalize:'off',
+        placeholder:'{"Orders":[{"id":1,"price":12}]}',maxlength:500000,
+        onInput:(e:Event)=>{draft=(e.target as HTMLTextAreaElement).value}}),
+      h('small',t('Only in this tab. Rows are neither saved nor shared.','Solo in questa scheda. Le righe non vengono salvate né condivise.','仅在当前页面使用，数据不会保存或共享。')),
+      error?h('div',{class:'qt-error',role:'alert'},error):null,
+      h('div',{class:'qt-actions'},[
+        button('run',t('Run','Esegui','运行'),load,false,true),
+        button('example',t('Fill sample rows','Inserisci dati di esempio','填入示例数据'),()=>{
+          if(draft.trim()&&!confirm(t('Replace the input rows?','Sostituire le righe inserite?','替换已输入的数据？')))return
+          draft=template(steps);error='';paint()
+        },!names.length||steps.some(n=>n.kind==='relation'&&(!n.name.trim()||!n.cols.trim()))),
+        button('cancel',t('Cancel','Annulla','取消'),()=>{editing=false;draft='';show(index)})
+      ])
+    ])
+  }
+  function table(result:Relation){
+    const {rows,columns,join,pushdown}=result
+    const last=Math.max(0,Math.ceil(rows.length/pageSize)-1)
+    const headings=columns.map(c=>c.src&&columns.some(other=>other!==c&&other.name===c.name)?c.src+'.'+c.name:c.name)
+    const start=page*pageSize
+    return h('div',{class:'qt-result',key:index},[
+      h('div',{class:'qt-summary'},[
+        h('strong',index===steps.length-1?t('Result','Risultato','最终结果'):t('Intermediate result','Risultato intermedio','中间结果')),
+        h('span',rows.length+' '+t('rows','righe','行')+' · '+columns.length+' '+t('columns','colonne','列')),
+        last?h('div',{class:'qt-pages'},[
+          button('prev-rows',t('Previous','Indietro','上一页'),()=>{page--;paint()},!page),
+          h('span',(page+1)+' / '+(last+1)),
+          button('next-rows',t('More','Altre','下一页'),()=>{page++;paint()},page===last)
+        ]):null
+      ]),
+      h('div',{class:'qt-scroll',tabindex:'0'},[
+        h('table',[
+          h('thead',[h('tr',headings.map(c=>h('th',{scope:'col'},c)))]),
+          h('tbody',rows.slice(start,start+pageSize).map(row=>h('tr',row.map(v=>
+            h('td',{class:v===null?'qt-null':''},v===null?'NULL':String(v))))))
+        ]),
+        !rows.length?h('small',t('Empty relation','Relazione vuota','空关系')):
+          !columns.length?h('small',t('One empty tuple','Una tupla vuota','一个空元组')):null
+      ]),
+      join?h('small',t('Nested loop pairs','Coppie con ciclo annidato','嵌套循环候选行对')+' '+join.pairs+
+        ' · '+t('Hash lookups','Ricerche hash','哈希查找')+' '+join.probes+
+        ' · '+t('Matches','Corrispondenze','匹配行')+' '+join.matches):null,
+      pushdown?h('div',{class:'qt-comparison'},[
+        h('strong',pushdown.left?t('Filter the left input first','Filtra prima a sinistra','先筛选左表'):
+          t('Filter the right input first','Filtra prima a destra','先筛选右表')),
+        h('span',t('Total input rows before filtering','Righe in ingresso senza filtro','原计划输入总行数')+' '+pushdown.before+' · '+
+          t('With filter pushed down','Con filtro anticipato','筛选下推后')+' '+pushdown.after+' · '+
+          t('Same result verified','Stesso risultato verificato','已验证结果相同'))
+      ]):null
+    ])
+  }
+  function paint(){
+    const item=steps[index],last=index===steps.length-1
+    const result=results?.get(item)
+    const label=(index+1)+' / '+steps.length+'   '+kinds[item.kind].sym+'   '+detail(item,t)
+    const dataLabel=t('Input data','Dati di input','输入数据')
+    render(h(Fragment,null,[
+      h('div',{class:'qt-header'},[
+        h('output',{'aria-live':'polite'},label),
+        button('close',t('Close','Chiudi','关闭'),close)
+      ]),
+      editing?input():result?table(result):null,
+      editing?null:h('div',{class:'qt-actions'},[
+        button('back',t('Back','Indietro','上一步'),()=>show(index-1),index===0),
+        button('play',running?t('Pause','Pausa','暂停'):last?t('Replay','Ripeti','重播'):t('Play','Avvia','播放'),
+          ()=>{running=!running;show(last?0:index)},steps.length===1,true),
+        button('next',t('Next','Avanti','下一步'),()=>show(index+1),last),
+        h('select',{'aria-label':t('Speed','Velocità','速度'),value:String(speed),disabled:steps.length===1,
+          onChange:(e:Event)=>{speed=Number((e.target as HTMLSelectElement).value);show(index)}},
+        [.5,1,1.5,2].map(s=>h('option',{value:String(s)},s+'×'))),
+        button('data',dataLabel,()=>{
+          running=false;clearTimeout(timer);editing=true;error='';draft=source
+          paint();controls.querySelector('textarea')?.focus()
+        }),
+        result&&!last?button('final',t('Result','Risultato','最终结果'),()=>{running=false;show(steps.length-1)}):null
+      ])
+    ]),controls)
   }
   function show(n:number){
     clearTimeout(timer)
     if(!root.isConnected||!steps.length||document.hidden)return close()
     index=Math.min(Math.max(0,n),steps.length-1)
+    page=0
     const item=steps[index],def=kinds[item.kind]
     const node=root.querySelector<HTMLElement>('#raNodes [data-node="'+CSS.escape(item.id)+'"]')
     if(!node||!def)return close()
-    const detail=item.kind==='select'?t('Filter rows','Filtra righe','筛选行')+' · '+item.pred:
-      item.kind==='project'?t('Choose columns','Scegli colonne','选择列')+' · '+item.cols:
-      item.kind==='join'?t('Join matching rows','Unisci righe corrispondenti','连接匹配行')+' · '+item.cond:
-      item.kind==='relation'?item.name:def.sym
-    label.textContent=(index+1)+' / '+steps.length+'   '+def.sym+'   '+detail
     marker.style.left=node.style.left
     marker.style.top=node.style.top
     marker.style.width=node.offsetWidth+'px'
     marker.style.height=node.offsetHeight+'px'
     root.querySelector('#raWorld')!.append(marker)
     window.nkMotion?.enter(marker,'lesson')
-    back.disabled=index===0
-    next.disabled=index===steps.length-1
-    if(next.disabled)running=false
-    play.textContent=running?t('Pause','Pausa','暂停'):next.disabled?t('Replay','Ripeti','重播'):t('Play','Avvia','播放')
-    if(running)timer=window.setTimeout(()=>show(index+1),1800/Number(speed.value))
+    if(index===steps.length-1)running=false
+    paint()
+    const result=controls.querySelector<HTMLElement>('.qt-result')
+    if(result)window.nkMotion?.enter(result,'row')
+    if(running)timer=window.setTimeout(()=>show(index+1),1800/speed)
   }
-  play.onclick=()=>{running=!running;show(next.disabled?0:index)}
   function reset(){
     close()
+    if(current!==tree()){current=tree();source=''}
     start.disabled=tree().kind==='slot'
   }
   start.onclick=()=>{
     if(!controls.hidden)return close()
-    const visit=(node:Node)=>{for(const child of node.children)visit(child);if(node.kind!=='slot')steps.push(node)}
+    const visit=(node:Expression)=>{for(const child of node.children)visit(child);if(node.kind!=='slot')steps.push(node)}
     visit(tree())
     controls.hidden=false
+    start.setAttribute('aria-expanded','true')
     show(0)
     window.nkMotion?.enter(controls,'lesson')
   }
   const abort=new AbortController()
+  window.addEventListener('ddb:lang',()=>{
+    controls.ariaLabel=start.textContent=title()
+    if(!controls.hidden){error='';paint()}
+  },{signal:abort.signal})
   for(const name of ['hashchange','pagehide'])window.addEventListener(name,close,{signal:abort.signal})
-  document.addEventListener('visibilitychange',close,{signal:abort.signal})
-  root.addEventListener('keydown',e=>{if(e.key==='Escape')close()},{signal:abort.signal})
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden&&running){running=false;clearTimeout(timer);paint()}
+  },{signal:abort.signal})
+  root.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!controls.hidden){e.preventDefault();close()}
+  },{signal:abort.signal})
   root.addEventListener('pointerdown',e=>{if((e.target as Element).closest('#raCanvas'))close()},{signal:abort.signal})
-  return {reset,destroy(){close();abort.abort();controls.remove();start.remove()}}
+  return {reset,destroy(){close();abort.abort();controls.remove();start.remove();style.remove()}}
 }
