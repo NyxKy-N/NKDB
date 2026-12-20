@@ -50,25 +50,48 @@ function nearest(rows:Match[],v:number,t:number):Match|undefined{
 }
 export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<string,string|boolean>,geometry:Source,fields:(id:string)=>P[]){
   let token:object|undefined,targets:Index,center:P,width=0,height=0
-  const lines=Array.from({length:3},()=>{
-    const el=document.createElement('i')
-    el.dataset.snapGuide=''
-    el.setAttribute('aria-hidden','true')
-    return el
-  })
-  let last=['','','']
+  // The world may contain tens of thousands of markers. Appending and
+  // removing guide elements there invalidates style for the entire model.
+  // Keep a single viewport-sized, non-interactive overlay outside the world.
+  const sheet=document.createElement('canvas')
+  sheet.width=sheet.height=1
+  sheet.setAttribute('aria-hidden','true')
+  sheet.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:30;opacity:.82;color:var(--accent);'
+  world.parentElement?.append(sheet)
+  const pen=sheet.getContext('2d')
+  type Segment=[number,number,number,number,boolean]
+  let prior=''
   function clear(){
     token=undefined
-    for(const el of lines)el.remove()
-    last=['','','']
+    if(prior){
+      prior=''
+      sheet.width=sheet.height=1
+      delete sheet.dataset.snapGuide
+    }
   }
-  function show(i:number,style:string){
-    if(last[i]===style)return
-    last[i]=style
-    const el=lines[i]
-    if(!style){el.remove();return}
-    el.style.cssText='position:absolute;z-index:30;pointer-events:none;color:var(--accent);opacity:.82;transform-origin:0 0;'+style
-    if(!el.isConnected)world.append(el)
+  function draw(segments:Segment[]){
+    if(!pen||!width||!height)return
+    const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
+    const key=segments.length?[width,height,ratio,...segments].join('|'):''
+    if(key===prior)return
+    prior=key
+    if(!key){
+      pen.clearRect(0,0,width,height)
+      delete sheet.dataset.snapGuide
+      return
+    }
+    const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio)
+    if(sheet.width!==w||sheet.height!==h){
+      sheet.width=w;sheet.height=h
+      sheet.style.width=width+'px';sheet.style.height=height+'px'
+      pen.setTransform(ratio,0,0,ratio,0,0)
+      pen.strokeStyle=getComputedStyle(sheet).color
+    }else pen.clearRect(0,0,width,height)
+    sheet.dataset.snapGuide=''
+    for(const [x,y,a,b,dashed] of segments){
+      pen.setLineDash(dashed?[5,4]:[])
+      pen.beginPath();pen.moveTo(x,y);pen.lineTo(a,b);pen.stroke()
+    }
   }
   function project(e:PointerEvent,id:object,p:P,request:Request){
     const pixels=Number(config.snap??6)
@@ -97,28 +120,30 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
     const raw={x:p.x+center.x,y:p.y+center.y}
     const result={...raw}
     const anchor=request.anchor
-    let angle=''
+    const segments:Segment[]=[]
+    let angle:Segment|undefined
     if(anchor){
       const dx=raw.x-anchor.x,dy=raw.y-anchor.y,d=Math.hypot(dx,dy)
       const step=Math.PI/12,a=Math.round(Math.atan2(dy,dx)/step)*step
       const x=d*Math.cos(a),y=d*Math.sin(a)
       if(d>t&&Math.hypot(dx-x,dy-y)<=t){
         result.x=anchor.x+x;result.y=anchor.y+y
-        angle='left:'+anchor.x+'px;top:'+anchor.y+'px;width:'+d+'px;transform:rotate('+a+'rad);border-top:'+1/v.s+'px dashed'
+        angle=[v.x+anchor.x*v.s,v.y+anchor.y*v.s,v.x+result.x*v.s,v.y+result.y*v.s,true]
       }
     }
-    for(const [i,key] of axes.entries()){
+    for(const key of axes){
       const match=nearest(targets[key],raw[key],t)
       if(match){
-        if(Math.abs(result[key]-match.value)>.5)angle=''
+        if(Math.abs(result[key]-match.value)>.5)angle=undefined
         result[key]=match.value
       }
-      const border=(1/v.s)+'px '+(match?.gap?'dashed':'solid')
-      show(i,!match?'':key==='x'?'left:'+match.line+'px;top:'+(-v.y/v.s)+'px;height:'+height/v.s+'px;border-left:'+border:
-        'top:'+match.line+'px;left:'+(-v.x/v.s)+'px;width:'+width/v.s+'px;border-top:'+border)
+      if(!match)continue
+      const line=Math.round(match.line*v.s+v[key])+.5
+      segments.push(key==='x'?[line,0,line,height,match.gap]:[0,line,width,line,match.gap])
     }
-    show(2,angle)
+    if(angle)segments.push(angle)
+    draw(segments)
     return {x:result.x===raw.x?p.x:result.x-center.x,y:result.y===raw.y?p.y:result.y-center.y}
   }
-  return {project,clear}
+  return {project,clear,destroy(){clear();sheet.remove()}}
 }
