@@ -1,4 +1,5 @@
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
+import {review} from './model-review'
 import {bindDraft} from './draft-lifecycle'
 import {render} from 'vue'
 import {createPlacement,type Cache} from './er-placement'
@@ -9,7 +10,7 @@ import {attributeLayer} from './attribute-layer'
 import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
 import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
 declare const DDB:Runtime
-declare const WS:{t:Translate,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
+declare const WS:{t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
 declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model)=>Schema}
 declare const __EXAM__:boolean
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
@@ -745,8 +746,21 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
       const cnt = $('#erCheckCnt');
       let checks:Issue[] = [];
+      let extra:ReturnType<typeof review>|undefined
       try {
         checks = ERSCHEMA.checks(state.model)
+        const model=state.model
+        const ignored=WS.json<string[]>('optionalChecksOff',[])
+        extra=review(model,WS.t,{
+          ignored:Array.isArray(ignored)?ignored:[],
+          save(rules){WS.set('optionalChecksOff',rules);renderChecks()},
+          apply(){
+            if(model!==state.model||root.inert||!root.isConnected)return
+            commitChange();refresh()
+          },
+          editable:()=>model===state.model&&!root.inert&&root.isConnected
+        })
+        checks.push(...extra.issues)
         const nested=(owner:Owner,ntype:string)=>{
           for(const a of owner.attributes){
             if(!a.composite&&!a.children?.length)continue
@@ -769,14 +783,14 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         checks.push({level:'err',msg:WS.t('Validation incomplete. Check imported data.','Controllo incompleto. Verifica i dati importati.','检查未完成，请核对导入数据。')})
       }
       issueCount=checks.length
-      const issues = checks.filter(function (c) { return c.level !== 'info'; });
+      const issues = checks.filter(c=>c.level==='err'||c.level==='warn');
       if (cnt) {
         if(cnt.textContent!==String(issues.length))cnt.textContent=String(issues.length);
         cnt.style.background = issues.length ? 'var(--danger-soft)' : 'var(--surface-2)';
         cnt.style.color = issues.length ? 'var(--danger)' : 'var(--muted)';
       }
       if(state.tab!=='checks')return;
-      return panels.checks(state.model,checks,state.schema?.tables?.length||0);
+      return panels.checks(state.model,checks,state.schema?.tables?.length||0,extra?.controls());
 
     }
     }

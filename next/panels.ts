@@ -1,4 +1,4 @@
-import {h,render} from 'vue'
+import {h,render,type VNode} from 'vue'
 import {mountEdges} from './edges'
 type Item={id:string,name:string}
 type Model={entities:(Item&{attributes:unknown[]})[],relationships:(Item&{participants:unknown[]})[],isas:(Item&{childIds:string[]})[]}
@@ -48,7 +48,7 @@ function mountPanels(root:HTMLElement,t:Translate){
       // A fragment keeps existing delegated editor actions and list styling.
       render(h(Fragment,null,rows.length?rows:[h('div',{class:'hint'},t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。'))]),tree)
     },
-    checks(m:Model,issues:Issue[],tables:number){
+    checks(m:Model,issues:Issue[],tables:number,options?:VNode){
       const stats=[
         [t('Entities','Entità','实体'),m.entities.length],
         [t('Relationships','Relazioni','关系'),m.relationships.length],
@@ -59,8 +59,9 @@ function mountPanels(root:HTMLElement,t:Translate){
       render(h('div',{class:'insp'},[
         h('div',{class:'insp-section'},[
           h('div',{class:'insp-title'},[t('Model checks','Controlli del modello','模型检查')+' ',h('span',{class:'hint'},issues.length)]),
+          options,
           issues.length?h('div',{class:'check-list'},issues.map(c=>h('div',{class:['check-item',c.level]},[
-            h('span',{class:'cdot'}),h('span',{class:'cmsg'},c.msg),
+            h('span',{class:'cdot'}),h('span',{class:'cmsg'},[h('small',{class:'hint'},(c.level==='err'?t('Error','Errore','错误'):c.level==='warn'?t('Warning','Avviso','警告'):c.level==='suggestion'?t('Suggestion','Suggerimento','建议'):t('Info','Info','信息'))+' · '),c.msg]),
             c.target?h('button',{class:'cgo',...locate(c.target)},t('Locate','Trova','定位')):null
           ]))):h('div',{class:'check-ok'},t('✓ No issues found.','✓ Nessun problema.','✓ 没有发现问题。'))
         ]),
