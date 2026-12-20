@@ -1,8 +1,9 @@
+import {draftPort} from './draft-port'
 type StoragePort=Pick<Storage,'getItem'|'setItem'|'removeItem'>
 type Entry={name:string,savedAt:number}
 const PREFIX='designerdb:v1:'
 function port():StoragePort{
-  return (window as Window & {nkDisk?:{storage:StoragePort}}).nkDisk?.storage||localStorage
+  return (window as Window & {nkDisk?:{storage:StoragePort}}).nkDisk?.storage||draftPort(localStorage)
 }
 
 function records(storage:StoragePort,kind:string):Entry[]{

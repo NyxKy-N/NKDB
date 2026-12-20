@@ -1,3 +1,4 @@
+import {draftPort} from './draft-port'
 import {compareDiagram} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
@@ -18,7 +19,7 @@ declare const window:Window & typeof globalThis & {
 (() => {
   'use strict';
   const disk=window.nkDisk;
-  const localStorage=disk?.storage||window.localStorage;
+  const localStorage=disk?.storage||draftPort(window.localStorage);
 
   const t = (en:string,it:string,zh:string) => ({ it, zh } as Record<string,string>)[document.documentElement.lang.slice(0, 2)] || en;
   const key = 'deepdb:2:',

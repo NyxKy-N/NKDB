@@ -1,3 +1,4 @@
+import {draftPort} from './draft-port'
 import {imported,mergeWorkspaces} from './import-workspaces'
 import {invoke,isTauri} from '@tauri-apps/api/core'
 type Entry={key:string,revision:number,value:string|null}
@@ -86,7 +87,7 @@ async function init(){
     if(!rows.length){
       const legacy=await openDB('deepDB-studio')
       try{
-        for(const k of Object.keys(raw).filter(isProject))changes.push({key:k,revision:0,value:raw.getItem(k)})
+        for(const k of Object.keys(raw).filter(isProject))changes.push({key:k,revision:0,value:draftPort(raw).getItem(k)})
         for(const [k,v] of await files(legacy))changes.push({key:'file:'+k,revision:0,value:encode(k,v)})
       }finally{legacy.close()}
     }

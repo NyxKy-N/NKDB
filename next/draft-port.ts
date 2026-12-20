@@ -1,0 +1,72 @@
+import {deflateSync,inflateSync} from 'fflate'
+
+// The project interchange format stays plain JSON. This encoding is local
+// to the browser draft slot, only after an oversized plain write fails.
+const prefix='NKDB-DRAFT-1:'
+const limit=64*1024*1024
+const large=5*1024*1024
+function checksum(bytes:Uint8Array){
+  let a=1,b=0
+  for(let i=0;i<bytes.length;i++){a=(a+bytes[i])%65521;b=(b+a)%65521}
+  return (b*65536+a).toString(16)
+}
+function encode(text:string){
+  const bytes=new TextEncoder().encode(text)
+  if(bytes.length>limit)throw Error('Draft too large')
+  const data=deflateSync(bytes,{level:1})
+  let base=''
+  // Chunks are multiples of three so only the last may contain padding.
+  for(let i=0;i<data.length;i+=24576)
+    base+=btoa(String.fromCharCode(...data.subarray(i,i+24576)))
+  return prefix+bytes.length+':'+checksum(bytes)+':'+base
+}
+function decode(raw:string){
+  const [length,hash,data,extra]=raw.slice(prefix.length).split(':')
+  const n=Number(length)
+  if(!Number.isSafeInteger(n)||n<=0||n>limit||!data||extra!==undefined)throw Error('Invalid compressed draft')
+  const binary=atob(data),input=new Uint8Array(binary.length)
+  for(let i=0;i<input.length;i++)input[i]=binary.charCodeAt(i)
+  const bytes=inflateSync(input,{out:new Uint8Array(n+1)})
+  if(bytes.length!==n||checksum(bytes)!==hash)throw Error('Damaged draft')
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+}
+const cache=new WeakMap<Storage,Storage>()
+export function draftPort(raw:Storage){
+  const found=cache.get(raw)
+  if(found)return found
+  let last='',value=''
+  function get(k:string){
+    const stored=raw.getItem(k)
+    if(!k.startsWith('designerdb:v1:draft:')||!stored?.startsWith(prefix))return stored
+    if(last!==stored){
+      value=decode(stored)
+      last=stored
+    }
+    return value
+  }
+  function put(k:string,v:string){
+    if(!k.startsWith('designerdb:v1:draft:'))return raw.setItem(k,v)
+    // Refuse to overwrite a corrupt compressed slot, even after a failed load.
+    if(raw.getItem(k)?.startsWith(prefix))get(k)
+    try{
+      raw.setItem(k,v)
+      last=value=''
+    }catch(error){
+      if(v.length<large||!(error instanceof DOMException)||error.name!=='QuotaExceededError')throw error
+      const packed=encode(v)
+      if(decode(packed)!==v)throw Error('Draft verification failed')
+      // One atomic replacement. Never remove the previous slot to make room.
+      raw.setItem(k,packed)
+      last=packed
+      value=v
+    }
+  }
+  const port=new Proxy(raw,{get(target,key){
+    if(key==='getItem')return get
+    if(key==='setItem')return put
+    const v=Reflect.get(target,key,target)
+    return typeof v==='function'?v.bind(target):v
+  }})
+  cache.set(raw,port)
+  return port
+}
