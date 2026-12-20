@@ -19,14 +19,19 @@ with sync_playwright() as pw:
         view:{x:50,y:50,s:0.35}}))throw Error('seed')
       location.hash='#/tools/er'
     }""")
-    page.locator('#erTabs [data-tab=checks]').click()
-    page.locator('#erTabChecks .cgo[data-attr-id=d]').click()
-    page.wait_for_function("""()=>{
-      const leaf=document.querySelector('#erAttrNodes [data-attr-id=d]').getBoundingClientRect()
-      const box=document.querySelector('#erCanvas').getBoundingClientRect()
-      return Math.abs(leaf.x+leaf.width/2-box.x-box.width/2)<20 &&
-        Math.abs(leaf.y+leaf.height/2-box.y-box.height/2)<20
-    }""")
+    page.wait_for_selector('#erTabs')
+    if os.environ.get('NKDB_TEST_EDITION') == 'exam':
+        # No model coaching in Exam. Structural checks on archive import still apply.
+        assert not page.locator('#erTabs [data-tab=checks]').count()
+    else:
+        page.locator('#erTabs [data-tab=checks]').click()
+        page.locator('#erTabChecks .cgo[data-attr-id=d]').click()
+        page.wait_for_function("""()=>{
+          const leaf=document.querySelector('#erAttrNodes [data-attr-id=d]').getBoundingClientRect()
+          const box=document.querySelector('#erCanvas').getBoundingClientRect()
+          return Math.abs(leaf.x+leaf.width/2-box.x-box.width/2)<20 &&
+            Math.abs(leaf.y+leaf.height/2-box.y-box.height/2)<20
+        }""")
     page.evaluate("location.hash='#/tools/projects'")
     page.locator('.ws-cards .ws-fold summary').first.click()
     page.locator('[data-do^="diagnose:"]').first.click()
