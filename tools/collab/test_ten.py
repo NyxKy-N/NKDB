@@ -112,7 +112,7 @@ async def run(port):
         if os.getenv("NKDB_TEST_NETWORK") == "lost-hello":
             assert any(v[5] > 0 for v in phases), "First discovery retry was not exercised"
         compact=await h.evaluate("DDB.room.diagnostics().metrics.compactSeeds")
-        if os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
+        if not seed and os.getenv("NKDB_TEST_NETWORK") == "no-decompression":
             assert compact and any(v[5] for v in phases), "Raw seed fallback was not exercised"
         print("Guest timing and per-profile WebSocket bytes",
               dict(first_peer_ms=[v[0] for v in phases], initial_sync_ms=[v[1] for v in phases],

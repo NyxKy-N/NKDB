@@ -1652,7 +1652,9 @@ window.startCollab = async function (ui, invite) {
         fragmentSeen=performance.now();
         // An older WebView may lack gzip streams. Retry a compact seed
         // once, directly, without waiting for the fragment watchdog.
-        if(frame[1]===1 && !globalThis.DecompressionStream && !rawRequested){
+        // Never discard the first fragment of a multipart transfer.
+        if(frame[1]===1 && !globalThis.DecompressionStream && !rawRequested &&
+           frame.length>=14 && new DataView(frame.buffer,frame.byteOffset).getUint32(6)===frame.length-14){
           rawRequested=true;
           metrics.joinRetries++;
           hello(id);

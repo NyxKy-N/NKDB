@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "build": "esbuild session.js --bundle --platform=browser --minify --legal-comments=linked --outfile=../../assets/js/sync.min.js"
+    "build": "esbuild session.js --bundle --platform=browser --minify --legal-comments=linked --outfile=../../assets/js/sync.min.js && node notices.mjs"
   },
   "keywords": [],
   "author": "",
   "type": "module",
   "dependencies": {
     "esbuild": "^0.28.2",
+    "fflate": "0.8.4",
     "mqtt": "^5.18.0",
     "yjs": "^13.6.33"
   },

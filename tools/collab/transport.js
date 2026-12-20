@@ -1,3 +1,4 @@
+import { Gunzip } from 'fflate';
 // Room keys are never stored. Each checkpoint is useful only with the invite.
 export async function checkpoint(room, key, bytes) {
   if (!globalThis.indexedDB) throw Error('Room storage unavailable');
@@ -51,6 +52,29 @@ async function gzip(bytes, Stream) {
     chunks.push(part);
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+// Large seeds and later updates are always eligible for compression. A
+// repeated HELLO cannot force an older sender to emit uncompressed chunks.
+// Feed short segments so the output limit is checked while inflating, not
+// after allocating a buffer sized from the sender's gzip trailer.
+function inflateBounded(bytes) {
+  const chunks = [];
+  let total = 0;
+  const stream = new Gunzip((chunk) => {
+    total += chunk.length;
+    if (total > limit) throw Error('Payload too large');
+    if (chunk.length) chunks.push(chunk);
+  });
+  for (let offset = 0; offset < bytes.length; offset += 1024) {
+    stream.push(bytes.subarray(offset, offset + 1024), offset + 1024 >= bytes.length);
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return result;
 }
 export async function frames(bytes, threshold=4096) {
   if (bytes.length > limit) throw Error('Payload too large');
@@ -110,7 +134,9 @@ export function assembly() {
       v.data.set(frame.subarray(14), offset);
       if (v.seen.size !== Math.ceil(n / size)) return;
       pool.delete(key);
-      return v.gzip ? gzip(v.data, DecompressionStream) : v.data;
+      if (!v.gzip) return v.data;
+      if (v.gzip !== 1) throw Error('Unknown compression');
+      return globalThis.DecompressionStream ? gzip(v.data, DecompressionStream) : inflateBounded(v.data);
     },
   };
 }
