@@ -186,6 +186,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     /* ---------- 草稿自动保存（刷新后仍保留） ---------- */
     let draftTimer:number|undefined;
+    let draftDeadline=0;
     let personal:Draft|null = null, board:ReturnType<typeof boardTools>, composing=false;
     root.addEventListener('compositionstart',()=>composing=true,{signal});
     root.addEventListener('compositionend',()=>composing=false,{signal});
@@ -272,14 +273,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         live.update();
         if (live.undo) updateToolbar();
       }
-      clearTimeout(draftTimer);draftTimer=undefined;
-      if (live.guest) return;
-      draftTimer = setTimeout(saveSettledDraft, 200);
+      clearTimeout(draftTimer);
+      if (live.guest) { draftTimer=undefined; return; }
+      // Continuous wheel/keyboard events must not starve a committed edit.
+      // Keep the original deadline even while the quiet period restarts.
+      const now=performance.now()
+      if(draftTimer===undefined)draftDeadline=now+1200
+      draftTimer = setTimeout(saveSettledDraft, Math.max(0,Math.min(200,draftDeadline-now)));
     }
     function saveSettledDraft(){
       // Never persist an intermediate drag that can still be cancelled.
       // Explicit flushes on lifecycle transitions bypass this delay.
-      if(heavyScene() && (drag || attrDrag || board?.busy())){
+      if(drag || attrDrag || (heavyScene() && board?.busy())){
         draftTimer=setTimeout(saveSettledDraft,120)
         return
       }

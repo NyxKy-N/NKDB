@@ -43,7 +43,30 @@ with sync_playwright() as pw:
     }""")
     page.locator('.er-entity-name').first.dblclick()
     page.wait_for_selector('#erNodes [contenteditable=true]')
+    # During IME conversion browsers may emit Enter without isComposing.
+    editor=page.locator('#erNodes [contenteditable=true]')
+    editor.evaluate("""el=>{
+      el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+      el.textContent='课程信息'
+      el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+      if(!el.isContentEditable)throw Error('committed during composition')
+      el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))
+    }""")
+    page.keyboard.press('Enter')
+    assert page.locator('.er-entity-name').first.inner_text()=='课程信息'
+    page.locator('.er-entity-name').first.dblclick()
     page.keyboard.press('Escape')
+    page.evaluate("""()=>{
+      const origin=document.querySelector('[data-act=add-entity]')
+      origin.focus()
+      DDB.ui.modal({title:'Focus',body:'<button tabindex="-1">skip</button><div contenteditable="true">editable</div><div inert><button>inert</button></div>'})
+    }""")
+    page.keyboard.press('Shift+Tab')
+    assert page.evaluate('document.activeElement.isContentEditable')
+    page.keyboard.press('Tab')
+    assert page.evaluate("document.activeElement.hasAttribute('data-close')")
+    page.keyboard.press('Escape')
+    assert page.evaluate("document.activeElement.dataset.act==='add-entity'")
     assert not errors,errors
     print('PASS retained attribute rename, add, undo, redo, raster')
     browser.close()

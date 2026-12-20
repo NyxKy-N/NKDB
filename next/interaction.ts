@@ -66,7 +66,7 @@ function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,
   const controller=new AbortController()
   const signal=controller.signal
   const text=()=>span.textContent?.trim()||''
-  let streamed=old
+  let streamed=old,composing=false
   function publish(value:string){
     if(live.active&&value&&value!==streamed){
       streamed=value
@@ -90,13 +90,14 @@ function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,
   },{capture:true,signal})
   span.addEventListener('keydown',e=>{
     e.stopPropagation()
-    if(!e.isComposing&&(e.key==='Enter'||e.key==='Escape')){
+    if(!composing&&!e.isComposing&&e.keyCode!==229&&(e.key==='Enter'||e.key==='Escape')){
       e.preventDefault()
       finish(e.key==='Enter')
     }
   },{signal})
-  span.addEventListener('input',e=>{if(!(e as InputEvent).isComposing)publish(text())},{signal})
-  span.addEventListener('compositionend',()=>publish(text()),{signal})
+  span.addEventListener('compositionstart',()=>{composing=true},{signal})
+  span.addEventListener('input',e=>{if(!composing&&!(e as InputEvent).isComposing)publish(text())},{signal})
+  span.addEventListener('compositionend',()=>{composing=false;publish(text())},{signal})
   span.addEventListener('blur',()=>finish(true),{signal})
 }
 const nkInteraction={paint,select,move,rename}

@@ -92,19 +92,20 @@ const toastHost = function () { return document.getElementById('toastHost'); };
 /* 记住最近一次按下的按钮：所有弹窗默认从它里面长出来 */
 let lastTrigger:Element|null = null;
 let lastTriggerRect:DOMRect|null = null;
-document.addEventListener('pointerdown', function (e) {
-  const t = e.target instanceof Element ? e.target.closest('button, a, [role="button"]') : null;
-  if (t) {
-    lastTrigger = t;
-    try { lastTriggerRect = t.getBoundingClientRect(); } catch (err) { lastTriggerRect = null; }
-  }
-}, true);
-document.addEventListener('click', function (e) {
-  const t = e.target instanceof Element ? e.target.closest('button, a, [role="button"]') : null;
-  if (!t) return;
-  lastTrigger = t;
-  try { lastTriggerRect = t.getBoundingClientRect(); } catch (err) { lastTriggerRect = null; }
-}, true);
+function rememberTrigger(e:Event) {
+  const button=e.target instanceof Element?e.target.closest('button,a,[role="button"]'):null
+  if(!button)return
+  lastTrigger=button
+  lastTriggerRect=button.getBoundingClientRect()
+}
+document.addEventListener('pointerdown',rememberTrigger,true)
+// Keyboard or programmatic activation does not have a preceding pointerdown.
+document.addEventListener('click',e=>{if(!e.detail)rememberTrigger(e)},true)
+function dialogOrigin(){
+  const active=document.activeElement
+  return active instanceof HTMLElement && active!==document.body && !active.closest('#modalHost')
+    ? active : lastTrigger
+}
 
 let dismissPrevious:(()=>void)|undefined
 const ui = {
@@ -159,7 +160,7 @@ const ui = {
       let settled = false;
       const done = function (v:boolean) { if (!settled) { settled = true; resolve(v); } };
       ui.modal({
-        origin: o.origin || lastTrigger,
+        origin: o.origin || dialogOrigin(),
         title: o.title || '请确认',
         body: '<p style="font-size:13.5px;color:var(--ink-2)">' + util.esc(o.message || '') + '</p>',
         actions: [
@@ -177,7 +178,7 @@ const ui = {
       let settled = false;
       const done = function (v:string|null) { if (!settled) { settled = true; resolve(v); } };
       const m = ui.modal({
-        origin: o.origin || lastTrigger,
+        origin: o.origin || dialogOrigin(),
         title: o.title || '请输入',
         body: '<label class="field"><span>' + util.esc(o.label || '名称') + '</span>' +
           '<input type="text" id="uiPromptInput" value="' + util.esc(o.value || '') + '" placeholder="' + util.esc(o.placeholder || '') + '"></label>' +
@@ -213,8 +214,8 @@ const ui = {
       return '<button class="btn ' + (a.primary ? 'btn--primary' : '') + (a.danger ? 'btn--danger' : '') + '" data-act="' + i + '">' + util.esc(a.label) + '</button>';
     }).join('');
     back.innerHTML =
-      '<div class="modal' + (o.wide ? ' modal--wide' : '') + '" role="dialog" aria-modal="true">' +
-        '<div class="modal-head"><h3>' + util.esc(o.title || '') + '</h3><button class="icon-btn" data-close aria-label="关闭">✕</button></div>' +
+      '<div class="modal' + (o.wide ? ' modal--wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="nk-dialog-title">' +
+        '<div class="modal-head"><h3 id="nk-dialog-title">' + util.esc(o.title || '') + '</h3><button class="icon-btn" data-close aria-label="关闭">✕</button></div>' +
         '<div class="modal-body">' + (o.body || '') + '</div>' +
         (actions ? '<div class="modal-foot">' + actions + '</div>' : '') +
       '</div>';
@@ -223,7 +224,7 @@ const ui = {
 
     /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
     let originRect:DOMRect|null = null;
-    const trigger = o.origin || lastTrigger;
+    const trigger = o.origin || dialogOrigin();
     if (trigger && trigger.getBoundingClientRect) originRect = trigger.getBoundingClientRect();
     else if (!o.origin && lastTriggerRect) originRect = lastTriggerRect;
     const panel = back.querySelector<HTMLElement>('.modal')!;
@@ -246,10 +247,12 @@ const ui = {
     }
     dismissPrevious=close
     function onKey(e:KeyboardEvent){
-      if(e.isComposing||e.defaultPrevented)return
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented)return
       if(e.key==='Escape'){e.preventDefault();close();return}
       if(e.key!=='Tab')return
-      const els=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[tabindex="0"]')).filter(el=>el.getClientRects().length)
+      const els=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[contenteditable="true"],[tabindex="0"]')).filter(el=>
+        el.tabIndex!==-1 || el.isContentEditable && !el.hasAttribute('tabindex')
+      ).filter(el=>!el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility==='visible')
       if(!els.length)return
       const index=els.indexOf(document.activeElement as HTMLElement)
       if(index===-1||(e.shiftKey?index===0:index===els.length-1)){
@@ -271,11 +274,10 @@ const ui = {
       const btn = back.querySelector('[data-act="' + i + '"]');
       if (btn) btn.addEventListener('click', function () { a.onClick(close, back); });
     });
-    const modalEl = back.querySelector<HTMLElement>('.modal')!;
     window.nkMotion?.enter(panel,'dialog',originRect)
     if(closeBtn instanceof HTMLElement)closeBtn.focus({preventScroll:true})
-    if (o.onMount) o.onMount(modalEl, close);
-    return modalEl;
+    if (o.onMount) o.onMount(panel, close);
+    return panel;
   }
 };
 

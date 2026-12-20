@@ -142,18 +142,19 @@ def measure(page, url, size):
     assert not errors,errors
     return dict(mode=mode,size=size,topology=topology,cpuRate=rate,**{k:round(v,2) for k,v in stats.items()})
 
-if len(sys.argv)<2:
-    raise SystemExit("Usage: python next/bench_rc.py BUILD_DIR [ENTITY_COUNT ...]")
-sizes=list(map(int,sys.argv[2:])) or [2500,5000]
-if len(sys.argv)==2:
-    os.environ.setdefault("NKDB_BENCH_FRAMES","240")
+if __name__ == '__main__':
+    if len(sys.argv)<2:
+        raise SystemExit("Usage: python next/bench_rc.py BUILD_DIR [ENTITY_COUNT ...]")
+    sizes=list(map(int,sys.argv[2:])) or [2500,5000]
+    if len(sys.argv)==2:
+        os.environ.setdefault("NKDB_BENCH_FRAMES","240")
 
-with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=sys.argv[1])) as server, sync_playwright() as pw:
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    browser=pw.chromium.launch(channel='chrome',args=['--enable-precise-memory-info'])
-    for size in sizes:
-        page=browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
-        print(json.dumps(measure(page,'http://127.0.0.1:%s/'%server.server_port,size)),flush=True)
-        page.close()
-    browser.close()
-    server.shutdown()
+    with http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Static,directory=sys.argv[1])) as server, sync_playwright() as pw:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        browser=pw.chromium.launch(channel='chrome',args=['--enable-precise-memory-info'])
+        for size in sizes:
+            page=browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
+            print(json.dumps(measure(page,'http://127.0.0.1:%s/'%server.server_port,size)),flush=True)
+            page.close()
+        browser.close()
+        server.shutdown()

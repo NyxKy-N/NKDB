@@ -27,6 +27,19 @@ export function openMonitor(trigger:HTMLElement){
   target.append(host)
   const rows=shallowRef<[string,string][]>([])
   let samples:number[]=[],last=0,frame=0,lastPaint:number|undefined,interval=0
+  const longReport=shallowRef('')
+  let longCount=0,longest=0
+  if(typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes?.includes('longtask')){
+    const observer=new PerformanceObserver(list=>{
+      if(document.hidden)return
+      for(const row of list.getEntries()){
+        longCount++
+        longest=Math.max(longest,row.duration)
+      }
+    })
+    observer.observe({type:'longtask'})
+    signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
+  }
   const t=WS.t
   function report(){
     if(!host.isConnected){close();return}
@@ -51,6 +64,7 @@ export function openMonitor(trigger:HTMLElement){
         [t('Sent','Inviati','已发送'),bytes(m.sentBytes)],
         [t('Received','Ricevuti','已接收'),bytes(m.receivedBytes)])
     }else results.push(['P2P',t('Not connected','Non connesso','未连接')])
+    longReport.value=longCount?t('Long tasks · max','Attività lunghe · max','长任务 · 最长')+' '+longCount+' · '+ms(longest):''
     rows.value=results
   }
   function tick(now:number){
@@ -64,7 +78,7 @@ export function openMonitor(trigger:HTMLElement){
   function visibility(){
     cancelAnimationFrame(frame)
     clearInterval(interval)
-    last=0;samples=[]
+    last=0;samples=[];longCount=0;longest=0
     if(document.hidden)return
     report()
     if(!signal.aborted){
@@ -90,7 +104,8 @@ export function openMonitor(trigger:HTMLElement){
     h('header',[h('strong',monitorLabel()),
       action(t('Switch side','Cambia lato','切换位置'),()=>host.classList.toggle('nk-perf-left'),'⇄'),
       action(t('Close','Chiudi','关闭'),close,'×')]),
-    h('dl',rows.value.flatMap(([label,value])=>[h('dt',label),h('dd',value)]))
+    h('dl',rows.value.flatMap(([label,value])=>[h('dt',label),h('dd',value)])),
+    longReport.value?h('small',longReport.value):null
   ])
   closeCurrent=close
   window.nkRenderSample=start=>{lastPaint=performance.now()-start}
