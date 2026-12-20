@@ -1,3 +1,4 @@
+import {sameSnapshot} from '../tools/collab/snapshot'
 import {fields} from './field-tree'
 import {impactPreview,removeFieldKeys} from './er-impact'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
@@ -190,6 +191,24 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     let personal:Draft|null = null, board:ReturnType<typeof boardTools>, composing=false;
     root.addEventListener('compositionstart',()=>composing=true,{signal});
     root.addEventListener('compositionend',()=>composing=false,{signal});
+    // A disconnected entity insertion cannot change an existing stem, route
+    // or hit target. Retain the old row objects that those layers reference.
+    // Reordering, dependencies and any concurrent edits take the full path.
+    function isolatedInsert(next:Model){
+      const prev=state.model
+      if(!heavyScene()||dirty||next.entities.length<=prev.entities.length||
+         next.entities.length-prev.entities.length>64)return false
+      const extra=next.entities.slice(prev.entities.length)
+      if(extra.some(e=>e.attributes.length||e.fks.length||nodeById.has(e.id)))return false
+      const ids=new Set(extra.map(e=>e.id))
+      if(ids.size!==extra.length||next.relationships.some(r=>r.participants.some(p=>ids.has(p.entityId)))||
+         next.isas.some(i=>ids.has(i.id)||i.parentId&&ids.has(i.parentId)||i.childIds.some(id=>ids.has(id))))return false
+      if(!sameSnapshot(prev,{...next,entities:next.entities.slice(0,prev.entities.length)}))return false
+      next.entities=prev.entities.concat(extra)
+      next.relationships=prev.relationships
+      next.isas=prev.isas
+      return true
+    }
     let deferredPaint=false
     const live = DDB.liveShare(root.querySelector<HTMLButtonElement>('[data-act=live]'), {
       normalizesInput:true,
@@ -216,6 +235,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       lock() { pushNow();root.inert = true; },
       set(model, first) {
         const next = normalize(model);
+        const isolated=!first&&isolatedInsert(next)
         if (first) {
           deferredPaint=false
           personal = { model: state.model, view: { ...state.view } };
@@ -230,7 +250,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         dirty = false;
         state.model = next;
         roomEdited=true
-        refresh(first?{fit:true}:undefined);
+        refresh(first?{fit:true}:{isolated});
         if(binding&&input){
           const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
           if(field){
@@ -381,22 +401,17 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         y: (r.height / 2 - state.view.y) / state.view.s
       };
     }
-    function fitView(forceMin?:number,animate=false,viewport?:Pick<DOMRect,"width"|"height">) {
-      const list = allNodes();
-      if (!list.length) {
-        state.view = { x: 40, y: 30, s: 1 };
-        applyView();
-        return;
-      }
+    function fitView(forceMin?:number,animate=false,viewport?:Pick<DOMRect,"width"|"height">,geometry?:Geometry) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      list.forEach(function (it) {
-        if (it.ntype === 'isa') return;
-        const {w,h}=nkSize.size(it.ntype,clipLabel(it.node.name,14))
-        minX = Math.min(minX, it.node.x);
-        minY = Math.min(minY, it.node.y);
-        maxX = Math.max(maxX, it.node.x + w);
-        maxY = Math.max(maxY, it.node.y + h);
-      });
+      const boxes=geometry??computeGeo()
+      for(const id in boxes){
+        const {x,y,w,h,ntype}=boxes[id]
+        if(ntype==='isa')continue
+        minX=Math.min(minX,x-w/2)
+        minY=Math.min(minY,y-h/2)
+        maxX=Math.max(maxX,x+w/2)
+        maxY=Math.max(maxY,y+h/2)
+      }
       if (!isFinite(minX)) { state.view = { x: 40, y: 30, s: 1 }; applyView(); return; }
       // 属性小球同样参与取景（它们连在实体/关系周围，会比节点本身更靠外）
       visitBounds(({x,y,w,h})=>{
@@ -643,9 +658,16 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return chars.slice(0, max || 14).join('') + '\u2026';
     }
     function relWidth(name:string) {return nkSize.size('relationship',name).w}
-    function renderNodes() {
+    function renderNodes(geometry?:Geometry) {
       const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById);
-      for(const row of shapes)board.track(row.node,row.x,row.y)
+      for(const row of shapes){
+        board.track(row.node,row.x,row.y)
+        if(geometry){
+          const {model,w,h,rel}=row
+          geometry[model.id]={x:model.x+w/2,y:model.y+h/2,w,h,ntype:rel?'relationship':'entity'}
+        }
+      }
+      if(geometry)for(const {id,x,y} of state.model.isas)geometry[id]={x,y,w:0,h:0,ntype:'isa'}
       renderAttrNodes();
       window.nkMotion?.scene(shapes.length,attrElements.size,state.model.relationships.length+state.model.isas.length)
       nodeSheet?.setNodes(shapes);
@@ -877,7 +899,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
     }
-    type FrameOptions=Refresh&{fit?:boolean,synced?:boolean}
+    type FrameOptions=Refresh&{fit?:boolean,synced?:boolean,isolated?:boolean}
     function refresh(opts?:FrameOptions) {
       const sample=window.nkRenderSample
       if(!sample)return indexedPaint(refreshView,opts)
@@ -891,9 +913,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const viewport=opts.fit?board.viewport():undefined
       normalizeSelection();
       const pruned=pruneFks();
-      renderNodes();
-      if(viewport)paintEdges(undefined,undefined,undefined,()=>fitView(undefined,false,viewport))
-      else drawEdges();
+      const geometry:Geometry|undefined=opts.isolated&&!pruned?undefined:Object.create(null)
+      renderNodes(geometry);
+      if(viewport)paintEdges(geometry,undefined,undefined,()=>fitView(undefined,false,viewport,geometry))
+      else if(!geometry)board.paint()
+      else drawEdges(geometry);
       renderOutline();
       if (!__EXAM__) {
       rebuildOutputs();
@@ -1006,8 +1030,21 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       for(const [i,j] of placementOffsets)if(!blocked[(i+10)*21+j+10])return {x:x+i*285,y:y+j*195};
       return {x:right+350,y};
     }
-    function addEntity(opts?:{center?:Point,focusName?:boolean}) {const c=opts?.center||viewCenter(),n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
-        dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh({synced:true});if(opts?.focusName)focusInspectorName();return n}
+    function addEntity(opts?:{center?:Point,focusName?:boolean}) {
+      const isolated=heavyScene()&&!dirty&&!drag&&!attrDrag&&!board.busy()
+      const c=opts?.center||viewCenter()
+      const n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
+      // Match the normalized remote row before publishing the local insert.
+      // No edge or attribute layout depends on a new disconnected entity.
+      Object.assign(n,{fks:[]})
+      dirty=true
+      pushNow()
+      state.selected={ntype:n.type,id:n.id,attrOnly:false}
+      state.selectedAttr=null
+      refresh({synced:true,isolated})
+      if(opts?.focusName)focusInspectorName()
+      return n
+    }
     function addRelationship() {const c=viewCenter(),n=nkMutations.insert(state.model,'relationship',vacant(c.x,c.y),uid,uniqueFrom)
         dirty=true;pushNow();state.selected={ntype:n.type,id:n.id,attrOnly:false};state.selectedAttr=null;refresh({synced:true});return n}
 

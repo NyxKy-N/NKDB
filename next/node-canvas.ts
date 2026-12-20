@@ -34,6 +34,11 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   // distant markers from screen layout without unmounting Vue edit targets.
   css.textContent=`@media screen {
     #erCanvas{overflow:clip}
+    /* The Canvas still draws the attributes; suppress the matching native
+       text layer during a dense zoom. Keep keyboard and peer focus visible. */
+    #erCanvas[data-zooming] #erAttrNodes:not(:focus-within),
+    #erCanvas[data-zooming] #erOverlay:not(:focus-within){display:none!important}
+    #erCanvas[data-zooming] #erNodes:not(:focus-within){opacity:0}
     /* These elements supply a palette shared by class across the Canvas.
        Sampling a transitioning border from the first just-deselected node
        briefly paints every ordinary node in its selection color. */
@@ -57,6 +62,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     invalidate()
   }
   function clear(){
+    host.removeAttribute("data-zooming")
     feedback.reset()
     for(const n of painted)n.removeAttribute('data-raster')
     painted.clear()
@@ -93,6 +99,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     grid.rebuild()
     const next=new Set<HTMLElement>()
 
+    const fast=host.hasAttribute('data-zooming')
     const visible:Shape[]=[],active:Shape[]=[]
     for(const shape of index.near(-x/s-340,-y/s-92,(width-x)/s,(height-y)/s)){
       const {node:n,x:a,y:b,w,h}=shape
@@ -124,7 +131,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.beginPath();c.roundRect(a-4/s,b-4/s,w+8/s,h+8/s,p.r+4/s);c.stroke()
         continue
       }
-      if(textWidth(label,p.font)>w-(rel?20:12))continue
+      if(!fast&&textWidth(label,p.font)>w-(rel?20:12))continue
       c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
       outline(c,shape,p.lw/2,p.r)
       if(active.length+visible.length<=160)
@@ -135,17 +142,25 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         c.roundRect(a+4,b+4,w-8,h-8,Math.max(0,p.r-4))
         c.lineWidth=1.4;c.stroke()
       }
-      c.fillStyle=p.ink;c.fillText(label,a+w/2,b+h/2)
+      c.fillStyle=p.ink
+      if(fast)c.fillText(label,a+w/2,b+h/2,w-(rel?20:12))
+      else c.fillText(label,a+w/2,b+h/2)
       grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})
       next.add(n)
     }
     if(feedback.paint(c,performance.now(),s))schedule()
     attrs?.draw(c,x,y,s,width,height,next,grid.add)
+    if(host.hasAttribute('data-zooming')){
+      // Keep native hit target geometry frozen until the overlay returns.
+      sheet.hidden=false
+      return
+    }
     for(const n of painted)if(!next.has(n))n.removeAttribute('data-raster')
     for(const n of next)if(!painted.has(n))n.setAttribute('data-raster','')
     painted=next
     sheet.hidden=false
   }
+  host.addEventListener('nk:zoom-settled',schedule)
   function schedule(){if(!frame)frame=requestAnimationFrame(()=>{try{draw()}catch{clear()}})}
   function invalidate(){styles.clear();attrs?.reset();schedule()}
   const observer=new MutationObserver(records=>{
@@ -183,6 +198,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   host.addEventListener('transitionend',invalidate)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
   return {mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+    host.removeEventListener('nk:zoom-settled',schedule)
     attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',invalidate)

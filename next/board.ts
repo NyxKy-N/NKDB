@@ -758,9 +758,34 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
   })
   for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes,#erOverlay'))observer.observe(layer,{childList:true})
   let renderCards:((bounds?:{left:number,top:number,right:number,bottom:number})=>void)|undefined
+  // Keep the native interaction tile stable while the camera is zooming.
+  // Canvas uses the live world viewport independently. Reconcile native
+  // targets as soon as the gesture settles or the next interaction starts.
+  let previousScale=state.view.s,zoomTimer=0
+  function settleZoom(){
+    if(!zoomTimer)return
+    clearTimeout(zoomTimer)
+    zoomTimer=0
+    canvas.removeAttribute('data-zooming')
+    paint()
+    canvas.dispatchEvent(new Event('nk:zoom-settled'))
+  }
+  canvas.addEventListener('pointerdown',settleZoom,true)
+  canvas.addEventListener('keydown',settleZoom,true)
   function paint() {
     const v=state.view
     cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
+    const zooming=v.s!==previousScale
+    previousScale=v.s
+    if(zooming&&region&&nodeById.size>1000&&!pendingMarkers.size&&!highlights.size&&!marked.size&&
+      window.nkMotion?.read().mode!=='full'&&!state.selectedAttr&&
+      !world.contains(document.activeElement)&&canvas.querySelector('.nk-node-sheet:not([hidden])')){
+      clearTimeout(zoomTimer)
+      if(!zoomTimer)canvas.setAttribute('data-zooming','')
+      zoomTimer=window.setTimeout(settleZoom,125)
+      updateMap()
+      return
+    }
     const nodes=state.model.annotations?.length?list():[]
     if(state.model.entities.length+state.model.relationships.length>90||canvas.dataset.culling){
       const fullScan=!canvas.dataset.culling
@@ -892,7 +917,12 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
       else if(view){Object.assign(state.view,view);applyView()}
       paint();
     },
-    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+    stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){
+      clearTimeout(zoomTimer)
+      canvas.removeAttribute('data-zooming')
+      canvas.removeEventListener('pointerdown',settleZoom,true)
+      canvas.removeEventListener('keydown',settleZoom,true)
+      for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

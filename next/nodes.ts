@@ -20,30 +20,43 @@ function layer(host:HTMLElement, children:VNode[]){
 }
 type NodeBounds={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string}
 export type NodeShape=NodeBounds&{node:HTMLElement,title:HTMLElement,diamond?:HTMLElement}
+type Overlay=NodeBounds&{key:string,name:string,weak:boolean,vnode:VNode,title:VNode,diamond?:VNode}
+const layers=new WeakMap<HTMLElement,Overlay[]>()
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>){
-  const scene:(NodeBounds&{title:VNode,diamond?:VNode})[]=[]
+  const scene:Overlay[]=[],before=layers.get(host)??[]
+  let changed=false
   const node=(n:Node,entity:boolean)=>{
     const label=clip(n.name,14)
     const {w,h:height}=size(entity?'entity':'relationship',label)
+    const x=Math.round(n.x),y=Math.round(n.y),weak=!!n.weak
+    const old=before[scene.length]
+    // Preserve native edit targets on remote object replacement. Compare
+    // scalar snapshots since a drag mutates its model row in place.
+    if(old&&old.key===n.id&&old.name===n.name&&old.weak===weak&&old.rel!==entity&&
+       old.x===x&&old.y===y&&old.w===w&&old.h===height&&old.label===label){
+      old.model=n
+      scene.push(old)
+      return
+    }
+    changed=true
     const title=h(entity?'span':'div',{title:n.name,'data-edit-name':'',class:entity?'er-entity-name':'er-rel-title'},label)
     const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
-    const x=Math.round(n.x),y=Math.round(n.y)
-    scene.push({model:n,x,y,w,h:height,rel:!entity,label,title,diamond})
-    return h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
+    const vnode=h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
       style:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
     },diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])])
+    scene.push({key:n.id,name:n.name,weak,vnode,model:n,x,y,w,h:height,rel:!entity,label,title,diamond})
   }
-  const overlays=[...model.entities.map(e=>node(e,true)),...model.relationships.map(r=>node(r,false))]
-  layer(host,overlays)
-  // VNodes already own the accessible edit targets. Never scan element sizes or
-  // parse transforms to recover geometry, even when a model reuses existing IDs.
-  targets.clear()
-  return scene.map((shape,i)=>{
-    const node=overlays[i].el as HTMLElement
-    targets.set(shape.model.id,node)
-    return {...shape,node,title:shape.title.el as HTMLElement,diamond:shape.diamond?.el as HTMLElement|undefined}
-  })
+  for(const item of model.entities)node(item,true)
+  for(const item of model.relationships)node(item,false)
+  if(changed||scene.length!==before.length){
+    layer(host,scene.map(item=>item.vnode))
+    layers.set(host,scene)
+    targets.clear()
+    for(const item of scene)targets.set(item.key,item.vnode.el as HTMLElement)
+  }
+  return scene.map(({model,x,y,w,h,rel,label,vnode,title,diamond})=>({model,x,y,w,h,rel,label,
+    node:vnode.el as HTMLElement,title:title.el as HTMLElement,diamond:diamond?.el as HTMLElement|undefined}))
 }
 type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}
 function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string){
