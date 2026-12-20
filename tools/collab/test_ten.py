@@ -208,7 +208,10 @@ async def run(port):
             assert transfers[1] == 1, transfers
             assert transfers[0] == people-1, "Repeated a full seed instead of repairing the dropped fragment"
         if seed >= 128 and os.getenv("NKDB_GUEST_BUNDLE") and not os.getenv("NKDB_HOST_BUNDLE"):
-            assert transfers[0] == 0, "A legacy client received a negotiated extension"
+            if os.getenv("NKDB_GUEST_PARTITIONS") == "1":
+                assert transfers[0] == people-1, "Missing negotiated partition transfer"
+            else:
+                assert transfers[0] == 0, "A legacy client received a negotiated extension"
         print("Guest timing and per-profile WebSocket bytes",
               dict(first_peer_ms=[v[0] for v in phases], preview_ms=[v[6] for v in phases], initial_sync_ms=[v[1] for v in phases],
                    remote_edits=[v[2] for v in phases],
