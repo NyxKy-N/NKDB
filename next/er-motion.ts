@@ -1,0 +1,141 @@
+import type {Category} from './motion-api'
+import type {View} from './er-types'
+
+// A stage has one camera and one existing Canvas redraw loop. Keep animation
+// state out of the model, undo stack, exported geometry and network payloads.
+export function duration(kind:Category,ms:number){
+  const motion=window.nkMotion
+  if(!motion||document.hidden||!motion.enabled(kind))return 0
+  return motion.ms(ms)
+}
+export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,paint:(intermediate?:boolean)=>void,large:()=>boolean){
+  let frame=0,goal:View|undefined,wheel=false
+  const stop=()=>{
+    if(frame)cancelAnimationFrame(frame)
+    frame=0
+    goal=undefined
+  }
+  function to(target:View,time=320){
+    stop()
+    const from={...current()}
+    const durationMs=large()?0:duration('camera',time)
+    function commit(){
+      Object.assign(current(),target)
+      paint()
+    }
+    if(!durationMs||Math.abs(from.x-target.x)+Math.abs(from.y-target.y)+500*Math.abs(from.s-target.s)<2){
+      commit()
+      return
+    }
+    goal=target
+    wheel=time===96
+    const start=performance.now()
+    const step=(now:number)=>{
+      frame=0
+      if(signal.aborted||goal!==target)return
+      const t=Math.max(0,(now-start)/durationMs)
+      if(t>=1||!duration('camera',time)||large()){
+        goal=undefined
+        commit()
+        return
+      }
+      const remaining=(1-t)**3
+      // Interpolating all three components with the same factor preserves
+      // the wheel's world-space anchor throughout the zoom.
+      const view=current()
+      view.x=target.x+(from.x-target.x)*remaining
+      view.y=target.y+(from.y-target.y)*remaining
+      view.s=target.s+(from.s-target.s)*remaining
+      paint(true)
+      frame=requestAnimationFrame(step)
+    }
+    frame=requestAnimationFrame(step)
+  }
+  host.addEventListener('pointerdown',stop,{capture:true,signal})
+  document.addEventListener('visibilitychange',()=>{
+    if(!goal||!document.hidden)return
+    Object.assign(current(),goal)
+    stop()
+    paint()
+  },{signal})
+  signal.addEventListener('abort',stop,{once:true})
+  return {stop,to,snapshot:()=>goal??current(),targetScale:()=>wheel&&goal?goal.s:current().s}
+}
+
+// A small transient pulse is represented only by Canvas geometry. It has no
+// model or DOM references and is deliberately absent from the hit index.
+type Box={x:number,y:number,w:number,h:number,rel:boolean}
+export function outline(c:CanvasRenderingContext2D,b:Box,inset:number,r:number){
+  const {x:a,y:b0,w,h}=b
+  c.beginPath()
+  if(b.rel){
+    c.moveTo(a+w/2,b0+6);c.lineTo(a+w*154/160,b0+h/2)
+    c.lineTo(a+w/2,b0+h-6);c.lineTo(a+w*6/160,b0+h/2);c.closePath()
+  }else c.roundRect(a+inset,b0+inset,w-2*inset,h-2*inset,r)
+}
+
+export function nodeFeedback(){
+  type Rect=Box&{r:number,color:string}
+  type Pulse=Rect&{start:number,remove:boolean}
+  const entering=new Set<string>()
+  const stamps=new Map<string,Rect>()
+  const pulses=new Map<string,Pulse>()
+  let lastIds:Set<string>|undefined,selected:string|undefined
+  function reset(){
+    lastIds=undefined
+    selected=undefined
+    entering.clear()
+    stamps.clear()
+    pulses.clear()
+  }
+  function update(ids:string[]){
+    if(ids.length>160||!duration('nodes',160))return reset()
+    const next=new Set(ids)
+    const start=performance.now()
+    entering.clear()
+    if(lastIds){
+      for(const [id,b] of stamps){
+        if(next.has(id))continue
+        pulses.set(id,{...b,start,remove:true})
+        stamps.delete(id)
+      }
+      for(const id of next)if(!lastIds.has(id)){pulses.delete(id);entering.add(id)}
+    }
+    lastIds=next
+  }
+  function mark(id:string,b:Box,r:number,color:string,chosen:boolean){
+    if(!lastIds)return
+    const {x,y,w,h,rel}=b
+    const stamp={x,y,w,h,rel,r,color}
+    if((entering.delete(id)||chosen&&selected!==id)&&pulses.size<20)
+      pulses.set(id,{...stamp,start:performance.now(),remove:false})
+    if(chosen)selected=id
+    else if(selected===id){
+      selected=undefined
+      pulses.delete(id)
+    }
+    stamps.set(id,stamp)
+  }
+  function paint(c:CanvasRenderingContext2D,now:number,scale:number){
+    if(!pulses.size)return false
+    const ms=duration('nodes',170)
+    if(!ms){reset();return false}
+    for(const [id,p] of pulses){
+      const t=Math.max(0,(now-p.start)/(p.remove ? .72*ms : ms))
+      const b=p.remove?p:stamps.get(id)
+      if(!b||t>=1){pulses.delete(id);continue}
+      c.save()
+      c.globalAlpha=(1-t)*.65
+      c.lineWidth=(p.remove?2:3)/scale
+      c.strokeStyle=b.color
+      const factor=p.remove?1-.06*t:1-.055*(1-t)**3
+      const cx=b.x+b.w/2,cy=b.y+b.h/2
+      c.translate(cx,cy);c.scale(factor,factor);c.translate(-cx,-cy)
+      outline(c,b,0,b.r)
+      c.stroke()
+      c.restore()
+    }
+    return !!pulses.size
+  }
+  return {update,mark,paint,reset}
+}

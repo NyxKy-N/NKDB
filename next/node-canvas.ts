@@ -1,3 +1,4 @@
+import {nodeFeedback,outline} from './er-motion'
 import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
 import {attach} from './hits'
@@ -32,6 +33,11 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   // distant markers from screen layout without unmounting Vue edit targets.
   css.textContent=`@media screen {
     #erCanvas{overflow:clip}
+    /* These elements supply a palette shared by class across the Canvas.
+       Sampling a transitioning border from the first just-deselected node
+       briefly paints every ordinary node in its selection color. */
+    #erCanvas #erNodes > .er-node,#erCanvas #erNodes .nk-diamond,
+    #erCanvas #erAttrNodes > .er-attr-node{transition:none!important}
     #erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}
     #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled],#erOverlay > .er-card[data-er-culled]:not(:focus){display:none!important}
   }`
@@ -41,12 +47,16 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
   const attrs=attrHost?attributes(attrHost,schedule):undefined
   const index=new ViewportIndex<HTMLElement,Shape>()
+  const feedback=nodeFeedback()
   function setNodes(rows:Shape[]){
+    if(rows.length<=160)feedback.update(rows.map(row=>row.model.id))
+    else feedback.reset()
     index.clear()
     for(const shape of rows)index.set(shape.node,shape)
     invalidate()
   }
   function clear(){
+    feedback.reset()
     for(const n of painted)n.removeAttribute('data-raster')
     painted.clear()
     grid.clear()
@@ -79,7 +89,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       if(n.classList.length===2)visible.push(shape)
       else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
-    for(const {node:n,x:a,y:b,w,h,rel,label} of visible.concat(active)){
+    for(const shape of visible.concat(active)){
+      const {node:n,x:a,y:b,w,h,rel,label}=shape
       const title=n.querySelector<HTMLElement>('[data-edit-name]')
       if(!title||!w||!h)continue
       const editing=title.isContentEditable
@@ -103,11 +114,9 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       }
       if(c.measureText(label).width>w-(rel?20:12))continue
       c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
-      c.beginPath()
-      if(rel){
-        c.moveTo(a+w/2,b+6);c.lineTo(a+w*154/160,b+h/2)
-        c.lineTo(a+w/2,b+h-6);c.lineTo(a+w*6/160,b+h/2);c.closePath()
-      }else c.roundRect(a+p.lw/2,b+p.lw/2,w-p.lw,h-p.lw,p.r)
+      outline(c,shape,p.lw/2,p.r)
+      if(active.length+visible.length<=160)
+        feedback.mark(shape.model.id,shape,p.r,p.line,n.classList.contains('selected'))
       c.fill();c.stroke()
       if(n.classList.contains('weak')){
         c.beginPath()
@@ -118,6 +127,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})
       next.add(n)
     }
+    if(feedback.paint(c,performance.now(),s))schedule()
     attrs?.draw(c,x,y,s,width,height,next,grid.add)
     for(const n of painted)if(!next.has(n))n.removeAttribute('data-raster')
     for(const n of next)if(!painted.has(n))n.setAttribute('data-raster','')
@@ -151,7 +161,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const edges=host.querySelector('#erEdges')
   if(edges)observer.observe(edges,{childList:true})
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
-  observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']})
+  observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style','data-motion']})
   const size=new ResizeObserver(invalidate)
   size.observe(host)
   document.fonts.addEventListener('loadingdone',invalidate)

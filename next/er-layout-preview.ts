@@ -86,7 +86,8 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   document.body.append(dialog)
   let worker:Worker|undefined,proposal:Position[]=[]
   const signature=JSON.stringify(model)
-  function stop(){worker?.terminate();worker=undefined}
+  let frame=0
+  function stop(){cancelAnimationFrame(frame);frame=0;worker?.terminate();worker=undefined}
   function draw(rows:Position[]){
     proposal=rows
     const map=new Map(rows.map(n=>[n.id,n]))
@@ -99,11 +100,23 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity
     for(const n of bounds){x1=Math.min(x1,n.x);y1=Math.min(y1,n.y);x2=Math.max(x2,n.x+n.w);y2=Math.max(y2,n.y+n.h)}
     const scale=Math.min(900/(x2-x1),460/(y2-y1))
+    const motion=window.nkMotion
+    const ms=motion?.enabled('layout')&&nodes.length<220?motion.ms(420):0
+    const start=performance.now()
+    const style=getComputedStyle(dialog),accent=style.getPropertyValue('--accent')||style.color
+    const ink=style.color
+    const tick=(now:number)=>{
+    const remaining=ms&&now-start<ms&&motion?.enabled('layout')?(1-Math.max(0,now-start)/ms)**3:0
+    for(let i=0;i<bounds.length;i++){
+      const n=bounds[i],source=nodes[i],target=map.get(n.id)
+      if(!target)continue
+      n.x=target.x+(source.x-target.x)*remaining
+      n.y=target.y+(source.y-target.y)*remaining
+    }
     ctx.resetTransform();ctx.clearRect(0,0,940,500)
     ctx.translate(470,250);ctx.scale(scale,scale);ctx.translate(-(x1+x2)/2,-(y1+y2)/2)
-    const style=getComputedStyle(dialog),accent=style.getPropertyValue('--accent')||style.color
     const byId=new Map(bounds.map(n=>[n.id,n]))
-    ctx.strokeStyle=style.color;ctx.globalAlpha=.4;ctx.lineWidth=1/scale
+    ctx.strokeStyle=ink;ctx.globalAlpha=.4;ctx.lineWidth=1/scale
     ctx.beginPath()
     for(const rel of model.relationships){
       const a=byId.get(rel.id)!
@@ -114,9 +127,12 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     }
     ctx.stroke();ctx.globalAlpha=1
     for(const n of bounds){
-      ctx.fillStyle=map.has(n.id)?accent:style.color
+      ctx.fillStyle=map.has(n.id)?accent:ink
       ctx.fillRect(n.x,n.y,Math.max(1/scale,n.w),Math.max(1/scale,n.h))
     }
+    if(remaining&&dialog.open)frame=requestAnimationFrame(tick)
+    }
+    tick(start)
   }
   function calculate(){
     stop();ok.disabled=true;summary.textContent=t('Calculating…','Calcolo…','计算中…')
