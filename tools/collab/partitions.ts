@@ -5,7 +5,7 @@ type Send=(to:string,packet:Uint8Array)=>unknown
 type Frames=Uint8Array[]
 type Stream={parts:Frames,recipients:Map<string,number>,until:number}
 type Timer=ReturnType<typeof setTimeout>
-type Retry={id:number,round:number,timer?:Timer}
+type Retry={id:number,round:number,tail:boolean,timer?:Timer}
 
 export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|undefined) {
   const delayed=new Map<string,Timer>()
@@ -102,16 +102,17 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
     // A partial sequence has no model visibility. Ask for gaps after the
     // burst settles. The ordinary HELLO timer still covers a lost offer or
     // an entirely lost seed, as well as an expired fragment cache.
-    progress(peer:string,id:number,complete:boolean){
+    progress(peer:string,id:number,complete:boolean,tail=false){
       if(!accepted.has(peer))return
       if(complete){stop(peer);return}
       let retry=requests.get(peer)
       if(!retry||retry.id!==id){
         stop(peer)
-        retry={id,round:0}
+        retry={id,round:0,tail}
         requests.set(peer,retry)
       }
       const job=retry
+      job.tail ||= tail
       function schedule(){
         clearTimeout(job.timer)
         if(job.round>=4)return
@@ -126,7 +127,9 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
           job.round++
           send(peer,packet)
           schedule()
-        },90*2**job.round)
+        // Until the last frame arrives, unobserved offsets could still
+        // be queued behind the encrypted transport. Give them time.
+        },(job.tail?120:520)*2**job.round)
       }
       schedule()
     }

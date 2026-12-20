@@ -11,25 +11,28 @@ const shadows = new WeakMap();
 function watchText(text) {
   if (shadows.has(text)) return;
   shadows.set(text, null);
-  text.observe((event, tx) => {
-    if (tx.local) return;
-    const prev = shadows.get(text);
-    const delta = event.delta;
-    const before = text.length + delta.reduce((n, d) => n + (d.delete || 0) - (d.insert?.length || 0), 0);
-    const indices = prev || Array.from({ length: before }, (_, i) => i);
-    let at = 0;
-    for (const d of delta) {
-      at += d.retain || 0;
-      if (d.insert) {
-        for (let i = 0; i < indices.length; i++) if (indices[i] >= at) indices[i] += d.insert.length;
-        at += d.insert.length;
-      } else if (d.delete) {
-        for (let i = 0; i < indices.length; i++)
-          if (indices[i] >= at) indices[i] = indices[i] < at + d.delete ? -1 : indices[i] - d.delete;
-      }
+  text.observe(trackText);
+}
+function trackText(event, tx) {
+  if (tx.local) return;
+  const text=event.target;
+  const prev = shadows.get(text);
+  const delta = event.delta;
+  const before = text.length + delta.reduce((n, d) => n + (d.delete || 0) - (d.insert?.length || 0), 0);
+  const indices = prev || Array.from({ length: before }, (_, i) => i);
+  let at = 0;
+  for (const d of delta) {
+    at += d.retain || 0;
+    if (d.insert) {
+      for (let i = 0; i < indices.length; i++) if (indices[i] >= at) indices[i] += d.insert.length;
+      at += d.insert.length;
+    } else if (d.delete) {
+      for (let i = 0; i < indices.length; i++)
+        if (indices[i] >= at) indices[i] = indices[i] < at + d.delete ? -1 : indices[i] - d.delete;
     }
-    shadows.set(text, indices);
-  });
+  }
+  shadows.set(text, indices);
+
 }
 function editText(text, old, next) {
   let a = 0,
@@ -72,6 +75,7 @@ function patch(map, before, after, restoringOrder=false) {
   for (const field of Object.keys(before)) if (!Object.hasOwn(after, field)) map.delete(field);
   for (const [field, value] of Object.entries(after)) {
     const old = before[field];
+    if (!restoringOrder && Array.isArray(value) && value === old) continue;
     if (field === '_uniqueGroups' && Array.isArray(value)) {
       let groups = map.get(field);
       if (!groups) map.set(field, (groups = new Y.Map()));
@@ -129,11 +133,23 @@ function patch(map, before, after, restoringOrder=false) {
 // The editor may normalize or mutate an entire received model. Keep the
 // validated Yjs row private and detach only plain data before every handoff.
 // Invalidate all ancestors, including nested text, undo and remote deletes.
-function partitionReader(doc,metrics) {
+function partitionReader(doc,metrics,normalizesInput=false) {
   const rows = new WeakMap();
   doc.on('afterTransaction', tx => {
     for (const type of tx.changedParentTypes.keys()) rows.delete(type);
   });
+  // A normalizing editor reads nested values and constructs its own tree.
+  // Never expose mutable cache data, even when malformed input places an
+  // unexpected nested value in a scalar field.
+  function freeze(value) {
+    if (!value || typeof value!=='object') return;
+    if (Array.isArray(value)) {
+      for (const child of value) freeze(child);
+    } else {
+      for (const key in value) freeze(value[key]);
+    }
+    Object.freeze(value);
+  }
   function detach(value) {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(detach);
@@ -145,12 +161,20 @@ function partitionReader(doc,metrics) {
     let value = rows.get(row);
     if (!value) {
       value = read(row, 1, true);
+      if (normalizesInput) freeze(value);
       rows.set(row, value);
       metrics.partitionReads++;
     } else metrics.partitionHits++;
-    return detach(value);
+    // Dangling reference cleanup below replaces the affected row on
+    // the fresh outer list, never a property of the frozen cache.
+    return normalizesInput ? value : detach(value);
   };
 }
+const listFields = new Set([
+  'attributes','participants','entities','relationships','isas','collections',
+  'tables','fields','nodes','childIds','children','attrs','fks','annotations','locked','_uniqueGroups'
+]);
+const typeFields = new Set(['type','max','min','totality','exclusivity']);
 function read(map, depth = 0, reset = true, readRow) {
   if (depth > 40) throw Error('Invalid nesting');
   const result = Object.create(null);
@@ -176,6 +200,7 @@ function read(map, depth = 0, reset = true, readRow) {
         result[field] = read(value, depth + 1, reset);
         continue;
       }
+      if (!value.size) { result[field]=[]; continue; }
       if (value.size > 50000) throw Error('List too long');
       // Retain deterministic tie-breaking for concurrent inserts, but avoid
       // repeated Y.Map lookups and sorting already-ordered large collections.
@@ -195,43 +220,44 @@ function read(map, depth = 0, reset = true, readRow) {
         return readRow ? readRow(row) : read(row, depth + 1, reset);
       });
     } else {
-      if (
-        [
-          'attributes',
-          'participants',
-          'entities',
-          'relationships',
-          'isas',
-          'collections',
-          'tables',
-          'fields',
-          'nodes',
-          'childIds',
-          'children',
-          'attrs',
-          'fks',
-          'annotations',
-          'locked',
-          '_uniqueGroups',
-        ].includes(field)
-      )
-        throw Error('Invalid list');
+      if (listFields.has(field)) throw Error('Invalid list');
       if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Invalid number');
       if (typeof value === 'string' && value.length > 65536) throw Error('Too long');
       if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
         throw Error('Invalid field');
       if (
-        /^(id|.*Id)$/.test(field) &&
+        (field==='id'||field.endsWith('Id')) &&
         value &&
         (!/^[\w.:-]{1,160}$/.test(value) || value in Object.prototype)
       )
         throw Error('Invalid reference');
-      if (['type', 'max', 'min', 'totality', 'exclusivity'].includes(field) && /[<>"'&]/.test(value))
+      if (typeFields.has(field) && /[<>"'&]/.test(value))
         throw Error('Invalid type');
       result[field] = value;
     }
   }
   return result;
+}
+
+// Update the private baseline once, including sparse user edits. Share
+// unchanged rows only with the previous private baseline (never the view).
+function snapshotEditor(view,previous) {
+  const snapshot={annotations:[],locked:[],...view};
+  let changed=Object.keys(snapshot).length!==Object.keys(previous).length;
+  for (const key of Object.keys(snapshot)) {
+    const current=snapshot[key], prior=previous[key];
+    if (Array.isArray(current) && Array.isArray(prior)) {
+      let next;
+      for (let i=0;i<current.length;i++) {
+        if (sameSnapshot(current[i],prior[i])) continue;
+        next ??= prior.slice(0,current.length);
+        next[i]=JSON.parse(JSON.stringify(current[i]));
+      }
+      snapshot[key]=next || (prior.length===current.length ? prior : prior.slice(0,current.length));
+    } else if (current && typeof current==='object') snapshot[key]=JSON.parse(JSON.stringify(current));
+    if (snapshot[key]!==prior || !Object.hasOwn(previous,key)) changed=true;
+  }
+  return changed ? snapshot : previous;
 }
 
 window.deepMQTT = mqtt;
@@ -278,7 +304,7 @@ window.startCollab = async function (ui, invite) {
   }
   const doc = new Y.Doc();
   const model = doc.getMap('er');
-  const readRow = partitionReader(doc, metrics);
+  const readRow = partitionReader(doc, metrics, ui.normalizesInput===true);
   // The host allocates shared list identities before concurrent first inserts.
   const readEditor = () => ({ annotations: [], locked: [], ...ui.get() });
   let base = host ? readEditor() : {};
@@ -763,9 +789,15 @@ window.startCollab = async function (ui, invite) {
     if (!ready || rendering || stopped || renderFailures) return false;
     // During camera motion and remote renders compare the borrowed view first.
     // Only the detached snapshot below may become the next CRDT baseline.
-    if(ui.peek && sameSnapshot(base,{annotations:[],locked:[],...ui.peek()}))return false;
-    const next = readEditor();
-    if (!ui.peek && sameSnapshot(base,next)) return false;
+    let next;
+    if (ui.normalizesInput===true && ui.peek && needsPartitions()) {
+      next=snapshotEditor(ui.peek(),base);
+      if (next===base) return false;
+    } else {
+      if(ui.peek && sameSnapshot(base,{annotations:[],locked:[],...ui.peek()}))return false;
+      next=readEditor();
+      if (!ui.peek && sameSnapshot(base,next)) return false;
+    }
     if (!isTyping || !typing) undo.stopCapturing();
     typing = isTyping;
     doc.transact(() => patch(model, base, next), 'local');
@@ -820,8 +852,10 @@ window.startCollab = async function (ui, invite) {
       const value = read(model, 0, true, needsPartitions() ? readRow : undefined);
       if (!Array.isArray(value.entities) || !Array.isArray(value.relationships)) throw Error('Invalid model');
       const ids = new Map(value.entities.map((e) => [e.id, e]));
-      for (const r of value.relationships || [])
-        if (r.participants) r.participants = r.participants.filter((p) => !p.entityId || ids.has(p.entityId));
+      const validParticipant=p=>!p.entityId || ids.has(p.entityId);
+      for (const [index,r] of value.relationships.entries())
+        if (r.participants && !r.participants.every(validParticipant))
+          value.relationships[index]={...r,participants:r.participants.filter(validParticipant)};
       const targets=new Map();
       function hasAttribute(id,attr){
         // Composite keys can point to any nested leaf in an older model.
@@ -840,22 +874,23 @@ window.startCollab = async function (ui, invite) {
         }
         return fields.has(attr);
       }
-      for (const e of ids.values())
-        if (e.fks?.length)
-          e.fks = e.fks.filter(
-            (f) =>
-              !f.refEntityId ||
-              (ids.has(f.refEntityId) &&
-                (!f.refAttrId || hasAttribute(f.refEntityId,f.refAttrId))),
-          );
-      for (const i of value.isas || []) {
-        if (!ids.has(i.parentId)) i.parentId = null;
-        i.childIds = i.childIds.filter((id) => ids.has(id));
+      const validKey=f=>!f.refEntityId || (ids.has(f.refEntityId) &&
+        (!f.refAttrId || hasAttribute(f.refEntityId,f.refAttrId)));
+      for (const [index,e] of value.entities.entries())
+        if (e.fks?.length && !e.fks.every(validKey))
+          value.entities[index]={...e,fks:e.fks.filter(validKey)};
+      for (const [index,i] of (value.isas || []).entries()) {
+        const parentId=ids.has(i.parentId) ? i.parentId : null;
+        value.isas[index]={...i,parentId,childIds:i.childIds.filter(id=>ids.has(id))};
       }
       validated = true;
       ui.set(value, first);
       metrics.editorPaints++;
-      base = readEditor();
+      // A regular remote delta alters very few rows. Keep independent
+      // baseline rows whose value already matches the normalized view.
+      base = !first && ui.normalizesInput===true && ui.peek && needsPartitions()
+        ? snapshotEditor(ui.peek(), base)
+        : readEditor();
       if (first) {
         for (const k of channels.keys()) ui.receive(k, toolValue(k));
         // A checkpoint can open before discovery on a slow network. Its owner
@@ -936,9 +971,13 @@ window.startCollab = async function (ui, invite) {
       }
       const parts = await pendingFrames;
       if (bytes[0]===STATE_V2) partition.remember(to,parts);
-      for (const frame of parts) {
-        if (stopped) return;
-        await transmit(to, frame);
+      // A room seed is self-indexed. Pipeline a small window over the relay
+      // while retaining sequential delivery and backpressure on a data channel.
+      const windowSize=bytes[0]===STATE_V2 && !direct.get(to)?.open ? 4 : 1;
+      for(let pos=0;pos<parts.length;pos+=windowSize){
+        if(stopped||departed.has(to))return;
+        if(windowSize===1)await transmit(to,parts[pos]);
+        else await Promise.all(parts.slice(pos,pos+windowSize).map(frame=>transmit(to,frame)));
       }
     } catch {
       if (!stopped) ui.networkError?.();
@@ -1717,7 +1756,9 @@ window.startCollab = async function (ui, invite) {
     if (stopped || ready || delay>1280) return;
     joinTimer=setTimeout(()=>{
       if(stopped || ready || pending || relay.stream!==stream || !relay.connected)return;
-      if(performance.now()-fragmentSeen>=delay) {
+      // A negotiated seed can take longer to encode than discovery itself.
+      // Keep short retries for a lost HELLO, but do not reset a live stream.
+      if(performance.now()-fragmentSeen>=Math.max(1200,delay)) {
         let target='room', oldest=Infinity;
         for(const [id,m] of members)if(m.rank<oldest){target=id;oldest=m.rank}
         metrics.joinRetries++;
@@ -1792,8 +1833,11 @@ window.startCollab = async function (ui, invite) {
         }
       }
       const packet = await incoming.add(id, frame);
-      if(frame[0]===11 && frame.length>=14 && partition.expecting(id))
-        partition.progress(id,new DataView(frame.buffer,frame.byteOffset).getUint32(2),!!packet);
+      if(frame[0]===11 && frame.length>=14 && partition.expecting(id)){
+        const header=new DataView(frame.buffer,frame.byteOffset,frame.length);
+        const tail=header.getUint32(10)+frame.length-14===header.getUint32(6);
+        partition.progress(id,header.getUint32(2),!!packet,tail);
+      }
       if (packet) receive(id, packet,path===topic+'room/'+id);
     } catch {
       /* Ignore unauthenticated public broker traffic. */
@@ -1833,7 +1877,9 @@ window.startCollab = async function (ui, invite) {
       } else {
         // Peers still awaiting a seed have no advertised revision. A
         // synchronised client need not request their empty state each tick.
-        if (!ready || ticks % 24 === 0) hello(id);
+        if (!ready) {
+          if (!pending && performance.now()-fragmentSeen>=1200) hello(id);
+        } else if (ticks % 24 === 0) hello(id);
         else checkRevision(id);
         if (ticks % 4 === 0) send(id, pack(7, enc.encode(String(Date.now()))));
       }
@@ -1843,7 +1889,7 @@ window.startCollab = async function (ui, invite) {
       relay.stream.destroy();
     }
     if (saveFailed && dirty && !writing) save();
-    if (!ready) hello('room');
+    if (!ready && !pending && performance.now()-fragmentSeen>=1200) hello('room');
     announce();
     persist();
     if (peer?.disconnected && !peer.destroyed)

@@ -33,9 +33,9 @@ session.remember('modern',parts)
 for(const index of [5,4,3,1,1]){
   const packet=await incoming.add('modern',parts[index])
   assert.equal(packet,undefined)
-  session.progress('modern',id,false)
+  session.progress('modern',id,false,index===parts.length-1)
 }
-await wait(130)
+await wait(155)
 const [peer,request]=mailbox.shift()
 assert.equal(peer,'modern')
 assert.equal(request[0],REPAIR)
@@ -62,5 +62,16 @@ await wait(185)
 assert.equal(legacy,1)
 assert.equal(session.accept('old'),false)
 assert.equal(mailbox.length,0)
+// The encrypted relay may pause in the middle of a large burst. A missing
+// tail must not cause an eager replay of every frame still being sent.
+session.request('slow')
+mailbox.length=0
+await incoming.add('slow',parts[0])
+session.progress('slow',id,false,false)
+await wait(150)
+assert.equal(mailbox.length,0)
+await wait(465)
+assert.equal(mailbox.length,1)
+assert.equal(mailbox[0][1][0],REPAIR)
 session.clear()
 console.log('PASS negotiated seed, legacy fallback, bounded selective repair and cancellation')

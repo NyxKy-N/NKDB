@@ -11,6 +11,8 @@ const replicaER=replica.getMap('er')
 const metrics={partitionReads:0,partitionHits:0}
 const row=partitionReader(replica,metrics)
 const paint=()=>read(replicaER,0,true,row)
+const normalized=partitionReader(replica,{partitionReads:0,partitionHits:0},true)
+const immutable=()=>read(replicaER,0,true,normalized)
 const before={entities:[{id:'a',name:'A',attributes:[{id:'x'},{id:'y'}]},{id:'b',name:'B'}],
  isas:[{id:'i',childIds:['a','b']}]}
 const restored=structuredClone(before)
@@ -20,6 +22,24 @@ restored.isas[0].childIds.reverse()
 function verify(expected){
   Y.applyUpdate(replica,Y.encodeStateAsUpdate(doc,Y.encodeStateVector(replica)))
   const value=paint()
+  const frozen=immutable()
+  const owner=frozen.entities.find(e=>e.id==='a')
+  assert.ok(Object.isFrozen(owner)&&Object.isFrozen(owner.attributes[0]))
+  assert.deepEqual(JSON.parse(JSON.stringify(frozen)),expected)
+  const baseline={annotations:[],locked:[],...frozen}
+  const view=structuredClone(baseline)
+  assert.equal(snapshotEditor(view,baseline),baseline)
+  const updated=view.entities.findIndex(e=>e.id==='a')
+  view.entities[updated].attributes[0].name='editor change'
+  const next=snapshotEditor(view,baseline)
+  assert.notEqual(next.entities[updated],baseline.entities[updated])
+  assert.equal(next.entities[1-updated],baseline.entities[1-updated])
+  view.entities[updated].attributes[0].name='later change'
+  assert.equal(next.entities[updated].attributes[0].name,'editor change')
+  view.entities.reverse()
+  assert.deepEqual(snapshotEditor(view,next).entities,view.entities)
+  view.entities.pop()
+  assert.deepEqual(snapshotEditor(view,next).entities,view.entities)
   assert.deepEqual(JSON.parse(JSON.stringify(value)),expected)
   // Simulate normalization and local edits to a borrowed UI copy.
   value.entities.find(e=>e.id==='a').attributes[0].name='local'
