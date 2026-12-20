@@ -106,41 +106,51 @@ document.addEventListener('click', function (e) {
   try { lastTriggerRect = t.getBoundingClientRect(); } catch (err) { lastTriggerRect = null; }
 }, true);
 
+let dismissPrevious:(()=>void)|undefined
 const ui = {
   popFrom,switchPanel,
   toast(msg:string, type?:string, ms?:number) {
     const host = toastHost();
     if (!host) return;
+    const existing=Array.from(host.children).find(el=>el.classList.contains('toast--'+(type||'info'))&&el.querySelector('span')?.textContent===msg)
+    if(existing){existing.dispatchEvent(new Event('nk:renew'));return}
     const el = document.createElement('div');
     el.className = 'toast toast--' + (type || 'info');
     el.innerHTML = '<span>' + util.esc(msg) + '</span><button type="button" class="x" aria-label="Close">✕</button>';
     host.appendChild(el);
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
-    if (!noMotion && el.animate) {
-      el.animate(
-        reduceMotion
-          ? [{ opacity: 0 }, { opacity: 1 }]
-          : [{ opacity: 0, transform: 'translateY(-10px) scale(0.96)' }, { opacity: 1, transform: 'translateY(0) scale(1)' }],
-        { duration: reduceMotion ? 110 : 220, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' }
-      );
+    window.nkMotion?.enter(el,'toast')
+    let timer=0,remaining=ms||2600,started=0,hold=false,swipe:number|undefined
+    function dismiss(){
+      if(!el.isConnected)return
+      clearTimeout(timer)
+      const other=Array.from(el.parentElement!.children).filter((n):n is HTMLElement=>n!==el&&n instanceof HTMLElement)
+      const tops=other.map(n=>n.getBoundingClientRect().top)
+      window.nkMotion?.cancel(el)
+      window.nkMotion?.exit(el)
+      el.remove()
+      other.forEach((n,i)=>window.nkMotion?.move(n,0,tops[i]-n.getBoundingClientRect().top))
     }
-    let gone = false;
-    function dismiss() {
-      if (gone) return;
-      gone = true;
-      if (noMotion || !el.animate) { el.remove(); return; }
-      const anim = el.animate(
-        reduceMotion
-          ? [{ opacity: 1 }, { opacity: 0 }]
-          : [{ opacity: 1, transform: 'translateY(0) scale(1)' }, { opacity: 0, transform: 'translateY(-6px) scale(0.97)' }],
-        { duration: reduceMotion ? 100 : 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'both' }
-      );
-      anim.onfinish = function () { el.remove(); };
-      setTimeout(function () { if (el.parentNode) el.remove(); }, 220);
+    function resume(){
+      hold=false
+      clearTimeout(timer)
+      started=performance.now()
+      timer=window.setTimeout(dismiss,remaining)
     }
-    el.querySelector('.x')!.addEventListener('click', dismiss);
-    setTimeout(dismiss, ms || 2600);
+    function pause(){
+      if(!hold)remaining=Math.max(0,remaining-performance.now()+started)
+      hold=true
+      clearTimeout(timer)
+    }
+    el.addEventListener('nk:renew',()=>{remaining=ms||2600;if(!hold)resume()})
+    el.addEventListener('mouseenter',pause)
+    el.addEventListener('mouseleave',resume)
+    el.addEventListener('focusin',pause)
+    el.addEventListener('focusout',resume)
+    el.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'){swipe=e.clientX;el.setPointerCapture(e.pointerId)}})
+    el.addEventListener('pointerup',e=>{if(swipe!==undefined&&Math.abs(e.clientX-swipe)>45)dismiss();swipe=undefined})
+    el.addEventListener('pointercancel',()=>{swipe=undefined})
+    el.querySelector('.x')!.addEventListener('click',dismiss)
+    resume()
   },
 
   confirm(opts?:Dialog) {
@@ -191,10 +201,9 @@ const ui = {
   modal(opts?:Dialog):HTMLElement {
     const o = opts || {};
     const host = document.getElementById('modalHost')!;
+    dismissPrevious?.()
     const vue=window.nkWorkspace;
     if(!vue)host.replaceChildren();
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
     let back:HTMLElement;
     if(vue)back=vue.dialog(host,o);
     else {
@@ -220,83 +229,40 @@ const ui = {
     const panel = back.querySelector<HTMLElement>('.modal')!;
     let closed = false;
 
-    const OPEN_EASE = 'cubic-bezier(.22,1,.36,1)';
-    const CLOSE_EASE = 'cubic-bezier(.4,0,1,1)';
-    const OPEN_MS = 270;
-    const CLOSE_MS = 190;
-    function motionVectors() {
-      if (!panel) return { dx: 0, dy: 0, sc: 0.92, cx: 0, cy: 0 };
-      const r = panel.getBoundingClientRect();
-      const px = r.left + r.width / 2, py = r.top + r.height / 2;
-      const ox = originRect ? originRect.left + originRect.width / 2 : px;
-      const oy = originRect ? originRect.top + originRect.height / 2 : py - 32;
-      const dx = util.clamp(ox - px, -140, 140);
-      const dy = util.clamp(oy - py, -110, 110);
-      const len = Math.sqrt(dx * dx + dy * dy) || 1;
-      const sc = originRect ? Math.max(0.84, Math.min(0.93, originRect.width / Math.max(120, r.width) + 0.6)) : 0.92;
-      const bow = Math.min(26, Math.max(8, 0.14 * len));
-      return { dx: dx, dy: dy, sc: sc, cx: dx * 0.45, cy: dy * 0.45 + bow };
-    }
-    function frameAt(t:number, v:ReturnType<typeof motionVectors>, dir:number) {
-      const u = 1 - t;
-      const x = u * u * v.dx + 2 * u * t * v.cx;
-      const y = u * u * v.dy + 2 * u * t * v.cy;
-      const k = t * t * (3 - 2 * t);
-      const sc = dir > 0 ? v.sc + (1 - v.sc) * k : 1 - (1 - v.sc) * k;
-      const op = dir > 0 ? Math.min(1, 0.25 + 0.75 * Math.min(1, t * 1.6)) : Math.max(0, 1 - k * 1.05);
-      return { transform: 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + sc.toFixed(3) + ')', opacity: op };
-    }
-    function buildFrames(v:ReturnType<typeof motionVectors>, dir:number) {
-      const out = []; const n = 8;
-      for (let i = 0; i <= n; i++) out.push(frameAt(i / n, v, dir));
-      return out;
-    }
-    function animateIn() {
-      if (!panel) return;
-      if (noMotion || !panel.animate) return;
-      const v = motionVectors();
-      if (reduceMotion) {
-        back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out', fill: 'both' });
-        panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out', fill: 'both' });
-        return;
+    function close(){
+      if(closed)return
+      closed=true
+      if(dismissPrevious===close)dismissPrevious=undefined
+      document.removeEventListener('keydown',onKey)
+      window.nkMotion?.cancel(panel)
+      window.nkMotion?.exit(panel)
+      if(back.parentNode===host){
+        if(vue)vue.dismiss(host)
+        else back.remove()
       }
-      back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'both' });
-      panel.animate(buildFrames(v, 1), { duration: OPEN_MS, easing: OPEN_EASE, fill: 'both' });
+      if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true})
+      o.onDismiss?.()
+      document.dispatchEvent(new CustomEvent('ddb:modal-close'))
     }
-    let finished = false;
-    function close() {
-      if (closed) return;
-      closed = true;
-      document.removeEventListener('keydown', onKey);
-      const finish = function () {
-        if (finished) return;
-        finished = true;
-        // A newly opened dialog can replace this one during its exit animation.
-        if(back.parentNode===host){
-          if(vue)vue.dismiss(host);
-          else back.remove();
-        }
-        if (o.onDismiss) o.onDismiss();
-        document.dispatchEvent(new CustomEvent('ddb:modal-close'));
-      };
-      if (!panel || noMotion || !panel.animate) { finish(); return; }
-      if (reduceMotion) {
-        back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'both' });
-        const rAnim = panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'both' });
-        rAnim.onfinish = finish;
-        setTimeout(finish, 140);
-        return;
+    dismissPrevious=close
+    function onKey(e:KeyboardEvent){
+      if(e.isComposing||e.defaultPrevented)return
+      if(e.key==='Escape'){e.preventDefault();close();return}
+      if(e.key!=='Tab')return
+      const els=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[tabindex="0"]')).filter(el=>el.getClientRects().length)
+      if(!els.length)return
+      const index=els.indexOf(document.activeElement as HTMLElement)
+      if(index===-1||(e.shiftKey?index===0:index===els.length-1)){
+        e.preventDefault()
+        els[e.shiftKey?els.length-1:0].focus()
       }
-      const v = motionVectors();
-      const closeStart = { transform: 'translate(0px,0px) scale(1)', opacity: 1 };
-      const closeEnd = { transform: 'translate(' + (v.dx * 0.25).toFixed(1) + 'px,' + (v.dy * 0.25).toFixed(1) + 'px) scale(0.94)', opacity: 0 };
-      back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'ease-in', fill: 'both' });
-      const anim = panel.animate([closeStart, closeEnd], { duration: CLOSE_MS, easing: CLOSE_EASE, fill: 'both' });
-      anim.onfinish = finish;
-      anim.oncancel = finish;
-      setTimeout(finish, CLOSE_MS + 60);
     }
-    function onKey(e:KeyboardEvent) { if (e.key === 'Escape') close(); }
+    let y:number|undefined
+    panel.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='touch'&&(e.target as Element).closest('.modal-head')&&innerWidth<=640)y=e.clientY
+    })
+    panel.addEventListener('pointerup',e=>{if(y!==undefined&&e.clientY-y>70)close();y=undefined})
+    panel.addEventListener('pointercancel',()=>{y=undefined})
     document.addEventListener('keydown', onKey);
     back.addEventListener('mousedown', function (e) { if (e.target === back) close(); });
     const closeBtn = back.querySelector('[data-close]');
@@ -306,7 +272,8 @@ const ui = {
       if (btn) btn.addEventListener('click', function () { a.onClick(close, back); });
     });
     const modalEl = back.querySelector<HTMLElement>('.modal')!;
-    animateIn();
+    window.nkMotion?.enter(panel,'dialog',originRect)
+    if(closeBtn instanceof HTMLElement)closeBtn.focus({preventScroll:true})
     if (o.onMount) o.onMount(modalEl, close);
     return modalEl;
   }
@@ -319,7 +286,7 @@ function popFrom(el:Animated, anchor:Element|{x:number,y:number}|null, mode:stri
   if (!el) { if (done) done(); return; }
   var o = opts || {};
   if (el._popAnim) { try { el._popAnim.cancel(); } catch (e) {} el._popAnim = null; }
-  if (document.documentElement.getAttribute('data-motion') === 'off' || !el.animate) {
+  if (document.documentElement.getAttribute('data-motion') === 'off' || !el.animate || (window.nkMotion&&!window.nkMotion.enabled('dialog'))) {
     el.style.transformOrigin = ''; el.style.transform = ''; el.style.opacity = '';
     if (done) done();
     return;
@@ -343,6 +310,7 @@ function popFrom(el:Animated, anchor:Element|{x:number,y:number}|null, mode:stri
   var dy = util.clamp(rawDy * shift, -18, 18);
   var scale = typeof o.scale === 'number' ? Math.max(0.84, o.scale) : 0.92;
   var dur = reduce ? 90 : (mode === 'open' ? (o.open || 200) : (o.close || 145));
+  if(window.nkMotion)dur=window.nkMotion.ms(dur)
   var easing = mode === 'open' ? POP_OPEN_EASE : POP_CLOSE_EASE;
   el.style.transformOrigin = ox + '% ' + oy + '%';
   var start = reduce ? 'translate(0,0) scale(1)' : ('translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(' + scale + ')');
@@ -373,6 +341,7 @@ function switchPanel(panels:Animated[], activeEl:Animated|null) {
     el.classList.toggle('hidden', el !== activeEl);
   });
   if (!activeEl || !activeEl.animate) return;
+  if(window.nkMotion){window.nkMotion.enter(activeEl,'panel');return}
   if (document.documentElement.getAttribute('data-motion') === 'off') return;
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var anim = activeEl.animate(

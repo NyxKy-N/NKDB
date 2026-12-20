@@ -1,3 +1,4 @@
+import {MotionSettings} from './motion-settings'
 import {Keymap} from './keymap'
 import {defineComponent,Fragment,h,reactive,ref,render,type VNodeChild} from 'vue'
 import type {Translate} from './projects'
@@ -69,7 +70,9 @@ const PreferencesPanel=defineComponent({
       prefs[key]=(event.currentTarget as HTMLInputElement).checked
       if(key==='auto'&&prefs.auto)prefs.dark=matchMedia('(prefers-color-scheme: dark)').matches
       if(key==='dark')prefs.auto=false
-      save()
+      if(['auto','dark','contrast'].includes(key)&&window.nkMotion)
+        window.nkMotion.theme(save,event.target as HTMLElement)
+      else save()
     }
     function focus(event:Event){
       document.documentElement.classList.add('ws-focus')
@@ -83,9 +86,25 @@ const PreferencesPanel=defineComponent({
       }catch{DDB.ui.toast(t('Fullscreen unavailable','Schermo intero non disponibile','无法进入全屏'))}
     }
     const guide=guideText(t)
+    const step=ref(-1)
+    function go(index:number){
+      step.value=index
+      requestAnimationFrame(()=>{
+        const el=document.querySelector<HTMLElement>('.workspace-prefs .ws-guide li:not([hidden])')
+        if(el)window.nkMotion?.enter(el,'lesson')
+      })
+    }
     return ()=>h(Fragment,[
-      fold(t('How to use','Guida all’uso','使用指南'),h('ol',{class:'ws-guide'},guide.map(([title,text])=>
-        h('li',{key:title},[h('strong',title),h('p',text)])))),
+      h(MotionSettings),
+      fold(t('How to use','Guida all’uso','使用指南'),h('div',{class:'ws-guide'},[
+        h('div',{class:'ws-row'},step.value<0?[h('button',{onClick:()=>go(0)},t('Start walkthrough','Avvia guida','逐步演示'))]:[
+          h('button',{disabled:!step.value,onClick:()=>go(step.value-1)},t('Back','Indietro','上一步')),
+          h('span',[(step.value+1)+' / '+guide.length]),
+          h('button',{onClick:()=>go((step.value+1)%guide.length)},step.value+1===guide.length?t('Replay','Ripeti','重播'):t('Next','Avanti','下一步')),
+          h('button',{onClick:()=>go(-1)},t('Show all','Mostra tutto','显示全部'))]),
+        step.value<0?null:h('progress',{value:step.value+1,max:guide.length}),
+        h('ol',guide.map(([title,text],i)=>h('li',{key:title,value:i+1,hidden:step.value>=0&&step.value!==i},[h('strong',title),h('p',text)])))
+      ])),
       h('article',[
         h('h2',t('Display','Aspetto','显示')),
         ...toggles.map(([key,label])=>h('label',{key,class:'ws-toggle'},[

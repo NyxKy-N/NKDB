@@ -1,0 +1,245 @@
+import {spring as makeSpring,createTimeline,stagger,type Timeline} from 'animejs'
+import {policy} from './motion-policy'
+import type {Category,Entry,Motion} from './motion-api'
+import style from './motion.css?inline'
+
+const times={card:280,member:175,menu:175,panel:225,dialog:220,toast:190,node:155,row:145,hint:125,lesson:320}
+const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'dialog',panel:'page',
+  dialog:'dialog',toast:'toast',node:'nodes',row:'nodes',hint:'hover',lesson:'teaching'}
+const decel='cubic-bezier(.2,.8,.25,1)'
+const spring=makeSpring({mass:1,stiffness:300,damping:26}).ease
+const sheet=document.createElement('style')
+sheet.textContent=style
+const running=new Map<HTMLElement,Animation>()
+const ghosts=new Set<HTMLElement>()
+const visited=new Set<string>()
+let timeline:Timeline|undefined, targets:HTMLElement[]=[]
+let scroll:IntersectionObserver|undefined,changes:MutationObserver|undefined
+let scope:AbortController|undefined
+let frame=0,active='',indicator:DOMRect|undefined
+let themeTransition:ViewTransition|undefined
+const view=document.getElementById('view')!
+const pref=policy(stop)
+const {enabled,ms}=pref
+const visible=(el:HTMLElement)=>{
+  const box=el.getBoundingClientRect()
+  return box.width>0&&box.height>0&&box.top<innerHeight&&box.bottom>0
+}
+function endTimeline(){
+  const last=timeline
+  timeline=undefined
+  targets=[]
+  last?.revert()
+}
+function cancel(el:HTMLElement){
+  if(targets.includes(el))endTimeline()
+  const old=running.get(el)
+  if(old){running.delete(el);old.cancel()}
+  if(ghosts.delete(el))el.remove()
+}
+function stop(){
+  cancelAnimationFrame(frame)
+  frame=0
+  endTimeline()
+  for(const el of running.keys())cancel(el)
+  for(const shell of ghosts)shell.remove()
+  ghosts.clear()
+  themeTransition?.skipTransition()
+  themeTransition=undefined
+}
+function play(el:HTMLElement,frames:Keyframe[],time:number,easing=decel){
+  if(!time||!el.isConnected||!el.animate||document.hidden)return
+  cancel(el)
+  try{
+    const anim=el.animate(frames,{duration:ms(time),easing})
+    running.set(el,anim)
+    const release=()=>{if(running.get(el)===anim)cancel(el)}
+    anim.finished.then(release,release)
+  }catch{cancel(el)}
+}
+function enter(el:HTMLElement,kind:Entry,origin?:DOMRect|null){
+  if(!enabled(feature[kind])||running.size>=28)return
+  const mild=document.documentElement.dataset.motion==='reduced'
+  const start:Keyframe={opacity:.35}
+  if(!mild&&kind!=='node'){
+    if(kind==='dialog'){
+      const x=origin?Math.max(-24,Math.min(24,(origin.x+origin.width/2-innerWidth/2)*.08)):0
+      const y=matchMedia('(max-width:640px)').matches?24:origin?Math.max(-20,Math.min(20,(origin.y-innerHeight/2)*.08)):8
+      start.translate=x+'px '+y+'px'
+      start.scale='.977'
+    }else if(kind==='member')start.scale='.88'
+    else if(kind!=='row')start.translate='0 '+(kind==='toast'?-7:kind==='menu'?-4:kind==='card'?10:5)+'px'
+  }
+  play(el,[start,{}],times[kind])
+}
+// Silhouette only. Never copy controls, user content, IDs or a canvas tree.
+function exit(el:HTMLElement){
+  const key=el.matches('.toast')?'toast':el.matches('.modal')?'dialog':el.closest('.ws-cards')?'page':'collaboration'
+  if(!enabled(key)||!el.isConnected||ghosts.size>=6||document.documentElement.dataset.motion==='reduced')return
+  const b=el.getBoundingClientRect()
+  if(!b.width||b.bottom<0||b.top>innerHeight)return
+  const box=document.createElement('div')
+  box.inert=true
+  box.ariaHidden='true'
+  box.className='nk-motion-shell'
+  const css=getComputedStyle(el)
+  Object.assign(box.style,{left:b.x+'px',top:b.y+'px',width:b.width+'px',height:b.height+'px',
+    borderRadius:css.borderRadius,backgroundColor:css.backgroundColor})
+  document.body.append(box)
+  play(box,[{opacity:.55},{opacity:0,scale:'.96'}],130,'ease-in')
+  if(running.has(box))ghosts.add(box)
+  else box.remove()
+}
+function move(el:HTMLElement,dx:number,dy:number){
+  if(enabled(el.closest('.ws-cards')?'page':'collaboration')&&Number.isFinite(dx+dy)&&Math.abs(dx)+Math.abs(dy)>1)
+    play(el,[{translate:dx+'px '+dy+'px'},{translate:'0px 0px'}],285)
+}
+function preview(el:HTMLElement){
+  endTimeline()
+  if(!active){
+    const config=pref.read()
+    if(config.mode==='off'||config.mode==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+    el.animate([{opacity:.55},{opacity:1}],{duration:220/config.speed})
+    return
+  }
+  if(!enabled('page'))return
+  const cards=Array.from(el.querySelectorAll<HTMLElement>('[data-sample]'))
+  if(!cards.length)return
+  targets=cards
+  timeline=createTimeline({autoplay:false,onComplete:endTimeline})
+  timeline.add(cards,{y:[7,0],scale:[.85,1],opacity:[.5,1],duration:ms(430),ease:spring,delay:stagger(ms(48))},0)
+  timeline.play()
+}
+// Only static headings and bounded, visible content participate in the timeline.
+function entrance(first:boolean){
+  if(!enabled('page')||!active||active==='home')return
+  const header=view.querySelector<HTMLElement>('.about-title,.release-page h1,.ws-shell section>header,.tool-bar')
+  const rows=Array.from(view.querySelectorAll<HTMLElement>('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')).slice(0,12).filter(visible)
+  if(!header&&!rows.length)return
+  endTimeline()
+  targets=header?[header,...rows]:rows
+  const begin=performance.now()
+  let prev=begin,late=0
+  const line=timeline=createTimeline({autoplay:false,onComplete:endTimeline,onUpdate:()=>{
+    const now=performance.now()
+    if(now-prev>42&&++late>=3)pref.slow()
+    prev=now
+  }})
+  if(header)line.add(header,{opacity:[.65,1],duration:ms(first?225:150),ease:'outQuad'},0)
+  if(rows.length)line.add(rows,{opacity:[.45,1],y:[first?9:4,0],duration:ms(first?275:170),ease:'outCubic',
+    delay:stagger(ms(first?22:10))},ms(30))
+  line.play()
+}
+const nav='.app-header .ddq-tool.is-active'
+function before(){
+  const current=document.querySelector<HTMLElement>(nav)
+  indicator=current&&active&&active!=='home'&&visible(current)?current.getBoundingClientRect():undefined
+  stop()
+  scope?.abort()
+  scope=undefined
+  scroll?.disconnect()
+  changes?.disconnect()
+  active=''
+}
+function route(key:string){
+  if(key==='home'){
+    before()
+    pref.unmount()
+    sheet.remove()
+    return
+  }
+  if(key==='er'){
+    const board=document.getElementById('erNodes')
+    if(board)pref.scene(board.childElementCount,document.getElementById('erAttrNodes')?.childElementCount)
+  }
+  const first=!visited.has(key)
+  visited.add(key)
+  active=key
+  if(!sheet.isConnected)document.head.append(sheet)
+  pref.mount()
+  scope=new AbortController()
+  const signal=scope.signal
+  const selected=document.querySelector<HTMLElement>(nav)
+  if(indicator&&selected&&visible(selected)&&enabled('page')){
+    const next=selected.getBoundingClientRect()
+    // Move the highlight, never the navigation hit targets.
+    const delta=indicator.x-next.x
+    if(Math.abs(delta)>1){
+      const highlight=document.createElement('i')
+      highlight.className='nk-highlight'
+      highlight.ariaHidden='true'
+      Object.assign(highlight.style,{left:next.x+'px',top:next.y+'px',width:next.width+'px',height:next.height+'px'})
+      document.body.append(highlight)
+      play(highlight,[{translate:delta+'px 0',opacity:.65},{translate:'0 0',opacity:0}],240)
+      if(running.has(highlight))ghosts.add(highlight)
+      else highlight.remove()
+    }
+  }
+  indicator=undefined
+  // Route-scoped delegation avoids listeners per card or field.
+  document.addEventListener('toggle',event=>{
+    const d=event.target
+    if(d instanceof HTMLDetailsElement&&d.open){
+      const child=d.querySelector<HTMLElement>(':scope > :not(summary)')
+      if(child)enter(child,'panel')
+    }
+  },{capture:true,signal})
+  document.addEventListener('click',event=>{
+    if(!(event.target instanceof Element))return
+    const action=event.target.closest<HTMLElement>('[data-tab],.ws-toggle input,.seg button,.swatch,[aria-pressed],.ws-fold summary')
+    if(action&&enabled('hover'))play(action,[{scale:'.978'},{scale:'1'}],135)
+  },{capture:true,signal})
+  document.addEventListener('invalid',e=>{
+    if(e.target instanceof HTMLElement&&enabled('dialog'))play(e.target,[{opacity:.55},{opacity:1}],140)
+  },{capture:true,signal})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()},{signal})
+  window.addEventListener('beforeprint',stop,{signal})
+  window.addEventListener('pagehide',stop,{signal})
+  window.addEventListener('storage',e=>{
+    if(e.key==='nkdb.motion.v1'){pref.unmount();pref.mount();stop()}
+  },{signal})
+  if(key==='about'||key==='changelog'||key==='report'){
+    const seen=new WeakSet<HTMLElement>()
+    if('IntersectionObserver' in window){
+      scroll=new IntersectionObserver(entries=>{
+        for(const row of entries)if(row.isIntersecting){
+          const el=row.target as HTMLElement
+          scroll?.unobserve(el)
+          if(!targets.includes(el)&&enabled('decoration'))enter(el,'card')
+        }
+      },{threshold:.04})
+      function watch(){
+        view.querySelectorAll<HTMLElement>('.about-card,.release-list>details,.ws-report section,.ws-report article').forEach(el=>{
+          if(!seen.has(el)){seen.add(el);if(!visible(el))scroll?.observe(el)}
+        })
+      }
+      watch()
+      changes=new MutationObserver(watch)
+      changes.observe(view,{subtree:true,childList:true})
+    }
+  }
+  frame=requestAnimationFrame(()=>{frame=0;entrance(first)})
+}
+function theme(update:()=>void,el:HTMLElement){
+  if(!enabled('decoration')||!document.startViewTransition||document.querySelector('.view-tool #erCanvas'))return update()
+  const b=el.getBoundingClientRect()
+  const x=b.left+b.width/2,y=b.top+b.height/2
+  themeTransition?.skipTransition()
+  let applied=false
+  const commit=()=>{if(!applied){applied=true;update()}}
+  try{
+    const vt=themeTransition=document.startViewTransition(commit)
+    vt.ready.then(()=>{
+      if(themeTransition!==vt)return
+      const circle='px at '+x+'px '+y+'px)'
+      document.documentElement.animate({clipPath:['circle(0'+circle,'circle('+Math.hypot(innerWidth,innerHeight)+circle]},
+        {duration:ms(290),easing:decel,pseudoElement:'::view-transition-new(root)'})
+    }).catch(()=>{})
+    vt.finished.catch(commit).finally(()=>{if(themeTransition===vt)themeTransition=undefined})
+  }catch{commit()}
+}
+const motion:Motion={...pref,prepare(key){
+  pref.mount()
+  if(key!=='er')pref.reset()
+},enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>running.size+Number(!!timeline)}
+window.nkMotion=motion

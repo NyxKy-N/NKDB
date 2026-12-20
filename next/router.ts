@@ -65,13 +65,17 @@ export function createRouter(modules:Record<string,()=>string>){
     scripts.set(name,task)
     return task
   }
+  // The landing route never needs animation dependencies. A blocked or stale
+  // optional asset must not prevent a workspace from opening offline.
+  const loadMotion=()=>load('motion').catch(()=>undefined)
   const loadRecovery=()=>load('recovery')
   async function loadStudio(){
-    await Promise.all([loadRecovery(),...(__NEXT__?[load('next')]:[])])
+    await Promise.all([loadRecovery(),...(__NEXT__?[loadMotion()]:[]),...(__NEXT__?[load('next')]:[])])
     await load('studio')
   }
   async function ensureRoute(route:Route){
     const dependencies:Promise<void>[]=[]
+    if(__NEXT__&&route.key!=='home')dependencies.push(loadMotion())
     if(__NEXT__&&route.key!=='home'&&route.key!=='changelog'&&route.key!=='about')dependencies.push(load('next'))
     for(const name of route.scripts){
       if(['minimap','board','er-schema','recovery'].includes(name))dependencies.push(load(name))

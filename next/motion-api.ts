@@ -1,0 +1,27 @@
+export const categories=['page','nodes','camera','edges','layout','hover','dialog','cursor','collaboration','toast','teaching','decoration'] as const
+export const modes=['auto','full','balanced','reduced','off'] as const
+export const speeds=[.5,.75,1,1.25,1.5,2]
+export const motionKey='nkdb.motion.v1'
+export type Category=typeof categories[number]
+export type Mode=typeof modes[number]
+export type Preferences={mode:Mode,speed:number,disabled:Category[]}
+export type Entry='card'|'member'|'menu'|'panel'|'dialog'|'toast'|'node'|'row'|'hint'|'lesson'
+export type Motion={
+  enabled(key:Category):boolean
+  ms(duration:number):number
+  scene(nodes:number,fields?:number,edges?:number):void
+  enter(el:HTMLElement,kind:Entry,origin?:DOMRect|null):void
+  exit(el:HTMLElement):void
+  move(el:HTMLElement,dx:number,dy:number):void
+  cancel(el:HTMLElement):void
+  count():number
+  configure(pref:Preferences):void
+  read():Preferences
+  preview(el:HTMLElement):void
+  prepare(key:string):void
+  before():void
+  route(key:string):void
+  theme(update:()=>void,el:HTMLElement):void
+  stop():void
+}
+declare global {interface Window {nkMotion?:Motion}}

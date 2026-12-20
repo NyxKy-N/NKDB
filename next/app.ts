@@ -43,7 +43,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   /* ---------------- 界面（单一浅色主题） ---------------- */
   /* ---------------- 强调色（实现见 boot.js） ---------------- */
   const {ACCENTS,readAccent,applyAccent}=window.DDB_BOOT
-  const MOTION_KEY='designerdb:v1:motion'
+
   /* ---------------- 桌面版：检查更新 ---------------- */
   function desktopUpdateLabels() {
     var lang = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
@@ -178,17 +178,10 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   /* ---------------- 设置弹窗 ---------------- */
   function openSettings(invoker:Element) {
-    const motion = document.documentElement.getAttribute('data-motion') === 'off' ? 'off' : 'on';
-    const seg = function (name:string, items:{id:string,label:string}[], cur:string) {
-      return '<div class="seg seg--wide" role="group" aria-label="' + name + '">' + items.map(function (it) {
-        return '<button type="button" data-set-' + name + '="' + it.id + '" class="' + (it.id === cur ? 'active' : '') + '" aria-pressed="' + (it.id === cur ? 'true' : 'false') + '">' + it.label + '</button>';
-      }).join('') + '</div>';
-    };
     const m = ui.modal({
       title: '设置',
       origin: invoker || (document.getElementById('settingsBtn') || null),
       body: desktopUpdateMarkup() + [
-        '<div class="set-block"><div class="set-label">动画</div>' + seg('motion', [{ id: 'on', label: 'ON' }, { id: 'off', label: 'OFF' }], motion) + '</div>',
         '<div class="set-block"><div class="set-label">强调色</div><div class="swatches" role="group" aria-label="accent">' +
         ACCENTS.map(function (a) {
           const on = a.id === readAccent();
@@ -199,18 +192,6 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       actions: [{ label: '完成', primary: true, onClick: function (close) { close(); } }]
     });
     m.addEventListener('click', function (e) {
-      const mb2 = (e.target as Element).closest('[data-set-motion]');
-      if (mb2) {
-        const next = mb2.getAttribute('data-set-motion')!;
-        document.documentElement.setAttribute('data-motion', next);
-        try { localStorage.setItem(MOTION_KEY, next); } catch (err) { }
-        m.querySelectorAll('[data-set-motion]').forEach(function (b) {
-          const on = b.getAttribute('data-set-motion') === next;
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-        return;
-      }
       const ab = (e.target as Element).closest('[data-set-accent]');
       if (ab) {
         const nextAccent = ab.getAttribute('data-set-accent')!;
@@ -561,6 +542,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   let prevRouteKey:string|null = null;
   let enterTimer=0;
+  const positions=new Map<string,number>()
 
   let revision = 0;
   function render() {
@@ -571,8 +553,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       const css=document.createElement('link');
       css.id='info-css'; css.rel='stylesheet'; css.href='assets/css/info.css'; document.head.append(css);
     }
-    if (!routeReady(route)) {
-      view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
+    if (!routeReady(route)||route.key!=='home'&&!window.nkMotion) {
+      if(!view.firstElementChild)view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
       ensureRoute(route).then(() => { if (ticket === revision) renderNow(); }, function (err) {
         if (ticket !== revision) return;
         console.error('[NKDB] route load failed', err);
@@ -617,36 +599,21 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   }
 
   function renderNow() {
-    const ticket = revision;
-    const route = parseRoute();
-    const isRouteChange = !!prevRouteKey && prevRouteKey !== route.key;
-    const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const canVT = isRouteChange && prevRouteKey !== 'home' && route.key !== 'home' &&
-      typeof document.startViewTransition === 'function' && !noMotion && !reduceMotion;
-
-    if (canVT) {
-      view.style.viewTransitionName = 'ddb-workspace';
-      try {
-        const vt = document.startViewTransition(function () {
-          if (ticket === revision) applyRouteDom(route);
-        });
-        vt.ready.catch(() => {}); // A later navigation may skip this transition.
-        vt.finished.catch(() => {}).then(function () {
-          if (ticket !== revision) return;
-          view.style.viewTransitionName = '';
-          if (route.key !== 'er') routeFocus(route);
-          prevRouteKey = route.key;
-        });
-        return;
-      } catch (err) {
-        view.style.viewTransitionName = '';
-      }
-    }
-
+    const route = parseRoute()
+    const noMotion=document.documentElement.dataset.motion==='off'
+    const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
+    if(prevRouteKey==='about'||prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
+    const motion=window.nkMotion
+    motion?.before()
+    if(route.key==='home')motion?.route('home')
+    else motion?.prepare(route.key)
     const fromHero = prevRouteKey==='home' && ['er','translater','ra','noer'].includes(route.key);
     const origin = fromHero && !noMotion && !reduceMotion && document.querySelector('.ah-mark')?.getBoundingClientRect();
     applyRouteDom(route);
+    if(route.key!=='home'){
+      motion?.route(route.key)
+      if(route.key==='about'||route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
+    }
     if (origin && origin.width) {
       const brand=document.querySelector('.app-header .brand');
       if(brand?.animate){
@@ -657,7 +624,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
           {translate:'0px 0px',opacity:1,scale:'1'}],{duration:380,easing:'cubic-bezier(.22,.8,.25,1)'});
       }
     }
-    if (!noMotion && !reduceMotion) {
+    if ((route.key==='home'||!motion)&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
         view.classList.remove('is-entering');
         void view.offsetWidth;

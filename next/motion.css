@@ -1,0 +1,55 @@
+html[data-nk-motion] {
+  --nk-ease:cubic-bezier(.2,.8,.25,1);
+  --nk-quick:calc(120ms * var(--nk-rate));
+  --nk-normal:calc(210ms * var(--nk-rate));
+}
+html[data-nk-motion] :is(button,input,select,summary,a):focus-visible {
+  outline:2px solid var(--accent);outline-offset:3px
+}
+.nk-motion-shell,.nk-highlight {
+  position:fixed;z-index:10001;box-sizing:border-box;pointer-events:none;
+  border:1px solid var(--line);border-radius:100px;
+  background:color-mix(in srgb,var(--accent) 12%,transparent)
+}
+.nk-motion-options summary{font-weight:650}
+.nk-option-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:7px 14px;padding-block:12px}
+.nk-option-grid>label:not(.ws-toggle){display:grid;gap:6px}
+.nk-option-grid select{width:100%}
+.nk-samples{display:inline-flex;gap:4px;padding:6px}
+.nk-samples b{display:grid;place-items:center;width:25px;height:27px;border-radius:6px;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--panel));font:650 13px monospace}
+html[data-nk-hover] :is(.view-tool,.modal,.app-header,.info-page,.release-page) :is(button,.btn,.seg>a,input,select,summary,.ws-shell>aside>a){
+  transition:color var(--nk-quick),border-color var(--nk-quick),background-color var(--nk-quick),box-shadow var(--nk-quick),scale calc(80ms * var(--nk-rate)) var(--nk-ease)
+}
+html[data-nk-hover] :is(.tool-bar,.ws-shell,.modal,.app-header,.release-page) button:active:not(:disabled){scale:.975}
+html[data-nk-motion] .toast{touch-action:pan-y}
+html[data-nk-motion] .toast--ok::before{content:'✓';color:var(--ok,var(--accent))}
+html[data-nk-motion] .toast--err::before{content:'!';font-weight:800}
+html[data-nk-motion] .ws-cards>article{transition:box-shadow var(--nk-normal),border-color var(--nk-normal),translate var(--nk-normal) var(--nk-ease)}
+@media(hover:hover){
+  html[data-nk-hover] .ws-cards>article:hover{translate:0 -2px;box-shadow:0 6px 16px #2111420d;border-color:var(--accent)}
+  html[data-nk-hover] .ws-cards>article:has([draggable=true]):active{translate:none}
+  html[data-nk-hover] :is(.tool-bar,.modal) button:enabled:hover{border-color:color-mix(in srgb,var(--accent) 46%,var(--line))}
+}
+html[data-nk-details] .release-list details[open] .release-meta{color:var(--accent)}
+html[data-nk-details] .release-list details[open] summary{box-shadow:inset 3px 0 var(--accent)}
+html[data-nk-details] .ws-shell progress{transition:width var(--nk-normal)}
+html[data-nk-motion] .modal .ws-guide progress{width:100%;accent-color:var(--accent)}
+@media(max-width:640px){
+  html[data-nk-motion] .modal{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px)}
+  html[data-nk-motion] .nk-motion-options .ws-toggle{min-height:36px}
+}
+@media(prefers-reduced-transparency:reduce){html[data-nk-motion] :is(.modal,.toast,.tool-bar){backdrop-filter:none;background:var(--panel)}}
+html[data-nk-motion=reduced] :is(.ws-shell,.tool-bar,.modal,.app-header,.view-tool,.release-page,.info-page) *{transition-duration:0s!important;animation-duration:0s!important}
+@media print{html[data-nk-motion] *{animation:none!important;transition:none!important}.nk-motion-shell,.nk-highlight{display:none!important}}
+
+html[data-nk-motion] .workspace-prefs .nk-option-grid>.ws-toggle{display:flex;align-items:center;justify-content:flex-start;gap:9px;margin:0;padding:4px 2px;min-height:34px}
+html[data-nk-motion] .workspace-prefs .nk-option-grid>.ws-toggle input{width:16px;flex-shrink:0;margin:0}
+html[data-nk-motion] .workspace-prefs .nk-motion-options p{font-size:.92em;line-height:1.55;color:var(--ink-2)}
+html[data-nk-motion] .workspace-prefs .nk-motion-options .ws-row{flex-wrap:wrap}
+html[data-nk-motion] .workspace-prefs .nk-motion-options[open]{border-block-end:1px solid var(--line);margin-block-end:12px}
+
+.nk-tour:not([hidden]){position:fixed;bottom:calc(40px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;z-index:42;width:max-content;max-width:92vw}
+.nk-tour output{display:block;font:600 14px/1.5 monospace;overflow-wrap:anywhere;max-width:55ch;margin-bottom:8px}
+.nk-tour>div{display:flex;flex-wrap:wrap;gap:6px}
+.nk-tour-marker{z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+@media print{.nk-tour,.nk-tour-marker{display:none!important}}

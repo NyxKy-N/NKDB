@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v13-' + (self.NKDB_EDITION || 'standard');
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v14-' + (self.NKDB_EDITION || 'standard');
 const shell = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const shell = [
     'network',
     'peerjs.min',
     'sync.min',
+    ...(self.NKDB_NEXT?['motion']:[]),
     'minimap', self.NKDB_NEXT ? 'next' : 'board',
     'core',
     'live',
