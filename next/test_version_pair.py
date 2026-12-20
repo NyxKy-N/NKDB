@@ -28,6 +28,17 @@ with sync_playwright() as pw:
     dlg.locator("input[type=checkbox]").check()
     dlg.locator("li input").first.click()
     p.wait_for_function("""()=>[...document.querySelectorAll(".ws-compare canvas")].filter(c=>c.clientWidth>0&&c.dataset.drawn==="1"&&c.getContext("2d").getImageData(0,0,c.width,c.height).data.some(x=>x)).length===2""")
+    dlg.locator('select').select_option('wipe')
+    divider=dlg.get_by_role('slider')
+    divider.press('ArrowRight')
+    assert divider.get_attribute('aria-valuenow')=='55'
+    area=dlg.locator('.ws-graph').bounding_box()
+    divider.hover()
+    p.mouse.down()
+    p.mouse.move(area['x']+area['width']*.25,area['y']+area['height']*.5)
+    p.mouse.up()
+    assert abs(int(divider.get_attribute('aria-valuenow'))-25)<=1
+    assert dlg.locator('canvas').evaluate_all("els=>els.every(e=>getComputedStyle(e).clipPath!=='none')")
     dlg.locator("button").click()
     box.locator('[data-do^="diff:"]').first.click()
     row=box.locator('[data-change]').filter(has_text='attr2').last

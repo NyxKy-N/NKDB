@@ -1,3 +1,4 @@
+import {reviewProjects} from './compatibility'
 import {templates} from './templates'
 declare const __EXAM__:boolean
 import {render as mountView} from 'vue'
@@ -53,17 +54,22 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       let o;
       try { o = JSON.parse(text); } catch { throw Error(invalidProject()); }
       if(o?.format==='nkdb/backup-1'){
-        await NKStorage.restore(await NKStorage.unpack(o));draw();return;
+        const restored=await NKStorage.unpack(o) as Archive
+        validate(restored)
+        if(await reviewProjects([restored],t,true)&&main.isConnected){await NKStorage.restore(restored);draw()}
+        return;
       }
       if(o?.format==='nkdb/locked-1')throw Error(t('Use Settings · Storage and recovery to enter the password.','Inserisci la password in Impostazioni · Archiviazione e ripristino.','请在设置的存储与恢复中输入密码。'));
       if (o?.format === 'deepDB/batch' && Array.isArray(o.projects)) {
         o.projects.forEach(validate);
+        if(!await reviewProjects(o.projects,t,true)||!main.isConnected)return
         for (const [i,x] of o.projects.entries())await NKStorage.migrate(x,i);
         draw();
         return;
       }
       if (o?.format !== 'deepDB/2' && (o?.model || o?.entities || o?.itemsArray || o?.erDesign)) return reportFrom(f, o);
       validate(o);
+      if(!await reviewProjects([o],t,true)||!main.isConnected)return
       const pid=await NKStorage.migrate(o,0);
       open(pid);
     };
@@ -269,6 +275,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
           return;
         }
         validate(o);
+      if(!await reviewProjects([o],t,true)||!main.isConnected)return
         if(Object.entries(o.data).some(([k,x])=>!WS.kinds.includes(k)||!x||typeof x!=='object'))throw Error(invalidProject());
         if(o.data.er && (!Array.isArray(o.data.er.model?.entities)||!Array.isArray(o.data.er.model?.relationships)))
           throw Error(invalidProject());
@@ -286,6 +293,10 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       }finally{clearTimeout(timeout);request=null;controls();}
     };
     Object.assign(a, {
+      diagnose:async (pid:string)=>{
+        const project=await WS.readProject(pid,false)
+        if(main.isConnected)await reviewProjects([project],t,false)
+      },
       push:()=>server('push'),
       pull:()=>server('pull'),
       davList:()=>server('list'),

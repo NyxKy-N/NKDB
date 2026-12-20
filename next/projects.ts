@@ -24,6 +24,7 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
         cmd('pin',p.pinned?t('Unpin','Rimuovi fissaggio','取消置顶'):t('Pin','Fissa','置顶')),
         cmd('details',t('Tags and description','Tag e descrizione','标签与描述')),
         cmd('star',p.star?'★':'☆'),cmd('rename',t('Edit','Modifica','编辑')),
+        cmd('diagnose',t('Check compatibility','Verifica compatibilità','兼容性检查')),
         cmd('duplicate',t('Duplicate','Duplica','复制')),
         p.id===active?null:cmd('trash',t('Trash','Cestino','移入回收站'))
       ])

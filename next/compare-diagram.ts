@@ -39,6 +39,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   mode.ariaLabel=t('Comparison mode','Modalità confronto','对比模式')
   mode.add(new Option(t('Overlay','Sovrapponi','叠加'),'overlay'))
   mode.add(new Option(t('Side by side','Affianca','并排'),'split'))
+  mode.add(new Option(t('Wipe','Scorrimento','滑动对比'),'wipe'))
   const check=el('label',tools),only=el('input',check)
   only.type='checkbox'
   check.append(t('Changes only','Solo modifiche','仅变更'))
@@ -51,8 +52,35 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     canvas.style.cssText='flex:1;min-width:0;width:0;height:100%;touch-action:none;cursor:grab'
     return canvas
   })
+  const handle=el('div',graph)
+  handle.className='nk-compare-handle'
+  handle.tabIndex=0
+  handle.setAttribute('role','slider')
+  handle.ariaLabel=t('Show previous version','Mostra versione precedente','显示旧版本比例')
+  handle.ariaValueMin='0'
+  handle.ariaValueMax='100'
+  let boundary=50
+  function move(value:number){
+    boundary=Math.max(0,Math.min(100,Math.round(value)))
+    handle.ariaValueNow=String(boundary)
+    graph.style.setProperty('--before',boundary+'%')
+  }
+  function drag(e:PointerEvent){
+    const box=graph.getBoundingClientRect()
+    if(box.width)move(100*(e.clientX-box.x)/box.width)
+  }
+  handle.onpointerdown=e=>{
+    if(e.isPrimary&&e.button===0){handle.setPointerCapture(e.pointerId);drag(e)}
+  }
+  handle.onpointermove=e=>{if(handle.hasPointerCapture(e.pointerId))drag(e)}
+  handle.onkeydown=e=>{
+    const values:Record<string,number>={ArrowLeft:boundary-5,ArrowDown:boundary-5,
+      ArrowRight:boundary+5,ArrowUp:boundary+5,Home:0,End:100}
+    if(Object.hasOwn(values,e.key)){e.preventDefault();move(values[e.key])}
+  }
+  move(50)
   let x=0,y=0,z=1,frame=0,selected='',pan:Position|undefined
-  const split=()=>mode.value==='split'
+  const split=()=>mode.value!=='overlay'
   function paint(){
     frame=0
     const style=getComputedStyle(dlg)
@@ -90,6 +118,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
         const p=point(n),k=state.get(id)!
         if(Math.abs(p.x-x)>w/2/z+110||Math.abs(p.y-y)>h/2/z+50)continue
         c.save();c.translate(p.x,p.y);c.beginPath()
+        if(k===1&&!split()){c.globalAlpha=.68;c.setLineDash([6,4])}
         if(n.participants){
           c.moveTo(-98,0);c.lineTo(0,-42);c.lineTo(98,0);c.lineTo(0,42);c.closePath()
         }else c.rect(-89,-30,178,60)
@@ -101,7 +130,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
       }
       c.restore()
       canvas.dataset.drawn=String(drawn)
-      if(split()){c.fillStyle=style.color;c.font='bold 14px system-ui';c.fillText(canvas.ariaLabel!,10,18)}
+      if(split()){c.fillStyle=style.color;c.font='bold 14px system-ui';c.fillText(canvas.ariaLabel!,i&&mode.value==='wipe'?w-68:10,18)}
     })
   }
   function invalidate(){if(!frame)frame=requestAnimationFrame(paint)}
@@ -113,6 +142,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
       l=Math.min(l,p.x);r=Math.max(r,p.x);u=Math.min(u,p.y);b=Math.max(b,p.y)
     }
     selected=id
+    if(position)position.textContent=(selected?String(changes.indexOf(selected)+1):'–')+' / '+changes.length
     if(l!==Infinity){
       x=(l+r)/2;y=(u+b)/2
       z=Math.min(1.5,panes[0].clientWidth/(r-l+240),graph.clientHeight/(b-u+140))
@@ -126,12 +156,24 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   }
   control('−',()=>zoom(.8));control('+',()=>zoom(1.25))
   control(t('Fit','Adatta','适应画面'),()=>fit())
+  let position:HTMLOutputElement|undefined
+  if(changes.length>1){
+    const step=(delta:number)=>{
+      const index=selected?changes.indexOf(selected):delta>0?-1:0
+      fit(changes[(index+delta+changes.length)%changes.length])
+    }
+    control(t('Previous','Precedente','上一项'),()=>step(-1))
+    position=el('output',tools)
+    control(t('Next','Successiva','下一项'),()=>step(1))
+  }
   function layout(){
+    graph.classList.toggle('nk-wipe',mode.value==='wipe')
+    handle.hidden=mode.value!=='wipe'
     panes[1].style.display=split()?'block':'none'
     panes[0].ariaLabel=split()?t('Before','Prima','之前'):title
-    fit()
+    fit(selected)
   }
-  mode.onchange=layout;only.onchange=layout
+  mode.onchange=layout;only.onchange=()=>fit()
   for(const canvas of panes){
     canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.85:1/.85,e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2)}
     canvas.onpointerdown=e=>{
