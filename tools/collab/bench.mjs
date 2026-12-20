@@ -52,7 +52,7 @@ const entry = process.argv.includes('--before')
         resolveDir: process.cwd(),
       },
     }
-  : { entryPoints: ['session.js'] };
+  : { entryPoints: ['session.ts'] };
 const bundle = await build({
   ...entry,
   bundle: true,

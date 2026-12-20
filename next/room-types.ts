@@ -41,7 +41,7 @@ export type Room={
   restoreVersion(id:string):Promise<boolean>
   shareView(all?:boolean):Promise<string>
   revoke():void
-  lease(id:string):boolean
+  lease(id:string|string[]):boolean
   transfer(id:string):void
   remove(id:string):void
   grant(id:string,state:boolean):void
@@ -56,7 +56,9 @@ export type HostEditor={
   cursor(id:string,p:Cursor|null):void
   follow(id:string):void
   set(value:Model,first:boolean):void
-  yieldDrag(id:string):void
+  busy():unknown
+  preview():string
+  yieldDrag(id:string|string[]):void
   toolbar():void
   restore():void
   lock():void

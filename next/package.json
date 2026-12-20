@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "npm run build && vite preview --host localhost --port 5173 --strictPort",
     "build": "tsc --noEmit && node stage.mjs",
+    "check:collab": "tsc -p ../tools/collab",
     "tauri": "tauri",
     "exam": "tsc --noEmit && node stage.mjs --exam",
     "dev:exam": "npm run exam && vite preview --outDir dist-exam --host localhost --port 5174 --strictPort"

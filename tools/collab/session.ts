@@ -6,139 +6,33 @@ import { checkpoint, frames, assembly, network, relayAddress } from './transport
 import * as Y from 'yjs';
 import mqtt from 'mqtt';
 
-import {watchText,textFields} from './text-merge.ts';
+import {partitionReader,read,snapshotEditor} from './model-read.ts';
 
 import {patch} from './model-patch.ts';
 
-// The editor may normalize or mutate an entire received model. Keep the
-// validated Yjs row private and detach only plain data before every handoff.
-// Invalidate all ancestors, including nested text, undo and remote deletes.
-function partitionReader(doc,metrics,normalizesInput=false) {
-  const rows = new WeakMap();
-  doc.on('afterTransaction', tx => {
-    for (const type of tx.changedParentTypes.keys()) rows.delete(type);
-  });
-  // A normalizing editor reads nested values and constructs its own tree.
-  // Never expose mutable cache data, even when malformed input places an
-  // unexpected nested value in a scalar field.
-  function freeze(value) {
-    if (!value || typeof value!=='object') return;
-    if (Array.isArray(value)) {
-      for (const child of value) freeze(child);
-    } else {
-      for (const key in value) freeze(value[key]);
-    }
-    Object.freeze(value);
-  }
-  function detach(value) {
-    if (!value || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map(detach);
-    const copy = Object.create(null);
-    for (const field in value) copy[field] = detach(value[field]);
-    return copy;
-  }
-  return (row) => {
-    let value = rows.get(row);
-    if (!value) {
-      value = read(row, 1, true);
-      if (normalizesInput) freeze(value);
-      rows.set(row, value);
-      metrics.partitionReads++;
-    } else metrics.partitionHits++;
-    // Dangling reference cleanup below replaces the affected row on
-    // the fresh outer list, never a property of the frozen cache.
-    return normalizesInput ? value : detach(value);
-  };
+import type {PeerLink,PeerNode} from './peer-types';
+import type {Cursor,Entry,Room,Runtime,Workspace,Model} from '../../next/room-types';
+type Bytes=Uint8Array<ArrayBuffer>;
+function owned(bytes:Uint8Array):Bytes {
+  return bytes.buffer instanceof ArrayBuffer ? bytes as Bytes : new Uint8Array(bytes);
 }
-const listFields = new Set([
-  'attributes','participants','entities','relationships','isas','collections',
-  'tables','fields','nodes','childIds','children','attrs','fks','annotations','locked','_uniqueGroups'
-]);
-const typeFields = new Set(['type','max','min','totality','exclusivity']);
-function read(map, depth = 0, reset = true, readRow) {
-  if (depth > 40) throw Error('Invalid nesting');
-  const result = Object.create(null);
-  for (const [field, value] of map) {
-    if (field === '_order') continue;
-    if (field in Object.prototype || field === 'prototype') throw Error('Invalid field');
-    if (value instanceof Y.Text) {
-      if (!textFields.has(field) || value.length > 65536) throw Error('Invalid text');
-      watchText(value,reset);
-      result[field] = value.toString();
-    } else if (value instanceof Y.Map) {
-      if (field === '_uniqueGroups') {
-        result[field] = [...value.keys()].sort().map((key) => {
-          const group = JSON.parse(key);
-          if (!Array.isArray(group) || !group.every((x) => typeof x === 'string'))
-            throw Error('Invalid constraint');
-          return group;
-        });
-        continue;
-      }
-      if (field === '_fk') {
-        result[field] = read(value, depth + 1, reset);
-        continue;
-      }
-      if (!value.size) { result[field]=[]; continue; }
-      if (value.size > 50000) throw Error('List too long');
-      // Retain deterministic tie-breaking for concurrent inserts, but avoid
-      // repeated Y.Map lookups and sorting already-ordered large collections.
-      const entries = [];
-      let sorted = true, last;
-      for (const [id,row] of value) {
-        const order = row.get('_order') ?? 0;
-        if (!Number.isFinite(order)) throw Error('Invalid row order');
-        if (last && (order < last[2] || (order === last[2] && id < last[0]))) sorted = false;
-        entries.push(last = [id,row,order]);
-      }
-      if (!sorted) entries.sort((a,b)=>a[2]-b[2] || (a[0]<b[0]?-1:1));
-      result[field] = entries.map(([id, row]) => {
-        if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id');
-        if (field === 'childIds') return id;
-        if (row.get('id') !== id) throw Error('Row reference mismatch');
-        return readRow ? readRow(row) : read(row, depth + 1, reset);
-      });
-    } else {
-      if (listFields.has(field)) throw Error('Invalid list');
-      if (typeof value === 'number' && !Number.isFinite(value)) throw Error('Invalid number');
-      if (typeof value === 'string' && value.length > 65536) throw Error('Too long');
-      if (value !== null && !['string', 'number', 'boolean'].includes(typeof value))
-        throw Error('Invalid field');
-      if (
-        (field==='id'||field.endsWith('Id')) &&
-        value &&
-        (!/^[\w.:-]{1,160}$/.test(value) || value in Object.prototype)
-      )
-        throw Error('Invalid reference');
-      if (typeFields.has(field) && /[<>"'&]/.test(value))
-        throw Error('Invalid type');
-      result[field] = value;
-    }
-  }
-  return result;
-}
-
-// Update the private baseline once, including sparse user edits. Share
-// unchanged rows only with the previous private baseline (never the view).
-function snapshotEditor(view,previous) {
-  const snapshot={annotations:[],locked:[],...view};
-  let changed=Object.keys(snapshot).length!==Object.keys(previous).length;
-  for (const key of Object.keys(snapshot)) {
-    const current=snapshot[key], prior=previous[key];
-    if (Array.isArray(current) && Array.isArray(prior)) {
-      let next;
-      for (let i=0;i<current.length;i++) {
-        if (sameSnapshot(current[i],prior[i])) continue;
-        next ??= prior.slice(0,current.length);
-        next[i]=JSON.parse(JSON.stringify(current[i]));
-      }
-      snapshot[key]=next || (prior.length===current.length ? prior : prior.slice(0,current.length));
-    } else if (current && typeof current==='object') snapshot[key]=JSON.parse(JSON.stringify(current));
-    if (snapshot[key]!==prior || !Object.hasOwn(previous,key)) changed=true;
-  }
-  return changed ? snapshot : previous;
-}
-
+type Shape=Model & Parameters<typeof sample>[0] & {isas?:unknown[]};
+type UI=Parameters<Runtime['startCollab']>[0];
+declare const window:Window & typeof globalThis & {
+  deepMQTT:typeof mqtt, WS:Workspace,
+  startCollab(ui:UI,invite?:string):Promise<Room & {occupied(id:string):boolean}>
+};
+type Timer=ReturnType<typeof setTimeout>;
+type Field={id:string,ref?:string,children?:Field[],pk?:boolean,fk?:boolean,_ord?:number};
+type NodeRow=Model & {id:string,kind:string,left?:string,right?:string,children?:NodeRow[]};
+type Tool=Model & {tables:{attrs:Field[]}[],collections:{id:string,fields:Field[]}[],root:NodeRow|string,nodes?:NodeRow[]};
+type FK={refEntityId?:string,refAttrId?:string};
+type Participant={entityId?:string};
+type ER=Model & {entities:{id:string,attributes?:Field[],fks?:FK[]}[],relationships:{participants?:Participant[]}[],isas:{parentId:string|null,childIds:string[]}[]};
+type Member={rank:number,serial:number,seen:number,stamp?:number|null,tool?:string|null};
+type Saved={saved:number,total:number};
+type Job={nonce:string,stamp:number,total:number,waiting:Set<string>,promise:Promise<Saved>,local:boolean,finish(timeout?:boolean):void,cancel():void};
+type Seed={packet:Uint8Array,rank:number,highestRank:number,nominee:string|null,compact?:Promise<Uint8Array>};
 window.deepMQTT = mqtt;
 const random = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
@@ -149,7 +43,7 @@ const HELLO = 1,
   EDIT = 3,
   LEAVE = 4,
   PRESENT = 5;
-const pack = (kind, bytes = []) => {
+const pack = (kind:number, bytes:ArrayLike<number> = []) => {
   const out = new Uint8Array(bytes.length + 1);
   out[0] = kind;
   out.set(bytes, 1);
@@ -163,18 +57,22 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null,initialSyncMs:null,previewMs:null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0};
+  const metrics={firstPeerMs:null as number|null,initialSyncMs:null as number|null,previewMs:null as number|null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
-  let net;
+  let net:Awaited<ReturnType<typeof network>>|undefined;
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), 'AES-GCM', false, [
     'encrypt',
     'decrypt',
   ]);
   const incoming = assembly();
+  // MQTT.js browser transport accepts Uint8Array as a binary payload.
+  function publishBytes(topic:string,packet:Bytes) {
+    relay.publish(topic,packet as Buffer);
+  }
   const partition = partitions(send, incoming.missing);
-  let cached, cacheTimer, recoveryTimer;
+  let cached:Uint8Array|null|undefined, cacheTimer:Timer|undefined, recoveryTimer:Timer|undefined;
   function mergeCache() {
     if (!cached || stopped) return;
     const bytes = cached;
@@ -186,26 +84,26 @@ window.startCollab = async function (ui, invite) {
   const readRow = partitionReader(doc, metrics, ui.normalizesInput===true);
   // The host allocates shared list identities before concurrent first inserts.
   const readEditor = () => ({ annotations: [], locked: [], ...ui.get() });
-  let base = host ? readEditor() : {};
+  let base:Shape = host ? readEditor() : {};
   // Initialize the host in one CRDT transaction. Per-field transactions were
   // quadratic in accumulated bookkeeping on very large normalized models.
   if (host) doc.transact(() => patch(model, {}, base), 'seed');
   // Independent shared records prevent a table edit from replacing a collection or query.
-  const channels = new Map();
-  const histories = new Map();
-  function flatten(k, value) {
-    if (!value) return {};
+  const channels = new Map<string,Y.Map<unknown>>();
+  const histories = new Map<string,Y.UndoManager>();
+  function flatten(k: string, value: Model|null|undefined) {
+    if (!value) return {}; const tool=value as Tool;
     if (k === 'noer')
       return {
         ...value,
-        collections: value.collections.map((c) => ({
+        collections: tool.collections.map((c) => ({
           ...c,
           fields: (c.fields || []).map((f) => ({ ...f, children: f.children || [] })),
         })),
       };
     if (k !== 'ra') return value;
-    const nodes = [];
-    function visit(n) {
+    const nodes:NodeRow[] = [];
+    function visit(n: NodeRow | undefined):string {
       if (!n) return '';
       const { children = [], x, y, bx, by, w, h, ...row } = n;
       nodes.push(row);
@@ -213,30 +111,30 @@ window.startCollab = async function (ui, invite) {
       row.right = visit(children[1]);
       return row.id;
     }
-    return { ...value, root: visit(value.root), nodes };
+    return { ...value, root: visit(tool.root as NodeRow), nodes };
   }
-  function toolValue(k, reset = false) {
-    const value = read(channels.get(k), 0, reset);
+  function toolValue(k: string, reset = false) {
+    const value = read<Tool>(channels.get(k)!, 0, reset);
     if (
       k === 'translater' &&
       (!Array.isArray(value.tables) || value.tables.some((t) => !Array.isArray(t.attrs)))
     )
       throw Error('Invalid table');
     if (k === 'translater') {
-      const priority = (a) => (a.pk ? 0 : a.fk ? 1 : 2);
+      const priority = (a:Field) => (a.pk ? 0 : a.fk ? 1 : 2);
       for (const row of value.tables)
         row.attrs.sort((a, b) => priority(a) - priority(b) || (a._ord ?? 0) - (b._ord ?? 0));
     }
     if (k === 'ra') {
       const nodes = new Map((value.nodes || []).map((row) => [row.id, row]));
-      function expand(id, depth = 0) {
+      function expand(id: string, depth = 0):NodeRow|null {
         if (!nodes.has(id) || depth > 48) return null;
-        const { left, right, ...row } = nodes.get(id);
+        const { left, right, ...row } = nodes.get(id)!;
         nodes.delete(id);
         if (typeof row.kind !== 'string' || row.kind in Object.prototype) throw Error('Invalid operation');
         row.children = [left, right].filter(Boolean).map(
           (child) =>
-            expand(child, depth + 1) || {
+            expand(child!, depth + 1) || {
               id: 'slot-' + row.id + '-' + (child === left ? 0 : 1),
               kind: 'slot',
               children: [],
@@ -244,14 +142,14 @@ window.startCollab = async function (ui, invite) {
         );
         return row;
       }
-      value.root = expand(value.root) || { id: 'slot0', kind: 'slot', children: [] };
+      value.root = expand(value.root as string) || { id: 'slot0', kind: 'slot', children: [] };
       delete value.nodes;
     }
     if (k === 'noer') {
       if (!Array.isArray(value.collections) || value.collections.some((c) => !Array.isArray(c.fields)))
         throw Error('Invalid collection');
       const ids = new Set(value.collections.map((c) => c.id));
-      function clean(f) {
+      function clean(f: Field) {
         if (f.ref && !ids.has(f.ref)) f.ref = '';
         f.children?.forEach(clean);
       }
@@ -259,17 +157,17 @@ window.startCollab = async function (ui, invite) {
     }
     return value;
   }
-  function writeTool(k, prev, next) {
-    const map = channels.get(k);
+  function writeTool(k: string, prev: Model|null|undefined, next: Model|null) {
+    const map = channels.get(k)!;
     doc.transact(() => patch(map, flatten(k, prev), flatten(k, next)), 'tool');
     return toolValue(k);
   }
   // Never run editor lifecycle callbacks while Yjs is still dispatching
   // observers. A restore may change every tool in the same transaction.
-  const changedTools = new Set();
-  const retriesByTool = new Map();
+  const changedTools = new Set<string>();
+  const retriesByTool = new Map<string,{attempt:number,timer:Timer}>();
   let delivering = false;
-  function deliverTool(k) {
+  function deliverTool(k: string) {
     if (stopped || !ready) return;
     const previous = retriesByTool.get(k);
     clearTimeout(previous?.timer);
@@ -291,7 +189,7 @@ window.startCollab = async function (ui, invite) {
     changedTools.clear();
     for (const k of keys) deliverTool(k);
   }
-  function scheduleTool(k) {
+  function scheduleTool(k: string) {
     changedTools.add(k);
     if (!delivering) {
       delivering = true;
@@ -323,26 +221,26 @@ window.startCollab = async function (ui, invite) {
     erChanged = true;
   });
   const undo = new Y.UndoManager(model, { trackedOrigins: new Set(['local']) });
-  const peers = new Map(),
-    direct = new Map();
+  const peers = new Map<string,number>(),
+    direct = new Map<string,PeerLink>();
   let stopped = false,
     rendering = false,
     ready = host,
-    pending,
-    peer,
-    relay,
-    directory,
-    lookup;
-  const members = new Map(),
-    dialing = new Map(),
-    departed = new Set();
-  const valid = (id) => /^[a-f0-9]{32}$/.test(id) && id !== me;
+    pending:Timer|undefined,
+    peer:PeerNode|undefined,
+    relay:ReturnType<typeof mqtt.connect>,
+    directory:PeerNode|undefined,
+    lookup:PeerLink|undefined;
+  const members = new Map<string,Member>(),
+    dialing = new Map<string,number>(),
+    departed = new Set<string>();
+  const valid = (id:unknown):id is string => typeof id==="string" && /^[a-f0-9]{32}$/.test(id) && id !== me;
   // Logical arrival order avoids relying on the clocks of different devices.
   // Concurrent arrivals break ties by id. Rejoining always gets a new id.
   let rank = host ? 1 : 0,
     highestRank = rank,
     seq = 0,
-    leader = null;
+    leader:string|null = null;
   const decoder = new TextDecoder();
   const topic = 'deepdb/v6/' + room + '/';
   const address = topic + me;
@@ -350,11 +248,11 @@ window.startCollab = async function (ui, invite) {
   link.hash = '/tools/er?join=' + room + '.' + secret;
 
   const nick = () => String(window.WS.json('nickname', '') || me.slice(0, 5)).slice(0, 28);
-  const names = new Map(),
-    latency = new Map();
-  const viewerKeys = new Map();
-  let snapshotTimer,
-    vaultTimer,
+  const names = new Map<string,string>(),
+    latency = new Map<string,number>();
+  const viewerKeys = new Map<string,{key:CryptoKey,all:boolean}>();
+  let snapshotTimer:Timer|undefined,
+    vaultTimer:Timer|undefined,
     vaultDirty = false,
     saving = false;
   async function shareView(all = false) {
@@ -393,7 +291,7 @@ window.startCollab = async function (ui, invite) {
       const packet = new Uint8Array(12 + data.byteLength);
       packet.set(iv);
       packet.set(new Uint8Array(data), 12);
-      if (!stopped && viewerKeys.has(code)) relay.publish('deepdb/watch/' + topic, packet);
+      if (!stopped && viewerKeys.has(code)) publishBytes('deepdb/watch/' + topic, packet);
     }
   }
   // Optional private-server backup. Only the room capability can decrypt it.
@@ -414,7 +312,7 @@ window.startCollab = async function (ui, invite) {
       }
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const cipher = new Uint8Array(
-        await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, Y.encodeStateAsUpdate(doc)),
+        await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, owned(Y.encodeStateAsUpdate(doc))),
       );
       let bin = '';
       for (let i = 0; i < cipher.length; i += 16000)
@@ -470,8 +368,8 @@ window.startCollab = async function (ui, invite) {
     }
   }
   // A room revision contains only the four models. Never embed the log in itself.
-  const log = doc.getMap('versions-v1');
-  const events = [], admins = new Set();
+  const log = doc.getMap<{raw:string,author:string,label:string,at:number}>('versions-v1');
+  const events:Entry[] = [], admins = new Set<string>();
   function currentModels(reset=false) {
     return Object.fromEntries([['er',read(model,0,reset)],...[...channels].map(([k,map])=>[k,read(map,0,reset)])]);
   }
@@ -488,14 +386,14 @@ window.startCollab = async function (ui, invite) {
       const history=versions();
       const at=Math.max(Date.now(),(history[0]?.at||0)+1);
       history.forEach(({id},i)=>{
-        used+=enc.encode(log.get(id).raw).length;
+        used+=enc.encode(log.get(id)!.raw).length;
         if(i>=9 || used>3000000) log.delete(id);
       });
       log.set(random(),{raw,at,author:nick(),label:String(label || '').slice(0,80)});
     },'version');
     return true;
   }
-  function versionData(id){
+  function versionData(id: string):Record<string,Model> & {er:Model}{
     const raw=log.get(id)?.raw;
     if(typeof raw!=='string' || raw.length>2400000) throw Error('Invalid version');
     const data=JSON.parse(raw);
@@ -505,14 +403,14 @@ window.startCollab = async function (ui, invite) {
        !Array.isArray(data.ra?.nodes)) throw Error('Invalid version');
     return data;
   }
-  function restoreVersion(id) {
+  function restoreVersion(id: string) {
     return life.run(id, async()=>{
       if(outgoingSave)await outgoingSave.promise;
       life.assertActive();
       return applyVersion(id);
     });
   }
-  async function applyVersion(id) {
+  async function applyVersion(id: string) {
     if(leader!==me || stopped || !ready || ui.busy() || renderFailures || retriesByTool.size) throw Error('Host unavailable');
     const target=versionData(id);
     const scratch=new Y.Doc();
@@ -532,7 +430,7 @@ window.startCollab = async function (ui, invite) {
     life.assertActive();
     const before=currentModels(true);
     doc.transact(()=>{
-      for(const [k,map] of [['er',model],...channels]) patch(map,before[k],target[k],true);
+      for(const [k,map] of [['er',model],...channels] as const) patch(map,before[k],target[k],true);
     },'restore');
     if(!sameSnapshot(currentModels(),target))throw Error('Restore verification failed');
     deliverTools();
@@ -541,36 +439,36 @@ window.startCollab = async function (ui, invite) {
     // The transaction has committed. Persist it independently of transient view errors.
     return save();
   }
-  for(const [tool,map] of [['designER',model],...channels]) {
+  for(const [tool,map] of [['designER',model],...channels] as const) {
     map.observeDeep((changes,tx)=>{
       if(!ready || stopped || tx.origin==='disk' || tx.origin==='vault') return;
       const origin=tx.origin, author=valid(origin) ? names.get(origin) || origin.slice(0,5) : nick();
       const change=changes.find(e=>e.path.length>1) || changes[0];
-      const fields=[...change.keysChanged || []];
+      const fields=[...(change instanceof Y.YMapEvent ? change.keysChanged : [])];
       const path=change.path;
-      const node=map.get(path[0])?.get?.(path[1] || fields[0]);
-      const what=[({translater:'translatER',noer:'noER',ra:'designQT'})[tool]||tool, String(node?.get?.('name') || path[1] || ''), (path.length%2 ? path.at(-1) : fields[0] || path.at(-1))].filter(Boolean).join(' · ').slice(0,120);
+      const rows=map.get(String(path[0])); const node=rows instanceof Y.Map ? rows.get(String(path[1] || fields[0])) : null;
+      const what=[({translater:'translatER',noer:'noER',ra:'designQT'} as Record<string,string>)[tool]||tool, String(node?.get?.('name') || path[1] || ''), (path.length%2 ? path.at(-1) : fields[0] || path.at(-1))].filter(Boolean).join(' · ').slice(0,120);
       const at=Date.now();
       if(events[0]?.author===author && events[0].what===what && at-events[0].at<1200) events[0].at=at;
       else events.unshift({at,author,what});
       events.length=Math.min(100,events.length);
     });
   }
-  function grant(id,enabled){
+  function grant(id: string, enabled: boolean){
     if(leader!==me || !members.has(id))return;
     if(enabled) admins.add(id); else admins.delete(id);
     broadcast(pack(17,enc.encode(JSON.stringify([...admins]))));
   }
   // A preferred host is ephemeral. After they leave, normal succession resumes.
-  let nominee = null;
-  function transfer(id) {
+  let nominee:string|null = null;
+  function transfer(id: string) {
     if (leader !== me || !members.has(id)) return;
     broadcast(pack(9, enc.encode(id)));
     nominee = id;
     status();
   }
-  function remove(id) {
-    if(leader!==me && admins.has(me) && id!==leader && !admins.has(id)){
+  function remove(id: string) {
+    if(leader && leader!==me && admins.has(me) && id!==leader && !admins.has(id)){
       send(leader,pack(18,enc.encode(id)));
       return;
     }
@@ -583,10 +481,10 @@ window.startCollab = async function (ui, invite) {
   // Local transaction counter for restore barriers. A 32-bit wire stamp
   // is a reconciliation hint and cannot prove that nothing changed.
   let mutation=0;
-  let stamp, announceTimer, cachedVector, rosterTimer, repairTimer;
+  let stamp:number|undefined, announceTimer:Timer|undefined, cachedVector:Uint8Array|undefined, rosterTimer:Timer|undefined, repairTimer:Timer|undefined;
   let lastMutation = -Infinity;
-  const deferredChecks = new Set();
-  function checkRevision(id) {
+  const deferredChecks = new Set<string>();
+  function checkRevision(id: string) {
     const member = members.get(id);
     if (!member || member.stamp === revision()) return;
     // The advertised revision trails edits by 300 ms. A heartbeat in
@@ -607,16 +505,16 @@ window.startCollab = async function (ui, invite) {
   // a QoS 0 edit it should request a delta before the 2.5 s heartbeat.
   // Choose only one source, after the other announcements have had time
   // to arrive. Agreement never replaces the periodic vector exchange.
-  let auditTimer;
+  let auditTimer:Timer|undefined;
   function auditRevision(){
     if(auditTimer || stopped || !ready)return;
     auditTimer=setTimeout(()=>{
       auditTimer=undefined;
       if(stopped || !ready)return;
-      const own=revision(), groups=new Map();
+      const own=revision(), groups=new Map<number,{count:number,id:string}>();
       let agreement=1;
       for(const [id,m] of members){
-        if(!Number.isSafeInteger(m.stamp))continue;
+        if(m.stamp==null || !Number.isSafeInteger(m.stamp))continue;
         if(m.stamp===own){agreement++;continue}
         const group=groups.get(m.stamp);
         if(group)group.count++;
@@ -643,7 +541,7 @@ window.startCollab = async function (ui, invite) {
     let oldest = rank,
       chosen = ready ? me : null;
     for (const [id, member] of members) {
-      if (member.rank < oldest || (member.rank === oldest && id < chosen)) {
+      if (member.rank < oldest || (member.rank === oldest && chosen && id < chosen)) {
         oldest = member.rank;
         chosen = id;
       }
@@ -668,7 +566,7 @@ window.startCollab = async function (ui, invite) {
     if (!ready || rendering || stopped || renderFailures) return false;
     // During camera motion and remote renders compare the borrowed view first.
     // Only the detached snapshot below may become the next CRDT baseline.
-    let next;
+    let next:Shape;
     if (ui.normalizesInput===true && ui.peek && needsPartitions()) {
       next=snapshotEditor(ui.peek(),base);
       if (next===base) return false;
@@ -688,16 +586,16 @@ window.startCollab = async function (ui, invite) {
         base.isas?.length !== next.isas?.length)) {
       queueMicrotask(()=>{if(!stopped&&batch.length)flush()});
     }
-    const removed = base.entities?.length > next.entities?.length;
+    const removed = (base.entities?.length ?? 0) > (next.entities?.length ?? 0);
     base = next;
     if (removed && !pending) pending = setTimeout(render, 16);
     return true;
   }
   // Bound paint coalescing from the first update; finish early when all
   // known writers contributed. Do not accelerate retries or initial sync.
-  const writers=new Set();
+  const writers=new Set<string>();
   let coalescing=false;
-  function queuePaint(origin) {
+  function queuePaint(origin: unknown) {
     if (!pending) {
       // Large models need one layout per concurrent burst, including
       // three-person rooms. One other writer still paints immediately.
@@ -707,7 +605,7 @@ window.startCollab = async function (ui, invite) {
       // is no local gesture to coalesce until the editor is unlocked.
       pending=setTimeout(render,!ready ? 0 : dense && coalescing ? 40 : document.hidden || members.size>=5 ? 16 : 8);
     }
-    if (!coalescing || !members.has(origin)) return;
+    if (!coalescing || !valid(origin) || !members.has(origin)) return;
     writers.add(origin);
     if(writers.size<members.size)return;
     for(const id of members.keys())if(!writers.has(id))return;
@@ -720,7 +618,7 @@ window.startCollab = async function (ui, invite) {
     writers.clear();
     coalescing=false;
     clearTimeout(pending);
-    pending = null;
+    pending = undefined;
     if (stopped) return;
     if (ui.busy()) {
       pending = setTimeout(render, 32);
@@ -731,23 +629,23 @@ window.startCollab = async function (ui, invite) {
     let validated = false;
     try {
       const first = !ready;
-      const value = read(model, 0, true, needsPartitions() ? readRow : undefined);
+      const value = read<ER>(model, 0, true, needsPartitions() ? readRow : undefined);
       if (!Array.isArray(value.entities) || !Array.isArray(value.relationships)) throw Error('Invalid model');
       const ids = new Map(value.entities.map((e) => [e.id, e]));
-      const validParticipant=p=>!p.entityId || ids.has(p.entityId);
+      const validParticipant=(p:Participant)=>!p.entityId || ids.has(p.entityId);
       for (const [index,r] of value.relationships.entries())
         if (r.participants && !r.participants.every(validParticipant))
           value.relationships[index]={...r,participants:r.participants.filter(validParticipant)};
-      const targets=new Map();
-      function hasAttribute(id,attr){
+      const targets = new Map<string,Set<string>>();
+      function hasAttribute(id: string, attr: string){
         // Composite keys can point to any nested leaf in an older model.
         // Index only referenced entities and never change their field lists.
         let fields=targets.get(id);
         if(!fields){
-          fields=new Set();
-          const pending=[ids.get(id).attributes||[]];
+          fields=new Set<string>();
+          const pending=[ids.get(id)!.attributes||[]];
           while(pending.length){
-            for(const field of pending.pop()){
+            for(const field of pending.pop()!){
               fields.add(field.id);
               if(field.children?.length)pending.push(field.children);
             }
@@ -756,13 +654,13 @@ window.startCollab = async function (ui, invite) {
         }
         return fields.has(attr);
       }
-      const validKey=f=>!f.refEntityId || (ids.has(f.refEntityId) &&
+      const validKey=(f:FK)=>!f.refEntityId || (ids.has(f.refEntityId) &&
         (!f.refAttrId || hasAttribute(f.refEntityId,f.refAttrId)));
       for (const [index,e] of value.entities.entries())
         if (e.fks?.length && !e.fks.every(validKey))
           value.entities[index]={...e,fks:e.fks.filter(validKey)};
       for (const [index,i] of (value.isas || []).entries()) {
-        const parentId=ids.has(i.parentId) ? i.parentId : null;
+        const parentId=i.parentId && ids.has(i.parentId) ? i.parentId : null;
         value.isas[index]={...i,parentId,childIds:i.childIds.filter(id=>ids.has(id))};
       }
       validated = true;
@@ -811,13 +709,13 @@ window.startCollab = async function (ui, invite) {
 
   // The fragment secret never goes to the broker. Bind ciphertext to both
   // endpoints and the room. Periodic state vectors repair missed packets.
-  const turns = new Set(),
-    retries = new Map(),
-    leases = new Map();
-  let held = '',
-    pulse,
+  const turns = new Set<string>(),
+    retries = new Map<string,number>(),
+    leases = new Map<string,{ids:string[],serial:number,until:number}>();
+  let held:string|string[] = '',
+    pulse:Timer|undefined,
     leaseSeq = 0;
-  function lease(id) {
+  function lease(id: string|string[]) {
     if (id && (Array.isArray(id) ? id.some(occupied) : occupied(id))) return false;
     clearInterval(pulse);
     held = id;
@@ -830,7 +728,7 @@ window.startCollab = async function (ui, invite) {
     if (id) pulse = setInterval(publish, 750);
     return true;
   }
-  function occupied(id) {
+  function occupied(id: string) {
     for (const [owner, v] of leases)
       if (
         v.until > Date.now() &&
@@ -841,13 +739,13 @@ window.startCollab = async function (ui, invite) {
     return false;
   }
   // Share immutable frames across recipients, encrypt separately.
-  const prepared = new WeakMap();
-  async function send(to, bytes) {
+  const prepared = new WeakMap<Uint8Array,ReturnType<typeof frames>>();
+  async function send(to: string, bytes: Uint8Array) {
     try {
       if (bytes.length <= 4096) return await transmit(to, bytes);
       let pendingFrames = prepared.get(bytes);
       if (!pendingFrames) {
-        pendingFrames = frames(bytes);
+        pendingFrames = frames(owned(bytes));
         prepared.set(bytes, pendingFrames);
         pendingFrames.catch(() => prepared.delete(bytes));
       }
@@ -865,11 +763,11 @@ window.startCollab = async function (ui, invite) {
       if (!stopped) ui.networkError?.();
     }
   }
-  let lastCursor, lastCursorAt=0, cursorFrame=0, cursorTimer=0, latestCursor;
+  let lastCursor:string|undefined, lastCursorAt=0, cursorFrame=0, cursorTimer:Timer|0=0, latestCursor:Omit<Cursor,'name'>|null;
   // Collapse bursts per sender before touching the DOM. Document updates
   // and drag leases are processed immediately, even in a background tab.
-  const cursorInbox=new Map();
-  const outgoingCursors=new Map();
+  const cursorInbox = new Map<string,Cursor>();
+  const outgoingCursors = new Map<string,Uint8Array|null>();
   // At most one encryption in flight per peer. Replace queued positions,
   // never edit messages, while a connection is busy.
   // Share one encrypted publication when all recipients use the relay.
@@ -877,7 +775,8 @@ window.startCollab = async function (ui, invite) {
   function relayFanout(){
     return peers.size>=2 && direct.size===0 && relay?.connected;
   }
-  async function sendCursor(id,packet){
+  async function sendCursor(id: string, packet: Uint8Array|null|undefined){
+    if(!packet)return;
     if(outgoingCursors.has(id)){outgoingCursors.set(id,packet);return}
     try{
       while(packet&&!stopped&&(id==='room'?relayFanout():peers.has(id))){
@@ -910,7 +809,7 @@ window.startCollab = async function (ui, invite) {
     if(relayFanout())sendCursor('room',packet);
     else for(const id of peers.keys())sendCursor(id,packet);
   }
-  async function transmit(to, bytes) {
+  async function transmit(to: string, bytes: Uint8Array) {
     const conn = direct.get(to);
     if (!conn?.open && !relay?.connected) return;
     // Presence is transient. Do not spend encryption work on a saturated link.
@@ -920,7 +819,7 @@ window.startCollab = async function (ui, invite) {
     const cipher = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv, additionalData: enc.encode(target) },
       key,
-      bytes,
+      owned(bytes),
     );
     const packet = new Uint8Array(12 + cipher.byteLength);
     packet.set(iv);
@@ -942,20 +841,20 @@ window.startCollab = async function (ui, invite) {
       }
     }
     if (relay?.connected){
-      relay.publish(target, packet);
+      publishBytes(target, packet);
       metrics.sentBytes+=packet.byteLength;
     }
   }
   // Direct neighbours exchange changes even when the creator has gone.
   // Yjs drops duplicate updates, including those received through a bridge.
-  function broadcast(bytes, except) {
+  function broadcast(bytes: Uint8Array, except?: string) {
     for (const id of peers.keys()) if (id !== except) send(id, bytes);
   }
-  let batch = [],
-    batchTimer,
-    localTimer,
+  let batch:Uint8Array[] = [],
+    batchTimer:Timer|undefined,
+    localTimer:Timer|undefined,
     dirty = false,
-    writing = null,
+    writing:Promise<boolean>|null = null,
     savedAt = 0,
     saveFailed = false;
   function save() {
@@ -966,7 +865,7 @@ window.startCollab = async function (ui, invite) {
       try {
         do {
           dirty = false;
-          await checkpoint(room, key, Y.encodeStateAsUpdate(doc));
+          await checkpoint(room, key, owned(Y.encodeStateAsUpdate(doc)));
           savedAt = Date.now();
           saveFailed = false;
         } while (dirty);
@@ -989,7 +888,7 @@ window.startCollab = async function (ui, invite) {
   }
   function flush() {
     clearTimeout(batchTimer);
-    batchTimer = null;
+    batchTimer = undefined;
     if (!batch.length) return;
     const bytes = pack(EDIT, batch.length === 1 ? batch[0] : Y.mergeUpdates(batch));
     batch = [];
@@ -1003,12 +902,12 @@ window.startCollab = async function (ui, invite) {
   // An unseeded replica has no local edits to distribute. Observe its
   // initial transaction without requesting an expensive second v1 encoding
   // of the entire v2 document. Normal delta forwarding starts at first paint.
-  function initialChange(tx) {
+  function initialChange(tx: Y.Transaction) {
     if (tx.changed.size || tx.deleteSet.clients.size) changed(null, tx.origin);
   }
   if (host) doc.on('update', changed);
   else doc.on('afterTransaction', initialChange);
-  function changed(bytes, origin) {
+  function changed(bytes: Uint8Array|null, origin: unknown) {
     if (stopped) return;
     ++mutation;
     stamp = cachedVector = seed = largeSeed = undefined;
@@ -1023,7 +922,7 @@ window.startCollab = async function (ui, invite) {
     vaultTimer = setTimeout(persist, 650);
     dirty = true;
     localTimer ??= setTimeout(() => {
-      localTimer = null;
+      localTimer = undefined;
       save();
     }, 300);
     if (bytes && valid(origin) && direct.size && relay?.connected) {
@@ -1042,8 +941,8 @@ window.startCollab = async function (ui, invite) {
       queuePaint(origin);
     }
   }
-  const hello = (id) => send(id, pack(HELLO, stateVector()));
-  const presence = (id, order, serial) =>
+  const hello = (id:string) => send(id, pack(HELLO, stateVector()));
+  const presence = (id:string, order:number, serial:number) =>
     pack(
       PRESENT,
       enc.encode(
@@ -1068,7 +967,7 @@ window.startCollab = async function (ui, invite) {
     send('room', message);
     for (const id of direct.keys()) send(id, message);
   }
-  function forget(id) {
+  function forget(id: string) {
     regionReaders.delete(id);
     partition.release(id);
     inFlight.delete(id);
@@ -1090,9 +989,9 @@ window.startCollab = async function (ui, invite) {
   }
   // A manual save is a barrier. Peers confirm only after their encrypted
   // IndexedDB transaction commits. Exchange missing Yjs structs on mismatch.
-  const inboundSaves = new Map();
-  let outgoingSave;
-  function saveTogether(label, restored=false) {
+  const inboundSaves = new Map<string,Map<string,{at:number,writing:boolean,committed:boolean}>>();
+  let outgoingSave:Job|null;
+  function saveTogether(label?: string, restored=false):Promise<Saved> {
     if (life.restoring || !ready || stopped) return Promise.reject(Error('Room unavailable'));
     // A view whose last render failed must never become the new baseline.
     if (!restored) update();
@@ -1104,9 +1003,9 @@ window.startCollab = async function (ui, invite) {
     if (!restored && !capture(label)) ui.historyFull?.();
     flush();
     const nonce = random(), waiting = new Set(members.keys()), total = waiting.size + 1;
-    let resolve, reject, timer, retry;
-    const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
-    const job = outgoingSave = { nonce, stamp: revision(), total, waiting, promise, local: false, finish, cancel };
+    let resolve!:(result:Saved)=>void, reject!:(e:Error)=>void, timer:Timer,retry:Timer;
+    const promise = new Promise<Saved>((ok, no) => { resolve = ok; reject = no; });
+    const job:Job = outgoingSave = { nonce, stamp: revision(), total, waiting, promise, local: false, finish, cancel };
     function cancel(){
       if(outgoingSave!==job)return;
       clearTimeout(timer);clearTimeout(retry);outgoingSave=null;reject(Error("Room save interrupted"));
@@ -1118,7 +1017,7 @@ window.startCollab = async function (ui, invite) {
       resolve({ saved: total - waiting.size, total });
     }
     const request = pack(13, enc.encode(nonce + ':' + revision()));
-    function requestMissing(delay){
+    function requestMissing(delay: number){
       if(stopped||outgoingSave!==job||!waiting.size)return;
       for(const id of waiting)send(id,request);
       if(delay<=3000)retry=setTimeout(()=>requestMissing(delay*2),delay);
@@ -1134,12 +1033,12 @@ window.startCollab = async function (ui, invite) {
     });
     return promise;
   }
-  function saveMessage(id, kind, body) {
+  function saveMessage(id: string, kind: number, body: Uint8Array) {
     if (!ready || !members.has(id) || body.length < 32) return;
     const nonce = decoder.decode(body.subarray(0, 32));
     if (!valid(nonce)) return;
     const payload = body.subarray(32);
-    const reply = (type, bytes = new Uint8Array()) => {
+    const reply = (type:number, bytes:Uint8Array = new Uint8Array()) => {
       const out = new Uint8Array(32 + bytes.length);
       out.set(body.subarray(0, 32));
       out.set(bytes, 32);
@@ -1169,7 +1068,7 @@ window.startCollab = async function (ui, invite) {
         else if(!entry.writing)reply(14,stateVector());
         return;
       }
-      if(requests.size>=64)requests.delete(requests.keys().next().value);
+      if(requests.size>=64)requests.delete(requests.keys().next().value!);
       requests.set(nonce,entry={at:now,writing:false,committed:false});
       if(decoder.decode(payload)!==':'+revision()){
         reply(14,stateVector());
@@ -1195,18 +1094,19 @@ window.startCollab = async function (ui, invite) {
   // Guests joining together ask for the same document. Reuse the
   // encoded snapshot and its compressed frames only while the revision
   // and election metadata still match. Encryption remains per recipient.
-  let seed, seedTimer, largeSeed, largeTimer;
-  const inFlight = new Map();
+  let seed:Seed|undefined, seedTimer:Timer|undefined, largeSeed:Seed|undefined, largeTimer:Timer|undefined;
+  const inFlight = new Map<string,{until:number}>();
   function needsPartitions(){
-    const n=(model.get('entities')?.size||0)+(model.get('relationships')?.size||0);
+    const size=(value:unknown)=>value instanceof Y.Map ? value.size : 0;
+    const n=(size(model.get('entities'))||0)+(size(model.get('relationships'))||0);
     return n>=128 || [...channels.values()].some(map=>
-      (map.get('collections')?.size || map.get('tables')?.size || map.get('nodes')?.size || 0)>=128);
+      (size(map.get('collections')) || size(map.get('tables')) || size(map.get('nodes')) || 0)>=128);
   }
-  const regionReaders=new Map();
-  let previewSender,requestAt=0;
-  async function sendPartitions(id){
+  const regionReaders = new Map<string,{until:number,next:number,left:number}>();
+  let previewSender:string|undefined,requestAt=0;
+  async function sendPartitions(id: string){
     if (!ready || stopped || departed.has(id)) return;
-    if (inFlight.get(id)?.until > performance.now()) return;
+    if ((inFlight.get(id)?.until ?? 0) > performance.now()) return;
     const token={until:performance.now()+1200};
     inFlight.set(id,token);
     try {
@@ -1234,7 +1134,7 @@ window.startCollab = async function (ui, invite) {
       if(inFlight.get(id)===token)inFlight.delete(id);
     }
   }
-  function seedHeader(kind,delta){
+  function seedHeader(kind: number, delta: Uint8Array){
     const packet = new Uint8Array(41 + delta.length);
     packet[0] = kind;
     const header = new DataView(packet.buffer, 1);
@@ -1244,7 +1144,7 @@ window.startCollab = async function (ui, invite) {
     packet.set(delta, 41);
     return packet;
   }
-  function seedPacket(vector, first) {
+  function seedPacket(vector: Uint8Array, first: boolean) {
     const empty = vector.length === 1 && vector[0] === 0;
     if (empty && seed && seed.rank === rank && seed.highestRank === highestRank && seed.nominee === nominee) {
       metrics.seedReuses++;
@@ -1263,17 +1163,17 @@ window.startCollab = async function (ui, invite) {
   // A run of new subscribers usually shares one small document. Compress
   // that immutable packet once and still address each guest separately.
   // A retry still uses the original packet for older gzip-less WebViews.
-  async function sendSeed(id, packet, first) {
+  async function sendSeed(id: string, packet: Uint8Array, first: boolean) {
     if (!first || packet!==seed?.packet || packet.length<=512 || packet.length>4096 ||
         !globalThis.CompressionStream) return send(id,packet);
     const cached=seed;
-    const compact=await (cached.compact ??= frames(packet,512)
+    const compact=await (cached.compact ??= frames(owned(packet),512)
       .then(([frame])=>frame.length<packet.length ? frame : packet,()=>packet));
     if(stopped || departed.has(id))return;
     if(compact!==packet)metrics.compactSeeds++;
     return send(id,compact);
   }
-  function receive(id, packet, roomMessage=false) {
+  function receive(id: string, packet: Uint8Array, roomMessage=false) {
     if (!peers.has(id) && peers.size >= 64) return;
     if (stopped || departed.has(id) || !packet.length || packet.length > 8000000) return;
     const kind = packet[0],
@@ -1520,7 +1420,7 @@ window.startCollab = async function (ui, invite) {
     if(kind===EDIT && pending && life.phase==='SYNCING')return;
     status();
   }
-  function attach(conn, id) {
+  function attach(conn: PeerLink, id: string) {
     conn.on('open', () => {
       dialing.delete(id);
       if (!peers.has(id) && peers.size >= 64) return;
@@ -1564,7 +1464,7 @@ window.startCollab = async function (ui, invite) {
       status();
     });
     conn.on('data', (data) => {
-      if (direct.get(id) === conn) decode(address + '/' + id, new Uint8Array(data));
+      if (direct.get(id) === conn && (data instanceof ArrayBuffer || data instanceof Uint8Array)) decode(address + '/' + id, new Uint8Array(data));
     });
     const close = () => {
       if (direct.get(id) === conn) {
@@ -1582,9 +1482,9 @@ window.startCollab = async function (ui, invite) {
   // A dropped first offer would otherwise wait for two 2.5s maintenance
   // ticks. Hedge discovery and the initial dial only once per join. The
   // original ICE negotiation stays alive on slow networks.
-  let lookupWatch, dialWatch, triedLookup = false, triedDial = false;
+  let lookupWatch:Timer|undefined, dialWatch:Timer|undefined, triedLookup = false, triedDial = false;
   const waitingForPeer = () => !stopped && !ready && !direct.size && !peers.size && peer?.open;
-  function dial(id, bootstrap = false) {
+  function dial(id: string, bootstrap = false) {
     if (
       stopped ||
       !peer?.open ||
@@ -1592,7 +1492,7 @@ window.startCollab = async function (ui, invite) {
       direct.has(id) ||
       departed.has(id) ||
       (!bootstrap && (me > id || (relay?.connected && members.size > 5 && direct.size >= 4))) ||
-      Date.now() < dialing.get(id)
+      Date.now() < (dialing.get(id) ?? 0)
     )
       return;
     const attempt = retries.get(id) || 0;
@@ -1612,7 +1512,7 @@ window.startCollab = async function (ui, invite) {
   // a departure. No model or secret lives at this address.
   function discover() {
     if (!peer?.open || stopped) return;
-    if (ready && !directory && (leader === me || !direct.size)) {
+    if (net && ready && !directory && (leader === me || !direct.size)) {
       const alias = (directory = new Peer(prefix + 'entry', net.peer));
       alias.on('connection', (conn) => {
         conn.on('error', () => {});
@@ -1620,7 +1520,7 @@ window.startCollab = async function (ui, invite) {
       });
       const release = () => {
         if (directory !== alias) return;
-        directory = null;
+        directory = undefined;
         alias.destroy();
       };
       alias.on('error', release);
@@ -1632,7 +1532,7 @@ window.startCollab = async function (ui, invite) {
         triedLookup = true;
         lookupWatch = setTimeout(() => {
           if (!waitingForPeer() || triedDial) return;
-          if (lookup === conn) lookup = null;
+          if (lookup === conn) lookup = undefined;
           discover();
         }, 950);
       }
@@ -1644,15 +1544,16 @@ window.startCollab = async function (ui, invite) {
         conn.close();
       });
       conn.on('error', () => {
-        if (lookup === conn) lookup = null;
+        if (lookup === conn) lookup = undefined;
       });
       setTimeout(() => {
         conn.close();
-        if (lookup === conn) lookup = null;
+        if (lookup === conn) lookup = undefined;
       }, 4200);
     }
   }
   function startPeer() {
+    if(!net)return;
     try {
       peer = new Peer(prefix + me, net.peer);
       peer.on('open', discover);
@@ -1663,7 +1564,7 @@ window.startCollab = async function (ui, invite) {
         attach(conn, id);
       });
     } catch {
-      peer = null;
+      peer = undefined;
     }
   }
   rtcConfig?.then(config=>{
@@ -1678,11 +1579,11 @@ window.startCollab = async function (ui, invite) {
     queueQoSZero: false,
     keepalive: 10,
   });
-  let brokerSeen = Date.now(), joinTimer, fragmentSeen=-Infinity, rawRequested=false;
+  let brokerSeen = Date.now(), joinTimer:Timer|undefined, fragmentSeen=-Infinity, rawRequested=false;
   // A missed QoS0 discovery or response used to stall until the next
   // heartbeat. Prefer a known member when just the seed was lost. Keep
   // the ordinary heartbeat as the fallback and avoid racing a large seed.
-  function retryJoin(stream, delay=320) {
+  function retryJoin(stream: typeof relay.stream, delay=320) {
     clearTimeout(joinTimer);
     if (stopped || ready || delay>1280) return;
     joinTimer=setTimeout(()=>{
@@ -1707,7 +1608,7 @@ window.startCollab = async function (ui, invite) {
   relay.on('offline', status);
   relay.on('close', status);
   relay.on('reconnect', () => {
-    relay.options.reconnectPeriod = Math.min(30000, relay.options.reconnectPeriod * 2 + Math.random() * 500);
+    relay.options.reconnectPeriod = Math.min(30000, (relay.options.reconnectPeriod ?? 1000) * 2 + Math.random() * 500);
   });
   relay.on('connect', () => {
     brokerSeen = Date.now();
@@ -1736,15 +1637,15 @@ window.startCollab = async function (ui, invite) {
     status();
   });
   relay.on('message', decode);
-  async function decode(path, data) {
+  async function decode(path: string, data: Uint8Array) {
     const id = path.split('/').pop();
     if (id === me && path === topic + 'room/' + me) brokerSeen = Date.now();
     if (!valid(id) || data.length > 8000100) return;
     try {
       const bytes = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: data.subarray(0, 12), additionalData: enc.encode(path) },
+        { name: 'AES-GCM', iv: owned(data.subarray(0, 12)), additionalData: enc.encode(path) },
         key,
-        data.subarray(12),
+        owned(data.subarray(12)),
       );
       if(stopped)return;
       metrics.receivedBytes+=data.byteLength;
@@ -1780,12 +1681,13 @@ window.startCollab = async function (ui, invite) {
     setInterval(
       async () => {
         const fresh = await network();
-        if (stopped || fresh.peer.config.iceServers.length < 2) return;
-        net.peer.config.iceServers = fresh.peer.config.iceServers;
+        const iceServers=fresh.peer.config?.iceServers;
+      if (stopped || !net?.peer.config || !iceServers || iceServers.length < 2) return;
+        net.peer.config.iceServers = iceServers;
         for (const c of direct.values()) {
           try {
             const pc = c.peerConnection;
-            pc.setConfiguration({ ...pc.getConfiguration(), iceServers: net.peer.config.iceServers });
+            pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
           } catch {}
         }
       },
@@ -1880,7 +1782,7 @@ window.startCollab = async function (ui, invite) {
     let rttMs=null;
     for (const id of members.keys()) {
       const ms=latency.get(id);
-      if (Number.isFinite(ms) && ms>=0 && ms<120000) rttMs=Math.max(ms,rttMs??0);
+      if (ms!=null && Number.isFinite(ms) && ms>=0 && ms<120000) rttMs=Math.max(ms,rttMs??0);
     }
     return {...life.diagnostics(),metrics:{...metrics,pendingBytes,pendingEdits:batch.length,
       rttMs,peers:members.size,pendingSave:!!writing||dirty,saveFailed,viewsPending:viewsPending()}};
@@ -1914,7 +1816,7 @@ window.startCollab = async function (ui, invite) {
       if (!(await save())) throw Error('Room checkpoint failed');
     },
     announce,
-    history: (k) => histories.get(k),
+    history: (k) => histories.get(k)!,
     applied(k) {
       toolValue(k, true);
     },
@@ -1942,7 +1844,7 @@ window.startCollab = async function (ui, invite) {
     },
     roster() {
       return [...members.keys()].map((id) => ({
-        tool: members.get(id).tool,
+        tool: members.get(id)?.tool || 'er',
         id,
         name: names.get(id) || id.slice(0, 5),
         leader: id === leader, admin:admins.has(id),
@@ -1971,7 +1873,7 @@ window.startCollab = async function (ui, invite) {
       for (const id of members.keys()) ui.cursor(id, null);
       viewerKeys.clear();
       clearInterval(snapshotTimer);
-      clearInterval(refreshIce);
+      if(refreshIce)clearInterval(refreshIce);
       clearTimeout(vaultTimer);
       window.removeEventListener('online', resume);
       window.removeEventListener('offline', offline);

@@ -8,12 +8,12 @@ if os.getenv('NKDB_DROP_ACK'):
     import subprocess
     from pathlib import Path
     root = Path(__file__).resolve().parent
-    source = (root / 'session.js').read_text(encoding='utf8')
-    anchor = 'async function send(to, bytes) {'
+    source = (root / 'session.ts').read_text(encoding='utf8')
+    anchor = 'async function send(to: string, bytes: Uint8Array) {'
     assert source.count(anchor)==1
     source = source.replace(anchor,anchor+' if(bytes[0]===16 && window.dropAck){window.dropAck=false;return}')
     fault_script = subprocess.check_output(['node','-e',
-        "process.stdout.write(require('esbuild').buildSync({stdin:{contents:require('fs').readFileSync(0,'utf8'),resolveDir:process.cwd()},bundle:true,write:false,platform:'browser',minify:true}).outputFiles[0].text)"],
+        "process.stdout.write(require('esbuild').buildSync({stdin:{loader:'ts',sourcefile:'session.ts',contents:require('fs').readFileSync(0,'utf8'),resolveDir:process.cwd()},bundle:true,write:false,platform:'browser',minify:true}).outputFiles[0].text)"],
         input=source.encode(), cwd=root)
 
 with sync_playwright() as pw:

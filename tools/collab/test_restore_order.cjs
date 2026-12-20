@@ -1,10 +1,11 @@
 // Exercise the actual session patcher against a second replica, including
 // an ordinary text edit that must not reassign the list order.
 const assert=require('node:assert/strict')
-const fs=require('node:fs')
 const esbuild=require('esbuild')
-const source=fs.readFileSync(__dirname+'/session.js','utf8')
 const test=`
+import * as Y from 'yjs'
+import {partitionReader,read,snapshotEditor} from './model-read.ts'
+import {patch} from './model-patch.ts'
 const doc=new Y.Doc(), replica=new Y.Doc()
 const map=doc.getMap('er')
 const replicaER=replica.getMap('er')
@@ -69,6 +70,6 @@ verify(before)
 doc.destroy()
 replica.destroy()
 `
-const script=esbuild.buildSync({stdin:{contents:source+'\n'+test,resolveDir:__dirname},bundle:true,platform:'node',write:false}).outputFiles[0].text
-new Function('window','require','assert',script)({},require,assert)
+const script=esbuild.buildSync({stdin:{loader:'ts',contents:test,resolveDir:__dirname},bundle:true,platform:'node',write:false}).outputFiles[0].text
+new Function('require','assert',script)(require,assert)
 console.log('PASS restored entity, attribute and ISA ordering across two replicas')
