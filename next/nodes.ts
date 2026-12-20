@@ -3,7 +3,20 @@ import {h, render, Fragment, type VNode} from 'vue'
 type Node={id:string,name:string,x:number,y:number,weak?:boolean}
 type Translate=(en:string,it:string,zh:string)=>string
 function layer(host:HTMLElement, children:VNode[]){
+  const motion=window.nkMotion
+  const animate=host.id!=='erNodes'&&host.id!=='erAttrNodes'&&children.length<100&&motion?.enabled('nodes')
+  const old=animate?new Set(host.children):null
   render(h(Fragment,null,children),host)
+  if(old&&motion&&host.isConnected){
+    let budget=10
+    for(const child of host.children){
+      if(!budget)break
+      if(child instanceof HTMLElement&&!old.has(child)){
+        motion.enter(child,'node')
+        budget--
+      }
+    }
+  }
 }
 export type NodeShape={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string,node:HTMLElement}
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>){
@@ -41,6 +54,10 @@ function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:st
     a.nocard?null:h('span',{class:'er-attr-card'},'('+(a.multi?String(a.min||0)+',N':'0,1')+')')
   ])
 }
+function fieldFeedback(v:VNode){
+  const el=v.el
+  if(el instanceof HTMLElement&&el.isConnected&&el.parentElement!.childElementCount<=60)window.nkMotion?.enter(el,'row')
+}
 type Field={id:string,name:string,type:string,itemType?:string,ref?:string,required?:boolean,unique?:boolean,key?:boolean,children?:Field[]}
 type Collection=Node&{fields:Field[]}
 function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:string,chid?:string}|null,
@@ -54,7 +71,7 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
       const selected=current&&sel?.fid===f.id&&(child?child.id===sel.chid:!sel.chid)
       const target=d.type==='ref'?(child?byId.get(d.ref||''):ref(c.id,f.id)):null
       const type=d.type==='array'?'array<'+(d.itemType||'mixed')+'>':d.type
-      rows.push(h('div',{key:d.id,class:['noer-field',child?'nested':'',selected?'f-sel':''],
+      rows.push(h('div',{key:d.id,onVnodeMounted:fieldFeedback,class:['noer-field',child?'nested':'',selected?'f-sel':''],
         'data-col':c.id,'data-field':f.id,'data-child':child?.id||''},[
         d.required?h('span',{class:'flag',title:t('Required','Obbligatorio','必填')}):null,
         d.unique?h('span',{class:'flag uniq',title:t('Unique','Unico','唯一')}):null,
@@ -98,7 +115,7 @@ function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefin
         h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
       ]),
       h('div',{class:'tr-paren'},['(',h('div',{class:'tr-chips','data-chips':item.id},[
-        ...item.attrs.map(a=>h('button',{key:a.id,type:'button',class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null])),
+        ...item.attrs.map(a=>h('button',{key:a.id,type:'button',onVnodeMounted:fieldFeedback,class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null])),
         h('span',{class:'tr-pk-line'})
       ]),h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),spellcheck:false}),')'])
     ])

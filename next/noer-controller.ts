@@ -1,3 +1,4 @@
+import {referenceLabels,validation} from './editor-feedback'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
@@ -389,9 +390,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         });
       });
       paintConnections(paths)
-      overlayEl.innerHTML = labels.map(function (l) {
-        return '<span class="er-edge-label" style="left:' + l.x + 'px;top:' + l.y + 'px"><span class="card">' + util.esc(l.text) + '</span></span>';
-      }).join('');
+      referenceLabels(overlayEl,labels)
     }
 
     /* ---------------- 渲染：左栏 / 顶栏 ---------------- */
@@ -516,15 +515,9 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       const cnt = $('#noerCheckCnt');
       if (cnt) { cnt.textContent = String(bad); cnt.style.display = bad ? '' : 'none'; }
       const box = $('#noerTabChecks');
-      if (!list.length) { box.innerHTML = '<div class="check-ok">✓ 模型看起来没有问题</div>'; return; }
-      if (!bad) box.innerHTML = '<div class="check-ok" style="margin-bottom:10px">✓ 没有错误或警告</div>';
       const order = { err: 0, warn: 1, info: 2 };
       const sorted = list.slice().sort(function (a, b) { return order[a.level] - order[b.level]; });
-      box.innerHTML = '<div class="check-list">' + sorted.map(function (c, i) {
-        const go = c.target ? '<span class="cgo" data-act="locate-check" data-idx="' + i + '">定位</span>' : '';
-        return '<div class="check-item ' + c.level + '"><span class="cdot"></span><span class="cmsg">' + util.esc(c.msg) + '</span>' + go + '</div>';
-      }).join('') + '</div>';
-      Object.assign(box,{__list:sorted});
+      validation(box,sorted,WS.t)
     }
 
     /* ---------------- 刷新 ---------------- */

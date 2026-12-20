@@ -1,3 +1,6 @@
+import {validation,expression} from './editor-feedback'
+import {render} from 'vue'
+import {algebraTour} from './algebra-tour'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {bindDraft} from './draft-lifecycle'
@@ -268,6 +271,7 @@ declare const nkCardPointer:{
     const canvasEl = $('#raCanvas');
     const worldEl = $('#raWorld');
     const nodesEl = $('#raNodes');
+    const tour=__EXAM__?undefined:algebraTour(root,()=>state.model.root,KINDS,WS.t)
     const edgesEl = root.querySelector<SVGElement>('#raEdges')!;
 
     /* ---------- 历史 ---------- */
@@ -391,6 +395,7 @@ declare const nkCardPointer:{
     }
 
     function renderNodes() {
+      tour?.reset()
       // 空模型（根就是一个占位符）时用画布中央的提示代替节点，避免重复占位
       const emptyRoot = !state.model.root || state.model.root.kind === 'slot';
       const list:Expr[]=[];
@@ -537,15 +542,7 @@ declare const nkCardPointer:{
       const errs = list.filter(function (c) { return c.level === 'err'; }).length;
       const warns = list.filter(function (c) { return c.level === 'warn'; }).length;
       if (cnt) cnt.textContent = errs ? String(errs) : (warns ? String(warns) : '');
-      box.__list = list;
-      if (list.length === 1 && list[0].level === 'ok') {
-        box.innerHTML = '<div class="insp"><div class="check-ok">✓ ' + util.esc(list[0].msg) + '</div></div>';
-        return;
-      }
-      box.innerHTML = '<div class="insp"><div class="check-list">' + list.map(function (c, i) {
-        return '<div class="check-item ' + c.level + '"><span class="cdot"></span><span class="cmsg">' + util.esc(c.msg) + '</span>' +
-          (c.target ? '<span class="cgo" data-act="locate-check" data-idx="' + i + '">定位</span>' : '') + '</div>';
-      }).join('') + '</div></div>';
+      validation(box,list,WS.t,true)
     }
 
     /* ---------- 表达式输出 ---------- */
@@ -557,25 +554,12 @@ declare const nkCardPointer:{
     if(!__EXAM__)window.addEventListener('ddb:sql-unlock',unlock);
     function renderExpr() {
       if(__EXAM__)return;
-      if(!DDB.sqlUnlocked()){root.querySelector('#raTabExpr')?.replaceChildren();return;}
+      if(!DDB.sqlUnlocked()){const host=$('#raTabExpr');if(host)render(null,host);return;}
       const box = $('#raTabExpr');
       if (!box) return;
       const txt = exprOf(state.model.root);
       const schema = schemaNames(state.model.root);
-      box.innerHTML = '<div class="insp">' +
-        '<div class="insp-section"><div class="insp-title">关系代数表达式</div>' +
-        '<div class="code-wrap"><button class="code-copy" data-act="copy-expr">复制</button>' +
-        '<pre class="code ra-expr">' + util.esc(txt) + '</pre></div></div>' +
-        '<div class="insp-section"><div class="insp-title">输出字段</div>' +
-        (schema ? '<div class="ra-cols" style="padding:0">' + schema.map(function (x) { return '<span>' + util.esc(x) + '</span>'; }).join('') + '</div>'
-          : '<div class="hint">无法推断（表达式不完整）。</div>') + '</div>' +
-        '<div class="insp-section"><div class="insp-title">导出</div><div class="insp-actions">' +
-        '<button class="btn btn--sm" data-act="export-expr">下载 .txt</button>' +
-        '<button class="btn btn--sm" data-act="export-json">导出 JSON</button>' +
-        '<button class="btn btn--sm" data-act="import-json">导入 JSON</button></div></div>' +
-        '<div class="insp-section"><div class="insp-title">运算符说明</div><div class="hint">' +
-        'σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ 并 · ∩ 交 · − 差 · γ 聚合 · ÷ 除。</div></div>' +
-        '</div>';
+      expression(box,txt,schema,WS.t)
     }
 
     function setTab(name:string) {
@@ -909,6 +893,7 @@ declare const nkCardPointer:{
       };
     })();
     return function unmount() {
+      tour?.destroy()
       if(!__EXAM__)window.removeEventListener('ddb:sql-unlock',unlock);
       clearTimeout(initialFit);
       releaseDraftListeners();
@@ -923,7 +908,7 @@ declare const nkCardPointer:{
       cards?.destroy();
       updateMap.destroy();
       raster?.destroy();
-      root.innerHTML = '';
+      root.replaceChildren();
     };
   }
   DDB.registerTool('ra', { title: 'designQT basic · 关系代数', mount: mount });
