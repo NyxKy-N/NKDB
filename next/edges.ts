@@ -402,9 +402,9 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // During a gesture only simple straight links can be re-routed locally.
   // Cache references for this gesture only. Reconciliation, remote updates
   // and a different drag invalidate them before the next pointer frame.
-  type Link={route:number,label:HTMLElement,field:Participant,relation:Box}
+  type Link={route:number,field:Participant,relation:Box}
   let localLinks=new WeakMap<Drag,Link[]>()
-  function incident(drag:Drag,model:Model,overlay:HTMLElement,clip:(name:string,limit:number)=>string){
+  function incident(drag:Drag,model:Model,clip:(name:string,limit:number)=>string){
     const known=localLinks.get(drag)
     if(known)return known
     const links:Link[]=[]
@@ -413,26 +413,24 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(!endpoints.length)continue
       const field=endpoints[0]
       if(endpoints.length!==1||field.bendX||field.bendY)return
-      const from=CSS.escape(rel.id)
       const route=byParticipant.get(field)
-      const label=overlay.querySelector<HTMLElement>('[data-rel-id="'+from+'"][data-pid="'+CSS.escape(field.id)+'"]')
-      if(route===undefined||!label)return
+      if(route===undefined)return
       const {w,h}=size('relationship',clip(rel.name,14))
-      links.push({field,route,label,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
+      links.push({field,route,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
     }
     localLinks.set(drag,links)
     return links
   }
-  function reroute(links:Link[],box:Box){
+  type MoveCard=(relId:string,pid:string,x:number,y:number)=>void
+  function reroute(links:Link[],box:Box,moveCard:MoveCard){
     const entity={...box,ntype:'entity'}
-    for(const {route,label,field,relation} of links){
+    for(const {route,field,relation} of links){
       const a=edgePoint(relation,entity,{...relation,ntype:'relationship'})
       const b=edgePoint(entity,relation,entity)
       const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1
       routes[route].p1=a;routes[route].p2=b
       pendingRoutes.add(route)
-      label.style.left=(a.x+.58*dx-14*dy/len+(field.labelX||0))+'px'
-      label.style.top=(a.y+.58*dy+14*dx/len+(field.labelY||0))+'px'
+      moveCard(routes[route].from,field.id,a.x+.58*dx-14*dy/len+(field.labelX||0),a.y+.58*dy+14*dx/len+(field.labelY||0))
     }
   }
   return {
@@ -441,7 +439,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     // Complex keys, manual anchors and special routes need the general layout.
     get nativeStems(){return !disabled},
     onFailure(callback:()=>void){recover=callback},
-    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},overlay:HTMLElement,clip:(name:string,limit:number)=>string,mark:(el:HTMLElement,x:number,y:number,w:number,h:number)=>void){
+    moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},moveCard:MoveCard,clip:(name:string,limit:number)=>string,mark:(el:HTMLElement,x:number,y:number,w:number,h:number)=>void){
       const entity=drag.model
       if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
          !model.entities.includes(entity)||entity.fks?.length||
@@ -462,8 +460,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       }
       if(!collect('entity:'+entity.id,entity.attributes))return false
       const group=groups[0]
-      const links=incident(drag,model,overlay,clip)
-      if(!links||links.some(l=>!l.label.isConnected))return false
+      const links=incident(drag,model,clip)
+      if(!links)return false
       const box=stems[group.rows[0].attrId].parent
       const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
       if(!dx&&!dy)return true
@@ -481,7 +479,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
         pending.add(row.attrId)
       }
-      reroute(links,box)
+      reroute(links,box,moveCard)
       // Each ISA owns consecutive vector slots for its triangle, trunk and drops.
       // Only hit geometry waits for pointer-up, when capture ends.
       if(scene)for(const index of branches.get(entity.id)||[]){

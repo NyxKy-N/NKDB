@@ -19,6 +19,11 @@ with sync_playwright() as pw:
     }""")
     p.wait_for_function("edgeFrame.vectors.length>=4 && edgeFrame.lines.length===15")
     p.evaluate("""async()=>{
+      // A repeated paint preserves the accessible label, while rebuilding paths.
+      const label=document.querySelector('.isa-label')
+      window.dispatchEvent(new Event('ddb:lang'))
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      const at=label.style.left
       const el=document.querySelector('#erNodes [data-node=n0]')
       const rect=el.getBoundingClientRect()
       const fire=(type,dx)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:102,
@@ -28,12 +33,14 @@ with sync_playwright() as pw:
       fire('pointerdown',0)
       fire('pointermove',44)
       await edgeFrame.until(()=>edgeFrame.vectorUpdates && triangle()!==old)
+      if(!label.isConnected||label.style.left===at)throw Error('ISA label stuck')
       const dx=edgeFrame.lines[0]-lines[0]
       if(!dx)throw Error('parent stem did not move')
       for(let i=0;i<lines.length;i+=5)for(const j of [i,i+2])
         if(Math.abs(edgeFrame.lines[j]-lines[j]-dx)>.01)throw Error('detached child')
       fire('pointercancel',44)
       await edgeFrame.until(()=>triangle()===old&&lines.every((x,i)=>edgeFrame.lines[i]===x))
+      if(label.style.left!==at)throw Error('ISA label position not restored')
     }""")
     browser.close()
     print('PASS incremental ISA vectors and nested field anchors, pointer cancellation')

@@ -1,6 +1,6 @@
 import {resolve} from './hits'
 type Point={x:number,y:number}
-type Drag={model:Point,transform:string,sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
+type Drag={model:Point,sx:number,sy:number,ox:number,oy:number,moved:boolean,el:HTMLElement}
 type Item=Drag&{ntype:string,id:string}
 type Attribute=Omit<Drag,"model">&{model:Position}&{attrId:string,ax:number,ay:number,hw:number,hh:number}
 type Selection={selected:{id:string,ntype:string,attrOnly?:boolean}|null,selectedAttr:string|null}
@@ -117,7 +117,7 @@ type Start={
   resolveLink:(kind:string,id:string)=>void,cancelLink:()=>void,
   toast:(message:string,level?:string)=>void,t:(en:string,it:string,zh:string)=>string,
   findAttrModel:(id:string)=>Position|undefined,getNode:(kind:string,id:string)=>Point|undefined,
-  attrHalfSize:(el:HTMLElement)=>{hw:number,hh:number},ownerCentre:(kind:string,id:string)=>Point,
+  fieldBox:(id:string)=>(Point&{w:number,h:number})|undefined,ownerCentre:(kind:string,id:string)=>Point,
   live:{lease:(id:string)=>boolean}
 }
 function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:Pan&Pin}|undefined{
@@ -153,13 +153,12 @@ function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:
   if(attr){
     const {attrId,ownerKind,ownerId,nk,nid}=attr.dataset
     if(e.button!==0||!attrId||!ownerKind||!ownerId||!nk||!nid)return
-    const a=c.findAttrModel(attrId)
-    if(!a)return
-    const {hw,hh}=c.attrHalfSize(attr),anchor=c.ownerCentre(ownerKind,ownerId)
-    const matrix=new DOMMatrixReadOnly(attr.style.transform||undefined)
+    const a=c.findAttrModel(attrId),box=c.fieldBox(attrId)
+    if(!a||!box)return
+    const hw=box.w/2,hh=box.h/2,anchor=c.ownerCentre(ownerKind,ownerId)
     if(!lease(attrId))return
     const original={x:a.x,y:a.y,ox:a.ox,oy:a.oy}
-    return {attrDrag:{...start,model:a,transform:attr.style.transform,el:attr,attrId,original,ox:matrix.e+hw,oy:matrix.f+hh,ax:anchor.x,ay:anchor.y,hw,hh,nk,nid}}
+    return {attrDrag:{...start,model:a,el:attr,attrId,original,ox:Math.round(box.x),oy:Math.round(box.y),ax:anchor.x,ay:anchor.y,hw,hh,nk,nid}}
   }
   if(e.button===1||!node){
     c.canvasEl.classList.add('panning')
@@ -168,7 +167,7 @@ function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:
   }
   if(!kind||!id)return
   const n=c.getNode(kind,id)
-  if(n&&lease(id))return {drag:{...start,model:n,transform:node.style.transform,el:node,ntype:kind,id,ox:n.x,oy:n.y}}
+  if(n&&lease(id))return {drag:{...start,model:n,el:node,ntype:kind,id,ox:n.x,oy:n.y}}
 }
 type End=Pick<Start,'canvasEl'|'menuEl'|'state'|'hideNodeMenu'|'hideEdgeMenu'|'getNode'|'findAttrModel'|'live'>&{
   select:(kind:string|null,id?:string,attr?:string)=>void,showNodeMenu:(kind:string,id:string)=>void,
@@ -180,12 +179,12 @@ function up(e:Event,d:ShapeDrag|null,a:FieldDrag|null,p:(Pan&Pin)|null,c:End){
   if(e.type!=='pointerup'){
     if(p){Object.assign(c.state.view,{x:p.vx,y:p.vy});c.applyView()}
     if(d?.moved){
-      d.el.style.transform=d.transform
+      d.el.style.transform='translate('+Math.round(d.ox)+'px,'+Math.round(d.oy)+'px)'
       const n=c.getNode(d.ntype,d.id)
       if(n)Object.assign(n,{x:d.ox,y:d.oy})
     }
     if(a?.moved){
-      a.el.style.transform=a.transform
+      a.el.style.transform='translate('+(a.ox-a.hw)+'px,'+(a.oy-a.hh)+'px)'
       const field=c.findAttrModel(a.attrId)
       if(field)Object.assign(field,a.original)
     }

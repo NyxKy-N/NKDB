@@ -1,3 +1,4 @@
+declare const WS:{t:(en:string,it:string,zh:string)=>string}
 import {fields} from './field-tree'
 import {ViewportIndex} from './viewport-index'
 type Point={x:number,y:number}
@@ -16,14 +17,14 @@ type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
 type Layer=Recording|DocumentFragment
 type Isa={id:string,parentId:string|null,childIds:string[]}
 type Selection={id:string,ntype:string}|null
-declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording,paths?:ScenePath[])=>IsaPath[]}
+declare const nkIsa:{draw:(isa:Isa[],geo:Geo,s:Selection,lines:Layer,labels:Layer,makeLine:MakeLine,record?:Recording,paths?:ScenePath[],retained?:WeakMap<HTMLElement,HTMLElement>)=>IsaPath[]}
 type IsaPath={id:string,d:string,filled:boolean}
 import type {RouteSegment,ScenePath} from './edges'
 import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  board:{track:(el:HTMLElement,x:number,y:number)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
@@ -31,41 +32,90 @@ type Hooks<Entry extends {fk:unknown}>={
   fkIsIdentifying:(o:Entity,fk:Entry['fk'])=>boolean,fkLabel:(entry:Entry)=>string
 }
 function clamp(n:number,min:number,max:number){return Math.max(min,Math.min(max,n))}
-function addCardLabel(layer:Layer,x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
-  if('labels' in layer){layer.labels.push({x,y,text,total,role});return}
-  const button=document.createElement('button')
-  button.type='button'
-  button.className='er-edge-label er-card'+(total?' total':'')
-  button.style.left=x+'px'
-  button.style.top=y+'px'
-  Object.assign(button.dataset,{act:'edit-card',relId,pid})
-  button.title='点击修改基数'
-  const card=document.createElement('span')
-  card.className='card'+(total?' total':'')
-  card.textContent=text
-  button.append(card)
-  if(role){
-    const detail=document.createElement('span')
-    detail.className='role'
-    detail.textContent=role
-    button.append(detail)
+// Keep model anchors independent from CSS and preserve focused controls during
+// drags. A vector export must never replace the mounted screen coordinates.
+type Cardinality=Point&{button:HTMLButtonElement,text:string,total:boolean,role?:string,title:string}
+function cardinalities(host:HTMLElement,track:(el:HTMLElement,x:number,y:number)=>void){
+  type Rows=Map<string,Map<string,Cardinality>>
+  let rows:Rows=new Map()
+  function move(view:Cardinality,x:number,y:number){
+    if(view.x===x&&view.y===y)return
+    view.x=x;view.y=y
+    view.button.style.left=x+'px'
+    view.button.style.top=y+'px'
+    track(view.button,x,y)
   }
-  layer.append(button)
+  function frame(){
+    const next:Rows=new Map()
+    const title=WS.t('Edit cardinality','Modifica cardinalità','点击修改基数')
+    let cursor=host.firstChild
+    const appended=document.createDocumentFragment()
+    function add(x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
+      let group=next.get(relId)
+      if(!group)next.set(relId,group=new Map())
+      let view=rows.get(relId)?.get(pid)
+      if(!view||view.text!==text||view.total!==total||view.role!==role||view.title!==title){
+        const button=document.createElement('button')
+        button.type='button'
+        button.className='er-edge-label er-card'+(total?' total':'')
+        Object.assign(button.dataset,{act:'edit-card',relId,pid})
+        button.title=title
+        const card=document.createElement('span')
+        card.className='card'+(total?' total':'')
+        card.textContent=text
+        button.append(card)
+        if(role){
+          const detail=document.createElement('span')
+          detail.className='role'
+          detail.textContent=role
+          button.append(detail)
+        }
+        view={button,x:NaN,y:NaN,text,total,role,title}
+      }
+      group.set(pid,view)
+      move(view,x,y)
+      if(cursor===view.button)cursor=cursor.nextSibling
+      else if(cursor)host.insertBefore(view.button,cursor)
+      else appended.append(view.button)
+    }
+    function finish(){
+      rows=next
+      if(appended.firstChild)host.append(appended)
+      return cursor
+    }
+    return {add,finish}
+  }
+  function centre(relId:string,pid:string){
+    const view=rows.get(relId)?.get(pid)
+    if(view)return {x:view.x,y:view.y}
+  }
+  function reposition(relId:string,pid:string,x:number,y:number){
+    const view=rows.get(relId)?.get(pid)
+    if(view)move(view,x,y)
+  }
+  return {frame,centre,reposition}
 }
 export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>){
   const {state,edgesEl,overlayEl,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel}=hooks
+    const cards=cardinalities(overlayEl,board.track)
+    const retained=new WeakMap<HTMLElement,HTMLElement>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
       let current=start;
       for(let node=next.firstChild;node;){
         if(!current){layer.append(next);break;}
         const after=current.nextSibling, following=node.nextSibling;
-        // Viewport state belongs to the mounted label. Preserve it for
-        // equality checks, but recompute after a real replacement.
-        if(current instanceof HTMLElement&&node instanceof HTMLElement&&current.hasAttribute('data-er-culled')){
-          node.setAttribute('data-er-culled','')
-        }
-        if(!current.isEqualNode(node))current.replaceWith(node);
+        if(node instanceof HTMLElement&&current instanceof HTMLElement&&
+            node.dataset.ntype==='isa'&&current.dataset.ntype==='isa'&&node.dataset.node===current.dataset.node){
+          // Reuse the same focusable target on rollback and coordinate changes.
+          if(current.style.left!==node.style.left)current.style.left=node.style.left
+          if(current.style.top!==node.style.top)current.style.top=node.style.top
+          if(current.className!==node.className)current.className=node.className
+          if(current.textContent!==node.textContent)current.textContent=node.textContent
+          if(current.ariaLabel!==node.ariaLabel)current.ariaLabel=node.ariaLabel
+          retained.set(node,current)
+          node.remove()
+        }else if(!current.isEqualNode(node))current.replaceWith(node)
         else node.remove()
         current=after;
         node=following;
@@ -74,11 +124,12 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
     }
     const stemGeometry = new WeakMap<ChildNode,Stem>();
     const sameShape = (a:Shape,b:Shape) => a.x===b.x && a.y===b.y && a.w===b.w && a.h===b.h && a.ntype===b.ntype;
-    function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo){
+    function paintEdges(preGeo?:Geo,record?:Recording,positions?:Geo,paint=board.paint){
       const keyHits:KeyHit[]=[]
       const scene:ScenePath[]|undefined=!record&&raster?.nativeStems?[]:undefined
       const batch=record||document.createDocumentFragment()
       const labels=record||document.createDocumentFragment()
+      const mounted=record?null:cards.frame()
       let participantIds:{from:string,to:string}|undefined
       let participant:Participant|undefined
       const routes:RouteSegment[]=[]
@@ -277,7 +328,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           participantIds={from:rel.id,to:p.entityId};participant=p
           const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
           participantIds=undefined;participant=undefined
-          addCardLabel(labels,lbl.x+(p.labelX||0), lbl.y+(p.labelY||0), '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
+          const x=lbl.x+(p.labelX||0),y=lbl.y+(p.labelY||0),text='('+p.min+','+p.max+')'
+          if(record)record.labels.push({x,y,text,total:p.min>=1,role:p.role})
+          else mounted?.add(x,y,text,p.min>=1,rel.id,p.id,p.role)
           const stemKey = rel.id + ':' + p.entityId;
           if (!relStems[stemKey]) relStems[stemKey] = [];
           relStems[stemKey].push({ pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl });
@@ -574,16 +627,16 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       }
       state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
       state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
-      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record,scene);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
+      const isaPaths=nkIsa.draw(state.model.isas,geo,state.selected,batch,labels,makeLine,record,scene,retained);if(!(batch instanceof DocumentFragment && labels instanceof DocumentFragment))return;
       if(!scene)patchDrawing(edgesEl,batch,cursor);
-      patchDrawing(overlayEl,labels);
+      patchDrawing(overlayEl,labels,mounted?.finish());
       // Index the complete frame once, including freshly reconciled cardinalities.
       // Painting before labels arrive invalidates the index on the next camera event.
-      board.paint();
+      paint();
       hooks.setScene?.(keyHits,isaPaths)
       board.stemLayer(scene?attrStems:null,routes.length?routes:undefined,scene)
       if(scene)raster?.update(attrStems,routes,scene)
     }
     raster?.onFailure(()=>paintEdges())
-    return paintEdges
+    return Object.assign(paintEdges,{cardCentre:cards.centre,moveCard:cards.reposition})
 }

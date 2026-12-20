@@ -166,9 +166,9 @@ function analyze(source:Model){
   /* ---------------- 检查 ---------------- */
   function checks(model:Model) {
     const out:Issue[] = [];
-    const err = function (msg:string, target?:Target) { out.push({ level: 'err', msg: msg, target: target }); };
-    const warn = function (msg:string, target?:Target) { out.push({ level: 'warn', msg: msg, target: target }); };
-    const info = function (msg:string, target?:Target) { out.push({ level: 'info', msg: msg, target: target }); };
+    const err = function (msg:string, target?:Target, fix?:string) { out.push({fix, level: 'err', msg: msg, target: target }); };
+    const warn = function (msg:string, target?:Target, fix?:string) { out.push({fix, level: 'warn', msg: msg, target: target }); };
+    const info = function (msg:string, target?:Target, fix?:string) { out.push({fix, level: 'info', msg: msg, target: target }); };
     const pm = parents;
     const seenNames:Record<string,boolean> = Object.create(null);
     const seenTableNames:Record<string,boolean> = Object.create(null);
@@ -178,6 +178,9 @@ function analyze(source:Model){
       return out;
     }
 
+    const participants=new Set<string>()
+    for(const rel of model.relationships)for(const end of rel.participants)participants.add(end.entityId)
+    const rename=tr('同一层级的属性需要不同的名称，以便生成独立的列。','Give each field a distinct name so it maps to its own column.','Usa nomi distinti per ottenere colonne separate.')
     model.entities.forEach(function (ent) {
       const label = ent.name || '（未命名实体）';
       const target = { ntype: 'entity', id: ent.id };
@@ -193,8 +196,8 @@ function analyze(source:Model){
       const attrNames:Record<string,boolean> = Object.create(null);
       ent.attributes.forEach(function (a) {
         const al = (a.name || '').trim().toLowerCase();
-        if (!al) warn('实体「' + label + '」存在未命名的属性。', target);
-        else if (attrNames[al]) err('实体「' + label + '」中属性名重复：「' + a.name + '」。', target);
+        if (!al) warn('实体「' + label + '」存在未命名的属性。', {...target,attrId:a.id},rename);
+        else if (attrNames[al]) err('实体「' + label + '」中属性名重复：「' + a.name + '」。', {...target,attrId:a.id},rename);
         else attrNames[al] = true;
       });
       const keyAttrs = entityKeyAttrs(ent);
@@ -226,7 +229,7 @@ function analyze(source:Model){
               'L’entità "' + label + '" non ha attributi chiave propri; la chiave (' + names + ') identifica l’entità.'
             ), target);
           } else {
-            err('实体「' + label + '」缺少主键（请勾选一个属性为「主键」）。', target);
+            err('实体「' + label + '」缺少主键（请勾选一个属性为「主键」）。', target,tr('选择能唯一标识每条记录的属性。','Choose a field that uniquely identifies each row.','Scegli un attributo che identifichi univocamente ogni riga.'));
           }
         } else if (keyAttrs.length + idFks.length > 1) {
           const allNames = keyAttrs.map(function (a) { return a.name; })
@@ -235,13 +238,11 @@ function analyze(source:Model){
         }
       }
       ent.attributes.forEach(function (a) {
-        if (a.multi) info('多值属性「' + label + '.' + a.name + '」在重构时会生成独立的表。', target);
-        if (a.composite) info('复合属性「' + label + '.' + a.name + '」在重构时会展开为多列。', target);
-        if (a.multi && a.composite) warn('属性「' + label + '.' + a.name + '」同时标记为多值与复合，重构时按多值处理。', target);
+        if (a.multi) info('多值属性「' + label + '.' + a.name + '」在重构时会生成独立的表。', {...target,attrId:a.id});
+        if (a.composite) info('复合属性「' + label + '.' + a.name + '」在重构时会展开为多列。', {...target,attrId:a.id});
+        if (a.multi && a.composite) warn('属性「' + label + '.' + a.name + '」同时标记为多值与复合，重构时按多值处理。', {...target,attrId:a.id});
       });
-      if (!model.relationships.some(function (r) {
-        return r.participants.some(function (p) { return p.entityId === ent.id; });
-      }) && ent.attributes.length > 1) {
+      if (!participants.has(ent.id) && ent.attributes.length > 1) {
         info('实体「' + label + '」没有参与任何关系，将成为独立的一张表。', target);
       }
     });
@@ -258,17 +259,17 @@ function analyze(source:Model){
       const ids:Record<string,boolean> = Object.create(null);
       rel.participants.forEach(function (p) {
         const ent = getEntity(p.entityId);
-        if (!ent) { err('关系「' + label + '」引用了不存在的实体。', target); return; }
+        if (!ent) { err('关系「' + label + '」引用了不存在的实体。', {...target,participantId:p.id},tr('移除失效端点，重新连接实体。','Remove the missing endpoint and reconnect the entity.','Rimuovi il riferimento mancante e ricollega l’entità.')); return; }
         if (ids[p.entityId] && !p.role) {
-          warn('关系「' + label + '」两次连接实体「' + ent.name + '」但没有设置角色名，语义会不明确。', target);
+          warn('关系「' + label + '」两次连接实体「' + ent.name + '」但没有设置角色名，语义会不明确。', {...target,participantId:p.id},tr('为两端指定不同角色，例如主管和下属。','Name each end, for example manager and employee.','Distingui i ruoli, ad esempio responsabile e dipendente.'));
         }
         ids[p.entityId] = true;
       });
       const seenAttr:Record<string,boolean> = Object.create(null);
       rel.attributes.forEach(function (a) {
         const al = (a.name || '').trim().toLowerCase();
-        if (!al) warn('关系「' + label + '」存在未命名的属性。', target);
-        else if (seenAttr[al]) err('关系「' + label + '」中属性名重复：「' + a.name + '」。', target);
+        if (!al) warn('关系「' + label + '」存在未命名的属性。', {...target,attrId:a.id},rename);
+        else if (seenAttr[al]) err('关系「' + label + '」中属性名重复：「' + a.name + '」。', {...target,attrId:a.id},rename);
         else seenAttr[al] = true;
       });
       if (rel.participants.length === 2) {

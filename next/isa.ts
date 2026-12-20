@@ -1,3 +1,4 @@
+declare const WS:{t:(en:string,it:string,zh:string)=>string}
 import type {ScenePath} from './edges'
 type Isa={id:string,parentId:string|null,childIds:string[],totality?:string,exclusivity?:string}
 type Box={x:number,y:number,w:number,h:number}
@@ -111,7 +112,7 @@ function canvasGeometry(isa:Isa,geo:Record<string,Box>){
   if(shape)return {...shape,segments}
 }
 function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:string}|null,
-  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[]){
+  batch:DocumentFragment,labels:DocumentFragment,svgLine:Line,record?:{labels:{x:number,y:number,text:string,isa:true}[],createElementNS:(ns:string,tag:string)=>SVGElement},paths?:ScenePath[],retained?:WeakMap<HTMLElement,HTMLElement>){
   const scene:{id:string,d:string,filled:boolean}[]=[]
   const factory=record||document
   isas.forEach(function (isa) {
@@ -152,7 +153,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
     lab.className = 'isa-label' + (selected ? ' selected' : '');
     lab.setAttribute('data-node', isa.id);
     lab.setAttribute('data-ntype', 'isa');
-    lab.setAttribute('aria-label', '选择泛化约束 ' + constraint(isa));
+    lab.setAttribute('aria-label', WS.t('Select generalization ','Seleziona generalizzazione ','选择泛化约束 ') + constraint(isa));
     lab.textContent = '(' + constraint(isa) + ')';
     lab.style.left=x+'px'
     lab.style.top=y+'px'
@@ -173,7 +174,10 @@ function draw(isas:Isa[],geo:Record<string,Box>,selectedNode:{ntype:string,id:st
           if(!next||bus.length!==next.segments.length)return false
           triangle.d=next.d
           for(let i=0;i<bus.length;i++)bus[i].d=next.segments[i]
-          lab.style.left=next.x+'px';lab.style.top=next.y+'px'
+          // An equal label may have been reconciled onto a previously focused
+          // button. Move that retained control, not the discarded draft.
+          const visible=retained?.get(lab)??lab
+          visible.style.left=next.x+'px';visible.style.top=next.y+'px'
           return true
         }
       }

@@ -177,7 +177,7 @@ function er(act:string,btn:HTMLElement,services:Er){
     case 'zoom-fit': fitView(); break;
     case 'locate':
       select(d.ntype, d.id, d.attrId);
-      centerNode(d.ntype, d.id);
+      centerNode(d.ntype, d.id, d.attrId, d.participantId, btn.classList.contains('cgo')?'check':'');
       break;
     case 'del-node': select(d.ntype, d.id); delNode(d.ntype, d.id); break;
     case 'add-attr': addAttribute(d.kind === 'rel' ? 'rel' : 'entity', d.id); break;

@@ -5,7 +5,7 @@ type Field={id:string,name:string,x?:number|null,y?:number|null,ox?:number,oy?:n
 type Owner={id:string,attributes:Field[]}
 type Model={entities:Owner[],relationships:(Owner&{participants?:{entityId:string}[]})[],isas:{parentId:string|null,childIds:string[]}[]}
 type Row=Box&{
-  ntype:'attr',comp:boolean,manual:boolean,attrId:string,el:HTMLElement,model:Field,name:string,
+  ntype:'attr',ownerKind:string,ownerId:string,comp:boolean,manual:boolean,attrId:string,el:HTMLElement,model:Field,name:string,
   mx?:number|null,my?:number|null,ox?:number,oy?:number,dir?:string,lx?:number,ly?:number,
   labelWidth:number,direction?:string
 }
@@ -17,16 +17,11 @@ type Context={
   computeGeo:()=>Geometry
 }
 declare const nkGeometry:{angles:(n:number,blocked:number[])=>number[]}
-declare const nkSize:{elementSize:(el:HTMLElement)=>{w:number,h:number},attributeWidth:(name:string)=>number}
+declare const nkSize:{attributeWidth:(name:string)=>number}
 
 export function createPlacement(ctx:Context){
   const {computeGeo}=ctx
-  function attrHalfSize(el?:HTMLElement|null) {
-    if (!el) return { hw: 9, hh: 9 };
-    if (el.getAttribute('data-owner-kind') === 'attr') return { hw: 6, hh: 6 };
-    if (el.classList && el.classList.contains('is-composite')) return { hw: 17, hh: 9 };
-    return { hw: 9, hh: 9 };
-  }
+  function fieldBox(id:string):Box|undefined{return positions[id]}
   /* 属性小球手动拖拽时记录「所属元素的中心」作为锚点；元素移动时小球跟着平移 */
   // The attribute cache holds world centres. Moving a stem updates its
   // row in place, including when its edit target is outside the viewport.
@@ -189,7 +184,7 @@ export function createPlacement(ctx:Context){
           }
           cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y, labelWidth };
         }
-        const rec:Row = { ntype: 'attr', x: cx, y: cy, w, h: isAttrOwner ? 12 : 18, comp, manual, attrId, el, model:a,
+        const rec:Row = { ntype: 'attr', ownerKind:kind,ownerId:id,x: cx, y: cy, w, h: isAttrOwner ? 12 : 18, comp, manual, attrId, el, model:a,
           name:a.name,mx:a.x,my:a.y,ox:a.ox,oy:a.oy,dir:a.labelDir,lx:a.labelX,ly:a.labelY,labelWidth };
         pos[attrId] = rec;
         position(rec,owner);
@@ -288,12 +283,12 @@ export function createPlacement(ctx:Context){
   function siblingPositions(id:string){
     const row=positions[id]
     if(!row)return []
-    const {ownerKind,ownerId}=row.el.dataset
-    const parent=ownerKind==='attr'?positions[ownerId!]:computeGeo()[ownerId!]
+    const {ownerKind,ownerId}=row
+    const parent=ownerKind==='attr'?positions[ownerId]:computeGeo()[ownerId]
     const rows=ctx.cache[ownerKind+':'+ownerId]?.rows||[]
     const points=rows.filter(v=>v.attrId!==id).map(v=>({x:v.x,y:v.y}))
     if(parent)points.push({x:parent.x,y:parent.y})
     return points
   }
-  return {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}
+  return {fieldBox,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}
 }

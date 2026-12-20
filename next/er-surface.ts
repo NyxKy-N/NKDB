@@ -134,6 +134,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     const attrNodesEl = $('#erAttrNodes');
     const edgesEl = root.querySelector<SVGSVGElement>('#erEdges')!;
     const overlayEl = $('#erOverlay');
+    // User model text must not be interpreted by the global UI translator.
+    nodesEl.dataset.i18nSkip=''
+    attrNodesEl.dataset.i18nSkip=''
+    overlayEl.dataset.i18nSkip=''
     const hintEl = $('#erHint');
     const menuEl = $('#erMenu');
     const edgeMenuEl = $('#erEdgeMenu');
@@ -214,7 +218,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         dirty = false;
         state.model = next;
         history.reset();
-        refresh();
+        refresh(first?{fit:true}:undefined);
         if(binding&&input){
           const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
           if(field){
@@ -223,7 +227,6 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
             field.setSelectionRange(at,at);
           }
         }
-        if (first) fitView();
       },
       restore() {
         root.inert = false;
@@ -237,9 +240,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         refresh();
       }
     });
+    const nodeById = new Map<string,HTMLElement>();
     const heavyScene=()=>nodeById.size>160||attrElements.size>600
     const lens=camera(canvasEl,signal,()=>state.view,paintView,heavyScene)
-    board=boardTools({moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+    board=boardTools({nodeById,moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
       all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
@@ -340,7 +344,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         y: (r.height / 2 - state.view.y) / state.view.s
       };
     }
-    function fitView(forceMin?:number,animate=false) {
+    function fitView(forceMin?:number,animate=false,viewport?:Pick<DOMRect,"width"|"height">) {
       const list = allNodes();
       if (!list.length) {
         state.view = { x: 40, y: 30, s: 1 };
@@ -364,7 +368,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         maxX=Math.max(maxX,x+w/2+30)
         maxY=Math.max(maxY,y+h/2+26)
       })
-      const r = canvasEl.getBoundingClientRect();
+      const r = viewport??canvasEl.getBoundingClientRect();
       const pad = 64;
       const bw = Math.max(maxX - minX, 1);
       const bh = Math.max(maxY - minY, 1);
@@ -376,17 +380,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       Object.assign(state.view,target)
       applyView();
     }
-    function centerNode(ntype:string,id:string) {
+    function centerNode(ntype:string,id:string,attrId?:string,participantId?:string,issue?:string) {
       const n = getNode(ntype, id);
       if (!n) return;
       if (ntype === 'isa') {
         const par = 'parentId' in n && n.parentId ? getEntity(n.parentId) : null;
-        if (par) { centerNode('entity', par.id); return; }
+        if (par) { centerNode('entity', par.id,undefined,undefined,issue); return; }
       }
       const {w,h}=nkSize.size(ntype,clipLabel(n.name,14))
       const r = canvasEl.getBoundingClientRect();
-      const s=state.view.s
-      lens.to({s,x:r.width/2-(n.x+w/2)*s,y:r.height/2-(n.y+h/2)*s})
+      const s=issue?Math.max(.85,state.view.s):state.view.s
+      const point=attrId?ownerCentre('attr',attrId):participantId?paintEdges.cardCentre(id,participantId):undefined
+      lens.to({s,x:r.width/2-(point?.x??n.x+w/2)*s,y:r.height/2-(point?.y??n.y+h/2)*s})
     }
     function zoomAt(factor:number,cx?:number,cy?:number,stepped=false) {
       if (!menuEl.hidden) hideNodeMenu(false);
@@ -404,7 +409,6 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     /* ---------- 渲染：节点 ---------- */
-    const nodeById = new Map<string,HTMLElement>();
 
 
     /* ---------- 渲染：实体 / 关系 / ISA 节点 ---------- */
@@ -599,6 +603,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function relWidth(name:string) {return nkSize.size('relationship',name).w}
     function renderNodes() {
       const shapes=nkNodes.er(nodesEl,state.model,clipLabel,nodeById);
+      for(const row of shapes)board.track(row.node,row.x,row.y)
       renderAttrNodes();
       window.nkMotion?.scene(shapes.length,attrElements.size,state.model.relationships.length+state.model.isas.length)
       nodeSheet?.setNodes(shapes);
@@ -629,9 +634,13 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function findAttrModel(id:string) {return nkRecords.find(state.model,id)}
 
     let attrLayoutCache:Record<string,Cache>=Object.create(null)
-    const {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
+    function markField(el:HTMLElement,x:number,y:number,w:number,h:number){
+      board.track(el,x,y)
+      nodeSheet.mark(el,x,y,w,h)
+    }
+    const {fieldBox,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
       get model(){return state.model},get groups(){return attrGroups},
-      mark:nodeSheet.mark,
+      mark:markField,
       get cache(){return attrLayoutCache},get fan(){return !!board.config.fan},
       computeGeo
     })
@@ -770,7 +779,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         })
         checks.push(...extra.issues)
         const nested=(owner:Owner,ntype:string)=>{
-          for(const a of owner.attributes){
+          for(const a of fields(owner.attributes)){
             if(!a.composite&&!a.children?.length)continue
             const names=new Set<string>()
             const issue=(attrId:string,text:string)=>checks.push({
@@ -826,13 +835,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
     }
-    function refresh(opts?:Refresh) {return indexedPaint(refreshView,opts);}
-    function refreshView(opts?:Refresh) {
+    type FrameOptions=Refresh&{fit?:boolean}
+    function refresh(opts?:FrameOptions) {return indexedPaint(refreshView,opts);}
+    function refreshView(opts?:FrameOptions) {
       opts = opts || {};
+      // On room entry, take the viewport measurement before mounting thousands
+      // of editable targets. Fit once after geometry, before the first cull.
+      const viewport=opts.fit?canvasEl.getBoundingClientRect():undefined
       normalizeSelection();
       pruneFks();
       renderNodes();
-      drawEdges();
+      if(viewport)paintEdges(undefined,undefined,undefined,()=>fitView(undefined,false,viewport))
+      else drawEdges();
       renderOutline();
       if (!__EXAM__) {
       rebuildOutputs();
@@ -1144,15 +1158,17 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     /* ---------- 画布交互 ---------- */
     function pointerDown(e:PointerEvent) {if(drag||attrDrag||pan)return;
         const start=nkPointer.down(e,{menuEl,edgeMenuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,resolveLink,cancelLink,
-          toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,attrHalfSize,ownerCentre,live});
+          toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,fieldBox,ownerCentre,live});
         if(start)({drag=null,attrDrag=null,pan=null}=start);}
     function pointerMove(e:PointerEvent) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
-        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView,board.guides)&&!pendingFrame){
+        if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView,board.guides)){
+        if(drag)board.track(drag.el,drag.model.x,drag.model.y)
+        if(pendingFrame)return
         pendingFrame=true;
         requestAnimationFrame(()=>{
           pendingFrame=false;
           if(signal.aborted)return;
-          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,overlayEl,clipLabel,nodeSheet.mark))board.paint();
+          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,paintEdges.moveCard,clipLabel,markField))board.paint();
           else drawEdges()
         });
       }}
@@ -1399,6 +1415,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if (!__EXAM__) {
       rebuildOutputs();
       }
+      renderOutline();
       renderNodes();
       drawEdges();
       if (!__EXAM__) {
@@ -1416,7 +1433,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     applyView();
     refresh();
     updateToolbar();
-    if (allNodes().length) later(function () { if (!state.view.s || state.view.s === 1) fitView(); }, 60);
+    const initialModel=state.model
+    if(initialModel.entities.length||initialModel.relationships.length)later(function(){
+      if(initialModel===state.model&&(!state.view.s||state.view.s===1))fitView()
+    },60)
 
     root.addEventListener("ddb:invite", live.join);
     const captureReport=()=>{

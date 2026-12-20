@@ -140,6 +140,15 @@ function controls(c:Board){
     const anon=t('Anonymous','Anonimo','匿名')
     const label=(n:Mark)=>n.author||anon
     const d=open('nk-discussion')
+    let previousThread:string|undefined
+    let previousCount=0
+    d.addEventListener('close',()=>{
+      window.nkMotion?.cancel(d)
+      if(!root.isConnected||document.activeElement!==document.body)return
+      const anchor=id?elements.get(id):undefined
+      if(anchor?.isConnected)anchor.focus({preventScroll:true})
+      else root.querySelector<HTMLElement>('.tool-bar button:enabled')?.focus({preventScroll:true})
+    },{once:true})
     const current=()=>state.model.annotations||[]
     const get=()=>current().find(n=>n.id===id)
     const control=(text:string,onClick:()=>void)=>h('button',{type:'button',class:'btn btn--sm',onClick},text)
@@ -176,7 +185,7 @@ function controls(c:Board){
         seen[head.id]=rows.reduce((v,n)=>Math.max(v,stamp(n)),0)
         WS.set('seenComments',Object.fromEntries(Object.entries(seen).slice(-500)))
         for(const row of rows){
-          items.push(h('small',[label(row),row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),h('p',row.name))
+          items.push(h('small',[label(row),row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),h('p',{key:row.id,'data-reply':row.id},row.name))
           if(row.owner!==owner)continue
           const find=()=>current().find(n=>n.id===row.id&&n.owner===owner)
           items.push(control(t('Edit','Modifica','编辑'),()=>{
@@ -231,8 +240,19 @@ function controls(c:Board){
         }))
       }
       render(h('div',{style:'display:contents'},items),d)
+      const replies=d.querySelectorAll<HTMLElement>('[data-reply]')
+      if(d.open&&window.nkMotion?.enabled('collaboration')){
+        if(id!==previousThread)window.nkMotion.enter(d,'member')
+        else if(replies.length>previousCount)window.nkMotion.enter(replies[replies.length-1],'member')
+      }
+      previousThread=id
+      previousCount=replies.length
     }
-    draw();if(d.isConnected)d.showModal()
+    draw()
+    if(d.isConnected){
+      d.showModal()
+      window.nkMotion?.enter(d,'member')
+    }
   }
   async function note(region=false){
     const text=await c.ask(t('Note / comment','Nota / commento','便签 / 评论'))
@@ -613,7 +633,7 @@ function controls(c:Board){
 
 import {bind,point as worldPoint,type Context} from './board-pointer'
 type Peer=XY&Timing&{name:string,editing?:boolean,selected?:string,view?:XY&{s:number}}
-type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
+type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'select'|'edges'|'center'> & Pick<Context,'nodeById'|'occupied'|'canvas'|'world'|'refresh'|'applyView'|'fitView'|'live'> & {
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
   findAttr:(id:string)=>Field|undefined
   moveView?:(v:XY&{s:number})=>void
@@ -621,7 +641,7 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
 declare const WS:{t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+function boardTools({nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
@@ -665,23 +685,23 @@ function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,r
   const locked = (id:string) => !!(state.model.locked || []).find((x) => x.id === id);
   const labels = new Map<string,HTMLElement>(), highlights = new Map<string,HTMLElement>();
   function highlight() {
-    const selected = new Map();
+    const selected = new Map<string,string>();
     for (const [key, peer] of remote) {
       if (peer.selected) selected.set(peer.selected, peerColor(key));
     }
     for (const [id, el] of highlights) {
-      if (!selected.has(id) || !world.contains(el)) {
+      if (!selected.has(id) || nodeById.get(id)!==el) {
         el.classList.remove('peer-selected');
         el.style.removeProperty('--peer-color');
         highlights.delete(id);
       }
     }
     for (const [id, color] of selected) {
-      const el = highlights.get(id) || world.querySelector<HTMLElement>('.er-node[data-node="' + CSS.escape(id) + '"]');
-      if (!el) continue;
-      highlights.set(id, el);
-      el.style.setProperty('--peer-color', color);
-      el.classList.add('peer-selected');
+      const el=nodeById.get(id)
+      if(!el)continue
+      highlights.set(id,el)
+      if(el.style.getPropertyValue('--peer-color')!==color)el.style.setProperty('--peer-color',color)
+      if(!el.classList.contains('peer-selected'))el.classList.add('peer-selected')
     }
   }
   // Positions change on drag or model replacement. Camera motion changes
@@ -690,55 +710,57 @@ function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,r
   const onScreen=new Set<HTMLElement>()
   const pendingMarkers=new Set<HTMLElement>()
   let lastCamera=""
-  let refreshMarkers=true,markedSelection=false
-  // Only these stable Vue hosts own markers. Ignore SVG geometry, cursors,
-  // annotation edits and camera transforms when maintaining the tile index.
-  const markerLayers=world.querySelectorAll<HTMLElement>('#erNodes,#erAttrNodes,#erOverlay')
-  const markerSelector='[data-node],[data-attr-node],.er-card[data-pid]'
-  function invalidateMarkers(records:MutationRecord[]){
-    for(const r of records){
-      if(r.type==='childList'){
-        for(const nodes of [r.addedNodes,r.removedNodes]){
-          for(const node of nodes)if(node instanceof HTMLElement&&
-            (node.matches(markerSelector)||node.querySelector(markerSelector))){
-            refreshMarkers=true;return
-          }
-        }
-      } else if(r.target instanceof HTMLElement&&r.target.matches(markerSelector)){
-        pendingMarkers.add(r.target)
+  // The selected and locked sets are generally tiny compared with the board.
+  // Refresh only those targets, including keyed replacements after undo.
+  const marked=new Map<string,HTMLElement>()
+  function markSelection(){
+    const locked=new Set((state.model.locked||[]).map(n=>n.id))
+    for(const [id,el] of marked){
+      if((!ids.has(id)&&!locked.has(id))||nodeById.get(id)!==el){
+        el.classList.remove('ws-selected','ws-locked')
+        marked.delete(id)
       }
     }
+    function sync(id:string){
+      const el=nodeById.get(id)
+      if(!el)return
+      marked.set(id,el)
+      el.classList.toggle('ws-selected',ids.has(id))
+      el.classList.toggle('ws-locked',locked.has(id))
+    }
+    for(const id of ids)sync(id)
+    for(const id of locked)if(!ids.has(id))sync(id)
   }
-  const observer=new MutationObserver(invalidateMarkers)
-  for(const layer of markerLayers)observer.observe(layer,{subtree:true,childList:true,attributes:true,attributeFilter:['style','data-node','data-attr-node','data-pid']})
+  // The renderer and drag paths supply the same anchors used for drawing.
+  // Never query the full document or parse transforms to reconstruct positions.
+  function track(el:HTMLElement,x:number,y:number){
+    const old=markers.get(el)
+    if(old&&old.x===x&&old.y===y)return
+    markers.set(el,{el,x,y})
+    pendingMarkers.add(el)
+  }
+  // Vue can move a keyed child between siblings. Retire only detached targets.
+  const observer=new MutationObserver(records=>{
+    for(const r of records)for(const el of r.removedNodes){
+      if(!(el instanceof HTMLElement)||el.parentNode===r.target)continue
+      markers.delete(el);pendingMarkers.delete(el);onScreen.delete(el)
+    }
+  })
+  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes,#erOverlay'))observer.observe(layer,{childList:true})
   function paint() {
     const v=state.view
     cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
     const nodes=state.model.annotations?.length?list():[]
     if(state.model.entities.length+state.model.relationships.length>90||canvas.dataset.culling){
-      if(!canvas.dataset.culling)canvas.dataset.culling='1'
-      invalidateMarkers(observer.takeRecords())
-      const fullScan=refreshMarkers
+      const fullScan=!canvas.dataset.culling
       if(fullScan){
-        markers.clear();pendingMarkers.clear();onScreen.clear()
-        for(const layer of markerLayers){
-          for(const el of layer.querySelectorAll<HTMLElement>(markerSelector))pendingMarkers.add(el)
-        }
-        refreshMarkers=false
+        canvas.dataset.culling='1'
+        // A small scene may already contain markers before crossing the threshold.
+        for(const {el} of markers.near(-Infinity,-Infinity,Infinity,Infinity))pendingMarkers.add(el)
       }
-      for(const el of pendingMarkers){
-        if(el.matches('.er-card[data-pid]')){
-          const x=parseFloat(el.style.left),y=parseFloat(el.style.top)
-          if(Number.isFinite(x)&&Number.isFinite(y)){
-            markers.set(el,{el,x,y})
-            continue
-          }
-        }
-        const tr=el.style.transform.match(/translate\(([-.0-9]+)px,\s*([-.0-9]+)px/)
-        if(tr)markers.set(el,{el,x:+tr[1],y:+tr[2]})
-        else {markers.delete(el);onScreen.delete(el);el.removeAttribute('data-er-culled')}
-      }
-      const box=viewportSize??(viewportSize=rect()),pad=350*Math.max(1,v.s)
+      // A 350 unit marker footprint scales with the diagram. A small screen-space
+      // margin prevents flicker without laying out a second viewport at low zoom.
+      const box=viewportSize??(viewportSize=rect()),pad=350*v.s+20
       const camera=[v.x,v.y,v.s,box.width,box.height].join('|')
       // Include previously visible markers to retire those just outside the
       // new camera. Unchanged distant tiles need no class reads or writes.
@@ -759,14 +781,7 @@ function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,r
       lastCamera=camera
       pendingMarkers.clear()
     }else pendingMarkers.clear()
-    const lockedIds=new Set((state.model.locked||[]).map(n=>n.id))
-    if(ids.size||lockedIds.size||markedSelection){
-      for(const el of root.querySelectorAll<HTMLElement>('[data-node]')){
-        el.classList.toggle('ws-selected',ids.has(el.dataset.node!))
-        el.classList.toggle('ws-locked',lockedIds.has(el.dataset.node!))
-      }
-      markedSelection=!!(ids.size||lockedIds.size)
-    }
+    if(ids.size||state.model.locked?.length||marked.size)markSelection()
     if(remote.size||highlights.size)highlight();
     updateMap();
     controller.annotations(nodes);
@@ -800,7 +815,7 @@ function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,r
 
   tool.onclick = () => panel();
 
-  const gestures=bind({guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
+  const gestures=bind({track,nodeById,guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
       paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
       inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
       busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
@@ -840,7 +855,7 @@ function boardTools({moveView,distribute,geometry,siblings,occupied,resetCache,r
     }
   }
   return {
-    paint,guides,selection:()=>selected().map(n=>n.id),
+    paint,track,guides,selection:()=>selected().map(n=>n.id),
     config,
     locked,
     cursor,

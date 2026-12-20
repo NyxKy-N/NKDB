@@ -4,6 +4,7 @@ type Point={x:number,y:number}
 type Shape=Point&{id:string}
 type Label={id:string,labelX?:number,labelY?:number,bendX?:number,bendY?:number}
 type Context={
+ track:(el:HTMLElement,x:number,y:number)=>void,nodeById:Map<string,HTMLElement>,
  guides:Snap,geometry:()=>Record<string,Point&{w:number,h:number}>,
  root:HTMLElement,canvas:HTMLElement,world:HTMLElement,state:{view:Point&{s:number},selected?:{id:string}|null,
  model:{relationships:{participants:Label[]}[]}},ids:Set<string>,live:{active:boolean,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void},
@@ -30,7 +31,6 @@ function bind(c:Context){
   let gesture:Gesture|undefined,space=false,frame=0,last:Point|undefined
   const active=()=>root.isConnected&&document.body.dataset.route==='er'
   const stop=(e:Event)=>{e.preventDefault();e.stopImmediatePropagation()}
-  const elements=()=>new Map([...world.querySelectorAll<HTMLElement>('.er-node[data-node]')].map(n=>[n.dataset.node,n]))
   function begin(e:PointerEvent){
     if(!(e.target instanceof Element)||e.button!==0||e.target.closest('.nk-map,[contenteditable=true],.ws-note'))return
     if(gesture||c.occupied()){stop(e);return}
@@ -85,7 +85,7 @@ function bind(c:Context){
         stop(e)
         const chosen=c.selected().filter(n=>!c.locked(n.id))
         if(!chosen.length||!live.lease(chosen.map(n=>n.id)))return c.busy()
-        const map=elements()
+        const map=c.nodeById
         gesture={id,kind:'group',origin:{x:Math.min(...chosen.map(n=>n.x)),y:Math.min(...chosen.map(n=>n.y))},start:point(canvas,state.view,e),nodes:chosen.map(n=>({n,x:n.x,y:n.y,el:map.get(n.id)}))}
       }
     }else if(!attr&&ids.size){ids.clear();c.paint()}
@@ -103,7 +103,7 @@ function bind(c:Context){
   function group(nodes:Entry[],dx:number,dy:number){
     for(const {n,x,y,el} of nodes){
       n.x=dx?Math.round(x+dx):x;n.y=dy?Math.round(y+dy):y
-      if(el)el.style.transform='translate('+n.x+'px,'+n.y+'px)'
+      if(el){c.track(el,n.x,n.y);el.style.transform='translate('+n.x+'px,'+n.y+'px)'}
     }
     c.edges()
   }
