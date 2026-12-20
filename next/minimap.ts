@@ -210,7 +210,8 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         if(count)bg.stroke(batch)
       }
       let batched=false
-      if(!economical(profile)&&nodes.size>=(profile==='fast'?512:2048)){
+      // Opt in until comparable runs show a gain over the cached Canvas layer.
+      if(profile==='fast'&&nodes.size>=512){
         try{
           if(gpu===undefined)gpu=markerPass()
           batched=!!gpu?.paint(bg,nodes,a,d,accent,ink)

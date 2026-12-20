@@ -30,6 +30,7 @@ with sync_playwright() as pw:
         dialog.get_by_role('button',name='Cancel').click()
         assert page.evaluate("async()=> (await WS.pack()).data.er.model.entities.length===2500")
         assert not errors,errors
+        assert (200 in kernels if profile=="fast" else not kernels),kernels
         print("layout responses",kernels,flush=True)
         page.close()
     browser.close()

@@ -770,7 +770,17 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
     paint()
     canvas.dispatchEvent(new Event('nk:zoom-settled'))
   }
-  canvas.addEventListener('pointerdown',settleZoom,true)
+  function settleBeforePress(event:PointerEvent){
+    // A node body remains a live hit target during a zoom. Avoid forcing
+    // thousands of hidden labels into layout before its first drag frame.
+    // The existing 125 ms deadline remains in effect even on lost capture.
+    if(zoomTimer&&event.button===0&&event.target instanceof Element&&
+      event.target.closest('#erNodes [data-node]')&&!event.target.closest('button,input,[contenteditable]'))return
+    settleZoom()
+  }
+  canvas.addEventListener('pointerdown',settleBeforePress,true)
+  canvas.addEventListener('pointerup',settleZoom,true)
+  canvas.addEventListener('pointercancel',settleZoom,true)
   canvas.addEventListener('keydown',settleZoom,true)
   function paint() {
     const v=state.view
@@ -778,7 +788,7 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
     const zooming=v.s!==previousScale
     previousScale=v.s
     if(zooming&&region&&nodeById.size>1000&&!pendingMarkers.size&&!highlights.size&&!marked.size&&
-      window.nkMotion?.read().mode!=='full'&&!state.selectedAttr&&
+      (nodeById.size>=2500||window.nkMotion?.read().mode!=='full')&&!state.selectedAttr&&
       !world.contains(document.activeElement)&&canvas.querySelector('.nk-node-sheet:not([hidden])')){
       clearTimeout(zoomTimer)
       if(!zoomTimer)canvas.setAttribute('data-zooming','')
@@ -920,7 +930,9 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
     stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){
       clearTimeout(zoomTimer)
       canvas.removeAttribute('data-zooming')
-      canvas.removeEventListener('pointerdown',settleZoom,true)
+      canvas.removeEventListener('pointerdown',settleBeforePress,true)
+      canvas.removeEventListener('pointerup',settleZoom,true)
+      canvas.removeEventListener('pointercancel',settleZoom,true)
       canvas.removeEventListener('keydown',settleZoom,true)
       for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
   };

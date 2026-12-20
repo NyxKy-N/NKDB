@@ -1,3 +1,4 @@
+import {currentProfile} from './performance-profile'
 import type {Geometry,Model,Translate} from './er-types'
 import {arrange} from './er-layout'
 
@@ -155,7 +156,7 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
       worker.onmessage=e=>{if(worker===active){stop();draw(e.data)}}
       worker.onerror=e=>{e.preventDefault();if(worker===active)fallback()}
       const large=model.entities.length+model.relationships.length>=512
-      const wasm=large&&['smart','hierarchy'].includes(job.mode)
+      const wasm=large&&currentProfile()!=='compatibility'&&['smart','hierarchy'].includes(job.mode)
         ? new URL('assets/js/relax.wasm',document.baseURI).href : undefined
       worker.postMessage({job,wasm})
     }catch{fallback()}
