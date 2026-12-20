@@ -594,7 +594,7 @@ window.startCollab = async function (ui, invite) {
   // Bound paint coalescing from the first update; finish early when all
   // known writers contributed. Do not accelerate retries or initial sync.
   const writers=new Set<string>();
-  let coalescing=false, lastLocalEdit=-Infinity;
+  let coalescing=false;
   function queuePaint(origin: unknown) {
     if (!pending) {
       // Large models need one layout per concurrent burst, including
@@ -603,11 +603,9 @@ window.startCollab = async function (ui, invite) {
       coalescing=ready && (dense || members.size>=5) && valid(origin);
       // The initial document is already complete after assembly. There
       // is no local gesture to coalesce until the editor is unlocked.
-      // A local edit racing a room-wide burst can otherwise cause two
-      // complete editor passes. Give late writers up to two extra frames.
-      // A single incoming edit with no local activity keeps its usual delay.
-      const concurrent=coalescing && members.size>=5 && performance.now()-lastLocalEdit<80
-      const delay=dense && coalescing ? 40 : concurrent ? 48 : document.hidden || members.size>=5 ? 16 : 8
+      // A local edit does not imply a burst from every peer. Bound the
+      // wait to one frame for ordinary rooms, even with inactive members.
+      const delay=dense && coalescing ? 40 : document.hidden || members.size>=5 ? 16 : 8
       pending=setTimeout(render,ready ? delay : 0);
     }
     if (!coalescing || !valid(origin) || !members.has(origin)) return;
@@ -935,7 +933,6 @@ window.startCollab = async function (ui, invite) {
       localTimer = undefined;
       save();
     }, 300);
-    if (origin==='local') lastLocalEdit=lastMutation;
     if (bytes && valid(origin) && direct.size && relay?.connected) {
       let packet;
       for (const id of peers.keys())
