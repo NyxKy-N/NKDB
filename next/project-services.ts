@@ -4,7 +4,8 @@ type Disk={db:IDBDatabase,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
 type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
 type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
-type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void}
+type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
+  retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
 type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 function compactHistory(rows:HistoryRow[]){
@@ -168,6 +169,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     const keys = kinds.map(k => original(k) + prefix);
     const at = Date.now();
     const next = kinds.map(k => obj.data[k] ? JSON.stringify({kind:k,data:obj.data[k],savedAt:at}) : null);
+    let previousProject:unknown
     const put = (k:string,v:string|null) => v == null ? storage.removeItem(k) : storage.setItem(k,v);
     await new Promise<void>((resolve,reject) => {
       const tx = d.transaction('files','readwrite'), store = tx.objectStore('files');
@@ -183,6 +185,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
           if(!project || hooks.busy())throw Error('Project unavailable')
           const before = {format:'deepDB/2', name:project.name, data, created:new Date().toISOString(),
             database:database.result ? base64(database.result) : ''};
+          previousProject=before
           if(expected && (!valid() || hooks.busy() || hooks.failed() ||
             before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
             throw Object.assign(Error('Draft changed'),{status:412});
@@ -210,7 +213,12 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       };
       tx.oncomplete = ()=>resolve();
     });
-    if(disk)await disk.flush([pid+'/db',pid+'/history'])
+    if(disk){
+      // IndexedDB is already committed. Repeating the restore would create a
+      // second rollback point. Retry only the atomic native mirror write.
+      const persist=()=>disk.flush([pid+'/db',pid+'/history'])
+      try{await persist()}catch{await hooks.retryNative(persist,previousProject,obj)}
+    }
     if(pid===id)hooks.complete()
   }
   async function purge(pid:string){

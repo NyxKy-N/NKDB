@@ -97,9 +97,47 @@ declare const window:Window & typeof globalThis & {
   // Serialize durable writes, including the native mirror. Capture each caller's
   // drafts before waiting so a later edit cannot be attributed to an earlier save.
   let writes=Promise.resolve(), saving=0
+  let nativePending=false
+  function retryNative(write:()=>Promise<void>,before:unknown,after:Archive){
+    nativePending=true
+    dispatchEvent(new Event('nkdb:write-failed'))
+    return new Promise<void>(resolve=>{
+      const dialog=document.createElement('dialog'),message=document.createElement('p')
+      dialog.className='nk-section'
+      dialog.style.maxWidth='min(92vw,480px)'
+      dialog.setAttribute('aria-labelledby','nk-restore-error')
+      dialog.oncancel=e=>e.preventDefault()
+      message.id='nk-restore-error'
+      message.setAttribute('role','alert')
+      const warning=t('Restore not saved to disk. Export both copies before closing, or retry.',
+        'Ripristino non salvato su disco. Esporta entrambe le copie prima di chiudere o riprova.',
+        '恢复结果未写入磁盘。关闭前请导出两份副本，或重试写入。')
+      message.textContent=warning
+      dialog.append(message)
+      function action(label:string,run:()=>void){
+        const button=document.createElement('button')
+        button.type='button';button.className='btn btn--sm'
+        button.textContent=label;button.onclick=run
+        dialog.append(button)
+        return button
+      }
+      const retry=action(t('Retry','Riprova','重试'),async()=>{
+        retry.disabled=true
+        message.textContent='…'
+        try{await write()}catch{retry.disabled=false;message.textContent=warning;return}
+        nativePending=false
+        dialog.close();dialog.remove();resolve()
+      })
+      const exportCopy=(file:string,obj:unknown)=>DDB.io.download(file,JSON.stringify(obj),'application/json')
+      action(t('Export previous','Esporta precedente','导出恢复前副本'),()=>exportCopy('NKDB-before.json',before))
+      action(t('Export restored','Esporta ripristinato','导出恢复后副本'),()=>exportCopy('NKDB-restored.json',after))
+      document.body.append(dialog)
+      dialog.showModal()
+    })
+  }
   function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false,manual=false){
-    return restore(pid,obj,expected,valid,{manual,
-      busy:()=>!!(saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
+    return restore(pid,obj,expected,valid,{manual,retryNative,
+      busy:()=>!!(nativePending||saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
       replacing:v=>{replacing=v},complete(){
         clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
         if(!expected||manual)dispatchEvent(new Event('nkdb:changed'))
@@ -107,7 +145,7 @@ declare const window:Window & typeof globalThis & {
     })
   }
   async function snapshot(label?:string, manual = !!label) {
-    if(replacing)throw Error('Project restore in progress')
+    if(replacing||nativePending)throw Error('Project restore in progress')
     if (label) flush();
     const pending = label ? new Map(unconfirmed) : null;
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
@@ -223,6 +261,7 @@ declare const window:Window & typeof globalThis & {
   };
   const clear = DDB.draft.clear;
   DDB.draft.clear = function(k) {
+    if(replacing||nativePending)return false
     try {
       if (conflict(k,null)) return false;
       const ok = clear(k);
@@ -235,7 +274,7 @@ declare const window:Window & typeof globalThis & {
     changed = false;
   const save = DDB.draft.save;
   DDB.draft.save = function (k, v, initial = false) {
-    if(replacing)return false;
+    if(replacing||nativePending)return false;
     let ok = false;
     try {
       if (conflict(k,v)) return false;
@@ -511,11 +550,11 @@ declare const window:Window & typeof globalThis & {
       if(row)delete row.outgoing;
       return {write:!!row};
     }),
-    get writeFailed() { return failed.size > 0; },
+    get writeFailed() { return nativePending||failed.size > 0; },
     async syncSnapshot() {
       flush();
       const ensure = () => {
-        if (failed.size || DDB.room?.saveFailed) throw Object.assign(Error('Draft write failed'),{draftFailed:true});
+        if (nativePending||failed.size || DDB.room?.saveFailed) throw Object.assign(Error('Draft write failed'),{draftFailed:true});
       };
       ensure();
       const snapshot = await pack({includeHistory:false});

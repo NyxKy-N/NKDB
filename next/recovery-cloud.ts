@@ -260,14 +260,20 @@ export function createCloud(env:CloudEnvironment){
           if(env.binding!==job||!confirm(question+'? '+job.name))return;
           dispatchEvent(new Event('nkdb:flush'));
           const base=await fingerprint(await WS.syncSnapshot());
-          if(job.private){
-            if(job.busy||!job.blocked)return;
-            const key=privateSlot(WS.id);
-            const row=await WS.file(key);
-            if(env.binding!==job||row?.uid!==job.uid)return;
-            await WS.file(key,{...row,tag,base,mode});
-            job.blocked=false;await sync();
-          }else await bind({url:job.url,tag,name:job.name,auth:job.auth,mode,uid:unique(),base});
+          // A conflict resolution changes the revision, not the authorization.
+          // Keep the queue identity and never write cached credentials back.
+          await lock(async()=>{
+            if(env.binding!==job||job.busy)throw problem(412)
+            if(job.private||crypto.subtle){
+              const key=job.private?privateSlot(WS.id):slot
+              const row=await WS.file(key)
+              if(env.binding!==job||row?.uid!==job.uid||row.tag!==job.tag)throw problem(412)
+              await WS.file(key,{...row,tag,base,mode})
+            }
+            if(env.binding!==job)throw problem(412)
+            Object.assign(job,{tag,base,mode,blocked:false})
+          })
+          await sync()
           choices.remove();
         },choices);
       }

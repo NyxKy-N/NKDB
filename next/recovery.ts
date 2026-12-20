@@ -166,16 +166,28 @@ function mount(){
   }
   async function bind(job:Job){
     if(binding?.private||privateSession()?.uid)throw Error(occupied());
-    detach();
+    const previous=binding,token=generation
     if(crypto.subtle){
       const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
       const iv=crypto.getRandomValues(new Uint8Array(12));
       const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:context(job.url)},key,bytes(job.auth));
       const {auth,...info}=job;
-      await lock(()=>WS.file(slot,{key,iv,cipher,...info}));
-      WS.set(enabled,true);
-      channel?.postMessage('reset');
+      await lock(async()=>{
+        const row=await WS.file(slot)
+        if(token!==generation||binding!==previous||previous&&row?.uid!==previous.uid)throw problem(412)
+        // A new connection can point at a different account even on the
+        // same URL. Keep old versions local instead of forwarding their queue.
+        if(row?.uid)await WS.releaseVersions(row.uid)
+        if(token!==generation||binding!==previous)throw problem(412)
+        await WS.file(slot,{key,iv,cipher,...info})
+        WS.set(enabled,true)
+        channel?.postMessage('reset')
+      })
+    }else if(previous?.uid){
+      await WS.releaseVersions(previous.uid)
     }
+    if(token!==generation||binding!==previous)throw problem(412)
+    detach()
     binding=job;
     showSync(t('Syncing…','Sincronizzazione…','正在同步…'));
     schedule(0);
