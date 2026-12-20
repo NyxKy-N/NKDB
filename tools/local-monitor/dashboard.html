@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NK.DB · 开发监控台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#212233;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:white;border-bottom:1px solid #e0e2ec}nav,main{max-width:1560px;margin:auto;padding:0 3vw}
+nav,.row,.pair,summary{display:flex;align-items:center;gap:14px}nav{min-height:62px;flex-wrap:wrap;padding-block:10px}
+.logo{font-size:23px;font-weight:900;letter-spacing:-1.3px}.logo b,a{color:#663acb}a{text-decoration:none}a:hover{text-decoration:underline}
+small,.small{font-size:12px;color:#686b80}.right{margin-left:auto}.badge{display:inline-flex;align-items:center;gap:6px;border-radius:20px;padding:4px 10px;background:#f2effc;color:#5a35ae;font-size:12px;font-weight:600}
+.live{background:#e5f7ef;color:#13714e}.live:before{content:'';background:currentColor;border-radius:50%;width:7px;height:7px}
+h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:-.7px}h2{font-size:15px}main{padding-bottom:36px}
+.row{margin:18px 0 10px;justify-content:space-between;flex-wrap:wrap}.pair{justify-content:space-between;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+article,details{min-width:0;background:#fff;border:1px solid #e2e4ed;border-radius:15px;padding:15px 16px;box-shadow:0 2px 3px #20184c03}
+.two{grid-column:span 2}.three{grid-column:span 3}.title{font-size:13px;font-weight:600;color:#55576e}
+.num{font-size:clamp(22px,1.95vw,34px);line-height:1.35;font-weight:710;letter-spacing:-.6px;margin:6px 0 3px;white-space:nowrap}
+.unit{font-size:12px;font-weight:500;letter-spacing:0;margin-left:5px;color:#6b6d84}
+.hero{background:linear-gradient(115deg,#49239d,#7445dc);color:white;border-color:transparent}.hero small,.hero .title{color:#eee8ff}.hero .badge{color:white;background:#ffffff25}.hero .num{font-size:22px;white-space:normal}
+.track{overflow:hidden;height:6px;border-radius:10px;background:#ebeaf4;margin:11px 0 7px}.track span{display:block;height:100%;border-radius:8px;background:#7952d9;transition:width .5s}.hero .track{background:#ffffff35}.hero .track span{background:#fff}
+.green{color:#147650}.red{color:#b4394b}.orange{color:#aa590a}.purple{color:#693ed0}
+svg{width:100%;height:34px;display:block;margin:6px 0 0}.line{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #eff0f5;font-size:13px}
+.line span:first-child{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.line span:last-child{white-space:nowrap}
+.list{max-height:225px;overflow:auto;margin-top:8px}.file{font:12px/1.7 Consolas,monospace}.sub{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+summary{cursor:pointer;justify-content:space-between;font-weight:650}summary:after{content:'＋';color:#6b40ca}details[open] summary:after{content:'−'}
+button{background:white;border:1px solid #dddfea;border-radius:8px;padding:6px 11px;font:inherit;color:inherit;cursor:pointer}
+footer{padding-top:16px}.section{margin-top:14px}.warning{background:#fff1df;color:#8c4a0b}
+@media(max-width:1150px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.three{grid-column:span 3}.two{grid-column:span 1}.hero{grid-column:span 2}.num{font-size:25px}}
+@media(max-width:690px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.three,.two,.hero{grid-column:span 2}nav{gap:9px}article{padding:12px}.num{font-size:23px}h1{font-size:21px}.row{gap:5px}header .right{margin-left:0}small{font-size:11px}}
+@media(prefers-reduced-motion:reduce){.track span{transition:none}}
+</style>
+<header><nav><span class="logo">NK.<b>DB</b></span><span class="badge">dev/4.0</span><strong>监控台</strong><a href="/code">代码对比</a><a href="http://localhost:4174/" target="_blank">标准版</a><a href="http://localhost:4175/" target="_blank">Exam</a><span id="clock" class="badge live right">连接中</span><button id="pause">暂停刷新</button></nav></header>
+<main><div class="row"><h1>开发与验收</h1><div class="sub"><span id="ports" class="small"></span><span class="badge warning">RC 未放行</span></div></div>
+<div class="grid" id="overview"></div><small id="also"></small>
+<div class="row"><h2>画布性能</h2><small id="source"></small></div><div class="grid" id="canvas"></div>
+<div class="row"><h2>多人协作 · 本机回环</h2><small>最近一组完成样本 · 每轮取最慢成员 · 延迟为 P95</small></div><div class="grid" id="net"></div>
+<div class="row"><h2>开发动态</h2><a href="/code">逐行查看代码 →</a></div>
+<div class="grid"><article class="two"><div class="pair"><h2>最近修改</h2><small id="head"></small></div><div class="list" id="changes"></div></article>
+<article class="two"><div class="pair"><h2>测试记录</h2><small>退出状态</small></div><div class="list" id="tests"></div></article>
+<article class="two"><div class="pair"><h2>异常与阻塞</h2><small>保留失败记录</small></div><div id="issues" class="list"></div></article></div>
+<article class="section"><div class="pair"><h2>最新代码片段</h2><a id="openfile"></a></div><div id="snippet" style="overflow:auto;font:13px/1.7 Consolas,monospace;white-space:pre;margin-top:8px"></div></article><details class="section"><summary>全部回归与复测</summary><div id="all" class="list"></div></details>
+<footer><small>仅本机 · 每 3 秒更新 · 折线为最近样本，各图独立刻度 · 进程通过不代表性能指标合格 · 代码统计排除构建产物</small></footer></main>
+<script>
+const $=id=>document.getElementById(id)
+const text=(id,t)=>$(id).textContent=t
+const fmt=(n,d=1)=>n==null?'—':Number(n.toFixed(d)).toLocaleString('zh-CN')
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const bar=n=>'<div class="track"><span style="width:'+Math.min(100,Math.max(0,n))+'%"></span></div>'
+const colors={purple:'#7450d7',green:'#218c72',red:'#ca4763',orange:'#b86712'}
+function spark(xs,c){
+ if(!xs?.length)return ''
+ const lo=Math.min(...xs),hi=Math.max(...xs),pts=xs.map((v,i)=>[i*180/Math.max(1,xs.length-1),hi===lo?16:30-26*(v-lo)/(hi-lo)].join(',')).join(' ')
+ return '<svg viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,34 '+pts+' 180,34" fill="'+colors[c]+'" opacity=".08"/><polyline points="'+pts+'" fill="none" stroke="'+colors[c]+'" stroke-width="1.7" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>'
+}
+function card(label,n,unit,note,series,c='purple',extra=''){
+ return '<article><div class="title">'+label+'</div><div class="num '+c+'">'+n+'<span class="unit">'+unit+'</span></div><small>'+note+'</small>'+spark(series,c)+extra+'</article>'
+}
+const line=(a,b,c='')=>'<div class="line"><span>'+esc(a)+'</span><span class="'+c+'">'+b+'</span></div>'
+const duration=s=>Math.floor(s/60)+'分'+String(Math.floor(s%60)).padStart(2,'0')+'秒'
+const log={cpu:[],ram:[]}
+function render(x){
+ $('clock').className='badge live';text('clock','已连接　'+x.clock)
+ text('also',x.also?.length?'并行运行　'+x.also.join('　·　'):'')
+ text('ports',x.ports.map((on,i)=>['标准版','Exam'][i]+(on?' 在线':' 离线')).join('　'))
+ const s=x.stats,g=x.git,pass=x.reg.filter(a=>a[1]!=='failed').length,ratio=x.total?100*x.elapsed/x.total:x.run!=null?10*(x.run+1):null
+ const pending=x.done?'最近结束':x.age>60?'等待新样本':'运行中'
+ const step=x.total?duration(x.elapsed||0)+' / '+duration(x.total):x.run!=null?'第 '+(x.run+1)+' 轮':x.step?'已采样 '+x.step+' 轮':''
+ log.cpu.push(x.cpu);log.ram.push(x.memory)
+ for(const a of Object.values(log))if(a.length>50)a.shift()
+ $('overview').innerHTML='<article class="hero two"><div class="pair"><span class="title">当前任务</span><span class="badge">'+pending+'</span></div><div class="num">'+esc(x.active)+'</div><div class="pair"><small>'+step+'</small><small>'+x.age+' 秒前写入</small></div>'+(ratio!=null?bar(ratio):'')+'</article>'+
+ card('基础回归',pass,'/ '+x.reg.length,'含复测通过 · 不含性能','', 'green',bar(100*pass/x.reg.length))+
+ card('源码变更',g.rows.length,'个文件','未提交 '+g.dirty+' 个文件',null,'purple','<div class="section"><strong class="green">+'+g.rows.reduce((a,b)=>a+b[1],0)+'</strong>　<strong class="red">−'+g.rows.reduce((a,b)=>a+b[2],0)+'</strong></div>')+
+ card('整机 CPU',fmt(x.cpu),'%','采样间隔约 3 秒',log.cpu)+card('整机内存',fmt(x.memory),'%',fmt(x.ram)+' GiB 可用',log.ram,'green')
+ text('source',s.source+' · '+s.size+' 实体 · '+s.samples+' 组 · '+s.age+' 秒前')
+ const metrics=[['fps','渲染帧率','FPS','最近一组平均值'],['zoom','连续缩放','ms','本阶段 P95 '+fmt(s.zoom95)+' ms'],['input','拖动输入','ms','本阶段 P95 '+fmt(s.input95)+' ms'],['slowPct','慢帧占比','%','最近一组'],['heap','JS 堆内存','MiB','测试页面'],['rss','浏览器内存','MiB','测试进程合计']]
+ $('canvas').innerHTML=metrics.map(([k,a,u,b])=>card(a,fmt(s[k].at(-1)),u,b,s[k],['fps','heap'].includes(k)?'green':'purple')).join('')
+ const net=[['join','join_ms','十人加入',2500],['join','batch_ms','十人收敛',200],['dense','preview_ms','大图预览',250],['dense','editable_ms','首次可编辑',1500],['dense','batch_ms','大图收敛',500],['dense','sent_bytes','大图发送量',0]]
+ $('net').innerHTML=net.map(([k,f,a,t])=>{
+   const v=x.network[k],values=v?.values[f]||[],n=[...values].sort((a,b)=>a-b)[Math.ceil(.95*values.length)-1]
+   return card(a,fmt(t?n:n/1024),t?'ms':'KiB',(t?'目标 ≤ '+t+' ms':'应用层载荷')+'<br>'+(v?v.rounds+' 轮 · '+v.time:'待采样'),values,t?(n>t?'red':'green'):'purple')
+ }).join('')
+ const tips=['最近 60 组平均帧率，越高越流畅','折线为每组最慢的一次缩放。P95 按本阶段所有缩放事件计算','从按下并移动到下一帧','本轮慢帧数占比','当前测试页面已使用 JS 堆','浏览器进程树的 RSS 总和，共享内存可能重复计入']
+ document.querySelectorAll('#canvas article').forEach((a,i)=>{a.title=tips[i]})
+ document.querySelectorAll('#net article').forEach((a,i)=>{const [k,f]=net[i];a.title='逐轮样本　'+(x.network[k]?.values[f]||[]).map(n=>fmt(n)).join(' / ')+(i===5?' 字节':' ms')})
+ text('head',g.head)
+ if(x.recent?.length){
+   const [file,code]=x.recent[0]
+   text('openfile',file)
+   $('openfile').href='/code#'+encodeURIComponent(file)
+   $('snippet').innerHTML=code.map(l=>'<div class="'+(l[0]==='+'?'green':'red')+'">'+esc(l)+'</div>').join('')
+ }
+ $('changes').innerHTML=g.rows.map(([f,p,m,t,dirty])=>'<a class="line file" href="/code#'+encodeURIComponent(f)+'"><span>'+(dirty?'● ':'')+esc(f)+'</span><span><strong class="green">+'+p+'</strong> <strong class="red">−'+m+'</strong></span></a>').join('')
+ $('tests').innerHTML=[...x.tests].reverse().map(([n,v])=>line(n,v?'失败':'完成',v?'red':'green')).join('')
+ const status={retested:'复测通过',passed:'通过',failed:'需核对'}
+ $('all').innerHTML=x.reg.map(([a,v])=>line(a,status[v],v==='failed'?'red':'green')).join('')
+ $('issues').innerHTML=x.reg.filter(a=>a[1]==='failed').map(([a])=>line(a,a==='msedge'?'缺少浏览器':a==='test_home'?'旧首页断言':'检查失败','orange')).join('')+x.tests.filter(a=>a[1]).map(([a])=>line(a,'失败','red')).join('')+x.reg.filter(a=>a[1]==='retested').map(([a])=>line(a,'复测通过','green')).join('')
+}
+let paused=false
+$('pause').onclick=()=>{paused=!paused;text('pause',paused?'恢复刷新':'暂停刷新');if(paused)text('clock','已暂停')}
+async function poll(){try{if(!paused){const x=await (await fetch('/metrics',{cache:'no-store'})).json();if(!paused)render(x)}}catch{ $('clock').className='badge warning';text('clock','连接异常 · 重试中')}finally{setTimeout(poll,3000)}}poll()
+</script></html>

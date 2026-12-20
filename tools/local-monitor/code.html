@@ -1,0 +1,55 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NK.DB · 实时代码</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f7f7fb;color:#222232;font:14px/1.5 system-ui}header,nav,footer{display:flex;align-items:center;gap:14px;padding:12px 20px;flex-wrap:wrap}header{background:#242038;color:white}header b{font-size:19px}a{color:inherit}small{color:#787589}header span{color:#a1e2ca;margin-left:auto}nav{background:white;border-bottom:1px solid #ddd}button{font:inherit;background:transparent;cursor:pointer;border:none;color:inherit;padding:7px 10px;border-radius:7px;text-align:left}button.on{color:#612cc4;background:#eee7fc}main{display:grid;grid-template-columns:310px minmax(0,1fr);height:calc(100dvh - 174px);min-height:320px}aside,article{overflow:auto}aside{padding:10px;border-right:1px solid #ddd}aside button{display:block;width:100%;margin-bottom:3px;overflow-wrap:anywhere}button:hover{background:#e7e5f1}em{font-style:normal;color:#166645}i{font-style:normal;color:#bb3654}article{background:white}h3{position:sticky;top:0;background:#fff;margin:0;padding:14px}pre{margin:0;min-width:max-content;font:13px/1.7 Consolas,monospace;tab-size:2}pre div{padding-right:18px}.plus{background:#e2f8e9;color:#184d35}.minus{background:#ffe5e9;color:#852337}.hunk{background:#eee9ff;color:#583b9f;padding:5px}u{display:inline-block;text-decoration:none;width:52px;color:#777488;text-align:right;padding-right:10px;user-select:none}footer{font-size:12px;color:#686578}#test{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:750px){main{grid-template-columns:1fr;grid-template-rows:135px 1fr;height:68vh}aside{border-bottom:1px solid #ddd}nav,header{gap:4px;padding:8px}pre{font-size:12px}}</style>
+<header><b>NK.DB</b> dev/4.0 <a href="/">返回监控台</a><span id="clock">正在读取</span></header>
+<nav><button class="on" id="all">本轮全部</button><button id="now">未提交</button><label><input id="follow" type="checkbox" checked>跟随最新文件</label><small id="counts"></small></nav>
+<main><aside id="files"></aside><article id="view"><h3 id="title"></h3><pre id="lines"></pre></article></main>
+<footer><span id="test"></span>每 3 秒更新 · 仅本轮 Git 源码差异 · 已过滤构建产物与敏感字段</footer>
+<script>
+const $=id=>document.getElementById(id)
+let mode='0689f54',selected=decodeURIComponent(location.hash.slice(1)),last='',latest=''
+function render(data){
+ const rows=data[mode],keys=Object.keys(rows),top=keys[0]
+ if(!rows[selected]||($('follow').checked&&latest!==top))selected=top
+ latest=top
+ const totals=Object.values(rows).reduce((a,r)=>[a[0]+r.plus,a[1]+r.minus],[0,0])
+ $('counts').textContent=keys.length+' 个文件　+'+totals[0]+'　−'+totals[1]+'　'+mode+' → '+data.head+' + 工作区'
+ const sig=JSON.stringify([selected,mode,rows])
+ if(last===sig)return
+ last=sig
+ const old=$('files').scrollTop
+ $('files').replaceChildren()
+ for(const k of keys){
+  const b=document.createElement('button'),v=rows[k]
+  b.textContent=k
+  b.insertAdjacentHTML('beforeend','<br><small>'+v.time+'　</small><em>+'+v.plus+'</em>　<i>−'+v.minus+'</i>')
+  if(selected===k)b.className='on'
+  b.onclick=()=>{$('follow').checked=false;selected=k;render(data);$('view').scrollTop=0}
+  $('files').append(b)
+ }
+ $('files').scrollTop=$('follow').checked?0:old
+ $('title').textContent=selected||'当前没有未提交的源码变化'
+ const lines=document.createDocumentFragment()
+ let a=0,b=0
+ for(const l of rows[selected]?.lines||[]){
+  const d=document.createElement('div'),m=l.match(/^@@ -(\d+).*?\+(\d+)/)
+  if(m){a=+m[1];b=+m[2];d.className='hunk';d.textContent=l}
+  else{
+   d.className=l[0]=='+'?'plus':l[0]=='-'?'minus':''
+   for(const n of [l[0]=='+'?'':a++,l[0]=='-'?'':b++]){let u=document.createElement('u');u.textContent=n;d.append(u)}
+   d.append(document.createTextNode(l))
+  }
+  lines.append(d)
+ }
+ $('lines').replaceChildren(lines)
+ if($('follow').checked)$('view').scrollTop=0
+}
+if(selected)$('follow').checked=false
+let current
+for(const [id,key] of [['all','0689f54'],['now','HEAD']])$(id).onclick=()=>{mode=key;for(const x of ['all','now'])$(x).classList.toggle('on',x===id);if(current)render(current)}
+$('follow').onchange=()=>{latest='';if(current)render(current)}
+async function poll(){try{
+ current=await (await fetch('/diff')).json();render(current)
+ $("test").textContent="Git · dev/4.0"
+ $('clock').textContent='● 已连接 '+new Date().toLocaleTimeString()
+}catch{$('clock').textContent='连接中断，正在重试'}finally{setTimeout(poll,3000)}}poll()
+</script></html>
