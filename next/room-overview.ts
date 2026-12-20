@@ -112,6 +112,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     panel.dataset.region='loaded'
     show(tile)
   }
+  let fitted:DOMRect|undefined
   const fit=()=>{
     clearTimeout(timer)
     clearTimeout(retry)
@@ -119,6 +120,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     show(initial)
     delete panel.dataset.region
     const bounds=area.getBoundingClientRect()
+    fitted=bounds
     Object.assign(panel.style,{left:bounds.x+'px',top:bounds.y+'px',width:bounds.width+'px',height:bounds.height+'px'})
     width=canvas.clientWidth
     height=canvas.clientHeight
@@ -129,7 +131,8 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     scale=z=Math.max(.00001,Math.min(1.25,width/(right-left+252),height/(bottom-top+120)))
     x=(width-z*(right+left))/2
     y=(height-z*(top+bottom))/2
-    schedule()
+    cancelAnimationFrame(frame)
+    draw()
   }
   function zoom(amount:number,u=width/2,v=height/2){
     const target=Math.max(scale*.6,Math.min(z*amount,4))
@@ -188,7 +191,13 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     schedule()
   }
   document.body.append(panel)
-  const resize=new ResizeObserver(fit)
+  const resize=new ResizeObserver(()=>{
+    // Its initial notification must not undo the first pan or zoom.
+    const b=area.getBoundingClientRect()
+    if(fitted && b.width===fitted.width && b.height===fitted.height &&
+       b.x===fitted.x && b.y===fitted.y)return
+    fit()
+  })
   resize.observe(area)
   fit()
   return Object.assign(()=>{
