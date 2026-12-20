@@ -1,3 +1,4 @@
+import {readJson} from './json-reader'
 /** Recovery copies never overwrite an open project. */
 type Fields = Record<string, unknown>
 type Project = {name:string, format:string, data:Fields, database?:string, history?:unknown[]}
@@ -137,7 +138,7 @@ export function createBackup({WS,DDB}:Services){
     const input=field(t('Backup file','File di backup','备份文件'),'file');input.accept='.nkdb,.deepdb,.json';
     button(t('Verify and restore a copy','Verifica e ripristina una copia','校验并恢复副本'),async()=>{
       const file=input.files?.[0];if(!file||file.size>64*1024*1024)throw Error();
-      const data=await unpack(JSON.parse(await file.text()),pw.value);pw.value='';
+      const data=await unpack(await readJson(file,2),pw.value);pw.value='';
       await restore(data);
       return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');
     });
@@ -182,7 +183,7 @@ export function createBackup({WS,DDB}:Services){
     const options=transfer.field(t('Settings file','File delle preferenze','偏好文件'),'file');options.accept='.json';
     transfer.button(t('Import settings','Importa preferenze','导入偏好'),async()=>{
       if(!options.files?.[0]||options.files[0].size>16384)throw Error();
-      const content:unknown=JSON.parse(await options.files[0].text());
+      const content:unknown=await readJson(options.files[0],2);
       if(!record(content)||content.format!=='nkdb/preferences-1'||typeof content.prefs!=='object')throw Error();
       applyOptions({...WS.json('prefs',{}),...safePrefs(content.prefs)});
     });

@@ -1,3 +1,5 @@
+import {currentProfile,economical} from './performance-profile'
+import {markerPass} from './marker-pass'
 import {translation} from './translation'
 /* Each instance belongs to one editor. Camera and preferences stay local. */
 type Rect={x:number,y:number,w:number,h:number}
@@ -25,6 +27,9 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   let frame=0, transform:({x:number,y:number} & {k:number,view:Rect})|undefined, drag:{id:number,x:number,y:number}|null=null
   const nodes=new Map<Element,Marker>(), paths=new Map<Element,Path2D>()
   const layer=document.createElement('canvas')
+  let profile=currentProfile()
+  let gpu:ReturnType<typeof markerPass>|undefined
+  const release=()=>{gpu?.dispose();gpu=null}
   type StemLayer=Record<string,{p1:{x:number,y:number},p2:{x:number,y:number}}>
   let stems:StemLayer|null=null,routes:StemLayer[string][]|undefined
   let scene:{d:string}[]|undefined
@@ -134,7 +139,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     }
     box.hidden=!nodes.size;
     if(box.hidden||prefs.collapsed)return;
-    const w=map.clientWidth,h=map.clientHeight,d=devicePixelRatio||1;
+    const w=map.clientWidth,h=map.clientHeight,d=economical(profile)?1:devicePixelRatio||1;
     if(!w||!h)return;
     if(map.width!==Math.round(w*d)||map.height!==Math.round(h*d)){map.width=Math.round(w*d);map.height=Math.round(h*d)}
     const v=state.view,view={x:-v.x/v.s,y:-v.y/v.s,w:canvas.clientWidth/v.s,h:canvas.clientHeight/v.s};
@@ -204,10 +209,20 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         }
         if(count)bg.stroke(batch)
       }
+      let batched=false
+      if(!economical(profile)&&nodes.size>=(profile==='fast'?512:2048)){
+        try{
+          if(gpu===undefined)gpu=markerPass()
+          batched=!!gpu?.paint(bg,nodes,a,d,accent,ink)
+          if(!batched)release()
+        }catch{release()}
+      }
+      map.dataset.markers=batched?'webgl2':'canvas'
       for(const n of nodes.values()){
+        if(batched&&!n.locked)continue
         bg.globalAlpha=n.minor?.48:1
         bg.fillStyle=n.selected?ink:accent
-        bg.fillRect(n.x,n.y,Math.max(2/a.k,n.w),Math.max(2/a.k,n.h))
+        if(!batched)bg.fillRect(n.x,n.y,Math.max(2/a.k,n.w),Math.max(2/a.k,n.h))
         if(n.locked)bg.strokeRect(n.x,n.y,n.w,n.h)
       }
       rasterPose={x:a.x,y:a.y,k:a.k}
@@ -284,6 +299,14 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     schedule()
   });
   observer.observe(world,{subtree:true,childList:true,attributes:true,characterData:true,attributeFilter:['class','style','d','transform','x1','y1','x2','y2']});
+  const refreshProfile=()=>{
+    profile=currentProfile()
+    release()
+    gpu=undefined
+    dirty=true
+    schedule()
+  }
+  window.addEventListener('nk:performance',refreshProfile)
   const resize=new ResizeObserver(()=>{dirty=true;schedule()});
   resize.observe(canvas);resize.observe(map);
   // The router caches editors, so a detached canvas can return on the next visit.
@@ -293,6 +316,8 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
       resize.observe(canvas);resize.observe(map);collect(world);dirty=true;schedule();
     }else{
+      release()
+      gpu=undefined
       theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0;drag=null;
     }
   });
@@ -307,7 +332,9 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     dirty=true
     schedule()
   },destroy(){
+    release()
     stems=null;routes=undefined;scene=undefined
+    window.removeEventListener('nk:performance',refreshProfile)
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
     clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
     changed.clear();nodes.clear();paths.clear()

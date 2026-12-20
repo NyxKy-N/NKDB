@@ -3,12 +3,12 @@ import {arrange} from './er-layout'
 
 type Job={model:Model,geo:Geometry,mode:string,selected:string[],spacing:number}
 type Position={id:string,x:number,y:number}
-function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange){
+function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange,kernel?:WebAssembly.Instance){
   const only=new Set(selected),pinned=new Set((model.locked||[]).map(n=>n.id))
   const fixed=(id:string)=>pinned.has(id)||!!only.size&&!only.has(id)
   const nodes=[...model.entities,...model.relationships]
   const starts=new Map(nodes.map(n=>[n.id,{x:n.x,y:n.y}]))
-  if(mode==='smart'||mode==='hierarchy')layout(model,geo,fixed,()=>160)
+  if(mode==='smart'||mode==='hierarchy')layout(model,geo,fixed,()=>160,kernel)
   const moving=nodes.filter(n=>!fixed(n.id))
   if(mode==='hierarchy')for(const n of moving)[n.x,n.y]=[n.y,n.x]
   const step=Math.round(460*spacing),height=Math.round(320*spacing)
@@ -139,12 +139,25 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     const job={model,geo,mode:mode.value,selected:only.checked?selected:[],spacing:Number(range.value)/100}
     const fallback=()=>{stop();draw(plan(structuredClone(job),arrange))}
     try{
-      const url=URL.createObjectURL(new Blob(['onmessage=e=>postMessage(('+plan.toString()+')(e.data,('+arrange.toString()+')))'],{type:'text/javascript'}))
+      const source=`onmessage=async({data})=>{
+        let kernel
+        if(data.wasm){
+          try{
+            const res=await fetch(data.wasm,{signal:AbortSignal.timeout(1500)})
+            if(res.ok)kernel=(await WebAssembly.instantiate(await res.arrayBuffer())).instance
+          }catch{}
+        }
+        postMessage((${plan.toString()})(data.job,(${arrange.toString()}),kernel))
+      }`
+      const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
       try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
       const active=worker
       worker.onmessage=e=>{if(worker===active){stop();draw(e.data)}}
       worker.onerror=e=>{e.preventDefault();if(worker===active)fallback()}
-      worker.postMessage(job)
+      const large=model.entities.length+model.relationships.length>=512
+      const wasm=large&&['smart','hierarchy'].includes(job.mode)
+        ? new URL('assets/js/relax.wasm',document.baseURI).href : undefined
+      worker.postMessage({job,wasm})
     }catch{fallback()}
   }
   mode.onchange=range.onchange=only.onchange=calculate

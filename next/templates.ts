@@ -1,3 +1,4 @@
+import {readJson} from './json-reader'
 import {defineComponent,h,ref,render,shallowRef} from 'vue'
 import type {Translate} from './projects'
 type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
@@ -109,7 +110,7 @@ export async function templates({t,create,fail,dl,pick}:Context){
       h('div',{class:'ws-row'},[
         button(t('Save current as template','Salva come modello','当前项目存为模板'),async()=>store(await WS.syncSnapshot()),'save'),
         button(t('Import','Importa','导入'),()=>pick('.json',async f=>{
-          try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(JSON.parse(await f.text()))}catch(e){fail(e)}
+          try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(await readJson(f,2))}catch(e){fail(e)}
         }),'import')
       ]),
       ...rows.map(v=>h('details',{class:'ws-fold',key:v.id},[

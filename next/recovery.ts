@@ -1,3 +1,4 @@
+import {readJson} from './json-reader'
 import {createBackup} from './recovery-backup'
 import {createCloud} from './recovery-cloud'
 import {createHistory} from './recovery-history'
@@ -312,7 +313,7 @@ function mount(){
           if((size+=value.length)>sizeLimit){await reader.cancel();throw problem(413);}
           chunks.push(value);
         }
-        let remote=JSON.parse(await new Blob(chunks).text());
+        let remote=await readJson(new Blob(chunks),0);
         if(remote?.format!=='deepDB/2'||!remote.data||Array.isArray(remote.data)||typeof remote.data!=='object'||
           (remote.data.er && (!Array.isArray(remote.data.er.model?.entities)||!Array.isArray(remote.data.er.model?.relationships))))throw problem(422);
         WS.check(remote.data);

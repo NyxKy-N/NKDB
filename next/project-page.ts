@@ -1,3 +1,4 @@
+import {readJson} from './json-reader'
 import {reviewProjects} from './compatibility'
 import {templates} from './templates'
 declare const __EXAM__:boolean
@@ -50,9 +51,9 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     };
     const importOne = async (f:File) => {
       if(f.size>64*1024*1024)throw Error(invalidProject());
-      const text = await f.text();
+
       let o;
-      try { o = JSON.parse(text); } catch { throw Error(invalidProject()); }
+      try { o = await readJson(f,2); } catch { throw Error(invalidProject()); }
       if(o?.format==='nkdb/backup-1'){
         const restored=await NKStorage.unpack(o) as Archive
         validate(restored)

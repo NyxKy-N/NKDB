@@ -10,7 +10,7 @@ type Placement={o:Entry,y:number}
 type Box={kind:string,id:string,cx:number,cy:number,hw:number,hh:number}
 
 // All calculation is in world coordinates. No editor or DOM reads here.
-export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,locked:(id:string)=>boolean,width:(name:string)=>number){
+export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,locked:(id:string)=>boolean,width:(name:string)=>number,kernel?:WebAssembly.Instance){
   const ents=model.entities
   if(!ents.length)return
   function estimateHalo(node:Node,w:number,h:number) {
@@ -321,7 +321,29 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
     const rm = relMeta[rel.id] || { w: 160, h: 92, hx: 20, hy: 18 };
     boxes.push({ kind: 'relationship', id: rel.id, cx: c.cx, cy: c.cy, hw: rm.w / 2 + rm.hx + 14, hh: rm.h / 2 + rm.hy + 14 });
   });
-  for (let iter = 0; iter < 28; iter += 1) {
+  // This function is also serialized into the isolated preview worker.
+  // Never publish partial results if WASM is unavailable or traps.
+  function solve(instance:WebAssembly.Instance){
+    try{
+      const api=instance.exports as {memory:WebAssembly.Memory,reserve_boxes:(n:number)=>number,solve:()=>void}
+      const offset=api.reserve_boxes(boxes.length)
+      if(!offset)return false
+      const view=()=>new Float64Array(api.memory.buffer,offset,boxes.length*4)
+      const input=view()
+      for(let i=0;i<boxes.length;i++){
+        const b=boxes[i],j=i*4
+        input[j]=b.cx;input[j+1]=b.cy;input[j+2]=b.hw;input[j+3]=b.hh
+      }
+      api.solve()
+      const output=view() // memory may grow during sorting
+      if(!output.every(Number.isFinite))return false
+      for(let i=0;i<boxes.length;i++){
+        boxes[i].cx=output[i*4];boxes[i].cy=output[i*4+1]
+      }
+      return true
+    }catch{return false}
+  }
+  if(!kernel||!solve(kernel))for (let iter = 0; iter < 28; iter += 1) {
     let moved = false;
     // Frozen lower edges are valid until a pair is moved. If a collision
     // moves a later box, the next pass rebuilds the sweep before stopping.
