@@ -187,6 +187,11 @@ async def run(port):
           const {firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries,previewMs}=DDB.room.diagnostics().metrics
           return [firstPeerMs,initialSyncMs,remoteEdits,editorPaints,completeBursts,joinRetries,previewMs]
         }""") for p in clients[1:]))
+        timings=await asyncio.gather(*(p.evaluate("""()=>{
+          const {seedApplyMs,firstDecodeMs,firstPaintMs,lastDecodeMs,lastPaintMs,lastCheckpointEncodeMs}=DDB.room.diagnostics().metrics
+          return {seedApplyMs,firstDecodeMs,firstPaintMs,lastDecodeMs,lastPaintMs,lastCheckpointEncodeMs}
+        }""") for p in clients))
+        print("Phase timing per editor (ms)",timings)
         if os.getenv("NKDB_TEST_NETWORK") == "lost-hello":
             assert any(v[5] > 0 for v in phases), "First discovery retry was not exercised"
         compact=await h.evaluate("DDB.room.diagnostics().metrics.compactSeeds")

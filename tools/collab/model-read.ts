@@ -26,15 +26,6 @@ export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false)
   // A normalizing editor reads nested values and constructs its own tree.
   // Never expose mutable cache data, even when malformed input places an
   // unexpected nested value in a scalar field.
-  function freeze(value:unknown) {
-    if (!value || typeof value!=='object') return;
-    if (Array.isArray(value)) {
-      for (const child of value) freeze(child);
-    } else {
-      for (const key in value) freeze((value as Data)[key]);
-    }
-    Object.freeze(value);
-  }
   function detach(value:unknown):unknown {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(detach);
@@ -45,8 +36,7 @@ export function partitionReader(doc:Y.Doc,metrics:Metrics,normalizesInput=false)
   const readOne:ReadRow = (row) => {
     let value = rows.get(row);
     if (!value) {
-      value = read<Data>(row, 1, true);
-      if (normalizesInput) freeze(value);
+      value = read<Data>(row, 1, true, undefined, normalizesInput);
       rows.set(row, value);
       metrics.partitionReads++;
     } else metrics.partitionHits++;
@@ -75,11 +65,13 @@ const listFields = new Set([
 const typeFields = new Set(['type','max','min','totality','exclusivity']);
 // Decode only plain data from a Yjs map. The calling tool still validates
 // its schema before the object is handed to an editor.
-export function read<T extends object=Data>(map:Row, depth = 0, reset = true, readRow?:ReadRow):T {
+export function read<T extends object=Data>(map:Row, depth = 0, reset = true, readRow?:ReadRow, immutable=false):T {
   if (depth > 40) throw Error('Invalid nesting');
   const result:Data = Object.create(null);
-  for (const [field, value] of map) {
-    if (field === '_order') continue;
+  // Y.Map.forEach visits visible values directly. Avoid allocating an
+  // iterator result and [key, value] pair for each scalar in a large seed.
+  map.forEach((value,field) => {
+    if (field === '_order') return;
     if (field in Object.prototype || field === 'prototype') throw Error('Invalid field');
     if (value instanceof Y.Text) {
       if (!textFields.has(field) || value.length > 65536) throw Error('Invalid text');
@@ -87,23 +79,24 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
       result[field] = value.toString();
     } else if (value instanceof Y.Map) {
       if (field === '_uniqueGroups') {
-        result[field] = [...value.keys()].sort().map((key) => {
+        const groups = [...value.keys()].sort().map((key) => {
           const group:unknown = JSON.parse(key);
           if (!Array.isArray(group) || !group.every((x) => typeof x === 'string'))
             throw Error('Invalid constraint');
-          return group;
+          return immutable ? Object.freeze(group) : group;
         });
-        continue;
+        result[field] = immutable ? Object.freeze(groups) : groups;
+        return;
       }
       if (field === '_fk') {
-        result[field] = read(value, depth + 1, reset);
-        continue;
+        result[field] = read(value, depth + 1, reset, undefined, immutable);
+        return;
       }
-      if (!value.size) { result[field]=[]; continue; }
+      if (!value.size) { result[field]=immutable ? Object.freeze([]) : []; return; }
       if (value.size > 50000) throw Error('List too long');
       const reusable=field!=='childIds' && value.size>=128 && readRow?.cachedList;
       const cached=reusable && reusable(value);
-      if(cached){result[field]=cached;continue;}
+      if(cached){result[field]=cached;return;}
       // Retain deterministic tie-breaking for concurrent inserts, but avoid
       // repeated Y.Map lookups and sorting already-ordered large collections.
       const entries:Entry[] = [];
@@ -120,9 +113,9 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
         if (!/^[\w.:-]{1,160}$/.test(id) || id in Object.prototype) throw Error('Invalid id');
         if (field === 'childIds') return id;
         if (row.get('id') !== id) throw Error('Row reference mismatch');
-        return readRow ? readRow(row) : read(row, depth + 1, reset);
+        return readRow ? readRow(row) : read(row, depth + 1, reset, undefined, immutable);
       });
-      result[field]=decoded;
+      result[field]=immutable ? Object.freeze(decoded) : decoded;
       if(reusable)readRow.rememberList?.(value,decoded as Data[]);
     } else {
       if (listFields.has(field)) throw Error('Invalid list');
@@ -140,7 +133,8 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
         throw Error('Invalid type');
       result[field] = value;
     }
-  }
+  });
+  if(immutable)Object.freeze(result);
   return result as T;
 }
 

@@ -57,7 +57,7 @@ window.startCollab = async function (ui, invite) {
   const [room, secret] = invite ? invite.split('.') : [random(), random()];
   const me = random();
   const started=performance.now();
-  const metrics={firstPeerMs:null as number|null,initialSyncMs:null as number|null,previewMs:null as number|null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0};
+  const metrics={firstPeerMs:null as number|null,initialSyncMs:null as number|null,previewMs:null as number|null,previewTiles:0,sentBytes:0,receivedBytes:0,remoteEdits:0,editorPaints:0,completeBursts:0,joinRetries:0,seedReuses:0,compactSeeds:0,partitionSeeds:0,partitionRepairs:0,partitionReads:0,partitionHits:0,seedApplyMs:0,firstDecodeMs:0,firstPaintMs:0,lastDecodeMs:0,lastPaintMs:0,lastCheckpointEncodeMs:0};
   // TURN discovery is optional. Do not hold the encrypted relay behind a
   // credential endpoint that may be slow or unreachable on this network.
   const rtcConfig=window.Peer && window.RTCPeerConnection ? network() : null;
@@ -379,17 +379,23 @@ window.startCollab = async function (ui, invite) {
       .map(([id,{at,author,label}])=>({id,at,author,label})).sort((a,b)=>b.at-a.at || a.id.localeCompare(b.id));
   }
   function capture(label='') {
-    const raw=JSON.stringify(currentModels()), size=enc.encode(raw).length;
+    const raw=JSON.stringify(currentModels());
+    // Repeated manual saves still have a durable barrier and a notification,
+    // but do not evict nine distinct recovery points with identical records.
+    const history=versions();
+    const title=String(label||'').slice(0,80);
+    const latest=history[0] && log.get(history[0].id);
+    if(latest && latest.raw===raw && latest.label===title && latest.author===nick())return true;
+    const size=enc.encode(raw).length;
     if(size>2400000 || Y.encodeStateAsUpdate(doc).length+size>7500000) return false;
     doc.transact(()=>{
       let used=size;
-      const history=versions();
       const at=Math.max(Date.now(),(history[0]?.at||0)+1);
       history.forEach(({id},i)=>{
         used+=enc.encode(log.get(id)!.raw).length;
         if(i>=9 || used>3000000) log.delete(id);
       });
-      log.set(random(),{raw,at,author:nick(),label:String(label || '').slice(0,80)});
+      log.set(random(),{raw,at,author:nick(),label:title});
     },'version');
     return true;
   }
@@ -637,6 +643,7 @@ window.startCollab = async function (ui, invite) {
     let validated = false;
     try {
       const first = !ready;
+      const decodeStart=performance.now();
       const value = read<ER>(model, 0, true, needsPartitions() ? readRow : undefined);
       if (!Array.isArray(value.entities) || !Array.isArray(value.relationships)) throw Error('Invalid model');
       const ids = new Map(value.entities.map((e) => [e.id, e]));
@@ -672,7 +679,15 @@ window.startCollab = async function (ui, invite) {
         value.isas[index]={...i,parentId,childIds:i.childIds.filter(id=>ids.has(id))};
       }
       validated = true;
+      const paintStart=performance.now();
       ui.set(value, first);
+      metrics.lastDecodeMs=Math.round(paintStart-decodeStart);
+      metrics.lastPaintMs=Math.round(performance.now()-paintStart);
+      lastPaint=performance.now();
+      if(first){
+        metrics.firstDecodeMs=metrics.lastDecodeMs;
+        metrics.firstPaintMs=metrics.lastPaintMs;
+      }
       metrics.editorPaints++;
       // A regular remote delta alters very few rows. Keep independent
       // baseline rows whose value already matches the normalized view.
@@ -696,7 +711,7 @@ window.startCollab = async function (ui, invite) {
         announce();
       }
       renderFailures = 0;
-      if (dirty && !localTimer) save();
+      if (dirty) scheduleCheckpoint();
       status();
     } catch (e) {
       life.note('PAINT_FAILED');
@@ -865,6 +880,27 @@ window.startCollab = async function (ui, invite) {
     writing:Promise<boolean>|null = null,
     savedAt = 0,
     saveFailed = false;
+  let lastPaint=-Infinity, saveDeadline=0;
+  // Encoding a full checkpoint on a dense room can consume multiple
+  // frames. Avoid running it between the last incoming delta and its paint.
+  // Never move the deadline on a subsequent edit. Manual saves, tab hide
+  // and teardown bypass this scheduler.
+  function scheduleCheckpoint() {
+    if(localTimer!==undefined)return;
+    saveDeadline=performance.now()+1200;
+    localTimer=setTimeout(checkpointWhenSettled,300);
+  }
+  function checkpointWhenSettled(){
+    localTimer=undefined;
+    if(stopped||!dirty||!ready)return;
+    const now=performance.now();
+    if(now<saveDeadline && !document.hidden && needsPartitions() &&
+       (pending || batch.length || now-lastMutation<280 || now-lastPaint<240)){
+      localTimer=setTimeout(checkpointWhenSettled,Math.min(120,saveDeadline-now));
+      return;
+    }
+    void save();
+  }
   function save() {
     if (!ready) return Promise.resolve(false);
     if (writing) return writing;
@@ -873,7 +909,10 @@ window.startCollab = async function (ui, invite) {
       try {
         do {
           dirty = false;
-          await checkpoint(room, key, owned(Y.encodeStateAsUpdate(doc)));
+          const before=performance.now();
+          const bytes=owned(Y.encodeStateAsUpdate(doc));
+          metrics.lastCheckpointEncodeMs=Math.round(performance.now()-before);
+          await checkpoint(room, key, bytes);
           savedAt = Date.now();
           saveFailed = false;
         } while (dirty);
@@ -929,10 +968,7 @@ window.startCollab = async function (ui, invite) {
     clearTimeout(vaultTimer);
     vaultTimer = setTimeout(persist, 650);
     dirty = true;
-    localTimer ??= setTimeout(() => {
-      localTimer = undefined;
-      save();
-    }, 300);
+    scheduleCheckpoint();
     if (bytes && valid(origin) && direct.size && relay?.connected) {
       let packet;
       for (const id of peers.keys())
@@ -1112,6 +1148,42 @@ window.startCollab = async function (ui, invite) {
   }
   const regionReaders = new Map<string,{until:number,next:number,left:number}>();
   let previewSender:string|undefined,requestAt=0;
+  // The host has not consumed its own Yjs seed, so its first remote
+  // delta otherwise pays for decoding and validating every row at once.
+  // Warm the same immutable row cache in bounded idle slices while the
+  // first guests assemble their seed. Stop on any transaction or local
+  // interaction, and never keep a separate cache or a second model copy.
+  let warming:number|undefined, warmAttempted=false;
+  function warmHostRows() {
+    if(!host || warmAttempted || !ui.normalizesInput || !globalThis.requestIdleCallback ||
+       stopped || pending || renderFailures || metrics.partitionReads)return;
+    const generation=mutation;
+    warmAttempted=true;
+    function* candidates() {
+      for(const field of ['entities','relationships']){
+        const rows=model.get(field);
+        if(rows instanceof Y.Map)yield* rows.values();
+      }
+    }
+    const rows=candidates();
+    function slice(budget:IdleDeadline){
+      warming=undefined;
+      if(stopped || pending || mutation!==generation || ui.busy())return;
+      const until=performance.now()+Math.min(5,budget.timeRemaining()-1);
+      try {
+        while(performance.now()<until){
+          const {value,done}=rows.next();
+          if(done || !(value instanceof Y.Map))return;
+          readRow(value);
+        }
+      } catch {
+        // The authoritative render path still validates the whole graph.
+        return;
+      }
+      warming=requestIdleCallback(slice);
+    }
+    warming=requestIdleCallback(slice);
+  }
   async function sendPartitions(id: string){
     if (!ready || stopped || departed.has(id)) return;
     if ((inFlight.get(id)?.until ?? 0) > performance.now()) return;
@@ -1138,6 +1210,7 @@ window.startCollab = async function (ui, invite) {
       }else metrics.seedReuses++;
       metrics.partitionSeeds++;
       await send(id,largeSeed.packet);
+      warmHostRows();
     }finally{
       if(inFlight.get(id)===token)inFlight.delete(id);
     }
@@ -1418,7 +1491,9 @@ window.startCollab = async function (ui, invite) {
         const choice = decoder.decode(body.subarray(8, 40));
         if (!ready && valid(choice)) nominee = choice;
         if(kind===STATE_V2) {
+          const before=performance.now();
           Y.applyUpdateV2(doc,body.subarray(40),id);
+          metrics.seedApplyMs=Math.round(performance.now()-before);
           partition.release(id);
         } else Y.applyUpdate(doc, body.subarray(40), id);
       } else Y.applyUpdate(doc, body, id);
@@ -1898,6 +1973,7 @@ window.startCollab = async function (ui, invite) {
       clearTimeout(joinTimer);
       clearTimeout(seedTimer);
       clearTimeout(largeTimer);
+      if(warming!==undefined)cancelIdleCallback(warming);
       regionReaders.clear();
       partition.clear();
       inFlight.clear();

@@ -6,6 +6,11 @@ const test=`
 import * as Y from 'yjs'
 import {partitionReader,read,snapshotEditor} from './model-read.ts'
 import {patch} from './model-patch.ts'
+import {sameSnapshot} from './snapshot.ts'
+assert.ok(sameSnapshot({a:1,b:[{c:'x'}]},{b:[{c:'x'}],a:1}))
+assert.ok(!sameSnapshot({x:undefined},{y:undefined}))
+assert.ok(!sameSnapshot({x:1,y:2},{x:1}))
+
 const doc=new Y.Doc(), replica=new Y.Doc()
 const map=doc.getMap('er')
 const replicaER=replica.getMap('er')
@@ -77,6 +82,9 @@ function populate(){
   return immutable()
 }
 const full=populate()
+assert.ok(Object.isFrozen(full.entities[127].attributes))
+assert.ok(Object.isFrozen(full.entities[127].attributes[0]))
+assert.ok(!Object.isFrozen(full.entities))
 full.relationships.splice(2,1)
 full.entities[5]={id:'edited'}
 assert.equal(immutable().entities[5].id,'node5')

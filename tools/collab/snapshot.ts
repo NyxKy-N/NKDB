@@ -10,12 +10,15 @@ export function sameSnapshot(a:unknown,b:unknown):boolean {
   }
   if(Array.isArray(b))return false
   const left=a as Record<string,unknown>, right=b as Record<string,unknown>
-  let count=0
-  for(const key in left){
-    if(!Object.hasOwn(left,key))continue
-    if(!Object.hasOwn(right,key)||!sameSnapshot(left[key],right[key]))return false
-    count++
+  // Fast path for the normalized editor's stable property layout.
+  // Non-matching order falls back to own-key checks, including undefined.
+  const keys=Object.keys(left), other=Object.keys(right)
+  if(keys.length!==other.length)return false
+  for(let i=0;i<keys.length;i++){
+    const key=keys[i]
+    if(key!==other[i]&&!Object.hasOwn(right,key))return false
+    const value=left[key], baseline=right[key]
+    if(value!==baseline&&!sameSnapshot(value,baseline))return false
   }
-  for(const key in right)if(Object.hasOwn(right,key))count--
-  return count===0
+  return true
 }
