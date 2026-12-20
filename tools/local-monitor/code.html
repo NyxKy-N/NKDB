@@ -1,26 +1,39 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NK.DB · 实时代码</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#f7f7fb;color:#222232;font:14px/1.5 system-ui}header,nav,footer{display:flex;align-items:center;gap:14px;padding:12px 20px;flex-wrap:wrap}header{background:#242038;color:white}header b{font-size:19px}a{color:inherit}small{color:#787589}header span{color:#a1e2ca;margin-left:auto}nav{background:white;border-bottom:1px solid #ddd}button{font:inherit;background:transparent;cursor:pointer;border:none;color:inherit;padding:7px 10px;border-radius:7px;text-align:left}button.on{color:#612cc4;background:#eee7fc}main{display:grid;grid-template-columns:310px minmax(0,1fr);height:calc(100dvh - 174px);min-height:320px}aside,article{overflow:auto}aside{padding:10px;border-right:1px solid #ddd}aside button{display:block;width:100%;margin-bottom:3px;overflow-wrap:anywhere}button:hover{background:#e7e5f1}em{font-style:normal;color:#166645}i{font-style:normal;color:#bb3654}article{background:white}h3{position:sticky;top:0;background:#fff;margin:0;padding:14px}pre{margin:0;min-width:max-content;font:13px/1.7 Consolas,monospace;tab-size:2}pre div{padding-right:18px}.plus{background:#e2f8e9;color:#184d35}.minus{background:#ffe5e9;color:#852337}.hunk{background:#eee9ff;color:#583b9f;padding:5px}u{display:inline-block;text-decoration:none;width:52px;color:#777488;text-align:right;padding-right:10px;user-select:none}footer{font-size:12px;color:#686578}#test{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:750px){main{grid-template-columns:1fr;grid-template-rows:135px 1fr;height:68vh}aside{border-bottom:1px solid #ddd}nav,header{gap:4px;padding:8px}pre{font-size:12px}}</style>
+<style>*{box-sizing:border-box}body{margin:0;background:#f7f7fb;color:#222232;font:14px/1.5 system-ui}header,nav,footer{display:flex;align-items:center;gap:14px;padding:12px 20px;flex-wrap:wrap}header{background:#242038;color:white}header b{font-size:19px}a{color:inherit}small{color:#787589}header span{color:#a1e2ca;margin-left:auto}nav{background:white;border-bottom:1px solid #ddd}button{font:inherit;background:transparent;cursor:pointer;border:none;color:inherit;padding:7px 10px;border-radius:7px;text-align:left}button.on{color:#612cc4;background:#eee7fc}main{display:grid;grid-template-columns:310px minmax(0,1fr);height:calc(100dvh - 174px);min-height:320px}aside,article{overflow:auto}aside{padding:10px;border-right:1px solid #ddd}aside button{display:block;width:100%;margin-bottom:3px;overflow-wrap:anywhere}button:hover{background:#e7e5f1}em{font-style:normal;color:#166645}i{font-style:normal;color:#bb3654}article{background:white}h3{position:sticky;top:0;background:#fff;margin:0;padding:14px}pre{margin:0;min-width:max-content;font:13px/1.7 Consolas,monospace;tab-size:2}pre div{padding-right:18px}.plus{background:#e2f8e9;color:#184d35}.minus{background:#ffe5e9;color:#852337}.hunk{background:#eee9ff;color:#583b9f;padding:5px}u{display:inline-block;text-decoration:none;width:52px;color:#777488;text-align:right;padding-right:10px;user-select:none}footer{font-size:12px;color:#686578}#test{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:750px){main{grid-template-columns:1fr;grid-template-rows:135px 1fr;height:68vh}aside{border-bottom:1px solid #ddd}nav,header{gap:4px;padding:8px}pre{font-size:12px}}input,select{border:1px solid #9893ae;border-radius:6px;padding:6px;background:inherit;color:inherit;max-width:180px}nav{gap:7px}.split{display:grid;grid-template-columns:1fr 1fr}.split>span{white-space:pre-wrap;overflow-wrap:anywhere;border-right:1px solid #9994}pre.dual{min-width:0}pre.dual div{padding:0}.kw{color:#7042d9;font-weight:bold}.literal{color:#995404}
+body.dark{color-scheme:dark;background:#14141d;color:#e8e7f2}.dark nav,.dark article,.dark h3,.dark select{background:#20202b;color:#e8e7f2}.dark .plus{background:#133c31;color:#c3f6db}.dark .minus{background:#50252b;color:#ffe0e4}.dark .hunk,.dark button:hover,.dark button.on{background:#362855;color:#dcc7ff}.dark .kw{color:#bb9cff}.dark .literal{color:#f4c18b}.dark small,.dark u,.dark footer{color:#abb1c9}.dark em{color:#80e6bc}.dark i{color:#fb91a4}
+</style>
 <header><b>NK.DB</b> dev/4.0 <a href="/">返回监控台</a><span id="clock">正在读取</span></header>
-<nav><button class="on" id="all">本轮全部</button><button id="now">未提交</button><label><input id="follow" type="checkbox" checked>跟随最新文件</label><small id="counts"></small></nav>
+<nav><button class="on" id="all">本轮全部</button><button id="now">未提交</button><label><input id="follow" type="checkbox" checked>跟随最新文件</label><input type="search" id="search" placeholder="搜索文件" aria-label="搜索文件"><select id="owner" aria-label="智能体"><option value="">全部智能体</option></select><select id="module" aria-label="模块"><option value="">全部模块</option><option>next</option><option>assets</option><option>tools/collab</option><option>tools/local-monitor</option></select><button id="dual">双栏</button><button id="expand">完整上下文</button><button id="pause">暂停</button><small id="counts"></small></nav>
 <main><aside id="files"></aside><article id="view"><h3 id="title"></h3><pre id="lines"></pre></article></main>
 <footer><span id="test"></span>每 3 秒更新 · 仅本轮 Git 源码差异 · 已过滤构建产物与敏感字段</footer>
 <script>
 const $=id=>document.getElementById(id)
 let mode='0689f54',selected=decodeURIComponent(location.hash.slice(1)),last='',latest=''
-function render(data){
- const rows=data[mode],keys=Object.keys(rows),top=keys[0]
- if(!rows[selected]||($('follow').checked&&latest!==top))selected=top
+document.body.classList.toggle('dark',localStorage.theme==='dark'||(!localStorage.theme&&matchMedia('(prefers-color-scheme:dark)').matches))
+let dual=false,expand=false,paused=false,rev=0
+function code(el,n,txt){
+ const u=document.createElement('u');u.textContent=n;el.append(u)
+ for(const t of txt.split(/(\b(?:async|await|function|const|let|def|from|class|if|else|try|except|return|for|while|import|type|export|interface|true|false|null|new|in|pub|fn|use)\b|'[^'\n]*'|"[^"\n]*")/g)){
+  if(!t)continue
+  if(/^['"]/.test(t)||/^[a-z]+$/.test(t)){const span=document.createElement('span');span.className=/^['"]/.test(t)?'literal':'kw';span.textContent=t;el.append(span)}
+  else el.append(document.createTextNode(t))
+ }
+}
+async function render(data){
+ for(const id of new Set(Object.values(data.owners||{})))if(![...$('owner').options].some(o=>o.value===id))$('owner').add(new Option(id,id))
+ const rows=data[mode],keys=Object.keys(rows).filter(k=>k.toLowerCase().includes($('search').value.toLowerCase())&&k.startsWith($('module').value)&&(!$('owner').value||data.owners[k]===$('owner').value)),top=keys[0]
+ if(!keys.includes(selected)||($('follow').checked&&latest!==top))selected=top
  latest=top
  const totals=Object.values(rows).reduce((a,r)=>[a[0]+r.plus,a[1]+r.minus],[0,0])
  $('counts').textContent=keys.length+' 个文件　+'+totals[0]+'　−'+totals[1]+'　'+mode+' → '+data.head+' + 工作区'
- const sig=JSON.stringify([selected,mode,rows])
+ const sig=JSON.stringify([selected,mode,keys,rows,dual,expand,data.owners])
  if(last===sig)return
  last=sig
  const old=$('files').scrollTop
  $('files').replaceChildren()
  for(const k of keys){
   const b=document.createElement('button'),v=rows[k]
-  b.textContent=k
+  b.textContent=(v.kind||"")+" · "+k+(data.owners[k]?" · "+data.owners[k]:"")
   b.insertAdjacentHTML('beforeend','<br><small>'+v.time+'　</small><em>+'+v.plus+'</em>　<i>−'+v.minus+'</i>')
   if(selected===k)b.className='on'
   b.onclick=()=>{$('follow').checked=false;selected=k;render(data);$('view').scrollTop=0}
@@ -28,15 +41,33 @@ function render(data){
  }
  $('files').scrollTop=$('follow').checked?0:old
  $('title').textContent=selected||'当前没有未提交的源码变化'
+ const token=++rev
  const lines=document.createDocumentFragment()
+ let src=rows[selected]?.lines||[]
+ if(expand&&selected){
+   const resp=await fetch('/context?ref='+encodeURIComponent(mode)+'&file='+encodeURIComponent(selected))
+   if(resp.ok)src=await resp.json()
+   if(token!==rev)return
+ }
+ $('lines').className=dual?'dual':''
  let a=0,b=0
- for(const l of rows[selected]?.lines||[]){
-  const d=document.createElement('div'),m=l.match(/^@@ -(\d+).*?\+(\d+)/)
+ for(let i=0;i<src.length;i++){
+  const l=src[i],d=document.createElement('div'),m=l.match(/^@@ -(\d+).*?\+(\d+)/)
   if(m){a=+m[1];b=+m[2];d.className='hunk';d.textContent=l}
-  else{
+  else if(l.startsWith('\\'))continue
+  else if(dual){
+   d.className='split'
+   const left=document.createElement('span'),right=document.createElement('span')
+   if(l[0]!=='+')code(left,a++,l.slice(1))
+   if(l[0]!=='-')code(right,b++,l.slice(1))
+   if(l[0]==='-')left.className='minus'
+   if(l[0]==='+')right.className='plus'
+   if(l[0]==='-'&&src[i+1]?.startsWith('+')){right.className='plus';code(right,b++,src[++i].slice(1))}
+   d.append(left,right)
+  }else{
    d.className=l[0]=='+'?'plus':l[0]=='-'?'minus':''
-   for(const n of [l[0]=='+'?'':a++,l[0]=='-'?'':b++]){let u=document.createElement('u');u.textContent=n;d.append(u)}
-   d.append(document.createTextNode(l))
+   const u=document.createElement('u');u.textContent=l[0]=='+'?'':a++;d.append(u)
+   code(d,l[0]=='-'?'':b++,l)
   }
   lines.append(d)
  }
@@ -45,9 +76,13 @@ function render(data){
 }
 if(selected)$('follow').checked=false
 let current
+for(const id of ['owner','module','search'])$(id).oninput=()=>{if(current)render(current)}
+$('dual').onclick=()=>{dual=!dual;$('dual').textContent=dual?'单栏':'双栏';render(current)}
+$('expand').onclick=()=>{expand=!expand;$('expand').textContent=expand?'仅改动':'完整上下文';render(current)}
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'恢复':'暂停';if(paused)$('clock').textContent='已暂停'}
 for(const [id,key] of [['all','0689f54'],['now','HEAD']])$(id).onclick=()=>{mode=key;for(const x of ['all','now'])$(x).classList.toggle('on',x===id);if(current)render(current)}
 $('follow').onchange=()=>{latest='';if(current)render(current)}
-async function poll(){try{
+async function poll(){try{if(paused)return;
  current=await (await fetch('/diff')).json();render(current)
  $("test").textContent="Git · dev/4.0"
  $('clock').textContent='● 已连接 '+new Date().toLocaleTimeString()
