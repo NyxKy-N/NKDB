@@ -18,8 +18,9 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     html:not(.hide-peers) #erNodes .er-rel.peer-selected .nk-diamond{--weight:3px;background:var(--peer-color)}
   `
   host.append(fallback)
+  const skipField=(_el:HTMLElement,_x:number,_y:number,_w:number,_h:number)=>{}
   if(!ctx||!ctx.roundRect){
-    return {view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
+    return {mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
       setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
   }
   sheet.setAttribute('aria-hidden','true')
@@ -156,7 +157,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   document.fonts.addEventListener('loadingdone',invalidate)
   host.addEventListener('transitionend',schedule)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
-  return {view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+  return {mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
     attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',invalidate)
     host.removeEventListener('transitionend',schedule)

@@ -610,7 +610,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       renderIndex?.keys.set(owner,stats);
       return stats;
     }
-    let attrGroups:[string,HTMLElement[],string[]][] = []
+    let attrGroups:import('./attribute-layer').Group[] = []
     const {elements:attrElements,update:updateAttributes}=attributeLayer(attrNodesEl)
     function renderAttrNodes(){
       attrGroups=updateAttributes(state.model,attrLayoutCache,ownerKeyStats,externalIdRelIds)
@@ -622,6 +622,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     let attrLayoutCache:Record<string,Cache>=Object.create(null)
     const {attrHalfSize,ownerCentre,layoutAttrs,drawnAttrs,visitBounds,siblingPositions,spreadAttributes}=createPlacement({
       get model(){return state.model},get groups(){return attrGroups},
+      mark:nodeSheet.mark,
       get cache(){return attrLayoutCache},get fan(){return !!board.config.fan},
       computeGeo
     })
@@ -1130,7 +1131,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         requestAnimationFrame(()=>{
           pendingFrame=false;
           if(signal.aborted)return;
-          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,overlayEl,clipLabel))board.paint();
+          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,overlayEl,clipLabel,nodeSheet.mark))board.paint();
           else drawEdges()
         });
       }}

@@ -6,12 +6,13 @@ type Model={entities:Owner[],relationships:(Owner&{participants?:{entityId:strin
 type Row=Box&{
   ntype:'attr',comp:boolean,manual:boolean,attrId:string,el:HTMLElement,model:Field,name:string,
   mx?:number|null,my?:number|null,ox?:number,oy?:number,dir?:string,lx?:number,ly?:number,
-  flags:string,labelWidth:number,direction?:string
+  labelWidth:number,direction?:string
 }
 export type Cache=Point&{sig:string,rows:Row[],map:Record<string,{dx:number,dy:number,labelWidth?:number}>}
 type Geometry=Record<string,Box>
 type Context={
-  model:Model,groups:[string,HTMLElement[],string[]][],cache:Record<string,Cache>,fan:boolean,
+  model:Model,groups:import("./attribute-layer").Group[],cache:Record<string,Cache>,fan:boolean,
+  mark:(el:HTMLElement,x:number,y:number,w:number,h:number)=>void
   computeGeo:()=>Geometry
 }
 declare const nkGeometry:{angles:(n:number,blocked:number[])=>number[]}
@@ -86,7 +87,7 @@ export function createPlacement(ctx:Context){
       if (kind === 'attr' && pos[id]) return pos[id];
       return geo[id] || null;
     }
-    attrGroups.forEach(function ([k,list,ids]) {
+    attrGroups.forEach(function ([k,list,ids,rootId]) {
       const kind = k.split(':')[0];
       const id = k.slice(kind.length + 1);
       const owner = ownerBox(kind, id);
@@ -99,7 +100,7 @@ export function createPlacement(ctx:Context){
       const baseRy = halfH + (isAttrOwner ? 26 : 46);
       const blocked = !isAttrOwner ? (blockedById[id] || []) : [];
       const edgeSig = blocked.map(function (a) { return Math.round(a * 4); }).sort().join(',');
-      const root = isAttrOwner && geo[list[0].dataset.nid||''];
+      const root = isAttrOwner && geo[rootId];
       const branch = root ? Math.atan2(owner.y-root.y,owner.x-root.x) : 0;
       const sig = [owner.w,owner.h,edgeSig,fan,Math.round(branch*32)].join('|');
       let cache = attrLayoutCache[k];
@@ -110,7 +111,7 @@ export function createPlacement(ctx:Context){
         return a && rec.el===list[i] && rec.attrId===a.id && rec.name===a.name &&
           rec.mx===a.x && rec.my===a.y && rec.ox===a.ox && rec.oy===a.oy &&
           rec.dir===a.labelDir && rec.lx===a.labelX && rec.ly===a.labelY &&
-          rec.comp===!!a.children?.length && rec.flags===list[i].className;
+          rec.comp===!!a.children?.length;
       });
       if (valid && cache.x===owner.x && cache.y===owner.y) {
         for(const rec of cache.rows){
@@ -148,8 +149,7 @@ export function createPlacement(ctx:Context){
           cx = owner.x + cache.map[attrId].dx; cy = owner.y + cache.map[attrId].dy;
         } else if (isAttrOwner) {
           /* 子属性：沿「实体 → 复合属性」向外的方向排成一小簇 */
-          const rootId = el.getAttribute('data-nid');
-          const root = geo[rootId||''] || owner;
+          const root = geo[rootId] || owner;
           let ox = owner.x - root.x, oy = owner.y - root.y;
           const ol = Math.hypot(ox, oy) || 1;
           ox /= ol; oy /= ol;
@@ -189,7 +189,7 @@ export function createPlacement(ctx:Context){
           cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y, labelWidth };
         }
         const rec:Row = { ntype: 'attr', x: cx, y: cy, w, h: isAttrOwner ? 12 : 18, comp, manual, attrId, el, model:a,
-          name:a.name,mx:a.x,my:a.y,ox:a.ox,oy:a.oy,dir:a.labelDir,lx:a.labelX,ly:a.labelY,flags:el.className,labelWidth };
+          name:a.name,mx:a.x,my:a.y,ox:a.ox,oy:a.oy,dir:a.labelDir,lx:a.labelX,ly:a.labelY,labelWidth };
         pos[attrId] = rec;
         position(rec,owner);
         cache.rows.push(rec);
@@ -216,6 +216,7 @@ export function createPlacement(ctx:Context){
         if(lx||ly)label.style.translate=lx+'px '+ly+'px'
         else if(label.hasAttribute('style'))label.style.removeProperty('translate')
       }
+      ctx.mark(el,x,y,rec.w,rec.h)
       if(!prev || prev.x!==x || prev.y!==y)
         el.style.transform='translate('+x+'px,'+y+'px)';
       if(!prev || prev.x!==x || prev.y!==y || prev.lx!==lx || prev.ly!==ly)

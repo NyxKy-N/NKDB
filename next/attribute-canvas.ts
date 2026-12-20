@@ -1,6 +1,5 @@
-import {translation} from './translation'
 import {ViewportIndex} from './viewport-index'
-import {elementSize,captionAnchor,textWidth} from './dimensions'
+import {captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
 type Caption={underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
 function captions({el,w,h}:Mark,border:number){
@@ -31,36 +30,32 @@ function captions({el,w,h}:Mark,border:number){
 export function attributes(host:HTMLElement,schedule:()=>void){
   const marks=new ViewportIndex<HTMLElement,Mark>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
-  function update(el:HTMLElement){
-    if(el.parentElement!==host||!el.hasAttribute('data-attr-node'))return
-    const m=translation(el.style.transform)
-    marks.set(el,{el,x:m.e,y:m.f,...elementSize(el)})
+  // Positions and hit sizes come from the same world rows used by the edge
+  // router. Ignore transform writes and retain the spatial index across pans.
+  function mark(el:HTMLElement,x:number,y:number,w:number,h:number){
+    cache.delete(el)
+    marks.set(el,{el,x,y,w,h})
+    schedule()
   }
   const observer=new MutationObserver(records=>{
-    const updates=new Set<HTMLElement>()
     for(const r of records){
       if(r.target===host){
-        for(const n of r.removedNodes)if(n instanceof HTMLElement)marks.delete(n)
-        for(const n of r.addedNodes)if(n instanceof HTMLElement)updates.add(n)
+        // Vue may move a keyed child within this host without a fresh layout.
+        for(const n of r.removedNodes)if(n instanceof HTMLElement&&n.parentElement!==host)marks.delete(n)
       }else{
         const target=r.target instanceof Element?r.target:r.target.parentElement
-        const n=target instanceof HTMLElement&&target.parentElement===host&&target.hasAttribute('data-attr-node')
-          ?target:target?.closest<HTMLElement>('[data-attr-node]')
-        if(!n)continue
-        if(r.attributeName!=='style'||n!==target)cache.delete(n)
-        updates.add(n)
+        const n=target?.closest<HTMLElement>('[data-attr-node]')
+        if(n)cache.delete(n)
       }
     }
-    for(const n of updates)update(n)
     schedule()
   })
-  observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','data-dir','contenteditable']})
-  for(const n of host.children)if(n instanceof HTMLElement)update(n)
+  observer.observe(host,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','data-dir','contenteditable']})
   for(const type of ['pointerover','pointerout','focusin','focusout'])host.addEventListener(type,schedule)
   return {
-    reset(){cache=new WeakMap()},
+    mark,reset(){cache=new WeakMap()},
     destroy(){
-      observer.disconnect()
+      observer.disconnect();marks.clear()
       for(const type of ['pointerover','pointerout','focusin','focusout'])host.removeEventListener(type,schedule)
     },
     draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void){

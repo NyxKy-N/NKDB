@@ -31,15 +31,28 @@ with sync_playwright() as pw:
         clientX:r.x+r.width/2+x,clientY:r.y+r.height/2,button:0}))
       const snapshot=()=>attrs.map((a,i)=>[edgeFrame.lines[i*5],edgeFrame.lines[i*5+2],
         new DOMMatrixReadOnly(attrs[i].style.transform).e])
+      const canvas=document.querySelector('#erCanvas')
+      function verifyAttribute(){
+        const attr=attrs[0],r=attr.getBoundingClientRect()
+        let hit
+        const check=e=>{hit=nkHits.resolve(canvas,e)}
+        canvas.addEventListener('nkcheck',check,{once:true})
+        canvas.dispatchEvent(new MouseEvent('nkcheck',{clientX:r.x+r.width/2,clientY:r.y+r.height/2}))
+        if(hit?.el!==attr)throw Error('Stale canvas attribute position')
+      }
+      await frame()
+      verifyAttribute()
       const before=snapshot()
       fire('pointerdown',0)
       fire('pointermove',45)
       await frame()
       await edgeFrame.until(()=>Math.abs(edgeFrame.lines[0]-before[0][0]-45)<.01)
+      verifyAttribute()
       const during=snapshot()
       fire('pointercancel',45)
       await frame()
       await edgeFrame.until(()=>Math.abs(edgeFrame.lines[0]-before[0][0])<.01)
+      verifyAttribute()
       const cancelled=snapshot()
       fire('pointerdown',0)
       for(const x of [25,40,60]){fire('pointermove',x);await frame()}

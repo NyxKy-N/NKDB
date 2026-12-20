@@ -1,7 +1,7 @@
 import type {VNode} from 'vue'
 
 import type {Field,Entity,Relation} from './er-types'
-type Group=[key:string,items:HTMLElement[],ids:string[]]
+export type Group=[key:string,items:HTMLElement[],ids:string[],root:string]
 type View=Pick<Field,'id'|'name'|'min'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
 declare const nkNodes:{
   attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string)=>VNode
@@ -44,21 +44,20 @@ export function attributeLayer(host:HTMLElement){
     nkNodes.layer(host,views.map(v=>v.vnode))
     const index=new Map<string,Group>(),parents:Group[]=[],children:Group[]=[]
     elements.clear()
-    let el=host.firstElementChild
-    for(const {kind,owner,id} of views){
+    for(const {kind,owner,id,root,vnode} of views){
+      const el=vnode.el
       if(!(el instanceof HTMLElement))throw Error('Missing attribute view')
       elements.set(id,el)
       const key=kind+':'+owner
       let group=index.get(key)
       if(!group){
-        group=[key,[],[]]
+        group=[key,[],[],root]
         index.set(key,group)
         const list=kind==='attr'?children:parents
         list.push(group)
       }
       group[1].push(el)
       group[2].push(id)
-      el=el.nextElementSibling
     }
     for(const key of Object.keys(cache))if(!index.has(key))delete cache[key]
     groups=parents.concat(children)
