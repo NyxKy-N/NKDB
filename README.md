@@ -43,8 +43,8 @@ All new interface strings are translated into Chinese and Italian; the English b
 
 ## Quick start
 
-1. Open this folder;
-2. Double-click `index.html` (Chrome / Edge / Firefox; phones and tablets work too);
+1. Open the hosted site or run the web build above.
+2. For local testing, serve `next/dist` with `python -m http.server 8080 --bind 127.0.0.1 --directory next/dist` and open <http://127.0.0.1:8080/>.
 3. Pick a tool from the navigation bar, or deep-link directly:
 
 | Page | URL |
@@ -141,24 +141,14 @@ Exported / saved file names use English defaults (`untitled-er-model.json`, `.no
 
 ## Project structure
 
-```
-NKDB/
-├─ index.html               single entry page
-├─ README.md
-└─ assets/
-   ├─ css/style.css         all styles (layout tokens, responsive, animations)
-   ├─ img/avatar.jpg        author avatar
-   └─ js/
-      ├─ core.js            utilities, UI (toast/modal/prompt), storage, IO
-      ├─ i18n-dict.js       translation dictionary (zh / en / it)
-      ├─ i18n.js            DOM translation engine (exact match, patterns, mutation observer)
-      ├─ er.js              designER canvas editor
-      ├─ er-schema.js       ER checks + logical-schema refactoring
-      ├─ translater.js      translatER handwritten schema editor
-      ├─ noer.js            noER document model editor
-      ├─ ra.js              designQT relational-algebra editor
-      └─ app.js             routing, home page, settings, panels, animations
-```
+- `next/` contains the Vue 3 and TypeScript workspace, the editor controllers and the Vite packaging pipeline.
+- `next/src-tauri/` provides the Rust desktop host, SQLite storage and legacy imports.
+- `tools/collab/` contains collaboration and transport code.
+- `preview-motion/` supplies the homepage scene. The build copies the required assets.
+- `assets/` contains shared runtime resources and legacy inputs.
+- `docker/` provides private storage and the web server.
+
+Read the detailed [3.x to 4.0 changelog](CHANGELOG.md) in English, Chinese or Italian.
 
 ## Exported files on Windows
 
