@@ -1,0 +1,47 @@
+name: Attach verified macOS package to draft
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful NKDB 4 release build run ID
+        required: true
+      draft_id:
+        description: Draft release ID for the same commit
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.build_run }}
+      DRAFT: ${{ inputs.draft_id }}
+    steps:
+      - name: Confirm build provenance and draft
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DRAFT" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          gh api "repos/$GH_REPO/releases/$DRAFT" > draft.json
+          jq -e --arg repo "$GH_REPO" '.conclusion=="success" and .path==".github/workflows/release4.yml" and .head_repository.full_name==$repo and (.event=="push" or .event=="workflow_dispatch")' run.json
+          sha=$(jq -r .head_sha run.json)
+          jq -e --arg sha "$sha" '.draft and .target_commitish==$sha' draft.json
+          tag=$(jq -r .tag_name draft.json)
+          [[ "$tag" =~ ^v4\.[0-9]+\.[0-9]+$ ]]
+          echo "ZIP=NKDB-${tag#v}-macOS-Universal.zip" >> "$GITHUB_ENV"
+      - name: Verify the Universal ZIP and attach only to the draft
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" -n package-mac -D out
+          test -f "out/$ZIP"
+          test ! -L "out/$ZIP"
+          unzip -tq "out/$ZIP"
+          sha=$(sha256sum "out/$ZIP" | cut -d' ' -f1)
+          gh api "repos/$GH_REPO/releases/$DRAFT" | jq -e --arg file "$ZIP" '.draft and all(.assets[]; .name!=$file)'
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/zip' --upload-file "out/$ZIP" "https://uploads.github.com/repos/$GH_REPO/releases/$DRAFT/assets?name=$ZIP" > result.json
+          jq -e --arg hash "sha256:$sha" '.state=="uploaded" and .digest==$hash' result.json
+          echo "$ZIP $sha"
