@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 base = os.environ["TEST_URL"]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome")
-    for start, button in (("", "[data-alt-settings]"), ("#/about", "[data-hdr-settings]")):
+    for start, button in (("#/classic", "[data-alt-settings]"), ("#/about", "[data-hdr-settings]")):
         page = browser.new_page(service_workers="block")
         page.set_default_timeout(12000)
         errors = []

@@ -1,11 +1,14 @@
 // Sixteen covers. Only rasterize when a screenshot becomes available.
-function buildCovers(shots) {
+function buildCovers(shots,side=512,labels=names,only=-1) {
  const paper='#f6f5f0', ink='#141218', violet='#6232d6'
  const colors=[ink,paper,violet,'#c7c1ee','#fc6743',ink,paper,'#3b2465','#afcde0','#f2efeb',ink,violet,paper,'#19112c','#ece1d5','#4f2dc0']
  return colors.map((bg,i)=>{
-  const canvas=document.createElement('canvas')
-  canvas.width=360;canvas.height=440
+  if(only>=0&&i!==only)return null
+  const canvas=typeof document==='undefined'?new OffscreenCanvas(side,side):document.createElement('canvas')
+  canvas.width=canvas.height=side
   const g=canvas.getContext('2d',{alpha:false,willReadFrequently:true})
+  g.scale(side/360,side/440)
+  g.imageSmoothingQuality='high'
   const fg=[1,3,6,8,9,12,14].includes(i)?ink:paper
   const type=(label,x,y,size,color=fg,bold=600)=>{
    g.fillStyle=color;g.font=bold+' '+size+'px Arial'
@@ -40,14 +43,15 @@ function buildCovers(shots) {
     type(['ER','SQL','01','DB'][[1,4,11,14].indexOf(i)],0,255,330,fg,900)
     g.fillStyle=i===1?violet:fg
     g.fillRect(20,274,350,9)
-    type(names[i%4],25,345,54)
+    type(labels[i%4],25,345,54)
    }else if([3,6,9,15].includes(i)){
     const shot=shots[i%4]
-    if(shot.naturalWidth){
+    const width=shot.naturalWidth??shot.width,height=shot.naturalHeight??shot.height
+    if(width){
      g.translate(185,241);g.rotate(i%2?.13:-.13)
-     g.shadowColor='#170e4344';g.shadowBlur=27;g.shadowOffsetY=14
-     const w=shot.naturalHeight*.91
-     g.drawImage(shot,(shot.naturalWidth-w)/2,0,w,shot.naturalHeight,-138,-152,276,304)
+     g.shadowColor='#170e4344';g.shadowBlur=27*side/400;g.shadowOffsetY=14*side/440
+     const w=height*.91
+     g.drawImage(shot,(width-w)/2,0,w,height,-138,-152,276,304)
     }
    }else{
     g.translate(180,219);g.rotate(i*.28)
@@ -63,10 +67,10 @@ function buildCovers(shots) {
    g.restore()
    type('NK.DB',16,33,23)
    type(String(i+1).padStart(2,'0')+' / 16',289,30,15)
-   if(![1,4,11,14].includes(i))type(names[i%4],15,414,32)
+   if(![1,4,11,14].includes(i))type(labels[i%4],15,414,32)
   }
   draw()
-  if([3,6,9,15].includes(i)&&!shots[i%4].complete)shots[i%4].addEventListener('load',draw,{once:true})
+  if([3,6,9,15].includes(i)&&shots[i%4].complete===false)shots[i%4].addEventListener('load',draw,{once:true})
   return canvas
  })
 }

@@ -14,6 +14,7 @@
 !docker/package-lock.json
 !next/
 !next/*.ts
+!next/*.css
 !next/*.json
 !next/*.mjs
 !next/welcome.html
@@ -24,6 +25,7 @@
 !preview-motion/*.css
 !preview-motion/*.js
 !preview-motion/index.html
+!preview-motion/hd/*.png
 !tools/collab/*.ts
 !tools/collab/package*.json
 **/node_modules

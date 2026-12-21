@@ -4,7 +4,7 @@ import type {T} from './controls'
 
 type Module=[string,string]
 const tools:Module[]=[['er','designER'],['translater','translatER'],['noer','noER'],['ra','designQT']]
-function workspace(root:HTMLElement,key:string,menu:Module[],name:string,trail:string,tip:string,version:string){
+function workspace(root:HTMLElement,key:string,menu:Module[],name:string,version:string){
   const href=(m:string)=>'#/tools/'+m
   // The action map belongs to the current page. Retain the sidebar, replace
   // the old main element and its listeners on project or language changes.
@@ -16,7 +16,7 @@ function workspace(root:HTMLElement,key:string,menu:Module[],name:string,trail:s
       h('hr'),...tools.map(([m,label])=>h('a',{key:m,href:href(m)},label))
     ]),
     h('section',[
-      h('header',[h('small',name+' / '+trail),h('h1',menu.find(([m])=>m===key)?.[1]||''),key==='projects'||key==='report'?null:h('p',{class:'ws-tip'},tip)]),
+      h('header',[h('small',name),h('h1',menu.find(([m])=>m===key)?.[1]||'')]),
       h('main',{key:Symbol()})
     ])
   ]),root)
@@ -41,7 +41,30 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
       __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
       h('span',{class:'ws-er-import'},[button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告'))]),
-      fold(t('Export','Esporta','导出'),[row(button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出')))]),
+      h('details',{class:'ws-fold nk-export',
+        onToggle:(e:Event)=>{
+          const menu=e.currentTarget as HTMLDetailsElement
+          if(!menu.open)return
+          const box=menu.getBoundingClientRect()
+          const width=menu.querySelector<HTMLElement>('.nk-export-options')!.offsetWidth
+          menu.style.setProperty('--shift',Math.min(0,innerWidth-box.left-width-12)+'px')
+        },
+        onFocusout:(e:FocusEvent)=>{
+          const menu=e.currentTarget as HTMLDetailsElement
+          if(e.relatedTarget&&!menu.contains(e.relatedTarget as Node))menu.open=false
+        },
+        onKeydown:(e:KeyboardEvent)=>{
+          if(e.key!=='Escape')return
+          const menu=e.currentTarget as HTMLDetailsElement
+          if(!menu.open)return
+          e.stopPropagation()
+          menu.open=false
+          menu.querySelector('summary')?.focus()
+        }
+      },[h('summary',t('Export','Esporta','导出')),
+        h('div',{class:'nk-export-options',onClick:(e:MouseEvent)=>{
+          if((e.target as HTMLElement).closest('button'))((e.currentTarget as HTMLElement).parentElement as HTMLDetailsElement).open=false
+        }},[button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出'))])]),
       button('snap',t('Save version','Salva versione','保存版本')),
       desktop?null:button('install',t('Install / Offline','Installa / Offline','安装与离线'))]),
     h('div',{class:'ws-tabs'}),
@@ -59,9 +82,9 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
         'Un workspace contiene ER, schema relazionale, NoSQL e algebra. Collega apre uno spazio locale separato. Si sincronizza solo questo workspace, non l’intero sito.',
         '每个工作区包含 ER、关系模式、NoSQL 和代数。连接会打开独立的本地工作区。仅同步当前工作区，不会同步整个站点。')),
       h('div',{class:'ws-private'},[
-        h('label',['Endpoint',h('input',{id:'server',value:endpoint,placeholder:endpoint})]),
-        h('label',['Token',h('input',{id:'token',type:'password',autocomplete:'off',spellcheck:false})]),
-        h('label',['Workspace',h('input',{id:'room',placeholder:'office'})])
+        h('label',[t('Endpoint','Indirizzo','服务器地址'),h('input',{id:'server',value:endpoint})]),
+        h('label',[t('Token','Token','令牌'),h('input',{id:'token',type:'password',autocomplete:'off',spellcheck:false})]),
+        h('label',[t('Workspace','Workspace','工作区'),h('input',{id:'room',placeholder:'office'})])
       ]),
       dockerDAV?row(button('davList',t('List workspaces','Elenca workspace','列出工作区')),
         h('select',{id:'davFiles',hidden:true,'aria-label':'Workspace'})):null,

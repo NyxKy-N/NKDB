@@ -2,6 +2,29 @@
 
 GitHub Releases · UTC
 
+## [v4.0.1](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.1) · 2026-12-21
+
+### EN · Workspace controls and downloads
+
+- Export opens a compact menu without moving the project toolbar. Language and menu controls share one capsule.
+- Platform links open outside the homepage frame. Windows offers both Standard and Exam installers.
+- The first workspace tour follows each control. Sharper posters, reversible lens effects and consistent materials improve the interface.
+- Sidebar resizing keeps connectors visible. Updated macOS guides cover installation, recovery and backups.
+
+### ZH · 工作区控件和下载修复
+
+- 导出菜单展开时不再挤动项目工具栏。语言与菜单按钮恢复为一体式胶囊。
+- 下载入口在首页框架外打开。Windows 可选择标准版或考试版。
+- 首次工作区教学连续跟随控件。首页海报更清晰，折射随滚动双向变化，悬浮面板材质统一。
+- 拖动侧栏时保留连线。新版 macOS 手册补充安装、恢复与备份说明。
+
+### IT · Comandi e download
+
+- Il menu Esporta si apre senza spostare la barra dei progetti. Lingue e menu tornano nello stesso gruppo.
+- I download si aprono fuori dalla pagina iniziale. Per Windows puoi scegliere la versione standard o la versione per gli esami.
+- La guida iniziale segue i comandi. Immagini più nitide, rifrazione reversibile e pannelli uniformi.
+- I collegamenti restano visibili durante il ridimensionamento dei pannelli laterali. Guide macOS aggiornate con installazione, ripristino e backup.
+
 ## [v4.0.0](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.0) · 2026-12-21
 
 ### EN · Upgrading from NKDB 3.x

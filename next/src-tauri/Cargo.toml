@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "4.0.0"
+version = "4.0.1"
 description = "NKDB database design tools"
 authors = ["NKDB"]
 repository = "https://github.com/NyxKy-N/deepDB"

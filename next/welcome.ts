@@ -27,7 +27,7 @@ export function welcome(language:()=>Language){
     dialog.id='nk-welcome'
     dialog.dataset.i18nSkip=''
     dialog.setAttribute('aria-labelledby','nk-heading')
-    dialog.innerHTML='<header><strong>NK.<span>DB</span></strong><select><option value="en">English</option><option value="zh">简体中文</option><option value="it">Italiano</option></select></header><article tabindex="0"><small>3.x → 4.0.0</small><h1 id="nk-heading"></h1><p></p><div></div></article><footer><button></button><button autofocus></button></footer>'
+    dialog.innerHTML='<header><strong>NK.<span>DB</span></strong><select class="nk-language"><option lang="en" value="en">English</option><option lang="zh" value="zh">简体中文</option><option lang="it" value="it">Italiano</option></select></header><article tabindex="0"><small>3.x → 4.0.0</small><h1 id="nk-heading"></h1><p></p><div></div></article><footer><button></button><button autofocus></button></footer>'
     const menu=dialog.querySelector('select')!
     const content=dialog.querySelector('article')!
     const list=content.querySelector('div')!

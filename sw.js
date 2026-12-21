@@ -1,9 +1,10 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v17-':'-v14-') + (self.NKDB_EDITION || 'standard');
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v21-':'-v14-') + (self.NKDB_EDITION || 'standard');
 const shell = [
   ...(self.NKDB_NEXT ? [
+    'hd/designer.png','hd/translater.png','hd/noer.png','hd/designqt.png',
     'index.html','main.js','gallery.js','covers.js','gallery-worker.js','lens.js',
-    'style.css','responsive.css','polish.css','vendor/gsap/dist/gsap.min.js',
+    'style.css','responsive.css','polish.css','language.css','glass.css','vendor/gsap/dist/gsap.min.js',
     'vendor/gsap/dist/ScrollTrigger.min.js','vendor/lenis/dist/lenis.min.js'
   ].map(name=>'./assets/landing/'+name) : []),
   './',

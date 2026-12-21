@@ -125,6 +125,8 @@ with sync_playwright() as pw:
                 page.locator(selector).first.wait_for(state='attached')
                 frame=page.main_frame
                 if route=='home':
+                    # The modal makes the whole landing frame inert in the accessibility tree.
+                    page.locator('#nk-welcome footer button:last-child').click()
                     page.frame_locator(selector).locator('header select').wait_for(state='attached')
                     frame=page.locator(selector).element_handle().content_frame()
                 for w,h in ((1440,900),(527,1224)):

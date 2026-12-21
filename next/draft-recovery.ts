@@ -113,14 +113,18 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
   }
   async function browse(){
     const dialog=document.createElement('dialog')
-    dialog.className='ws-dialog'
+    dialog.className='ws-dialog nk-drafts'
+    dialog.dataset.i18nSkip=''
     const title=document.createElement('h2')
     title.textContent=t('Unsaved drafts','Bozze non salvate','未保存的草稿')
     const help=document.createElement('p')
     help.textContent=t('Restore one tool into a separate copy of the current project. Other tools keep their current data.',
       'Ripristina uno strumento in una copia separata del progetto. Gli altri mantengono i dati attuali.',
       '将一个工具的草稿恢复到项目副本中，其他工具保留当前数据。')
-    dialog.append(title,help)
+    dialog.setAttribute('aria-label',title.textContent)
+    const list=document.createElement('div')
+    list.className='nk-draft-list'
+    dialog.append(title,help,list)
     const keys=await access('readonly',s=>s.getAllKeys(range))
     for(const key of keys){
       if(typeof key!=='string')continue
@@ -129,8 +133,12 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       const entry=await transact(await db(),key).catch(()=>{problem();return undefined})
       if(!entry)continue
       const row=document.createElement('p')
-      const label=entry.name+' · '+k+' · '+new Date(entry.at).toLocaleString()
-      row.textContent=label+' '
+      const meta=document.createElement('span'),name=document.createElement('strong'),time=document.createElement('time')
+      name.textContent=entry.name
+      const tool=({er:'designER',translater:'translatER',noer:'noER',ra:'designQT'} as Record<string,string>)[k]??k
+      time.textContent=tool+' · '+new Date(entry.at).toLocaleString(document.documentElement.lang)
+      meta.append(name,time)
+      row.append(meta)
       const restore=button(t('Restore as copy','Ripristina come copia','恢复为副本'),async()=>{
         restore.disabled=true
         try{
@@ -147,12 +155,17 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
         if(!confirm(t('Discard this recovery copy?','Eliminare questa copia?','丢弃这份恢复草稿？')))return
         try{
           const removed=await transact(await db(),key,null,entry)
-          if(removed)row.remove()
+          if(removed){
+            row.remove()
+            if(!list.childElementCount)dialog.close()
+          }
           else notify(t('Draft changed. Reopen this list.','Bozza modificata. Riapri la lista.','草稿已变更，请重新打开列表。'))
         }catch{problem()}
       })
+      restore.classList.add('nk-confirm')
+      discard.classList.add('nk-discard')
       row.append(restore,discard)
-      dialog.append(row)
+      list.append(row)
     }
     dialog.append(button(t('Close','Chiudi','关闭'),()=>dialog.close()))
     dialog.onclose=()=>{dialog.remove();refresh()}

@@ -1,18 +1,4 @@
 /* Keep the actual card box stable for FLIP, reordering and SharedView. */
-.ws-shell .ws-row:has(> #query) {
-  gap: 8px;
-  margin-block: 14px 18px;
-  flex-wrap: wrap;
-}
-.ws-shell .ws-row > #query {
-  flex: 1 1 15rem;
-  min-width: 0;
-  max-width: 32rem;
-}
-.ws-shell .ws-row:has(> #query) > :is(input, select, button) {
-  min-height: 36px;
-  margin: 0;
-}
 html[data-nk-motion] .ws-shell .ws-cards > article[data-card] {
   min-width: 0;
   border: 1px solid var(--line);
@@ -20,7 +6,7 @@ html[data-nk-motion] .ws-shell .ws-cards > article[data-card] {
 }
 html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: none;
 }
 .ws-shell .ws-cards > article > small {
   display: block;
@@ -76,23 +62,12 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
   .ws-shell .ws-list article > details { grid-column: 1 / -1; }
 }
 @media screen {
-  html[data-nk-motion] .workspace-prefs > :is(article,details) {
-    padding: 14px;
-    margin-block: 10px;
-    min-width: 0;
-    border-radius: 12px;
-    border: 1px solid var(--line);
-    background-color: var(--panel);
-    overflow-wrap: anywhere;
-  }
   .workspace-prefs > details > summary {
     margin: 0;
     line-height: 1.55;
   }
   .workspace-prefs > details[open] > summary {
-    padding-bottom: 10px;
     margin-bottom: 12px;
-    border-bottom: 1px solid var(--line);
   }
   .workspace-prefs > article > h2 { line-height: 1.55; }
   .workspace-prefs .ws-toggle { min-height: 32px; }
@@ -114,8 +89,6 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
   html[data-nk-hover] .workspace-prefs > details > summary:hover { color: var(--ink); }
 }
 @media screen and (max-width: 580px) {
-  .ws-shell .ws-row > #query { flex-basis: 100%; max-width: none; }
-  .ws-shell .ws-row:has(> #query) > select { min-width: 0; flex: 1 1 6rem; }
   .workspace-prefs .ws-toggle { width: 100%; min-height: 40px; }
   .workspace-prefs #nickname { display: block; margin: 8px 0 0; width: 100%; }
   .workspace-prefs :is(button,summary),.ws-cards :is(button,summary) { min-height: 38px; }

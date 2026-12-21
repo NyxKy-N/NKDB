@@ -201,7 +201,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
   }
   function schedule(){
     if(!active||disabled)return
-    // Theme, renderer and viewport-size changes invalidate even a frame
+    // Theme and renderer changes invalidate even a frame
     // whose model revision is still current.
     invalidated=++seq
     fallback()
@@ -271,7 +271,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
             // takes longer than one frame would otherwise discard every bitmap.
             // Gesture frames remain bound to the exact pointer owner. A
             // camera-only reprojection may lag, but never cross a revision,
-            // theme/size invalidation, or a new gesture.
+            // theme invalidation, or a new gesture.
             const current=id===seq&&version===revision
             const intermediate=moving && moving===gesture?.()
             const reproject=!current&&!moving&&!gesture?.()&&id>invalidated&&version===revision
@@ -370,7 +370,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
   const resize=new ResizeObserver(()=>{
     const w=host.clientWidth,h=host.clientHeight
     if(width===w&&height===h)return
-    width=w;height=h;schedule()
+    width=w;height=h
+    // A splitter changes the clipping rectangle, not the world coordinates.
+    // Keep the previous bitmap at its own CSS size and let same-scene replies
+    // fill uncovered margins until the worker reaches the newest dimensions.
+    if(!active||disabled||!w||!h)return
+    ++seq
+    patchFrame()
   })
   resize.observe(host)
   function geometry(){

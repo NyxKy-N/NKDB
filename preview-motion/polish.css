@@ -1,4 +1,4 @@
-main{height:1620svh}
+main{height:1825.62svh}
 #bridge{mix-blend-mode:difference;pointer-events:none}
 #bridge h2{color:white;mix-blend-mode:normal;transform:none;font-size:min(9vw,13vh)}
 #screen{height:auto;aspect-ratio:1.04;max-height:76svh;background:radial-gradient(ellipse at 70% 20%,#ffffffa8,transparent 58%),var(--tone);box-shadow:0 20px 50px #23193a14;transition:background-color .55s}
@@ -69,7 +69,7 @@ aside i{box-shadow:0 1px 4px #0002;will-change:translate}
 #device p{bottom:1%;width:40%}
 #portal{display:grid;justify-items:center;gap:24px;padding-top:6vh;color:white}
 @media(max-width:760px){
- main{height:1440svh}
+ main{height:1656.80svh}
  #screen{aspect-ratio:auto;height:min(41svh,78vw)}
  #screen img{width:93%;max-height:67%;object-fit:contain}
  #steps button{padding-left:9px}
@@ -163,3 +163,37 @@ html,body{scrollbar-width:none;scrollbar-gutter:auto}
 html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}
 .starting-cover{position:absolute;inset:0 auto auto 0;width:360px;height:440px;transform-origin:0 0;pointer-events:none}
 #device .glass{contain:paint}
+/* Keep the original pill geometry above every scene. */
+body>header{
+  background:rgb(252 252 255 / .92);border-color:#ffffffbf;
+  box-shadow:inset 0 0 0 1px #27203b0a,0 6px 24px #2214310d;
+  transition:transform .38s cubic-bezier(.22,.74,.2,1),opacity .26s ease
+}
+body>header.hide{opacity:0;transform:translateY(calc(-100% - 3vh - 16px));pointer-events:none}
+body>header:focus-within:not(.hide){pointer-events:auto}
+body>header nav a{padding:9px 3px;border-radius:7px;line-height:1.35}
+body>header select.nk-language{
+  width:78px;border-radius:30px;background-color:#ffffff80;border-color:#31204e1c
+}
+body>header select.nk-language:hover{background-color:#fff;border-color:#7042d958}
+body>header .pill{white-space:nowrap;align-items:center}
+@media(min-width:761px) and (max-width:1000px){
+  body>header{gap:10px;padding-left:12px;inset-inline:2.5vw;font-size:13px}
+  body>header nav{gap:1.2vw}
+  body>header .pill{padding:11px 14px;gap:6px}
+}
+@media(max-width:760px){
+  body>header{gap:6px;padding-right:6px}
+  body>header select.nk-language{font-size:12px;width:62px;padding-inline:8px;gap:5px}
+  body>header.open nav{border:1px solid #e3dfea;background:#fcfcfffa;box-shadow:0 12px 30px #261c411f;gap:3px;padding:10px}
+  body>header.open nav a{padding:10px 12px;font-size:15px}
+  body>header #burger{width:32px;height:36px;margin:0}
+}
+@media(max-width:370px){
+  body>header{gap:4px;padding-left:8px}
+  body>header .pill{padding:10px 9px}
+  body>header .pill span{font-size:11px}
+  body>header .logo{font-size:16px;white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){body>header{transition:none}}
+@media(prefers-reduced-transparency:reduce){body>header{background:#fcfcfe;backdrop-filter:none}}

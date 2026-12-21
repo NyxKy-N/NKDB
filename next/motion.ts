@@ -170,15 +170,20 @@ function entrance(first:boolean){
   )).slice(0,12).filter(visible):[]
   if(!header&&!rows.length&&!actions.length)return
   endTimeline()
-  targets=[...header?[header]:[],...rows,...actions]
+  // The header can contain a live floating menu. Use a compositor animation
+  // with no fill so its opacity is always restored, including on interruption.
+  if(header)play(header,[{opacity:.65},{}],first?225:150,'ease-out')
+  if(!rows.length&&!actions.length)return
+  targets=[...rows,...actions]
   const begin=performance.now()
   let prev=begin,late=0
   const line=timeline=createTimeline({autoplay:false,onComplete:endTimeline,onUpdate:()=>{
     const now=performance.now()
-    if(now-prev>42&&++late>=3)pref.slow()
+    // Never rewind the timeline from its own update. Anime may otherwise
+    // write the starting opacity back onto the toolbar after cancellation.
+    if(now-prev>42&&++late===3)queueMicrotask(()=>{if(timeline===line)pref.slow()})
     prev=now
   }})
-  if(header)line.add(header,{opacity:[.65,1],duration:ms(first?225:150),ease:'outQuad'},0)
   if(actions.length)line.add(actions,{opacity:[.55,1],y:[first?5:3,0],duration:ms(first?290:185),
     ease:spring,delay:stagger(ms(first?17:9))},0)
   if(rows.length)line.add(rows,{opacity:[.45,1],y:[first?9:4,0],duration:ms(first?275:170),ease:'outCubic',

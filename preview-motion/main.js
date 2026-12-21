@@ -6,7 +6,7 @@ const make=(tag,parent,text)=>{const e=document.createElement(tag);parent.append
 const host=window.frameElement?.nkLanding
 const hosted=!!host
 const embeddedAssets=location.pathname.endsWith('/assets/landing/index.html')
-const shotRoot=embeddedAssets?'../img/shots/':'shots/'
+const shotRoot='hd/'
 const appURL=hosted?parent.location.href.split('#')[0]:embeddedAssets?new URL('../../',location).href:'http://localhost:4174/'
 const languages=['en','zh','it']
 let lang=hosted?Math.max(0,languages.indexOf(host.language())):Number(localStorage.motionLang)||0,chosen=0
@@ -78,8 +78,16 @@ const shots=names.map((name,i)=>{
 })
 const launch=make('a',$('#list'));launch.id='launch';launch.className='pill'
 choose(0);selectStep(0)
-for(const platform of ['Windows','macOS','Docker']){
- const a=make('a',$('#downloads'));a.href='https://github.com/NyxKy-N/deepDB/releases/latest';a.textContent=platform+' ↗'
+// The gallery is hosted in an iframe. GitHub only allows top-level navigation.
+// Windows has two installers, so leave the edition choice on the release page.
+const releases='https://github.com/NyxKy-N/NKDB/releases/'
+const version=document.documentElement.dataset.version||'4.0.1'
+for(const [platform,artifact] of [['Windows',''],['macOS','macOS-Universal.zip'],['Docker','docker-linux-amd64.tar.gz']]){
+ const a=make('a',$('#downloads'))
+ a.href=releases+(artifact?'download/v'+version+'/NKDB-'+version+'-'+artifact:'tag/v'+version)
+ a.target='_blank'
+ a.rel='noopener noreferrer'
+ a.textContent=platform+' ↗'
 }
 for(const [q,a] of [
  ['Do I need an account?|需要账号吗？|Serve un account?','No. Open Projects to start in your browser.|不需要，打开项目即可在浏览器中开始。|No. Apri Progetti nel browser.'],

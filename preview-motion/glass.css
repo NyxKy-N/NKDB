@@ -1,0 +1,109 @@
+/* Shared between the landing iframe and the 4.x shell. Opaque by default. */
+:root {
+  --glass-base:var(--panel,#fcfcff);
+  --glass-edge:var(--border,#dedee9);
+  --glass-float:var(--glass-base);
+  --glass-nav:var(--glass-base);
+  --glass-sheet:var(--glass-base);
+  --glass-chip:var(--glass-base);
+  --glass-soft:none;
+  --glass-blur:none;
+  --glass-line:inset 0 0 0 1px var(--glass-edge);
+  --glass-shadow:0 12px 32px -10px rgb(23 14 53 / 24%);
+}
+@supports (background:color-mix(in srgb,white,transparent)) and ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  @media screen and (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
+    html:not(.ws-contrast,[data-nk-economy],[data-nk-motion="reduced"]) {
+      --glass-nav:color-mix(in srgb,var(--glass-base) 76%,transparent);
+      --glass-float:color-mix(in srgb,var(--glass-base) 84%,transparent);
+      --glass-sheet:color-mix(in srgb,var(--glass-base) 92%,transparent);
+      --glass-chip:color-mix(in srgb,var(--glass-base) 87%,transparent);
+      --glass-edge:color-mix(in srgb,var(--border,#d6d3e2) 72%,transparent);
+      --glass-line:inset 0 1px 0 rgb(255 255 255 / 27%);
+      --glass-soft:saturate(127%) blur(10px);
+      --glass-blur:saturate(146%) blur(21px);
+    }
+  }
+}
+body>header:not(.app-header),html[data-theme] body .app-header {
+  --pane:var(--glass-nav);--lift:0 5px 24px -8px #2a1e4a1f
+}
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill {
+  background:var(--surface-2)!important;box-shadow:inset 0 0 0 1px var(--glass-edge)!important;
+  border:0!important;border-radius:999px;height:42px;padding:4px 6px;gap:1px;box-sizing:border-box;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill .dd-menu-btn{
+  border-radius:999px;height:34px;min-height:0
+}
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill .dd-lang button{
+  border-radius:50%;width:28px;height:28px;padding:0;display:grid;place-items:center
+}
+html[data-theme] body .app-header .dd-lang {
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+html body :is(.modal,.ws-dialog,.collab-panel,.nk-room-preview,#nk-welcome[open],.nk-workspace-tour){
+  --pane:var(--glass-sheet);--frost:var(--glass-soft)
+}
+html body :is(.zoom-chip,.side-toggle,.nk-map,.nk-perf,.canvas-legend,.board-status,.toast,.er-link-toast,[role=tooltip]){
+  --pane:var(--glass-chip);--frost:var(--glass-soft);--lift:0 4px 16px -4px #2115392b
+}
+html[data-theme] body .tool .tool-canvas :is(.zoom-chip,.canvas-legend,.nk-map,.side-toggle,.board-status),
+html[data-theme] body .app-header .dd-menu-panel,html body #toastHost .toast,
+html body:not([data-route=home]) :is(.app-header,.modal,.ws-dialog,.collab-panel,.nk-room-preview,
+  .nk-workspace-tour,.dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,
+  .nk-layout-menu,.nk-export-options,.edge-menu,.er-edge-menu,.nk-perf,.er-link-toast,[role=tooltip]),
+html body #nk-welcome[open],html body>header:not(.app-header),body #effects>:is(div,label) {
+  background:var(--pane,var(--glass-float))!important;
+  border-color:var(--glass-edge)!important;
+  box-shadow:var(--glass-line),var(--lift,var(--glass-shadow))!important;
+  -webkit-backdrop-filter:var(--frost,var(--glass-blur))!important;
+  backdrop-filter:var(--frost,var(--glass-blur))!important
+}
+html body :is(.dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,.nk-layout-menu,.nk-export-options,.edge-menu,.er-edge-menu){
+  --pane:var(--glass-float);--lift:var(--glass-shadow);--frost:var(--glass-blur)
+}
+html body #toastHost .toast,html body .er-link-toast,html body [role=tooltip]{color:var(--ink)!important}
+html body #toastHost .toast--err{border-inline-start:3px solid var(--danger)!important}
+html body #toastHost .toast--ok{border-inline-start:3px solid var(--ok,#16835d)!important}
+/* Let the menu be the surface. Keep the existing active and destructive states. */
+html[data-theme] body .tool :is(.dd-file-pop,.nk-layout-menu,.node-menu,.er-menu,.edge-menu) > button:not(:hover,:active,:focus-visible,.danger,.btn--danger,.btn--primary,[aria-pressed=true]){
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important
+}
+html body :is(.modal-backdrop,.dd-menu-bd,.modal .settings-panel,.ws-dialog .ws-dialog,.canvas-tools:has(.zoom-chip)){
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+html body .canvas-tools:has(.zoom-chip),html body .modal .settings-panel {
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important
+}
+html[data-room-static="1"] body .tool-canvas :is(.nk-map,.zoom-chip,.canvas-legend,.side-toggle),
+html body :is(.tool-body,.tool-canvas):is(.lb-resizing,.sheet-dragging,.dragging,.panning,.zooming) :is(.nk-map,.zoom-chip,.canvas-legend,.side-toggle){
+  --frost:none;--pane:var(--glass-base)
+}
+@media(max-width:760px){
+  body>header.open nav {
+    background:var(--glass-float);border-color:var(--glass-edge);box-shadow:var(--glass-line),var(--glass-shadow);
+    -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)
+  }
+}
+@supports (appearance:base-select){
+  @media(forced-colors:none) and (pointer:fine){
+    .ws-shell select:not([multiple],[size]),.ws-shell select:not([multiple],[size])::picker(select){
+      appearance:base-select
+    }
+    .ws-shell select:not([multiple],[size])::picker-icon{display:none}
+    .ws-shell select:not([multiple],[size])::picker(select){
+      padding:5px;margin-block:5px;border:1px solid var(--glass-edge);border-radius:14px;color:var(--ink)
+    }
+    .ws-shell select:not([multiple],[size]) option{
+      min-height:34px;padding:7px 10px;border-radius:9px;gap:8px
+    }
+    .ws-shell select:not([multiple],[size]) option:checked{background:var(--accent-soft);color:var(--accent)}
+    .ws-shell select:not([multiple],[size]) option:hover{background:var(--surface-2)}
+  }
+  html :is(.nk-language,#outlang,.ws-shell select)::picker(select){
+    background:var(--glass-float);border-color:var(--glass-edge);box-shadow:var(--glass-line),var(--glass-shadow);
+    -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur)
+  }
+}

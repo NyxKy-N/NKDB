@@ -39,6 +39,7 @@ export function policy(cancel:()=>void){
       lastRate=config.speed
       root.style.setProperty('--nk-rate',String(1/config.speed))
     }
+    root.toggleAttribute('data-nk-economy',weak||pressure||weight>=2500||economical(profile))
     root.toggleAttribute('data-nk-hover',mode!=='off'&&mode!=='reduced'&&!config.disabled.includes('hover'))
     root.toggleAttribute('data-nk-details',mode==='full'&&weight<1000&&!config.disabled.includes('decoration'))
   }

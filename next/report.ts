@@ -108,7 +108,7 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     };
     const labeled=(label:string,node:ReturnType<typeof h>)=>h('label',{class:'ws-labeled'},[label,node])
     const field=(id:string,label:string)=>{
-      const input=h('input',{id,placeholder:label,'aria-label':label,value:d[id]||''})
+      const input=h('input',{id,'aria-label':label,value:d[id]||''})
       return labeled(id==='student'?t('Student or ID','Studente o matricola','学生姓名或学号'):label,input)
     }
     const action=(id:string,label:string)=>h('button',{'data-do':id,class:id==='print'?'primary':''},label)
@@ -117,7 +117,6 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     mountView(h(Fragment,[
       h('div',{class:'ws-er-import'},[
         h('div',[
-          h('strong',t('Report from an ER diagram','Relazione da un diagramma ER','用 ER 图生成报告')),
           h('p',t('Choose .er, ER JSON or .nkdb. The report opens in a new project.',
             'Scegli un file .er, JSON ER o .nkdb. La relazione si apre in un nuovo progetto.',
             '选择 .er、ER JSON 或 .nkdb 文件，报告将在独立项目中打开。'))
@@ -128,17 +127,17 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
         field('cover',t('Report title','Titolo relazione','报告标题')),
         field('school',t('School / Class','Scuola / Classe','学校 / 班级')),
         field('student',t('Student / ID','Studente / ID','姓名 / 学号')),
-        choice('outlang',t('Report language','Lingua della relazione','报告语言'),[['0','EN'],['1','IT'],['2','中文']]),
+        choice('outlang',t('Report language','Lingua della relazione','报告语言'),[['0','English'],['1','Italiano'],['2','简体中文']]),
         choice('paper',t('Paper size','Formato carta','纸张大小'),[['A4'],['A3']]),
         choice('orientation',t('Orientation','Orientamento','方向'),[
           ['portrait',t('Portrait','Verticale','纵向')],['landscape',t('Landscape','Orizzontale','横向')]]),
       ]),
+      labeled(t('Report notes','Note della relazione','报告备注'),h('textarea',{id:'requirements',rows:3,spellcheck:false,value:d.requirements||'',
+        'aria-label':t('Report notes','Note della relazione','报告备注')})),
       h('div',{class:'ws-row nk-paper-actions'},[
         action('print','PDF / '+t('Print','Stampa','打印')),action('docx','Word (.docx)'),
         action('word',t('Save HTML','Salva HTML','保存 HTML'))
       ]),
-      labeled(t('Report notes','Note della relazione','报告备注'),h('textarea',{id:'requirements',rows:3,spellcheck:false,value:d.requirements||'',
-        'aria-label':t('Requirements','Requisiti','需求说明')})),
       h('article',{id:'paperBody'})
     ]),main)
     const signature=m&&WS.reportSvg?JSON.stringify(m):undefined

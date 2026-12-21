@@ -30,7 +30,9 @@ const env={
   document:{baseURI:"http://localhost/",createElement(type){const el=element();if(type==='canvas')layers.push(el);return el}},
   window:{addEventListener:noop,removeEventListener:noop,Worker,Path2D,OffscreenCanvas:true,setTimeout(fn){watchdog=fn;return 1}},
   clearTimeout(){watchdog=null},requestAnimationFrame(fn){scheduled=fn;return 1},cancelAnimationFrame(){scheduled=null},
-  ResizeObserver:Observer,MutationObserver:Observer,getComputedStyle:()=>({getPropertyValue:()=>'black'})
+  ResizeObserver:class extends Observer {
+    constructor(fn){super();env.onResize=fn}
+  },MutationObserver:Observer,getComputedStyle:()=>({getPropertyValue:()=>'black'})
 }
 runInNewContext(js,env)
 const host={...element(),isConnected:true,clientWidth:640,clientHeight:480,append:noop,prepend:noop}
@@ -214,5 +216,19 @@ trim()
 tick();worker.reply(worker.job)
 assert.equal(worker.job.w,640)
 assert.equal(worker.job.h,480)
+// A splitter must not invalidate every in-flight frame as the host resizes.
+const prior=shown
+host.clientWidth=714;env.onResize();tick()
+const smaller=worker.job
+host.clientWidth=782;env.onResize()
+assert.equal(surface.hidden,false)
+worker.reply(smaller)
+assert.equal(shown,prior+1)
+assert.equal(surface.style.width,'714px')
+tick()
+assert.equal(worker.job.w,782)
+worker.reply(worker.job)
+assert.equal(surface.style.width,'782px')
+assert.equal(surface.hidden,false)
 zoom.destroy()
 console.log('PASS live zoom-out reprojection, final correction and stale scene rejection')

@@ -1,8 +1,11 @@
+const economy=navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4
+document.documentElement.toggleAttribute('data-nk-economy',economy)
 const canvas=$('canvas'),stage=$('#stage')
 let ctx=null,ratio2D=1
 function begin2D(){
  if(!ctx){
-  ctx=canvas.getContext('2d',{willReadFrequently:true})
+  ctx=canvas.getContext('2d')
+  ctx.imageSmoothingQuality='high'
   ctx.setTransform(ratio2D,0,0,ratio2D,0,0)
  }
  return ctx
@@ -10,9 +13,10 @@ function begin2D(){
 let W,H,mx=0,my=0,px=0,py=0,time=0
 function size(){
  W=stage.clientWidth;H=stage.clientHeight
- const d=Math.min(devicePixelRatio,1.5,2048/Math.max(W,H))
+ const d=Math.min(devicePixelRatio,2.5,4096/Math.max(W,H),Math.sqrt((economy?2.1e6:5e6)/(W*H)))
  if(canvas.width!==Math.round(W*d)||canvas.height!==Math.round(H*d)){
   ratio2D=d;canvas.width=Math.round(W*d);canvas.height=Math.round(H*d);ctx?.setTransform(d,0,0,d,0,0)
+  if(ctx)ctx.imageSmoothingQuality='high'
  }
 }
 size();new ResizeObserver(size).observe(stage)
@@ -62,16 +66,56 @@ const modes=make('div',effects)
 const strength=make('label',effects)
 make('span',strength,'Amount|强度|Intensità')
 const slider=make('input',strength)
-slider.type='range';slider.min=0;slider.max=140;slider.value=100
+slider.type='range';slider.min=0;slider.max=100;slider.step=.1;slider.value=50
 const amount=make('output',strength)
-amount.textContent='100%'
-slider.oninput=()=>{amount.value=slider.value+'%'}
-let effect=1,manualEffect=false
+amount.textContent='50%'
+let effect=1,selectedMode=1,manualMode=null,manualPower=null,wallProgress=0,held=false
+function overridePower(){
+ const value=Number(slider.value)
+ manualPower={p:wallProgress,value}
+ amount.value=Math.round(value)+'%'
+}
+slider.oninput=overridePower
+slider.onpointerdown=()=>{held=true}
+function releaseSlider(){if(held){held=false;overridePower()}}
+window.addEventListener('pointerup',releaseSlider)
+window.addEventListener('pointercancel',releaseSlider)
+window.addEventListener('blur',releaseSlider)
+function lensControls(p){
+ wallProgress=p
+ const rise=ease((p-.1)/.35),fall=ease((p-.55)/.35)
+ let value=(50+50*rise)*(1-fall)
+ if(manualPower){
+  // Blend by distance from the input, never by wall-clock time or wheel count.
+  const delta=p-manualPower.p
+  const room=delta>0?(manualPower.p<.9?.9:1)-manualPower.p:manualPower.p-(manualPower.p>.1?.1:0)
+  const f=held?0:ease(Math.abs(delta)/clamp(room,.0001,.13))
+  value=mix(manualPower.value,value,f)
+  if(f===1)manualPower=null
+ }
+ if(!held){
+  const shown=String(Math.round(value*10)/10)
+  if(slider.value!==shown)slider.value=shown
+  const label=Math.round(value)+'%'
+  if(amount.value!==label)amount.value=label
+ }
+ const mode=1+ease((p-.28)/.1)+ease((p-.59)/.1)
+ if(manualMode){
+  const f=ease((Math.abs(p-manualMode.p)-.08)/.07)
+  effect=mix(manualMode.id,mode,f)
+  if(f===1)manualMode=null
+ }else effect=mode
+ const selected=Math.round(effect)
+ if(selected!==selectedMode){
+  selectedMode=selected
+  for(const [index,button] of [...modes.children].entries())button.setAttribute('aria-pressed',String(index===selected))
+ }
+}
 for(const [id,title] of ['Off|关闭|Off','Flare|光晕|Bagliore','Prism|色散|Prisma','Bend|弯曲|Curva'].entries()){
  const button=make('button',modes,title)
  button.setAttribute('aria-pressed',effect===id)
  button.onclick=()=>{
-  manualEffect=true
+  manualMode={p:wallProgress,id};selectedMode=id
   effect=id
   for(const item of modes.children)item.setAttribute('aria-pressed',item===button)
  }
@@ -134,12 +178,27 @@ const timing=[[0,0],[4,6],[5.8,14],[6.9,22],[9,36],[10,43],[12.85,57],[14.7,77],
  [48.5,283],[51,291],[52.4,296],[56,306]]
 const rates=timing.slice(1).map(([x,y],i)=>(y-timing[i][1])/(x-timing[i][0]))
 const slopes=timing.map((_,i)=>i===0?rates[0]:i===rates.length?rates[i-1]:2/(1/rates[i-1]+1/rates[i]))
-function scrollAt(t){
+function baseScrollAt(t){
  const i=Math.max(0,timing.findLastIndex(([x])=>t>x))
  const [x,y]=timing[i],dx=timing[i+1][0]-x,u=clamp((t-x)/dx)
  return y+dx*(rates[i]*ease(u)+u*(1-u)*((1-u)*slopes[i]-u*slopes[i+1]))
 }
-const lengthInCues=scrollAt(56)
+// Keep the physical distance of every other cue identical. Ease only the
+// extra space at the joins, keeping the centre of the wall easy to scrub.
+const wallExtra=()=>300*306/(mobile.matches?1340:1520)-19
+let extra=wallExtra()
+function scrollAt(t){
+ const u=clamp((t-37.1)/4.9)
+ return baseScrollAt(t)+extra*ease(u)
+}
+let lengthInCues=scrollAt(56)
+mobile.addEventListener('change',()=>{
+ extra=wallExtra();lengthInCues=scrollAt(56);lastFraction=-1;heroFraction=heroBoundary()
+})
+const heroFadeEnd=4.9,heroSceneEnd=9
+const heroBoundary=()=>scrollAt(reduce.matches?heroSceneEnd:heroFadeEnd)/lengthInCues
+let heroFraction=heroBoundary()
+reduce.addEventListener('change',()=>{heroFraction=heroBoundary();showNav()})
 let lastFraction=-1,lastSeconds=0
 function secondsAt(f){
  if(lastFraction===f)return lastSeconds
@@ -331,30 +390,47 @@ function gallery(small,dt,drive){
 }
 // Curve each vertical strip around the virtual camera, then flatten the wall.
 function wall(){
- const f=ramp(37.1,38.55)*(1-ramp(41,42.95))
- if(lens?.wall(W,H,Math.max(0,sec-37.1)*.92,f,px,py,velocity,manualEffect||reduce.matches?effect:3-ramp(38.78,39.32)-ramp(40.05,40.59),Number(slider.value)/100))return
+ const f=ease(wallProgress/.1)*(1-ramp(41.8,42.95))
+ if(lens?.wall(W,H,Math.max(0,sec-37.1)*.92,f,px,py,velocity,effect,Number(slider.value)/100))return
  begin2D()
  ctx.save();ctx.globalAlpha=f
+ const power=ease(effect)*Number(slider.value)/100
+ const prism=ease(effect-1),bend=ease(effect-2)
+ const strength=power*(.65-.38*prism+.9*bend)
  ctx.fillStyle='#111016';ctx.fillRect(0,0,W,H)
  const step=Math.max(1,Math.ceil(W/1200)),width=Math.max(W*.34,H*.42)
  for(let x=0;x<W;x+=step){
-  const u=(x-W/2)/W,curve=1+u*u*3*f
-  const s=(u+.88*u*u*u)*W/width+sec*.57+px*.4
+  const u=(x-W/2)/W,curve=1+u*u*3*strength
+  const s=(u+.88*strength*u*u*u)*W/width+sec*.57+px*.4
   const col=Math.floor(s),h=width*1.22*curve
   const travel=sec*.28*(col%2?1:-1)+py*.25
   const sy=travel-Math.floor(travel)
-  const src=(s-col)*360
-  if(src>351)continue
+  const src=(s-col)*cards[0].width
+  if(src>cards[0].width*.975)continue
   for(let row=-3;row<=2;row++){
    const y=H*.5+(row+sy)*h
-   if(y<H&&y+h>0)ctx.drawImage(cards[(col*5+row-Math.floor(travel)+160)%16],src,0,Math.min(360-src,step/width*360*curve),440,x,y,step+.1,h*.975)
+   if(y<H&&y+h>0)ctx.drawImage(cards[(col*5+row-Math.floor(travel)+160)%16],src,0,Math.min(cards[0].width-src,step/width*cards[0].width*curve),cards[0].height,x,y,step+.1,h*.975)
   }
+ }
+ if(power>0&&bend<1){
+  const light=ctx.createRadialGradient(W*(.5+px*.2),H*(.5+py*.2),0,W*.5,H*.5,Math.max(W,H)*.65)
+  const split=prism*(1-bend)
+  light.addColorStop(0,'transparent')
+  light.addColorStop(.45,'rgba(244,178,255,'+(.21*power*(1-prism))+')')
+  light.addColorStop(.66,'rgba(63,209,255,'+(.23*power*split)+')')
+  light.addColorStop(1,'rgba(253,86,125,'+(.34*power*split)+')')
+  ctx.fillStyle=light;ctx.fillRect(0,0,W,H)
  }
  ctx.restore()
 }
 const mainTrack=$('main'),heroTitles=all('#intro h1'),heroNotes=$('.notes'),navBar=$('header'),ticks=$('#ticks'),members=$('aside')
 let trackHeight=mainTrack.offsetHeight
-new ResizeObserver(()=>{trackHeight=mainTrack.offsetHeight}).observe(mainTrack)
+new ResizeObserver(()=>{
+ // A seek during Lenis' debounced resize would otherwise be clamped to
+ // the old document height (most noticeable moving a window to a 4K screen).
+ trackHeight=mainTrack.offsetHeight
+ lenis.resize()
+}).observe(mainTrack)
 let painting=false,lastWarp=''
 function revealLibrary(still){
  for(const {line,words,begin,spread} of libraryWords){
@@ -385,7 +461,7 @@ function render(t,delta){
  const prev=sec
  sec=secondsAt(clamp(y/(trackHeight-H)))
  velocity=mix(velocity,Math.min(1,Math.abs(sec-prev)*110/Math.max(1,delta)),1-Math.exp(-delta*.012))
- const n=[0,9,14.7,25.6,28.3,35,42,49,52.4].findLastIndex(s=>sec>=s)
+ const n=[0,heroSceneEnd,14.7,25.6,28.3,35,42,49,52.4].findLastIndex(s=>sec>=s)
  if(n!==current){
   if(current===6){clearTimeout(timer);timer=0;phase=0;gsap.killTweensOf(cursors)}
   scenes.forEach((el,i)=>{el.classList.toggle('active',i===n);el.inert=i!==n})
@@ -401,12 +477,12 @@ function render(t,delta){
   const follow=1-Math.exp(-delta*.004);px+=(mx-px)*follow;py+=(my-py)*follow}
  form=still?chosen:mix(form,chosen,1-Math.exp(-delta*.0044))
  const enter=[0,10.3,15.5,25.6,28.3,35,41.55,48.5,52][n]
- const leave=[4.9,14.6,25.6,28.3,35,38.5,49.5,52.8,58][n]
+ const leave=[heroFadeEnd,14.6,25.6,28.3,35,38.5,49.5,52.8,58][n]
  const start=n?ramp(enter,enter+(n===4?1.52:1.04)):1,end=ramp(leave-1.08,leave)
  const el=scenes[n]
  el.style.opacity=still||n===3?1:start*(1-end)
  if(n===4&&!still)el.style.opacity=ramp(28.3,29.8)
- if(n===5&&sec>37&&!still)el.style.opacity=1-ramp(37.12,38.19)
+ if(n===5&&sec>37.1)el.style.opacity=1-ease((scrollAt(sec)-232)/((19+extra)*.1))
  if(n===0&&!still){
   const leaveHero=ramp(4,5.05)
   heroTitles.forEach((h,i)=>h.style.transform='translate3d('+((i?1:-1)*leaveHero*18)+'vw,'+(-leaveHero*6)+'vh,0)')
@@ -418,11 +494,12 @@ function render(t,delta){
   el.style.transform=still?'none':'translateY('+(-end*9)+'vh)'
   revealLibrary(still)
  }
- navBar.classList.toggle('hide',y>H*.36&&!navBar.matches(':focus-within,.open'))
  ticks.style.setProperty('--p',sec/56*100+'%')
  const warp=sec>37.1&&sec<42.95
+ if(warp)lensControls(clamp((scrollAt(sec)-232)/(19+extra)))
+ else if(manualPower||manualMode!==null){manualPower=manualMode=null;held=false}
  const needsCanvas=(!lens&&(sec<29.8||warp))||(lens?.pendingCards&&sec<29.8)
- const stamp=warp?[W,H,sec,effect,slider.value,px.toFixed(3),py.toFixed(3),velocity.toFixed(3)].join('/'):''
+ const stamp=warp?[W,H,devicePixelRatio,sec,effect,slider.value,px.toFixed(3),py.toFixed(3),velocity.toFixed(3)].join('/'):''
  const redraw=!warp||stamp!==lastWarp
  lastWarp=stamp
  if(redraw&&(painting||needsCanvas))ctx?.clearRect(0,0,W,H)
@@ -433,15 +510,8 @@ function render(t,delta){
  else impulse=mix(impulse,Math.tanh((sec-prev)*655/dt),1-Math.exp(-dt/46))
  if(sec<29.8)gallery(small,dt/1000,impulse)
  else{endStart();if(!warp)lens?.hide()}
- wallTitle.style.opacity=warp?ramp(38,38.8)*(1-ramp(40.9,42)):0
- if(warp&&!manualEffect&&!still){
-  const next=sec<39.05?3:sec<40.32?2:1
-  if(effect!==next){
-   effect=next
-   for(const [index,button] of [...modes.children].entries())button.setAttribute('aria-pressed',String(index===effect))
-  }
- }
- const visibleControls=!!lens&&sec>38&&sec<42
+ wallTitle.style.opacity=warp?ease(wallProgress/.09)*(1-ease((wallProgress-.92)/.08)):0
+ const visibleControls=warp&&sec<42
  if(effects.hidden===visibleControls)effects.hidden=!visibleControls
  if(visibleControls)effects.style.opacity=wallTitle.style.opacity
  if(warp&&redraw)wall()
@@ -511,15 +581,16 @@ let reel
 const thumbnails=[]
 function prepareReel(){
  reel=document.createElement('canvas')
- reel.width=800;reel.height=440;reel.hidden=true
+ const ratio=economy?1:Math.min(2,Math.max(1,Math.ceil(W*devicePixelRatio/1200)))
+ reel.width=800*ratio;reel.height=440*ratio;reel.hidden=true
  reel.setAttribute('aria-hidden','true')
  reel.style.cssText='width:800px;height:440px;border-radius:26px;pointer-events:none'
  canvas.after(reel)
- reel.getContext('2d',{alpha:false,willReadFrequently:true})
+ reel.getContext('2d',{alpha:false}).scale(ratio,ratio)
  for(const card of cards){
   const tile=document.createElement('canvas')
-  tile.width=100;tile.height=122
-  tile.getContext('2d',{alpha:false,willReadFrequently:true}).drawImage(card,0,0,100,122)
+  tile.width=100*ratio;tile.height=122*ratio
+  tile.getContext('2d',{alpha:false,willReadFrequently:true}).drawImage(card,0,0,tile.width,tile.height)
   thumbnails.push(tile)
  }
 }
@@ -554,13 +625,61 @@ const lenis=new Lenis({
 // Use one bounded clock for scrolling and deformation. GPU setup, tab
 // suspension or a long paint must not advance one of them by a whole beat.
 let motionClock=0
+// Avoid repeatedly writing the same DOM transforms while the camera is at rest.
+// Keep running the clock during typing, card motion, collaboration and the reel.
+let lastStage='',stageDpr=devicePixelRatio
+function stageIdle(){
+ if(lenis.isScrolling||current<0||sec<29.8||sec>=42&&sec<49.5||sec>=52||
+    !reduce.matches&&Math.abs(mx-px)+Math.abs(my-py)>.0005||velocity>.0005||Math.abs(impulse)>.0005){
+  lastStage=''
+  return false
+ }
+ const stamp=[scrollY,W,H,devicePixelRatio,trackHeight,reduce.matches,effect,slider.value,auto].join('/')
+ if(lastStage===stamp)return true
+ lastStage=stamp
+ return false
+}
 function tickGallery(t,dt){
+ if(document.hidden)return
+ if(stageDpr!==devicePixelRatio){stageDpr=devicePixelRatio;size()}
  const step=Math.min(34,Math.max(0,dt))
  motionClock+=step
  lenis.raf(motionClock)
- render(t,step)
+ if(!stageIdle())render(t,step)
 }
 gsap.ticker.add(tickGallery)
+// Track actual document movement, including inertia, touch and keyboard scroll.
+// The scene ticker can be idle before the header needs to return.
+let navTimer=0,navLast=0,navY=scrollY
+function showNav(){
+ clearTimeout(navTimer)
+ navTimer=0
+ navBar.classList.remove('hide')
+}
+function settleNav(){
+ const remaining=1500-(performance.now()-navLast)
+ if(remaining>0)navTimer=setTimeout(settleNav,remaining)
+ else showNav()
+}
+window.addEventListener('scroll',()=>{
+ const y=scrollY
+ if(y===navY)return
+ const up=y<navY
+ navY=y
+ // The hero is pinned. Its bounding rect stays on screen after it has faded.
+ if(up||y<=(trackHeight-H)*heroFraction){
+  if(navTimer)showNav()
+  return
+ }
+ if(navBar.classList.contains('open')||navBar.querySelector(':is(:focus-visible,select:open)'))return
+ navLast=performance.now()
+ if(!navTimer){
+  navBar.classList.add('hide')
+  navTimer=setTimeout(settleNav,1500)
+ }
+},{passive:true})
+navBar.addEventListener('focusin',showNav)
+window.addEventListener('pagehide',showNav)
 function menu(open){
  $('header').classList.toggle('open',open)
  $('#burger').setAttribute('aria-expanded',open)
@@ -587,6 +706,7 @@ render(0,0)
 // Paint the first scene before creating the GPU context and compiling shaders.
 startRenderer(cards,canvas,shots,renderer=>{
  if(!renderer)endStart()
+ lastStage=''
  lens=renderer
  lastWarp=''
 })

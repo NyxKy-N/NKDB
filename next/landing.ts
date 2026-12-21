@@ -28,10 +28,13 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
   let offset=0
   function measure(){offset=view.offsetTop}
   window.addEventListener('resize',measure)
+  const syncContrast=()=>frame.contentDocument?.documentElement?.classList.toggle('ws-contrast',root.classList.contains('ws-contrast'))
+  const appearance=new MutationObserver(syncContrast)
+  appearance.observe(root,{attributeFilter:['class']})
   Object.assign(frame,{nkLanding:{
     language:actions.language,
     change(lang:string){if(active&&['en','zh','it'].includes(lang))actions.change(lang)},
-    ready(){ready=true;clearTimeout(timeout)},
+    ready(){ready=true;clearTimeout(timeout);syncContrast()},
     preload,
     async prepare(){
       await preload()
@@ -59,6 +62,7 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
     active=false
     clearTimeout(timeout)
     window.removeEventListener('resize',measure)
+    appearance.disconnect()
     frame.remove()
     root.style.overflow=oldOverflow
     for(const layer of layers){

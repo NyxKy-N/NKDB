@@ -28,10 +28,6 @@ html[data-nk-motion] .ws-shell>section>header{margin-bottom:var(--nk-gap)}
 html[data-nk-motion] .ws-shell>section>header h1{margin-top:5px}
 html[data-nk-motion] .ws-shell aside hr{margin-block:14px}
 html[data-nk-motion] .ws-shell main .ws-row{gap:8px;align-items:center}
-html[data-nk-motion] .ws-shell main>.ws-tabs{margin:0;padding-block:4px 0}
-html[data-nk-motion] .ws-shell main>.ws-tabs:has(>:only-child){opacity:.9;font-size:12px;margin-bottom:12px}
-html[data-nk-motion] .ws-shell main>.ws-row:has(#query){display:flex;flex-wrap:wrap;margin-block:0 var(--nk-gap)}
-html[data-nk-motion] .ws-shell #query{flex:1 1 190px;width:auto;min-width:120px;max-width:440px;margin-inline-end:auto}
 html[data-nk-motion] .ws-shell main>.nk-project-actions{padding-bottom:var(--nk-gap);margin:0 0 var(--nk-gap);border-bottom:1px solid var(--line)}
 html[data-nk-motion] .nk-project-actions>.ws-er-import{display:contents}
 html[data-nk-motion] .nk-project-actions>.ws-fold{flex:0 0 auto}
@@ -40,11 +36,11 @@ html[data-nk-motion] .ws-shell .ws-cards article{border-radius:16px;box-shadow:n
 html[data-nk-motion] .ws-shell .ws-cards article .ws-row{flex-wrap:wrap}
 html[data-nk-motion] .ws-shell .ws-cards article h2{margin-block:6px 12px}
 html[data-nk-motion] .ws-shell .ws-cards article .ws-versions{padding-top:12px;margin-top:12px}
-html[data-nk-motion] .ws-er-import{padding:var(--nk-pad);border-color:var(--line);background:var(--panel);gap:12px}
-.nk-paper-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:var(--nk-pad);border:1px solid var(--line);background:var(--panel);border-radius:14px}
-.nk-paper-grid .ws-labeled{display:grid;gap:7px;min-width:0}
+html[data-nk-motion] .ws-shell main>.ws-er-import{margin-bottom:8px;padding:0;border:0;background:transparent;gap:12px}
+.nk-paper-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:var(--nk-pad) 0}
+.nk-paper-grid .ws-labeled{margin:0;display:grid;gap:7px;min-width:0}
 html[data-nk-motion] .ws-shell .nk-paper-grid :is(input,select){width:100%;margin:0;min-width:0;max-width:none;box-sizing:border-box}
-html[data-nk-motion] .ws-shell .nk-paper-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 20px;justify-content:flex-end}
+html[data-nk-motion] .ws-shell .nk-paper-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 24px;justify-content:flex-end}
 html[data-nk-motion] .workspace-prefs>details,html[data-nk-motion] .workspace-prefs>section{padding-block:14px}
 html[data-nk-motion] .workspace-prefs>.ws-row{align-items:center;gap:10px}
 html[data-nk-motion] .workspace-prefs .ws-toggle{min-width:0}

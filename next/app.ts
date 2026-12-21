@@ -2,6 +2,7 @@ import {installSharedView,sharedView,leaveView,restoreView} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
 import {bindFileMenus} from './file-menus'
+import {workspaceTour,replayTour} from './workspace-tour'
 import {welcome} from './welcome'
 import {mountLanding} from './landing'
 type Route=ReturnType<ReturnType<typeof createRouter>['parseRoute']>
@@ -196,6 +197,17 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       actions: [{ label: '完成', primary: true, onClick: function (close) { close(); } }]
     });
     m.addEventListener('click', function (e) {
+      if((e.target as Element).closest('[data-workspace-tour]')){
+        document.addEventListener('ddb:modal-close',()=>{
+          if(location.hash==='#/tools/projects')workspaceTour(WS.t,true)
+          else{
+            replayTour()
+            location.hash='#/tools/projects'
+          }
+        },{once:true})
+        m.querySelector<HTMLButtonElement>('[data-close]')?.click()
+        return
+      }
       const ab = (e.target as Element).closest('[data-set-accent]');
       if (ab) {
         const nextAccent = ab.getAttribute('data-set-accent')!;
@@ -269,6 +281,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
           prevRouteKey=projects.key
           window.nkMotion?.route(projects.key)
           view.focus({preventScroll:true})
+          workspaceTour(WS.t)
         }
       })
       return
@@ -657,6 +670,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     restoreView(route.key)
     sharedView(route.key)
     prevRouteKey = route.key;
+    workspaceTour(WS.t)
   }
 
 
@@ -668,6 +682,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     e.preventDefault();
     openSettings(t);
   });
+
+  document.addEventListener('pointerdown',e=>{
+    if(document.body.dataset.route!=='projects')return
+    const menu=document.querySelector<HTMLDetailsElement>('.nk-export[open]')
+    if(menu&&!menu.contains(e.target as Node))menu.open=false
+  },true)
 
   /* language switch (home capsule + workspace header): one shared control */
   function syncLangChips() {

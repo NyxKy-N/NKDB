@@ -55,18 +55,6 @@ const {t}=WS
     };
     a.click();
   };
-  const tips:Record<Key,[string,string,string]> = {
-    projects: [
-      'Open a workspace or create one for your four tools.',
-      'Apri un workspace o creane uno per i quattro strumenti.',
-      '打开或新建工作区，在四个工具之间切换。',
-    ],
-    report: [
-      'Preview the project and use Print to save a PDF.',
-      'Controlla il progetto e usa Stampa per salvare un PDF.',
-      '预览项目报告，通过打印保存 PDF。',
-    ],
-  };
 const importReport=(file:File,parsed?:unknown)=>reportFrom(file,parsed,{
   t,load:WS.load,check:WS.check,parse:raw=>DDB_ER_IMPORT(raw),create:WS.create
 })
@@ -102,7 +90,7 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     lastProject=WS.id
     if(old)render(null,old)
     workspace(root,key,Object.entries(WS.modules).map(([id,f])=>[id,f()]),
-      WS.current().name,t('Workspace','Spazio di lavoro','工作区'),t(...tips[key]),DEEPDB_VERSION)
+      WS.current().name,DEEPDB_VERSION)
     const active=root.querySelector<HTMLElement>('aside a.current')
     active?.scrollIntoView({block:'nearest',inline:'nearest'})
     const main=root.querySelector('main')!

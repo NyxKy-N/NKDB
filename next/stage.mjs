@@ -69,15 +69,15 @@ async function prepare(){
   for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
     cpSync('../'+name,out+'/'+name,{recursive:true})
   const landing=out+'/assets/landing'
-  for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css'])
+  for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css','language.css','glass.css'])
     cpSync('../preview-motion/'+name,landing+'/'+name)
   for(const name of ['gsap/dist/gsap.min.js','gsap/dist/ScrollTrigger.min.js','lenis/dist/lenis.min.js','lenis/LICENSE'])
     cpSync('node_modules/'+name,landing+'/vendor/'+name)
   const html=readFileSync('../preview-motion/index.html','utf8')
     .replaceAll('src=node_modules/','src=vendor/')
-    .replaceAll('=shots/','=../img/shots/')
-  writeFileSync(landing+'/index.html',html)
+  cpSync('../preview-motion/hd',landing+'/hd',{recursive:true})
   const version=JSON.parse(readFileSync('package.json','utf8')).version
+  writeFileSync(landing+'/index.html',html.replace('<html ',`<html data-version="${version}" `))
   writeFileSync(out+'/assets/js/version.js',`self.DEEPDB_VERSION = '${version}'; self.NKDB_NEXT=true;\n`)
   if(existsSync('geometry/relax.wasm'))cpSync('geometry/relax.wasm',out+'/assets/js/relax.wasm')
   cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
@@ -116,6 +116,8 @@ async function prepare(){
   const [preload]=await compile('room-preload.ts')
   const boot=out+'/assets/js/boot.js'
   writeFileSync(boot,preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
+  const theme=out+'/assets/css/theme.css'
+  writeFileSync(theme,[theme,landing+'/language.css','controls.css',landing+'/glass.css'].map(f=>readFileSync(f,'utf8')).join('\n'))
   await packShell(out)
   const index=out+'/index.html'
   writeFileSync(index,readFileSync(index,'utf8').replace('<body>',()=>'<body>\n'+readFileSync('welcome.html','utf8')))
@@ -127,7 +129,9 @@ async function prepare(){
   const {categories,titles,...release}=entry
   release.changes=text('en').map((text,i)=>({category:categories[i],text}))
   release.translations=Object.fromEntries(Object.entries(titles).map(([lang,title])=>[lang,{title,changes:text(lang)}]))
-  catalog.releases=[release,...catalog.releases.filter(r=>r.version!==release.version)]
+  const patch=JSON.parse(readFileSync('release-patch.json','utf8'))
+  if(patch.version!==version)throw Error('Missing changelog for '+version)
+  catalog.releases=[patch,release,...catalog.releases.filter(r=>r.version!==release.version&&r.version!==patch.version)]
   writeFileSync(history,JSON.stringify(catalog))
   writeFileSync(out+'/assets/data/offline-history.js','window.NKOfflineHistory = '+JSON.stringify(catalog)+';')
 }

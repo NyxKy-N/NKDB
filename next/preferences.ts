@@ -101,6 +101,7 @@ const PreferencesPanel=defineComponent({
     return ()=>h(Fragment,[
       h(MotionSettings),
       fold(t('How to use','Guida all’uso','使用指南'),h('div',{class:'ws-guide'},[
+        h('button',{'data-workspace-tour':''},t('Workspace tour','Guida al workspace','工作区新手教学')),
         h('div',{class:'ws-row'},step.value<0?[h('button',{onClick:()=>go(0)},t('Start walkthrough','Avvia guida','逐步演示'))]:[
           h('button',{disabled:!step.value,onClick:()=>go(step.value-1)},t('Back','Indietro','上一步')),
           h('span',[(step.value+1)+' / '+guide.length]),
@@ -114,12 +115,12 @@ const PreferencesPanel=defineComponent({
         ...toggles.map(([key,label])=>h('label',{key,class:'ws-toggle'},[
           h('input',{type:'checkbox','data-pref':key,checked:!!prefs[key],onInput:(e:Event)=>toggle(key,e)}),label])),
         h('div',{class:'ws-row'},[
-          h('label',{for:'font'},t('Text size','Dimensione testo','文字大小')),
+          h('label',{for:'font'},[t('Text size','Dimensione testo','文字大小'),
           h('input',{id:'font',type:'range',min:12,max:21,value:Number(prefs.font)||14,
-            onInput:(e:Event)=>{prefs.font=(e.currentTarget as HTMLInputElement).valueAsNumber;save()}}),
-          h('label',{for:'bg'},t('Canvas','Tela','画布底色')),
+            onInput:(e:Event)=>{prefs.font=(e.currentTarget as HTMLInputElement).valueAsNumber;save()}})]),
+          h('label',{for:'bg'},[t('Canvas','Tela','画布底色'),
           h('input',{id:'bg',type:'color',value:prefs.bg||'#fafafc',
-            onInput:(e:Event)=>{prefs.bg=(e.currentTarget as HTMLInputElement).value;save()}}),
+            onInput:(e:Event)=>{prefs.bg=(e.currentTarget as HTMLInputElement).value;save()}})]),
           h('button',{'data-do':'focus',onClick:focus},t('Focus · Esc','Focus · Esc','专注 · Esc')),
           h('button',{'data-do':'full',onClick:full},t('Fullscreen','Schermo intero','全屏'))
         ])

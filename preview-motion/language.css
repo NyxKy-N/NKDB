@@ -1,0 +1,52 @@
+/* Native keyboard handling, typeahead and system pickers remain available. */
+:is(header select.nk-language,:where(#nk-welcome) select.nk-language,select:where(#outlang)){
+  width:auto; min-width:0; max-width:100%; min-height:36px;
+  padding:7px 30px 7px 12px; margin:0;
+  color:var(--ink,#211f2a); background:var(--panel,#fff);
+  border:1px solid var(--border,#dedde6); border-radius:11px;
+  font:550 14px/1.35 system-ui,sans-serif; letter-spacing:normal;
+  appearance:none; cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 51%,currentColor 51% 69%,transparent 70%),
+    linear-gradient(135deg,transparent 31%,currentColor 32% 49%,transparent 50%);
+  background-repeat:no-repeat;
+  background-size:5px 5px;
+  background-position:right 15px center,right 10px center
+}
+:is(.nk-language,#outlang):focus-visible{
+  outline:2px solid var(--accent,#7042d9);outline-offset:3px
+}
+@supports (appearance:base-select){
+  :is(header select.nk-language,:where(#nk-welcome) select.nk-language,select:where(#outlang)),
+  :is(select.nk-language,select#outlang)::picker(select){appearance:base-select}
+  :is(header select.nk-language,:where(#nk-welcome) select.nk-language,select:where(#outlang)){
+    display:inline-flex;align-items:center;justify-content:space-between;
+    gap:10px;padding-inline:12px;background-image:none
+  }
+  :is(.nk-language,#outlang)::picker-icon{
+    content:'';width:6px;height:6px;border:solid currentColor;
+    border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);opacity:.72
+  }
+  :is(.nk-language,#outlang):open::picker-icon{transform:translateY(2px) rotate(225deg)}
+  :is(.nk-language,#outlang)::picker(select){
+    min-width:148px;margin-block:7px;padding:5px;border-radius:15px;
+    background:var(--panel,#fff);color:var(--ink,#211f2a);
+    border:1px solid var(--border,#dedde6);box-shadow:0 12px 32px #2115341a
+  }
+  :is(.nk-language,#outlang) option{
+    display:flex;align-items:center;gap:12px;justify-content:space-between;
+    padding:9px 11px;border-radius:10px;font:500 14px/1.5 system-ui,sans-serif
+  }
+  :is(.nk-language,#outlang) option:checked{
+    background:var(--brand-selected,#eee9fc);color:var(--accent,#6333c6);font-weight:650
+  }
+  :is(.nk-language,#outlang) option:hover{background:var(--surface-2,#f3f1f8)}
+  :is(.nk-language,#outlang) option:focus-visible{outline:2px solid var(--accent,#7042d9);outline-offset:-2px}
+  :is(.nk-language,#outlang) option::checkmark{order:2}
+  header .nk-language option::after{order:1;color:#696575;font-size:12px}
+  header .nk-language option:lang(en)::after{content:'English'}
+  header .nk-language option:lang(it)::after{content:'Italiano'}
+  header .nk-language option:lang(zh)::after{content:'简体中文'}
+}
+@media(forced-colors:active){
+  :is(header select.nk-language,:where(#nk-welcome) select.nk-language,select:where(#outlang)){appearance:auto;background-image:none}
+}

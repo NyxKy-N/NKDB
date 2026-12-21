@@ -540,13 +540,6 @@ function controls(c:Board){
       attrs,
       !!state.selectedAttr,
     );
-    hint(
-      t(
-        'Select an attribute to rotate its label.',
-        'Seleziona un attributo per ruotarne l’etichetta.',
-        '选中属性后可切换名称方向。',
-      ),
-    );
     toggle(
       'fan',
       t('Spread attributes in a fan', 'Disponi gli attributi a ventaglio', '扇形排列属性'),
@@ -573,13 +566,6 @@ function controls(c:Board){
       h('select',{value:config.lines||'straight',onChange:(e:Event)=>{
         config.lines=(e.target as HTMLSelectElement).value;saveConfig();edges()
       }},['straight','curve','elbow','avoid'].map((value,i)=>h('option',{value},choices[i]))))
-    hint(
-      t(
-        'Hold Space and drag to pan. Press Esc to exit presentation.',
-        'Trascina con Spazio per spostare la vista. Esc per uscire dalla presentazione.',
-        '按住空格拖动画布，按 Esc 退出演示。',
-      ),
-    );
     group(t('Export', 'Esporta', '导出'));
     heading(t('PNG image', 'Immagine PNG', 'PNG 图片'));
     toggle('transparent', t('Transparent background', 'Sfondo trasparente', '透明背景'));

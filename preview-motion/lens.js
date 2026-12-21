@@ -13,7 +13,11 @@ function makeRenderer(cards,surface,screen){
   gl_Position=position;
   v=tile;effect=optical;
  }`
- const fragment=`
+ const derivatives=gl.getExtension('OES_standard_derivatives')
+ const explicit=derivatives&&gl.getExtension('EXT_shader_texture_lod')
+ const aniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic')
+ const fragment=(derivatives?'#extension GL_OES_standard_derivatives : enable\n':'')+
+ (explicit?'#extension GL_EXT_shader_texture_lod : enable\n':'')+`
  precision highp float;
  varying vec4 v;
  varying vec2 effect;
@@ -26,13 +30,15 @@ function makeRenderer(cards,surface,screen){
   return (vec2(mod(id,4.),floor(id*.25))+clamp(f,.006,.994))*.25;
  }
  vec3 pattern(vec2 q){
+  ${explicit?'vec2 dx=dFdx(q)*.25,dy=dFdy(q)*.25;':''}
   float col=floor(q.x);
   q.y+=motion.x*mix(-.36,.36,mod(col,2.));
   float id=mod(col*5.+floor(q.y),16.);
   vec2 local=fract(q);
   vec2 d=min(local,1.-local);
-  float mask=smoothstep(.011,.015,min(d.x,d.y));
-  return mix(vec3(.065,.052,.082),texture2D(atlas,coords(id,local)).rgb,mask);
+  float aa=${explicit?'clamp(max(length(dx),length(dy))*2.,.0004,.01)':'.002'};
+  float mask=smoothstep(.013-aa,.013+aa,min(d.x,d.y));
+  return mix(vec3(.065,.052,.082),${explicit?'texture2DGradEXT(atlas,coords(id,local),dx,dy)':'texture2D(atlas,coords(id,local))'}.rgb,mask);
  }
  void main(){
   if(!wall){
@@ -40,10 +46,11 @@ function makeRenderer(cards,surface,screen){
    vec2 local=v.xy;
    vec2 d=abs(local-.5)-.482;
    float edge=length(max(d,0.))+min(max(d.x,d.y),0.)-.018;
-   float a=v.w*(1.-smoothstep(-.009,.0,edge));
-   vec2 shift=(local-.5)*effect.x*1.12;
+   float aa=${derivatives?'clamp(fwidth(edge)*1.1,.0006,.03)':'.004'};
+   float a=v.w*(1.-smoothstep(-aa,.0,edge));
+   vec2 shift=(local-.5)*effect.x*.85;
    vec2 uv=coords(id,local);
-   float blur=clamp(effect.x*20.-.24,0.,2.05);
+   float blur=clamp(effect.x*7.-.12,0.,.58);
    vec3 c=texture2D(atlas,uv,blur).rgb;
    if(effect.x>.002){
     c.r=texture2D(atlas,coords(id,local+shift),blur).r;
@@ -62,7 +69,7 @@ function makeRenderer(cards,surface,screen){
   float r2=dot(r,r);
   float wave=sin(t*2.35-.85);
   float mode=control.x;
-  float power=mode<.5?0.:control.y*motion.y;
+  float power=smoothstep(0.,1.,mode)*control.y*motion.y;
   // The lens opens and then inverts while the central sheet stays legible.
   float focus=sin(t*1.71+.35);
   float prism=smoothstep(1.,2.,mode),curved=smoothstep(2.,3.,mode);
@@ -90,7 +97,7 @@ function makeRenderer(cards,surface,screen){
  for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
   const shader=gl.createShader(type)
   gl.shaderSource(shader,src);gl.compileShader(shader)
-  gl.attachShader(program,shader)
+  gl.attachShader(program,shader);gl.deleteShader(shader)
  }
  gl.linkProgram(program)
  if(!gl.getProgramParameter(program,gl.LINK_STATUS))return null
@@ -121,25 +128,76 @@ function makeRenderer(cards,surface,screen){
   gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,count,gl.FLOAT,false,40,offset)
  }
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
- gl.bindTexture(gl.TEXTURE_2D,gl.createTexture())
- for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE)
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+ const target=gl.TEXTURE_2D
+ const maxSide=gl.getParameter(gl.MAX_TEXTURE_SIZE)
+ const filter=aniso?Math.min(4,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)):1
+ function allocate(tile){
+  const texture=gl.createTexture()
+  gl.bindTexture(target,texture)
+  for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(target,key,gl.CLAMP_TO_EDGE)
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+  if(aniso&&!screen.economy)gl.texParameterf(target,aniso.TEXTURE_MAX_ANISOTROPY_EXT,filter)
+  gl.texImage2D(target,0,gl.RGBA,tile*4,tile*4,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+  return texture
+ }
+ function upload(card,i){
+  gl.texSubImage2D(target,0,i%4*card.width,(i>>2)*card.height,gl.RGBA,gl.UNSIGNED_BYTE,card)
+  card.close?.()
+ }
+ let active,upgrade=false
+ // Rasterise one vector tile at a time. Never bind an incomplete atlas to a draw.
+ function refine(shots,labels){
+  let pending,i=0
+  function done(){
+   if(pending)gl.deleteTexture(pending)
+   gl.bindTexture(target,active)
+   for(const image of shots)image.close?.()
+  }
+  function tile(){
+   if(typeof document!=='undefined'&&document.hidden){
+    document.addEventListener('visibilitychange',tile,{once:true});return
+   }
+   if(gl.isContextLost()){done();return}
+   try{
+    if(!pending)pending=allocate(1024)
+    else gl.bindTexture(target,pending)
+    const sheet=buildCovers(shots,1024,labels,i)[i]
+    upload(sheet,i++)
+    sheet.width=sheet.height=1
+    if(i===16){
+     gl.generateMipmap(target)
+     if(gl.getError()===gl.NO_ERROR){
+      gl.deleteTexture(active);active=pending;pending=null
+      screen.refined?.()
+     }
+     done()
+    }else{
+     gl.bindTexture(target,active)
+     if(typeof requestIdleCallback==='function')requestIdleCallback(tile,{timeout:160})
+     else setTimeout(tile,24)
+    }
+   }catch{done()}
+  }
+  tile()
+ }
  const [motion,aspect,speed,wall]=['motion','aspect','velocity','wall'].map(n=>gl.getUniformLocation(program,n))
  const control=gl.getUniformLocation(program,'control')
  let dirty=true
  function prepare(w,h,isWall=false){
   if(gl.isContextLost())return false
   if(dirty){
-   const atlas=typeof OffscreenCanvas==='function'?new OffscreenCanvas(2048,2048):document.createElement('canvas')
-   atlas.width=atlas.height=2048
-   const c=atlas.getContext('2d',{alpha:false,willReadFrequently:true})
-   cards.forEach((card,i)=>c.drawImage(card,i%4*512,(i>>2)*512,512,512))
-   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas)
-   gl.generateMipmap(gl.TEXTURE_2D)
-   for(const c of cards)c.close?.()
+   active=allocate(cards[0].width)
+   cards.forEach(upload)
+   gl.generateMipmap(target)
+   if(gl.getError()!==gl.NO_ERROR)return false
    dirty=false
   }
-  const scale=Math.min(screen.dpr,1.5,(isWall?1560:2048)/Math.max(w,h))
+  const scale=Math.min(screen.dpr,3,Math.min(maxSide,4096)/Math.max(w,h),
+    Math.sqrt((screen.economy?2.1e6:8.3e6)/(w*h)))
+  if(!upgrade&&!screen.economy&&maxSide>=4096&&Math.max(w,h)*scale>=1700){
+   upgrade=true;screen.upgrade()
+  }
   if(surface.width!==Math.round(w*scale)||surface.height!==Math.round(h*scale)){
    surface.width=Math.round(w*scale);surface.height=Math.round(h*scale)
    gl.viewport(0,0,surface.width,surface.height)
@@ -155,6 +213,7 @@ function makeRenderer(cards,surface,screen){
   if(isWall)gl.enable(gl.BLEND)
  }
  return {
+  refine,
   wall(w,h,t,f,x,y,v,mode,amount){
    if(!prepare(w,h,true))return false
    for(let i=0;i<4;i++){
@@ -218,16 +277,20 @@ async function startRenderer(cards,anchor,images,activate){
   return canvas
  }
  const local=()=>{
-  const canvas=create(),screen={dpr:devicePixelRatio}
+  const canvas=create(),screen={dpr:devicePixelRatio,economy,upgrade:()=>engine.refine(images,names),
+    refined(){lastStage=lastWarp=''}}
   const engine=makeRenderer(cards,canvas,screen)
   if(!engine){canvas.remove();activate(null);return}
+  addEventListener('pagehide',e=>{
+   if(!e.persisted)canvas.getContext('webgl')?.getExtension('WEBGL_lose_context')?.loseContext()
+  },{once:true})
   function draw(mode,args){
    screen.dpr=devicePixelRatio
    const ok=engine[mode](...args)
    canvas.hidden=!ok
    return ok
   }
-  activate({cards:(...args)=>draw('cards',args),wall:(...args)=>draw('wall',args),hide:()=>canvas.hidden=true})
+  activate({cards:(...args)=>draw('cards',args),wall:(...args)=>draw('wall',args),hide(){if(!canvas.hidden)canvas.hidden=true}})
  }
  if(!window.Worker||!window.createImageBitmap||!HTMLCanvasElement.prototype.transferControlToOffscreen)return local()
  const canvas=create()
@@ -252,13 +315,29 @@ async function startRenderer(cards,anchor,images,activate){
  try{
   worker=new Worker('gallery-worker.js')
   worker.onerror=fallback
+  addEventListener('pagehide',e=>{if(!e.persisted){failed=true;worker.terminate()}})
   worker.onmessage=({data})=>{
    if(failed)return
    if(data==='failed')return fallback()
+   if(data==='refined'){lastStage=lastWarp='';return}
+   if(data==='upgrade'){
+    // Transfer only the centre crop used on the print, never full 2x screens.
+    const crops=images.map(img=>{
+     const h=img.naturalHeight,w=Math.round(h*.91)
+     return createImageBitmap(img,Math.round((img.naturalWidth-w)/2),0,w,h,
+      {resizeWidth:932,resizeHeight:1024,resizeQuality:'high'})
+    })
+    Promise.allSettled(crops).then(results=>{
+     const shots=results.filter(item=>item.status==='fulfilled').map(item=>item.value)
+     if(!failed&&shots.length===images.length)worker.postMessage({kind:'hd',shots,labels:names},shots)
+     else shots.forEach(s=>s.close())
+    })
+    return
+   }
    if(data==='ready'){
     activate({worker:true,get pendingCards(){return canvas.hidden},
      cards:(...args)=>{send('cards',args);return !canvas.hidden},wall:(...args)=>send('wall',args),
-     hide(){mode='';pending=null;canvas.hidden=true}})
+     hide(){if(mode){mode='';pending=null;canvas.hidden=true}}})
     return
    }
    if(data===mode&&sentEpoch===epoch)canvas.hidden=false
@@ -271,6 +350,6 @@ async function startRenderer(cards,anchor,images,activate){
   }
   const bitmaps=await Promise.all(cards.map(card=>createImageBitmap(card)))
   const surface=canvas.transferControlToOffscreen()
-  worker.postMessage({kind:'init',bitmaps,surface,dpr:devicePixelRatio},[surface,...bitmaps])
+  worker.postMessage({kind:'init',bitmaps,surface,economy,dpr:devicePixelRatio},[surface,...bitmaps])
  }catch{fallback()}
 }

@@ -11,19 +11,21 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   header.textContent=t('Layout preview','Anteprima disposizione','布局预览')
   dialog.setAttribute('aria-label',header.textContent)
   const controls=document.createElement('div')
-  controls.className='ws-row'
+  controls.className='nk-layout-controls'
   const mode=document.createElement('select')
   mode.ariaLabel=t('Layout','Disposizione','布局')
   const names=[t('Smart','Intelligente','智能'),t('Hierarchy','Gerarchica','层级'),t('Horizontal','Orizzontale','横向'),t('Vertical','Verticale','纵向'),t('Compact','Compatta','紧凑'),t('Radial','Radiale','放射')]
   ;['smart','hierarchy','horizontal','vertical','compact','radial'].forEach((value,i)=>mode.add(new Option(names[i],value)))
   const selection=document.createElement('label'),only=document.createElement('input')
   only.type='checkbox';only.disabled=!selected.length
+  selection.className='nk-selection'
   selection.append(only,t('Selection only','Solo selezione','仅选区'))
   const range=document.createElement('input'),label=document.createElement('label')
   range.type='range';range.min='75';range.max='200';range.step='5';range.value='100'
+  label.className='nk-spacing'
   label.append(t('Spacing','Spaziatura','间距'),range)
   const sheet=document.createElement('canvas')
-  sheet.width=940;sheet.height=500;sheet.style.cssText='display:block;width:100%;margin:1em 0;background:var(--canvas)'
+  sheet.width=940;sheet.height=500;sheet.className='nk-plan'
   const summary=document.createElement('p'),ok=document.createElement('button'),cancel=document.createElement('button')
   ok.className=cancel.className='btn';ok.textContent=t('Apply','Applica','应用');cancel.textContent=t('Cancel','Annulla','取消')
   const percent=document.createElement('output')
@@ -39,7 +41,11 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   dialog.setAttribute('aria-describedby',summary.id)
   sheet.setAttribute('aria-hidden','true')
   controls.append(mode,label,selection)
-  dialog.append(header,controls,sheet,summary,ok,cancel)
+  const actions=document.createElement('div')
+  actions.className='nk-layout-actions'
+  ok.classList.add('nk-confirm')
+  actions.append(summary,cancel,ok)
+  dialog.append(header,controls,sheet,actions)
   document.body.append(dialog)
   let worker:Worker|undefined,proposal:Position[]=[]
   const signature=JSON.stringify(model)
@@ -74,7 +80,7 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     ctx.resetTransform();ctx.clearRect(0,0,940,500)
     ctx.translate(470,250);ctx.scale(scale,scale);ctx.translate(-(x1+x2)/2,-(y1+y2)/2)
     const byId=new Map(bounds.map(n=>[n.id,n]))
-    ctx.strokeStyle=ink;ctx.globalAlpha=.4;ctx.lineWidth=1/scale
+    ctx.strokeStyle=ink;ctx.globalAlpha=.5;ctx.lineWidth=2/scale
     ctx.beginPath()
     for(const rel of model.relationships){
       const a=byId.get(rel.id)!
@@ -84,9 +90,18 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
       }
     }
     ctx.stroke();ctx.globalAlpha=1
-    for(const n of bounds){
+    for(let i=0;i<bounds.length;i++){
+      const n=bounds[i]
       ctx.fillStyle=map.has(n.id)?accent:ink
-      ctx.fillRect(n.x,n.y,Math.max(1/scale,n.w),Math.max(1/scale,n.h))
+      const w=Math.max(2/scale,n.w),h=Math.max(2/scale,n.h)
+      if(i>=model.entities.length){
+        ctx.beginPath()
+        ctx.moveTo(n.x+w/2,n.y);ctx.lineTo(n.x+w,n.y+h/2)
+        ctx.lineTo(n.x+w/2,n.y+h);ctx.lineTo(n.x,n.y+h/2)
+        ctx.closePath();ctx.fill()
+      }else if(ctx.roundRect){
+        ctx.beginPath();ctx.roundRect(n.x,n.y,w,h,Math.min(w/6,h/5));ctx.fill()
+      }else ctx.fillRect(n.x,n.y,w,h)
     }
     if(remaining&&dialog.open)frame=requestAnimationFrame(tick)
     }
