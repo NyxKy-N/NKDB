@@ -16,7 +16,7 @@ for(const anchor of all('[data-app]')){
 }
 if(hosted){
  document.body.classList.add('hosted')
- for(const anchor of all('a[href^="https:"]')){anchor.target='_blank';anchor.rel='noopener'}
+ for(const anchor of all('a[href^="https:"]:not([data-app])')){anchor.target='_blank';anchor.rel='noopener'}
 }
 
 let libraryWords=[]

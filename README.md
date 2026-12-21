@@ -1,6 +1,6 @@
 # NKDB · Database Design Toolkit
 
-> Author: **NyxKy** · AI helpers: **DeepSeek, GPT and Gemini** · Web: <https://deepdbweb.vercel.app/#/>
+> Author: **NyxKy** · AI helpers: **DeepSeek, GPT and Gemini** · Web: <https://nkdbweb.vercel.app/#/>
 
 A **pure-static** database-design teaching site, modelled on the tool set of [designerdb.io](https://designerdb.io/#tools):
 ER modelling, NoSQL document modelling, relational-algebra expressions and an ER → relational-schema translator.
@@ -8,7 +8,7 @@ The interface is available in **English, 中文 and Italiano**, with light, dark
 
 ## NKDB 4.0
 
-Open the [web app](https://deepdbweb.vercel.app/#/) or [download the 4.0.0 release](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.0). Export your projects in 3.x first. Keep your original data until you have verified the imported workspace, history and attachments. Use the same browser profile and site address for a web upgrade. Close 3.x before opening the new desktop app. Install 4.0 manually. The older Electron updater does not install Tauri packages.
+Open the [web app](https://nkdbweb.vercel.app/#/) or [download the 4.0.0 release](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.0). Export your projects in 3.x first. Keep your original data until you have verified the imported workspace, history and attachments. Use the same browser profile and site address for a web upgrade. Close 3.x before opening the new desktop app. Install 4.0 manually. The older Electron updater does not install Tauri packages.
 
 The web client uses Vue 3, TypeScript and Vite. Run the following in the repository root with Node 22.12+ and serve `next/dist`. The root HTML and assets are inputs for the build. The [3.x maintenance branch](https://github.com/NyxKy-N/NKDB/tree/backup/3.x) preserves the previous release.
 
@@ -19,7 +19,7 @@ npm ci --prefix next
 npm --prefix next run build
 ```
 
-Drafts and history stay in local storage by default. Joining a room, sharing previews or using private backups sends data over the network. The first visit shows a multilingual migration guide. Reopen it under [Changelog](https://deepdbweb.vercel.app/#/changelog/4.0.0).
+Drafts and history stay in local storage by default. Joining a room, sharing previews or using private backups sends data over the network. The first visit shows a multilingual migration guide. Reopen it under [Changelog](https://nkdbweb.vercel.app/#/changelog/4.0.0).
 
 ## Home
 

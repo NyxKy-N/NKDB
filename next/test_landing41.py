@@ -40,6 +40,7 @@ with sync_playwright() as pw:
         page.go_back()
         landing.locator('#intro.active').wait_for()
         assert landing.locator('select').input_value()=='IT'
+        assert landing.locator('header .pill').get_attribute('target')=='_top'
         landing.locator('header .pill').click()
         page.locator('#sort').wait_for()
         page.goto(base+'#/classic')

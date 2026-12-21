@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v16-':'-v14-') + (self.NKDB_EDITION || 'standard');
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v17-':'-v14-') + (self.NKDB_EDITION || 'standard');
 const shell = [
   ...(self.NKDB_NEXT ? [
     'index.html','main.js','gallery.js','covers.js','gallery-worker.js','lens.js',
