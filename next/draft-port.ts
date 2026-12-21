@@ -21,16 +21,23 @@ const limit=64*1024*1024
 const large=1024*1024
 function checksum(bytes:Uint8Array){
   let a=1,b=0
-  for(let i=0;i<bytes.length;i++){a=(a+bytes[i])%65521;b=(b+a)%65521}
+  // Adler-32 can reduce both sums once per bounded block. Preserve
+  // the existing unsigned checksum and compressed slot format.
+  for(let i=0;i<bytes.length;){
+    const end=Math.min(i+5552,bytes.length)
+    for(;i<end;i++){a+=bytes[i];b+=a}
+    a%=65521;b%=65521
+  }
   return (b*65536+a).toString(16)
 }
 function encode(text:string){
   const bytes=new TextEncoder().encode(text)
   if(bytes.length>limit)throw Error('Draft too large')
   const data=deflateSync(bytes,{level:1})
-  let base=''
+  const native=data as Uint8Array & {toBase64?:()=>string}
+  let base=native.toBase64?.()??''
   // Chunks are multiples of three so only the last may contain padding.
-  for(let i=0;i<data.length;i+=24576)
+  if(!base)for(let i=0;i<data.length;i+=24576)
     base+=btoa(String.fromCharCode(...data.subarray(i,i+24576)))
   return prefix+bytes.length+':'+checksum(bytes)+':'+base
 }
@@ -38,8 +45,14 @@ function decode(raw:string){
   const [length,hash,data,extra]=raw.slice(prefix.length).split(':')
   const n=Number(length)
   if(!Number.isSafeInteger(n)||n<=0||n>limit||!data||extra!==undefined)throw Error('Invalid compressed draft')
-  const binary=atob(data),input=new Uint8Array(binary.length)
-  for(let i=0;i<input.length;i++)input[i]=binary.charCodeAt(i)
+  const native=Uint8Array as typeof Uint8Array & {fromBase64?:(value:string)=>Uint8Array}
+  let input:Uint8Array
+  if(native.fromBase64)input=native.fromBase64(data)
+  else{
+    const binary=atob(data)
+    input=new Uint8Array(binary.length)
+    for(let i=0;i<input.length;i++)input[i]=binary.charCodeAt(i)
+  }
   const bytes=inflateSync(input,{out:new Uint8Array(n+1)})
   if(bytes.length!==n||checksum(bytes)!==hash)throw Error('Damaged draft')
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes)

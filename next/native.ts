@@ -1,10 +1,10 @@
-import {invoke,isTauri} from '@tauri-apps/api/core'
+import {nativeStorage} from './platform-storage'
 import {h,render} from 'vue'
 type Project={name:string,format:string,data:object}
 type WSApi={t:(en:string,it:string,zh:string)=>string,create:(name:string,project:Project)=>Promise<string>}
-type RecordRow=[string,string,string]
 
-if(isTauri()){
+if(nativeStorage){
+  const backend=nativeStorage
   const ws=(window as unknown as {WS:WSApi}).WS
   const t=ws.t
   // The workspace owns ordering. Never convert a rejected backup into a saved version.
@@ -12,21 +12,21 @@ if(isTauri()){
   const warn=()=>alert(t('Local backup failed. Export a copy.','Backup locale non riuscito. Esporta una copia.','本机备份失败，请导出副本。'))
   Object.assign(window,{nkStore(id:string,project:Project){
     const payload=JSON.stringify(project)
-    const write=invoke<void>('store_project',{id,payload})
+    const write=pending.then(()=>backend.store(id,payload))
     pending=write.catch(()=>{})
     return write
   }})
   async function browse(){
     try{
       await pending
-      const rows=await invoke<RecordRow[]>('list_projects')
+      const rows=await backend.list()
       const dialog=document.createElement('dialog')
       dialog.className='ws-dialog'
       const close=()=>dialog.close()
       dialog.onclose=()=>{render(null,dialog);dialog.remove()}
       const restore=async(id:string)=>{
         try{
-          const obj=JSON.parse(await invoke<string>('read_project',{id}))
+          const obj=JSON.parse(await backend.read(id))
           await ws.create(obj.name+t(' (copy)',' (copia)','（副本）'),obj)
           close()
         }catch{warn()}

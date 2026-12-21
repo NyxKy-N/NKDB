@@ -1,0 +1,31 @@
+name: Build NKDB 4 release
+on:
+  push:
+    branches: [release/4.0.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    uses: ./.github/workflows/mac4.yml
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, run and verify NKDB
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./next/package.json').version")
+          docker build -t "nkdb:$v" .
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 "nkdb:$v"
+          curl --retry 6 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8080/assets/js/version.js | grep -F "'$v'"
+          curl -fsS http://127.0.0.1:8080/ | grep -F 'nk-intro'
+          curl -fsS http://127.0.0.1:8080/assets/landing/index.html > /dev/null
+          docker save "nkdb:$v" | gzip > "NKDB-$v-docker-linux-amd64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-docker
+          path: NKDB-*-docker-linux-amd64.tar.gz
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

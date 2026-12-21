@@ -1,3 +1,5 @@
+import {loadRoomTransport} from './room-transport'
+import {createHistory} from './editor-history'
 import {store,draft} from './model-store'
 declare const __EXAM__:boolean
 type Animated=HTMLElement&{_switchAnim?:Animation|null,_popAnim?:Animation|null}
@@ -10,6 +12,10 @@ type Dialog={
 declare const window:Window & typeof globalThis & {
   nkWorkspace?:{dialog:(el:HTMLElement,o:Dialog)=>HTMLElement,dismiss:(el:HTMLElement)=>void},
   showSaveFilePicker?:(options:{suggestedName:string,types:{description:string,accept:Record<string,string[]>}[]})=>Promise<FileSystemFileHandle>
+}
+function closeLabel(){
+  const lang=document.documentElement.lang.split('-')[0]
+  return lang==='it'?'Chiudi':lang==='zh'?'关闭':'Close'
 }
 let seq = 0;
 const KEYS = {
@@ -90,24 +96,32 @@ const util = {
 const toastHost = function () { return document.getElementById('toastHost'); };
 
 /* 记住最近一次按下的按钮：所有弹窗默认从它里面长出来 */
-let lastTrigger:Element|null = null;
-let lastTriggerRect:DOMRect|null = null;
+let lastTrigger:WeakRef<Element>|undefined;
+let triggerTime=0;
 function rememberTrigger(e:Event) {
   const button=e.target instanceof Element?e.target.closest('button,a,[role="button"]'):null
   if(!button)return
-  lastTrigger=button
-  lastTriggerRect=button.getBoundingClientRect()
+  if(typeof WeakRef==='undefined')return
+  lastTrigger=new WeakRef(button)
+  triggerTime=performance.now()
 }
 document.addEventListener('pointerdown',rememberTrigger,true)
 // Keyboard or programmatic activation does not have a preceding pointerdown.
 document.addEventListener('click',e=>{if(!e.detail)rememberTrigger(e)},true)
 function dialogOrigin(){
   const active=document.activeElement
-  return active instanceof HTMLElement && active!==document.body && !active.closest('#modalHost')
-    ? active : lastTrigger
+  const recent=lastTrigger?.deref()
+  // A keyboard focus change after a click supersedes the old pointer origin.
+  if(active instanceof HTMLElement&&active.matches('button,a,[role=button],summary,input,select'))return active
+  return recent?.isConnected&&performance.now()-triggerTime<1200?recent:null
 }
 
-let dismissPrevious:(()=>void)|undefined
+type DialogFrame={back:HTMLElement,close:()=>void}
+const dialogs:DialogFrame[]=[]
+function closeDialogs(){
+  for(const entry of dialogs.slice().reverse())entry.close()
+}
+window.addEventListener('hashchange',()=>{if(dialogs.length)closeDialogs()})
 const ui = {
   popFrom,switchPanel,
   toast(msg:string, type?:string, ms?:number) {
@@ -117,7 +131,7 @@ const ui = {
     if(existing){existing.dispatchEvent(new Event('nk:renew'));return}
     const el = document.createElement('div');
     el.className = 'toast toast--' + (type || 'info');
-    el.innerHTML = '<span>' + util.esc(msg) + '</span><button type="button" class="x" aria-label="Close">✕</button>';
+    el.innerHTML = '<span>' + util.esc(msg) + '</span><button type="button" class="x" aria-label="'+closeLabel()+'" >✕</button>';
     host.appendChild(el);
     window.nkMotion?.enter(el,'toast')
     let timer=0,remaining=ms||2600,started=0,hold=false,swipe:number|undefined
@@ -201,8 +215,16 @@ const ui = {
 
   modal(opts?:Dialog):HTMLElement {
     const o = opts || {};
-    const host = document.getElementById('modalHost')!;
-    dismissPrevious?.()
+    const root = document.getElementById('modalHost')!;
+    const trigger = o.origin || dialogOrigin();
+    const top=dialogs.at(-1)
+    const parent=top&&trigger&&top.back.contains(trigger)?top:undefined
+    if(!parent)closeDialogs()
+    const host=parent?document.createElement('div'):root
+    if(parent){
+      host.style.display='contents'
+      root.append(host)
+    }
     const vue=window.nkWorkspace;
     if(!vue)host.replaceChildren();
     let back:HTMLElement;
@@ -215,7 +237,7 @@ const ui = {
     }).join('');
     back.innerHTML =
       '<div class="modal' + (o.wide ? ' modal--wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="nk-dialog-title">' +
-        '<div class="modal-head"><h3 id="nk-dialog-title">' + util.esc(o.title || '') + '</h3><button class="icon-btn" data-close aria-label="关闭">✕</button></div>' +
+        '<div class="modal-head"><h3 id="nk-dialog-title">' + util.esc(o.title || '') + '</h3><button class="icon-btn" data-close aria-label="'+closeLabel()+'" >✕</button></div>' +
         '<div class="modal-body">' + (o.body || '') + '</div>' +
         (actions ? '<div class="modal-foot">' + actions + '</div>' : '') +
       '</div>';
@@ -224,30 +246,44 @@ const ui = {
 
     /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
     let originRect:DOMRect|null = null;
-    const trigger = o.origin || dialogOrigin();
     if (trigger && trigger.getBoundingClientRect) originRect = trigger.getBoundingClientRect();
-    else if (!o.origin && lastTriggerRect) originRect = lastTriggerRect;
+
     const panel = back.querySelector<HTMLElement>('.modal')!;
+    if(parent){
+      parent.back.inert=true
+      const title=panel.querySelector<HTMLElement>('.modal-head h3')
+      if(title){
+        title.id='nk-dialog-title-'+dialogs.length
+        panel.setAttribute('aria-labelledby',title.id)
+      }
+    }
     let closed = false;
 
     function close(){
       if(closed)return
       closed=true
-      if(dismissPrevious===close)dismissPrevious=undefined
+      const index=dialogs.findIndex(entry=>entry.back===back)
+      if(index>=0){
+        for(const child of dialogs.slice(index+1).reverse())child.close()
+        dialogs.splice(index,1)
+      }
+      if(parent)parent.back.inert=false
       document.removeEventListener('keydown',onKey)
+      const destination=trigger?.isConnected?trigger.getBoundingClientRect():null
+      window.nkMotion?.exit(panel,destination)
       window.nkMotion?.cancel(panel)
-      window.nkMotion?.exit(panel)
       if(back.parentNode===host){
         if(vue)vue.dismiss(host)
         else back.remove()
       }
+      if(parent)host.remove()
       if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true})
       o.onDismiss?.()
       document.dispatchEvent(new CustomEvent('ddb:modal-close'))
     }
-    dismissPrevious=close
+    dialogs.push({back,close})
     function onKey(e:KeyboardEvent){
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented)return
+      if(dialogs.at(-1)?.back!==back||e.isComposing||e.keyCode===229||e.defaultPrevented)return
       if(e.key==='Escape'){e.preventDefault();close();return}
       if(e.key!=='Tab')return
       const els=Array.from(panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,a[href],summary,[contenteditable="true"],[tabindex="0"]')).filter(el=>
@@ -440,48 +476,6 @@ function registerTool(id:string, def:Record<string,unknown>) {
   return tools[id];
 }
 
-function createHistory<T>(opts:{get:()=>T,set:(v:T)=>void,limit?:number,onChange?:()=>void}) {
-  const get = opts.get;
-  const set = opts.set;
-  const limit = opts.limit || 60;
-  const onChange = opts.onChange || function () {};
-  let past:T[] = [];
-  let future:T[] = [];
-  let current = util.clone(get());
-  const h = {
-    push() {
-      past.push(current);
-      if (past.length > limit) past.shift();
-      future = [];
-      current = util.clone(get());
-      onChange();
-    },
-    undo() {
-      if (!past.length) return false;
-      future.push(util.clone(get()));
-      current = past.pop()!;
-      set(util.clone(current));
-      onChange();
-      return true;
-    },
-    redo() {
-      if (!future.length) return false;
-      past.push(util.clone(get()));
-      current = future.pop()!;
-      set(util.clone(current));
-      onChange();
-      return true;
-    },
-    reset() {
-      past = []; future = []; current = util.clone(get());
-      onChange();
-    },
-    canUndo() { return past.length > 0; },
-    canRedo() { return future.length > 0; }
-  };
-  return h;
-}
-
 /* ---------------- 代码块复制（全局委托） ---------------- */
 document.addEventListener('click', function (e) {
   if(!(e.target instanceof Element))return;
@@ -523,7 +517,16 @@ const runtime={
   ...(__EXAM__?{}:{sqlUnlocked,setSqlUnlocked}),
   createHistory: createHistory,
   registerTool: registerTool,
+  collabScripts:{} as Record<string,Promise<void>>,
   tools
 };
 Object.assign(window,{DDB:runtime})
 export type Core=typeof runtime
+
+// The invitation needs two large local libraries. Evaluate asynchronously
+// alongside the dictionary, retaining the exact promise used by live.ts.
+// Neither room data nor connections are opened before acceptance.
+if('NKDB_NEXT' in window && window.NKDB_NEXT &&
+    /^#\/tools\/er\?join=[a-f0-9]{32}\.[a-f0-9]{32}$/.test(location.hash)){
+  void loadRoomTransport(runtime.collabScripts).catch(()=>{})
+}

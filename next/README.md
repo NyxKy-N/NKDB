@@ -1,4 +1,4 @@
-# NKDB 4.0 development preview
+# NKDB 4.0 build and development
 
 Run npm ci in next, then npm run dev for the standard preview or npm run dev:exam for Exam. Development servers serve snapshots. Rebuild after source edits. Use npm run tauri -- dev for the native shell. Use npm run tauri -- dev --config src-tauri/tauri.exam.conf.json for the isolated Exam shell.
 
@@ -22,7 +22,7 @@ The Tauri build uses workspace.sqlite3 in the application local data directory. 
 
 The projects-v4 directory retains the latest deepDB/2 snapshot per project. Local backups opens a separate copy. These snapshots exclude history and remain independent of the trash. Neither the database nor these files are encrypted. Preserve the entire app directory, including SQLite journal files, when taking a filesystem backup with the app closed.
 
-Install desktop dependencies with npm ci in desktop before building Tauri. The preview includes that platform's Electron runtime for migration, increasing bundle size. Close the previous app and back up the profile before upgrading. The first successful Electron import checks NKDB and deepDB for Standard or NKDB Exam and deepDB Clean for Exam. It uses temporary copies and intercepted loopback pages on ports 17872–17892. Supported project data, named saves, databases and histories merge into the local catalog in one transaction. Conflicting workspaces receive new IDs and distinct names. A completion marker prevents reimport. A locked profile or unreadable source may stop startup. Close the older app and retry. For subsequent changes or other profiles export backups and import them in Projects. Import password-protected backups from Settings. Check names, diagrams and history before removing any older installation. Reconnect external services in the new profile.
+Install desktop dependencies with npm ci in desktop before building Tauri. The preview includes that platform's Electron runtime for migration, increasing bundle size. Close the previous app and back up the profile before upgrading. The first successful Electron import checks NKDB and deepDB for Standard or NKDB Exam and deepDB Clean for Exam. It uses temporary copies and intercepted loopback pages on ports 17872–17892 for Standard and 17972–17992 for Exam. Each edition reads only its own range. Supported project data, named saves, databases and histories merge into the local catalog in one transaction. Conflicting workspaces receive new IDs and distinct names. A completion marker prevents reimport. A locked profile or unreadable source may stop startup. Close the older app and retry. For subsequent changes or other profiles export backups and import them in Projects. Import password-protected backups from Settings. Check names, diagrams and history before removing any older installation. Reconnect external services in the new profile.
 
 ## Checks
 

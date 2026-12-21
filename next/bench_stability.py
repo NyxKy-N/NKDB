@@ -25,18 +25,27 @@ cycle = """async ([frames,reverse])=>{
  const fire=(type,x)=>node.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:100,
     clientX:box.x+box.width/2+x,clientY:box.y+box.height/2,button:0,buttons:type==='pointerup'?0:1}))
  fire('pointerdown',0)
+ const frameMs=new Array(frames)
  let prev=await tick(),sum=0,slow=0,input,dx
  for(let i=1;i<=frames;i++){
    dx=(reverse?-1:1)*(i===frames?60:2*(60-Math.abs(i%120-60)))
    fire('pointermove',dx)
    const now=await tick(),dt=now-prev
+   frameMs[i-1]=dt
    if(i===1)input=dt
    if(dt>1000/30)slow++
    sum+=dt;prev=now
  }
- fire('pointerup',dx);await tick()
+ // Preserve the historical drag samples, but account for the release
+ // separately. An expensive reconciliation can land in the next frame.
+ const releaseStart=performance.now()
+ fire('pointerup',dx)
+ const releaseHandler=performance.now()-releaseStart
+ const releaseFirst=await tick()-releaseStart
+ const releaseSecond=await tick()-releaseStart
  if(node.getBoundingClientRect().x===box.x)throw Error('drag not applied')
- return {zoom,input,fps:1000*frames/sum,slowPct:100*slow/frames,heap:performance.memory.usedJSHeapSize}
+ return {zoom,input,frameMs,releaseHandler,releaseFirst,releaseSecond,
+   fps:1000*frames/sum,slowPct:100*slow/frames,heap:performance.memory.usedJSHeapSize}
 }"""
 
 def memory(browser_cdp):
@@ -49,7 +58,7 @@ def memory(browser_cdp):
             continue
     return total
 
-def run(pw,url,size,run,seconds):
+def run(pw,url,size,run,seconds,frames=240):
     with pw.chromium.launch(channel='chrome',args=['--enable-precise-memory-info']) as browser:
         page=browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
         errors=[]
@@ -61,7 +70,7 @@ def run(pw,url,size,run,seconds):
           new PerformanceObserver(list=>{for(const t of list.getEntries()){
             rcLong.count++;rcLong.max=Math.max(rcLong.max,t.duration);rcLong.total+=t.duration
           }}).observe({type:'longtask'})""")
-        meta=dict(size=size,run=run)
+        meta=dict(size=size,run=run,simulation=True,frames=frames) if frames!=240 else dict(size=size,run=run)
         bench=measure(page,url,size)
         # Sample only outside timed frames, without wrapping Worker or
         # requesting a canvas context, which could change the renderer.
@@ -82,7 +91,7 @@ def run(pw,url,size,run,seconds):
         start=time.monotonic()
         index=0
         while True:
-            result=page.evaluate(cycle,[240,index%2==0])
+            result=page.evaluate(cycle,[frames,index%2==0])
             elapsed=time.monotonic()-start
             assert not errors,errors
             emit(**meta,elapsed=elapsed,step=index,rss=memory(browser_cd),**result,**observe())
@@ -111,7 +120,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('build')
     parser.add_argument('--rounds',type=int,default=1)
-    parser.add_argument('--soak',action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--soak',action='store_true')
+    mode.add_argument('--quick',action='store_true',help='15 seconds of accelerated interactions per size for development, not full soak acceptance')
     parser.add_argument('--sizes',nargs='+',type=int,default=[2500,5000])
     args=parser.parse_args()
     os.environ.setdefault('NKDB_BENCH_TOPOLOGY','grid')
@@ -121,5 +132,5 @@ if __name__=='__main__':
         for i in range(args.rounds):
             for size in args.sizes:
                 run(pw,'http://127.0.0.1:%s/'%server.server_port,size,i,
-                    {2500:1800,5000:900}[size] if args.soak else 0)
+                    {2500:1800,5000:900}[size] if args.soak else 15 if args.quick else 0,24 if args.quick else 240)
         server.shutdown()

@@ -1,3 +1,5 @@
+import {readJson} from './json-reader'
+import {boundedBody} from './response-body'
 import {problem,type createRecoveryMerge} from './recovery-merge'
 
 type Merge = ReturnType<typeof createRecoveryMerge>
@@ -115,7 +117,7 @@ export function createCloud(env:CloudEnvironment){
     }
     async function browse(){
       const start=base(),res=await request('PROPFIND');
-      const xml=new DOMParser().parseFromString(await res.text(),'application/xml');
+      const xml=new DOMParser().parseFromString(await (await boundedBody(res,8388608,problem)).text(),'application/xml');
       if(xml.getElementsByTagNameNS('DAV:','multistatus').length!==1)throw Error();
       remote.replaceChildren();
       for(const row of xml.getElementsByTagNameNS('DAV:','response')){
@@ -127,8 +129,7 @@ export function createCloud(env:CloudEnvironment){
         button(file+' · '+value('getcontentlength')+' B · '+value('getlastmodified'),async()=>{
           if(base()!==start)throw Error();
           const response=await request('GET',encodeURIComponent(file),undefined,value('getetag'));
-          if(Number(response.headers.get('content-length'))>67108864)throw Error();
-          await restore(await response.json());
+          await restore(await readJson(await boundedBody(response,67108864,problem),0));
           main.closest('.view-tool')?.dispatchEvent(new Event('ws:refresh'));
           return t('Copy restored','Copia ripristinata','已恢复副本');
         },remote);
@@ -196,7 +197,7 @@ export function createCloud(env:CloudEnvironment){
         cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)});
       const tag=res.headers.get('etag');
       if(!res.ok || !tag || !strong(tag) || Number(res.headers.get('content-length'))>67108864)throw Error();
-      const obj:Snapshot|undefined=await res.json();
+      const obj:Snapshot|undefined=await readJson(await boundedBody(res,job.private?33554432:67108864,problem),0);
       if(job!==env.binding || obj?.format!=='deepDB/2' || !obj.data)throw Error();
       WS.check(obj.data);
       WS.compareER(obj.data.er?.model,WS.data().er?.model,t('Cloud → Local','Cloud → Locale','云端 → 本机'));

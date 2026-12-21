@@ -208,8 +208,8 @@ body[data-route="home"] #view { min-height: 100vh; }
   aspect-ratio: 4 / 3;
   border-radius: 10px;
   overflow: hidden;
-  background: #f6f3ec;
-  box-shadow: 0 32px 70px rgba(30, 20, 10, 0.28), 0 2px 0 rgba(255, 255, 255, 0.5) inset;
+  background: #f7f8fa;
+  box-shadow: 0 32px 70px rgba(24, 24, 32, 0.28), 0 2px 0 rgba(255, 255, 255, 0.5) inset;
   transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
   transition: transform 0.25s ease-out;
 }
@@ -1003,7 +1003,7 @@ html[lang="zh-CN"] .althome .ah-proof { letter-spacing: 0.14em; }
   display: block;
   overflow: hidden;
   border-radius: 12px;
-  background: #f6f3ec;
+  background: #f7f8fa;
   border: 1px solid rgba(18, 18, 14, 0.14);
   box-shadow: 0 42px 80px -24px rgba(40, 20, 10, 0.4), 0 2px 0 rgba(255, 255, 255, 0.5) inset;
 }
@@ -1018,7 +1018,7 @@ html[lang="zh-CN"] .althome .ah-proof { letter-spacing: 0.14em; }
   font-size: 10px;
   letter-spacing: 0.16em;
   color: #3a3a33;
-  background: #f6f3ec;
+  background: #f7f8fa;
 }
 .ah-prod-note {
   display: block;

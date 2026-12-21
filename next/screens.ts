@@ -23,10 +23,19 @@ function toggleSource(event:Event){
   if(source)button.setAttribute('aria-expanded',String(source.classList.toggle('show-source')))
 }
 const components=Object.fromEntries(Object.entries(layouts).map(([name,view])=>[
-  name,defineComponent({name:'Workspace'+name,components:{SharedTools},props:{isFull:Boolean},setup:()=>({t:WS.t,toggleSource}),render:view})
+  name,defineComponent({name:'Workspace'+name,components:{SharedTools},props:{isFull:Boolean,capture:{type:Function,required:true}},setup:()=>({t:WS.t,toggleSource}),render:view})
 ]))
 function layout(host:HTMLElement,key:string,isFull:boolean){
-  render(h(components[key],{isFull}),host)
+  // The controller mounts inside the workspace's mounted hook. String
+  // refs are queued until after that hook; function refs run during patch.
+  const refs:Record<string,Element>=Object.create(null)
+  const capture=(name:string,el:Element|null)=>{
+    if(el)refs[name]=el
+    else delete refs[name]
+  }
+  const view=h(components[key],{isFull,capture})
+  render(view,host)
+  return refs
 }
 Object.assign(window,{nkLayout:layout})
 type Setup=(element:HTMLElement)=>unknown

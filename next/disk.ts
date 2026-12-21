@@ -1,7 +1,6 @@
 import {draftPort} from './draft-port'
 import {imported,mergeWorkspaces} from './import-workspaces'
-import {invoke,isTauri} from '@tauri-apps/api/core'
-type Entry={key:string,revision:number,value:string|null}
+import {nativeStorage,type Entry} from './platform-storage'
 const raw=window.localStorage
 const isProject=(k:string)=>k==='deepdb:2:projects'||/^designerdb:v1:(draft|index|er|noer|ra|translater|sql|nf|documents|study|notes|layout|report):/.test(k)
 const isFile=(k:IDBValidKey):k is string=>typeof k==='string'&&/^[^/]+\/(history|db)$/.test(k)
@@ -44,7 +43,9 @@ function encode(k:string,v:unknown){
       if(typeof db?.value!=='string')return row
       let i=positions.get(db.value)
       if(i===undefined){i=pool.push(db.value)-1;positions.set(db.value,i)}
-      return {...row,obj:{...row.obj,database:{pool:i}}}
+      // Intern the payload only. Database metadata belongs to each version.
+      const {value,...metadata}=db
+      return {...row,obj:{...row.obj,database:{...metadata,pool:i}}}
     })
     return JSON.stringify({pool,rows})
   }
@@ -57,12 +58,13 @@ function encode(k:string,v:unknown){
 function decode(key:string,value:string){
   if(key.endsWith('/db'))return Uint8Array.from(atob(value),c=>c.charCodeAt(0))
   const {pool,rows}=JSON.parse(value)
-  const dbs=pool.map((value:string)=>({value}))
+  if(!Array.isArray(pool)||!Array.isArray(rows))throw Error('Invalid project history')
   for(const row of rows){
     const i=row.obj?.database?.pool
     if(i!==undefined){
-      if(!Number.isInteger(i)||!dbs[i])throw Error('Invalid history reference')
-      row.obj.database=dbs[i]
+      if(!Number.isInteger(i)||typeof pool[i]!=='string')throw Error('Invalid history reference')
+      const {pool:reference,...metadata}=row.obj.database
+      row.obj.database={...metadata,value:pool[reference]}
     }
   }
   return rows
@@ -79,8 +81,8 @@ async function hydrate(db:IDBDatabase,rows:Entry[]){
     tx.onabort=()=>no(tx.error)
   })
 }
-async function init(){
-  const load=()=>invoke<Entry[]>('workspace_load')
+async function init(backend:NonNullable<typeof nativeStorage>){
+  const load=backend.load
   let rows=await load()
   if(!rows.some(r=>r.key===imported)){
     const changes:Entry[]=[]
@@ -91,7 +93,7 @@ async function init(){
         for(const [k,v] of await files(legacy))changes.push({key:'file:'+k,revision:0,value:encode(k,v)})
       }finally{legacy.close()}
     }
-    const sources=await invoke<Entry[][]>('workspace_electron')
+    const sources=await backend.legacy()
     for(const source of sources)for(const row of source){
       if(row.revision!==0||row.value===null)throw Error('Invalid Electron data')
       if(row.key.startsWith('file:')&&isFile(row.key.slice(5)))decode(row.key,row.value)
@@ -103,7 +105,7 @@ async function init(){
       changes.splice(0,changes.length,...changes.filter(r=>!overridden.has(r.key)),...merged)
     }
     if(changes.length){
-      await invoke('workspace_commit',{changes,migration:!rows.length})
+      await backend.commit(changes,!rows.length)
       rows=await load()
       const check=new Map(rows.map(r=>[r.key,r.value]))
       if(changes.some(c=>check.get(c.key)!==c.value))throw Error('Migration verification failed')
@@ -134,7 +136,7 @@ async function init(){
         const prev=records.get(key)
         if((prev?.value??null)!==value)changes.push({key,value,revision:prev?.revision??0})
       }
-      if(changes.length)await invoke('workspace_commit',{changes,migration:false})
+      if(changes.length)await backend.flush(changes,records)
       retryFiles.clear()
       for(const row of changes)records.set(row.key,{...row,revision:row.revision+1})
       for(const [key,edit] of snapshot)if(dirty.get(key)===edit)dirty.delete(key)
@@ -188,4 +190,4 @@ async function init(){
     void flush().catch(()=>alert(warn()))
   })
 }
-if(isTauri())Object.assign(window,{nkReady:init()})
+if(nativeStorage)Object.assign(window,{nkReady:init(nativeStorage)})

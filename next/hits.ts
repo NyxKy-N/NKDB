@@ -12,7 +12,7 @@ function grid(host:HTMLElement,getView:()=>View){
   // Keys and ISA paths are stable between scene updates. Keep their index
   // separate so each node frame only reinserts currently visible nodes.
   const paths=new Map<string,Shape[]>()
-  const longPaths:Shape[]=[]
+  const largeNodes:Shape[]=[],longPaths:Shape[]=[]
   let marginUsed=-1
   function add(shape:Shape){insert(cells,shape)}
   function insert(target:Map<string,Shape[]>,shape:Shape){
@@ -23,7 +23,8 @@ function grid(host:HTMLElement,getView:()=>View){
     if((x1-x0+1)*(y1-y0+1)>1024){
       // A trunk between distant branches can span thousands of cells. Test
       // its bounds on demand instead of dropping the shape or filling the grid.
-      if(shape.kind==='isa')longPaths.push(shape)
+      const overflow=target===cells?largeNodes:longPaths
+      overflow.push(shape)
       return
     }
     for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++){
@@ -75,7 +76,7 @@ function grid(host:HTMLElement,getView:()=>View){
     }
   }
   function rebuild(){
-    cells.clear()
+    cells.clear();largeNodes.length=0
     // Keep an envelope for the normal 20%–220% zoom range. The exact
     // stroke tolerance is still evaluated at the current scale in hit().
     const margin=Math.max(25,5/getView().s)
@@ -91,7 +92,7 @@ function grid(host:HTMLElement,getView:()=>View){
     const r=host.getBoundingClientRect(),v=getView()
     const x=(e.clientX-r.left-host.clientLeft+host.scrollLeft-v.x)/v.s,y=(e.clientY-r.top-host.clientTop+host.scrollTop-v.y)/v.s
     const key=Math.floor(x/cell)+','+Math.floor(y/cell)
-    for(const bucket of [cells.get(key),paths.get(key),longPaths]){
+    for(const bucket of [cells.get(key),largeNodes,paths.get(key),longPaths]){
       if(!bucket)continue
       for(let i=bucket.length-1;i>=0;i--){
         const b=bucket[i],dx=x-b.x,dy=y-b.y
@@ -114,7 +115,7 @@ function grid(host:HTMLElement,getView:()=>View){
       }
     }
   }
-  function clear(){cells.clear();paths.clear();longPaths.length=0;marginUsed=-1}
+  function clear(){cells.clear();largeNodes.length=0;paths.clear();longPaths.length=0;marginUsed=-1}
   return {add,setScene,rebuild,hit,destroy:()=>{resetHover();events.abort();staticShapes=[];clear();grids.delete(host)},clear}
 }
 export function attach(host:HTMLElement,getView:()=>View){

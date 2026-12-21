@@ -2,70 +2,14 @@ import {currentProfile} from './performance-profile'
 import type {Geometry,Model,Translate} from './er-types'
 import {arrange} from './er-layout'
 
-type Job={model:Model,geo:Geometry,mode:string,selected:string[],spacing:number}
-type Position={id:string,x:number,y:number}
-function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange,kernel?:WebAssembly.Instance){
-  const only=new Set(selected),pinned=new Set((model.locked||[]).map(n=>n.id))
-  const fixed=(id:string)=>pinned.has(id)||!!only.size&&!only.has(id)
-  const nodes=[...model.entities,...model.relationships]
-  const starts=new Map(nodes.map(n=>[n.id,{x:n.x,y:n.y}]))
-  if(mode==='smart'||mode==='hierarchy')layout(model,geo,fixed,()=>160,kernel)
-  const moving=nodes.filter(n=>!fixed(n.id))
-  if(mode==='hierarchy')for(const n of moving)[n.x,n.y]=[n.y,n.x]
-  const step=Math.round(460*spacing),height=Math.round(320*spacing)
-  const cols=mode==='vertical'?1:mode==='horizontal'?moving.length:Math.ceil(Math.sqrt(moving.length))
-  const origin=starts.get(moving[0]?.id)??{x:0,y:0}
-  const positions:Position[]=[]
-  const occupied=new Map<string,{x:number,y:number,w:number,h:number}[]>()
-  function place(id:string,x:number,y:number,strict:boolean){
-    if(!Number.isSafeInteger(Math.floor(x))||!Number.isSafeInteger(Math.floor(y)))return y
-    const shape=geo[id]
-    const w=shape.w+Math.round(170*spacing),h=shape.h+Math.round(148*spacing)
-    // Index every covered cell so collisions with large fixed shapes are included.
-    let top=y
-    for(;;){
-      const x0=Math.floor(x/400),x1=Math.floor((x+w)/400),y0=Math.floor(top/400),y1=Math.floor((top+h)/400)
-      let bottom=top
-      if(!strict){
-        for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++)
-          for(const other of occupied.get(i+':'+j)||[])
-            if(other.x<x+w&&x<other.x+other.w&&other.y<top+h&&top<other.y+other.h)
-              bottom=Math.max(bottom,other.y+other.h)
-      }
-      if(bottom>top){top=bottom;continue}
-      const item={x,y:top,w,h}
-      for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++){
-        const key=i+':'+j
-        if(!occupied.has(key))occupied.set(key,[])
-        occupied.get(key)!.push(item)
-      }
-      return top
-    }
-  }
-  for(const n of nodes)if(fixed(n.id))place(n.id,n.x,n.y,true)
-  const first=moving[0]
-  const sx=first?first.x:0,sy=first?first.y:0
-  for(const [i,n] of moving.entries()){
-    let x,y
-    if(mode==='smart'||mode==='hierarchy'){
-      x=origin.x+(n.x-sx)*spacing;y=origin.y+(n.y-sy)*spacing
-    }else if(mode==='radial'){
-      const phase=i*Math.PI*2/moving.length,r=step*moving.length/(Math.PI*2)
-      x=origin.x+Math.sin(phase)*r;y=origin.y+(1-Math.cos(phase))*r
-    }else{
-      x=origin.x+(i%cols)*step;y=origin.y+Math.floor(i/cols)*height
-    }
-    x=Math.round(x);y=place(n.id,x,Math.round(y),false)
-    positions.push({id:n.id,x,y})
-  }
-  return positions
-}
+import {plan,type Position} from './layout-plan'
 export function preview(model:Model,current:()=>Model,geo:Geometry,selected:string[],t:Translate,apply:()=>void,signal:AbortSignal){
   const dialog=document.createElement('dialog')
   dialog.className='ws-dialog nk-layout-preview'
   dialog.dataset.i18nSkip=''
   const header=document.createElement('h2')
   header.textContent=t('Layout preview','Anteprima disposizione','布局预览')
+  dialog.setAttribute('aria-label',header.textContent)
   const controls=document.createElement('div')
   controls.className='ws-row'
   const mode=document.createElement('select')
@@ -82,13 +26,26 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   sheet.width=940;sheet.height=500;sheet.style.cssText='display:block;width:100%;margin:1em 0;background:var(--canvas)'
   const summary=document.createElement('p'),ok=document.createElement('button'),cancel=document.createElement('button')
   ok.className=cancel.className='btn';ok.textContent=t('Apply','Applica','应用');cancel.textContent=t('Cancel','Annulla','取消')
+  const percent=document.createElement('output')
+  const showSpacing=()=>{
+    percent.textContent=range.value+'%'
+    range.setAttribute('aria-valuetext',percent.textContent)
+  }
+  showSpacing()
+  range.oninput=showSpacing
+  label.append(percent)
+  summary.setAttribute('role','status')
+  summary.id='nk-layout-status'
+  dialog.setAttribute('aria-describedby',summary.id)
+  sheet.setAttribute('aria-hidden','true')
   controls.append(mode,label,selection)
   dialog.append(header,controls,sheet,summary,ok,cancel)
   document.body.append(dialog)
   let worker:Worker|undefined,proposal:Position[]=[]
   const signature=JSON.stringify(model)
   let frame=0
-  function stop(){cancelAnimationFrame(frame);frame=0;worker?.terminate();worker=undefined}
+  let watchdog=0
+  function stop(){clearTimeout(watchdog);cancelAnimationFrame(frame);frame=0;worker?.terminate();worker=undefined}
   function draw(rows:Position[]){
     proposal=rows
     const map=new Map(rows.map(n=>[n.id,n]))
@@ -136,28 +93,31 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     tick(start)
   }
   function calculate(){
-    stop();ok.disabled=true;summary.textContent=t('Calculating…','Calcolo…','计算中…')
+    stop();showSpacing();ok.disabled=true;summary.textContent=t('Calculating…','Calcolo…','计算中…')
     const job={model,geo,mode:mode.value,selected:only.checked?selected:[],spacing:Number(range.value)/100}
-    const fallback=()=>{stop();draw(plan(structuredClone(job),arrange))}
+    const fallback=()=>{
+      stop()
+      if(signal.aborted||!dialog.open)return
+      try{draw(plan(structuredClone(job),arrange))}
+      catch{
+        ok.disabled=true
+        summary.textContent=t('Cannot calculate this layout.','Impossibile calcolare la disposizione.','无法计算此布局。')
+      }
+    }
     try{
-      const source=`onmessage=async({data})=>{
-        let kernel
-        if(data.wasm){
-          try{
-            const res=await fetch(data.wasm,{signal:AbortSignal.timeout(1500)})
-            if(res.ok)kernel=(await WebAssembly.instantiate(await res.arrayBuffer())).instance
-          }catch{}
-        }
-        postMessage((${plan.toString()})(data.job,(${arrange.toString()}),kernel))
-      }`
-      const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
-      try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+      worker=new Worker(new URL('assets/js/layout-worker.js',document.baseURI))
       const active=worker
       worker.onmessage=e=>{if(worker===active){stop();draw(e.data)}}
       worker.onerror=e=>{e.preventDefault();if(worker===active)fallback()}
+      worker.onmessageerror=()=>{if(worker===active)fallback()}
       const large=model.entities.length+model.relationships.length>=512
-      const wasm=large&&currentProfile()!=='compatibility'&&['smart','hierarchy'].includes(job.mode)
+      const wasm=large&&currentProfile()!=='compatibility'&&job.mode==='smart'
         ? new URL('assets/js/relax.wasm',document.baseURI).href : undefined
+      watchdog=window.setTimeout(()=>{
+        if(worker!==active)return
+        stop()
+        summary.textContent=t('Layout timed out. Try another layout.','Tempo scaduto. Prova un’altra disposizione.','布局计算超时，请尝试其他布局。')
+      },30000)
       worker.postMessage({job,wasm})
     }catch{fallback()}
   }

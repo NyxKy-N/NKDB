@@ -24,7 +24,8 @@ with sync_playwright() as pw:
         if name=="settings":
             page.keyboard.press("Escape")
             page.wait_for_selector(".nk-motion-options",state="hidden")
-    visit("home",".ah-word")
+    visit("home","#nk-landing")
+    page.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     visit("projects","#sort")
     page.evaluate("""() => {
         nkMotion.configure({mode:'full',speed:0.5,disabled:[]})

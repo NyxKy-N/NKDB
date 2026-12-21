@@ -12,7 +12,7 @@ export function desktopMotion(view:HTMLElement,signal:AbortSignal,{enabled,play,
   const precise=matchMedia('(hover:hover) and (pointer:fine) and (min-width:1025px)')
   const controls='.tool-bar > button,.tool-bar > details > summary,.ws-shell > aside a,.nk-project-actions button,.tabbar button,.tr-out-tabs button,.app-header .ddq'
   const canPlay=()=>precise.matches&&enabled('hover')&&enabled('decoration')
-  let last:HTMLElement|undefined,frame=0
+  let last:HTMLElement|undefined,frame=0,reveal=0
   const mark=document.createElement('span')
   mark.className='nk-action-mark'
   mark.ariaHidden='true'
@@ -52,17 +52,22 @@ export function desktopMotion(view:HTMLElement,signal:AbortSignal,{enabled,play,
   document.addEventListener('visibilitychange',clear,{signal})
   window.addEventListener('resize',clear,{signal})
   window.addEventListener('blur',clear,{signal})
-  window.addEventListener('nk:motion',clear,{signal})
+  for(const name of ['nk:room-motion','nk:motion','nk:performance','hashchange','pagehide'])window.addEventListener(name,clear,{signal})
   precise.addEventListener('change',clear,{signal})
   signal.addEventListener('abort',clear,{once:true})
 
+  function cancelReveal(){cancelAnimationFrame(reveal);reveal=0}
+  for(const event of ['nk:room-motion','nk:performance','nk:motion','pagehide','hashchange','blur'])
+    window.addEventListener(event,cancelReveal,{signal})
+  signal.addEventListener('abort',cancelReveal,{once:true})
   // Once a panel is visible, reveal only its small heading and current group.
   view.addEventListener('click',e=>{
     if(!canPlay()||!enabled('page')||!(e.target instanceof Element))return
     const handle=e.target.closest<HTMLElement>('.st-right,.st-left,.tabbar [data-tab],.tr-out-tab,.m-acc-head')
     if(!handle)return
-    queueMicrotask(()=>{
-      if(signal.aborted||!handle.isConnected||!canPlay())return
+    cancelAnimationFrame(reveal)
+    reveal=requestAnimationFrame(()=>{
+      if(signal.aborted||!handle.isConnected||document.hidden||!canPlay()||!enabled('page'))return
       const panel=handle.matches('.m-acc-head')?handle.nextElementSibling:
         handle.matches('.tr-out-tab')?view.querySelector('.tr-out-wrap .tr-out-schema:not(.hidden),.tr-out-wrap .tr-out-sql:not(.hidden)'):
         handle.matches('.st-left')?view.querySelector('.tool-left .panel-title'):

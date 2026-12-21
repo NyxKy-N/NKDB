@@ -1,7 +1,9 @@
-import {installSharedView,sharedView} from './shared-view'
+import {installSharedView,sharedView,leaveView,restoreView} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
 import {bindFileMenus} from './file-menus'
+import {welcome} from './welcome'
+import {mountLanding} from './landing'
 type Route=ReturnType<ReturnType<typeof createRouter>['parseRoute']>
 type UpdateResult={ok:boolean,message?:string}
 type Updater={
@@ -246,6 +248,31 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   if (WS.json('dav-active-'+WS.id,false)||sessionStorage.getItem('nkdb:private:'+WS.id)) loadRecovery().catch(()=>{});
 
   function showHome() {
+    if(location.hash!=='#/classic'){
+      const projects=parseRoute('#/tools/projects')
+      welcome(()=>window.DDB_I18N?.lang??'en')
+      altUnmount=mountLanding(view,{
+        language:()=>window.DDB_I18N?.lang??'en',
+        change:lang=>window.DDB_I18N?.setLang(lang),
+        preload:()=>ensureRoute(projects),
+        prepare(){
+          // Retain the landing overlay while the actual project page mounts.
+          const leave=altUnmount
+          altUnmount=null
+          try{applyRouteDom(projects)}
+          finally{altUnmount=leave}
+        },
+        enter(){
+          altUnmount?.()
+          altUnmount=null
+          history.pushState(null,'','#/tools/projects')
+          prevRouteKey=projects.key
+          window.nkMotion?.route(projects.key)
+          view.focus({preventScroll:true})
+        }
+      })
+      return
+    }
     if (!window.DDB_HOMEALT) {
       view.innerHTML = '<div class="home"><div class="err-note">Home page failed to load.</div></div>';
       return;
@@ -606,6 +633,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
     if(prevRouteKey==='about'||prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
     const motion=window.nkMotion
+    leaveView(prevRouteKey,route.key)
     motion?.before()
     if(route.key==='home')motion?.route('home')
     else motion?.prepare(route.key)
@@ -614,7 +642,6 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       motion?.route(route.key)
       if(route.key==='about'||route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
     }
-    sharedView(route.key)
     if ((route.key==='home'||!motion)&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
         view.classList.remove('is-entering');
@@ -627,6 +654,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       }, 240);
     }
     if (route.key !== 'er') routeFocus(route);
+    restoreView(route.key)
+    sharedView(route.key)
     prevRouteKey = route.key;
   }
 
@@ -675,7 +704,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   applyAccent(readAccent());
   window.addEventListener('hashchange', render);
-  if (!location.hash) location.replace('#/');
+  if (!location.hash) history.replaceState(null,'','#/');
   render();
 
 

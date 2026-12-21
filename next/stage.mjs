@@ -1,3 +1,4 @@
+import {packShell} from './shell-build.mjs'
 import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync} from 'node:fs'
 import {build,transformWithEsbuild} from 'vite'
 import {mountViews} from './controllers.mjs'
@@ -67,12 +68,22 @@ async function install(from,to){
 async function prepare(){
   for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
     cpSync('../'+name,out+'/'+name,{recursive:true})
-  writeFileSync(out+'/assets/js/version.js',"self.DEEPDB_VERSION = '4.0.0-alpha.1'; self.NKDB_NEXT=true;\n")
+  const landing=out+'/assets/landing'
+  for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css'])
+    cpSync('../preview-motion/'+name,landing+'/'+name)
+  for(const name of ['gsap/dist/gsap.min.js','gsap/dist/ScrollTrigger.min.js','lenis/dist/lenis.min.js','lenis/LICENSE'])
+    cpSync('node_modules/'+name,landing+'/vendor/'+name)
+  const html=readFileSync('../preview-motion/index.html','utf8')
+    .replaceAll('src=node_modules/','src=vendor/')
+    .replaceAll('=shots/','=../img/shots/')
+  writeFileSync(landing+'/index.html',html)
+  const version=JSON.parse(readFileSync('package.json','utf8')).version
+  writeFileSync(out+'/assets/js/version.js',`self.DEEPDB_VERSION = '${version}'; self.NKDB_NEXT=true;\n`)
   if(existsSync('geometry/relax.wasm'))cpSync('geometry/relax.wasm',out+'/assets/js/relax.wasm')
   cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
   const editors=['er','translater','ra','noer']
   if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app','core']))
-  await Promise.all([...editors,"json-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
+  await Promise.all([...editors,"edge-worker","layout-worker","json-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
     const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
@@ -102,4 +113,21 @@ async function prepare(){
     const runtime=name==='workspace'?services[0].output[0].code:readFileSync(path,'utf8')
     writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+runtime+'\n});\n')
   }
+  const [preload]=await compile('room-preload.ts')
+  const boot=out+'/assets/js/boot.js'
+  writeFileSync(boot,preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
+  await packShell(out)
+  const index=out+'/index.html'
+  writeFileSync(index,readFileSync(index,'utf8').replace('<body>',()=>'<body>\n'+readFileSync('welcome.html','utf8')))
+  const history=out+'/assets/data/changelog.json'
+  const catalog=JSON.parse(readFileSync(history,'utf8'))
+  const entry=JSON.parse(readFileSync('release-4.json','utf8'))
+  const groups=JSON.parse(readFileSync('upgrade-notes.ts','utf8').split('export const upgradeNotes = ')[1])
+  const text=lang=>groups[lang].map(({title,items})=>title+' · '+items.join(' '))
+  const {categories,titles,...release}=entry
+  release.changes=text('en').map((text,i)=>({category:categories[i],text}))
+  release.translations=Object.fromEntries(Object.entries(titles).map(([lang,title])=>[lang,{title,changes:text(lang)}]))
+  catalog.releases=[release,...catalog.releases.filter(r=>r.version!==release.version)]
+  writeFileSync(history,JSON.stringify(catalog))
+  writeFileSync(out+'/assets/data/offline-history.js','window.NKOfflineHistory = '+JSON.stringify(catalog)+';')
 }

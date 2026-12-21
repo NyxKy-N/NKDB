@@ -1,0 +1,24 @@
+{
+  "version": "4.0.0",
+  "date": "2026-12-21",
+  "title": "A rebuilt workspace for four editors",
+  "titles": {
+    "zh": "四个编辑器，共用全新工作区",
+    "it": "Un nuovo spazio di lavoro per quattro editor"
+  },
+  "categories": [
+    "compatibility",
+    "improvement",
+    "compatibility",
+    "improvement",
+    "performance",
+    "improvement",
+    "improvement",
+    "improvement",
+    "improvement",
+    "collaboration",
+    "collaboration",
+    "ui",
+    "performance"
+  ]
+}

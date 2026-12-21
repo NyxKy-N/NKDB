@@ -1,0 +1,40 @@
+name: Build NKDB 4 for macOS
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  universal:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build tools
+        run: |
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          npm ci --prefix next --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          npm install --prefix desktop/dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
+          python3 -m pip install dmgbuild pymupdf
+      - name: Build universal reader and Tauri applications, sign and test
+        run: bash desktop/build/mac4.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-mac
+          path: out/*-macOS-Universal.zip
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

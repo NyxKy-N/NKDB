@@ -1,3 +1,4 @@
+import {detour} from './orthogonal'
 declare const WS:{t:(en:string,it:string,zh:string)=>string}
 import {fields} from './field-tree'
 import {ViewportIndex} from './viewport-index'
@@ -52,6 +53,7 @@ function cardinalities(host:HTMLElement){
       dirty=wasOutside!==(x<left||x>right||y<top||y>bottom)
     }
     view.x=x;view.y=y
+    index?.set(view,view)
     const button=visible.get(view)
     if(button){
       button.style.left=x+'px'
@@ -109,22 +111,32 @@ function cardinalities(host:HTMLElement){
     }
   }
   function frame(){
-    const next:Rows=new Map(),list:Cardinality[]=[]
+    // Most full geometry reconciliations after a drag only change positions.
+    // Keep the ordered rows and their spatial index until an identity,
+    // caption, locale or relative ordering actually changes.
+    let updated:Cardinality[]|undefined,offset=0
     const title=WS.t('Edit cardinality','Modifica cardinalità','点击修改基数')
     function add(x:number,y:number,text:string,total:boolean,relId:string,pid:string,role?:string){
-      let group=next.get(relId)
-      if(!group)next.set(relId,group=new Map())
-      let view=rows.get(relId)?.get(pid)
+      const current=cards[offset]
+      let view=current?.relId===relId&&current.pid===pid?current:rows.get(relId)?.get(pid)
       if(!view||view.text!==text||view.total!==total||view.role!==role||view.title!==title){
         view={relId,pid,x,y,text,total,role,title}
       }else move(view,x,y)
-      group.set(pid,view)
-      list.push(view)
+      if(!updated&&view!==current)updated=cards.slice(0,offset)
+      updated?.push(view)
+      offset++
     }
     function finish(){
-      rows=next;cards=list;dirty=true
+      if(!updated&&offset===cards.length)return
+      cards=updated??cards.slice(0,offset)
+      rows=new Map();dirty=true
       index=cards.length>512?new ViewportIndex():undefined
-      if(index)for(const card of cards)index.set(card,card)
+      for(const card of cards){
+        let group=rows.get(card.relId)
+        if(!group)rows.set(card.relId,group=new Map())
+        group.set(card.pid,card)
+        index?.set(card,card)
+      }
     }
     return {add,finish}
   }
@@ -134,7 +146,7 @@ function cardinalities(host:HTMLElement){
   }
   function reposition(relId:string,pid:string,x:number,y:number){
     const view=rows.get(relId)?.get(pid)
-    if(view){move(view,x,y);index?.set(view,view)}
+    if(view)move(view,x,y)
   }
   return {frame,render,centre,reposition}
 }
@@ -166,6 +178,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       let participantIds:{from:string,to:string}|undefined
       let participant:Participant|undefined
       const routes:RouteSegment[]=[]
+      const externalLinks=new Set<string>()
       function emit(item:Primitive){
         if(participantIds)Object.assign(item.dataset,participantIds)
         if(batch instanceof DocumentFragment){
@@ -257,7 +270,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       // to retain crossings and boxes spanning a tile boundary.
       const crossings=board.config.bridges?new ViewportIndex<number,Point&{a:Point,b:Point}>():null;
       let bridgeId=0, reachX=0, reachY=0;
-      const obstacles=board.config.lines==='avoid'?new ViewportIndex<string,Shape&{id:string}>():null;
+      const obstacles=board.config.lines==='avoid'||board.config.lines==='elbow'?new ViewportIndex<string,Shape&{id:string}>():null;
       let marginX=0,marginY=0;
       if(obstacles)for(const [id,g] of Object.entries(geo)){
         obstacles.set(id,{...g,id});
@@ -268,7 +281,8 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         const dx=end.x-start.x,dy=end.y-start.y,len=Math.hypot(dx,dy);
         if(len<0.1)return;
         if(scene&&!crossings&&participant&&participantIds){
-          routes.push({p1:start,p2:end,from:participantIds.from,field:participant,total})
+          routes.push({p1:start,p2:end,from:participantIds.from,field:participant,total,
+            fromBox:geo[participantIds.from],toBox:geo[participant.entityId]})
           return
         }
         const hits=[];
@@ -315,7 +329,23 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             }
             return false;
           };
-          if(blocked(pa,pb))for(let i=1;i<=16;i++){
+          if(board.config.lines==='elbow'){
+            const x=(pa.x+pb.x)/2,start={x,y:pa.y},end={x,y:pb.y}
+            if(blocked(pa,start)||blocked(start,end)||blocked(end,pb)){
+              const local=obstacles.near(Math.min(pa.x,pb.x)-marginX-64,Math.min(pa.y,pb.y)-marginY-64,
+                Math.max(pa.x,pb.x)+marginX+64,Math.max(pa.y,pb.y)+marginY+64)
+              const path=detour(pa,pb,local,blocked)
+              if(path&&path.length>1){
+                let mid=pa,longest=0
+                for(let i=1;i<path.length;i++){
+                  const a=path[i-1],b=path[i],length=Math.abs(a.x-b.x)+Math.abs(a.y-b.y)
+                  if(length>longest){longest=length;mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+                  segment(a,b,double)
+                }
+                return {x:mid.x+8,y:mid.y-12,ctrl:null}
+              }
+            }
+          }else if(blocked(pa,pb))for(let i=1;i<=16;i++){
             const mid={x:(pa.x+pb.x)/2+nx*Math.ceil(i/2)*62*(i%2?1:-1),y:(pa.y+pb.y)/2+ny*Math.ceil(i/2)*62*(i%2?1:-1)};
             if(blocked(pa,mid)||blocked(mid,pb))continue;
             segment(pa,mid,double);segment(mid,pb,double);
@@ -470,6 +500,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         });
         const extList = rootKind === 'entity' && 'fks' in owner ? externalIdRelIds(owner) : [];
         extList.forEach(function (item) {
+          externalLinks.add(item.relId)
           const rsList = relStems[item.relId + ':' + owner.id];
           const rs = rsList && rsList[0];
           if (!rs) return;
@@ -713,7 +744,10 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       paint();
       hooks.setScene?.(keyHits,isaPaths)
       board.stemLayer(scene?attrStems:null,routes.length?routes:undefined,scene)
-      if(scene)raster?.update(attrStems,routes,scene)
+      if(scene){
+        if(externalLinks.size)for(const route of routes)route.external=externalLinks.has(route.from)
+        raster?.update(attrStems,routes,scene)
+      }
     }
     raster?.onFailure(()=>paintEdges())
     return Object.assign(paintEdges,{isaLabels,cardCentre:cards.centre,moveCard:cards.reposition})

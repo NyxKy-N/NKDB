@@ -1,12 +1,15 @@
+import {budget} from './frame-budget'
 import {textWidth} from './dimensions'
-import {nodeFeedback,outline} from './er-motion'
+import {nodePass,paintCard,type Item} from './node-pass'
+import {currentProfile} from './performance-profile'
+import {nodeFeedback} from './er-motion'
 import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
 import {attach} from './hits'
 // Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
 type View={x:number,y:number,s:number}
-export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
+export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attrHost:HTMLElement,edges:SVGElement){
   const sheet=document.createElement('canvas')
   const ctx=sheet.getContext('2d')
   const grid=attach(host,view)
@@ -22,7 +25,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   host.append(fallback)
   const skipField=(_el:HTMLElement,_x:number,_y:number,_w:number,_h:number,_translationOnly=false)=>{}
   if(!ctx||!ctx.roundRect){
-    return {mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
+    return {visible:()=>false,mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
       setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
   }
   sheet.setAttribute('aria-hidden','true')
@@ -34,27 +37,45 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   // distant markers from screen layout without unmounting Vue edit targets.
   css.textContent=`@media screen {
     #erCanvas{overflow:clip}
-    /* The Canvas still draws the attributes; suppress the matching native
-       text layer during a dense zoom. Keep keyboard and peer focus visible. */
+    /* Preserve the native layout tree during a camera gesture. Removing
+       the container from layout forces Chrome to re-resolve every hidden
+       label on pointerup. The clip also protects older WebViews from
+       targeting invisible controls until the hit index is reconciled. */
     #erCanvas[data-zooming] #erAttrNodes:not(:focus-within),
-    #erCanvas[data-zooming] #erOverlay:not(:focus-within){display:none!important}
+    #erCanvas[data-zooming] #erOverlay:not(:focus-within){
+      content-visibility:hidden;clip-path:inset(100%)
+    }
     #erCanvas[data-zooming] #erNodes:not(:focus-within){opacity:0}
     /* These elements supply a palette shared by class across the Canvas.
        Sampling a transitioning border from the first just-deselected node
        briefly paints every ordinary node in its selection color. */
-    #erCanvas #erNodes > .er-node,#erCanvas #erNodes .nk-diamond,
-    #erCanvas #erAttrNodes > .er-attr-node{transition:none!important}
-    #erNodes > [data-raster],#erAttrNodes > [data-raster]{opacity:0!important}
-    #erNodes > [data-er-culled],#erAttrNodes > [data-er-culled],#erOverlay > :is(.er-card,.isa-label)[data-er-culled]:not(:focus){display:none!important}
+    #erCanvas #erNodes .er-node,#erCanvas #erNodes .nk-diamond,
+    #erCanvas #erAttrNodes .er-attr-node{transition:none!important}
+    #erNodes > .nk-field-page,#erAttrNodes > .nk-field-page{display:contents}
+    #erNodes > .nk-field-page:not(:has(> [data-node]:not([data-er-culled]))){display:none}
+    #erAttrNodes > .nk-field-page:not(:has(> [data-attr-node]:not([data-er-culled]))){display:none}
+    #erNodes [data-raster],#erAttrNodes [data-raster]{opacity:0!important}
+    #erNodes [data-er-culled],#erAttrNodes [data-er-culled],#erOverlay > :is(.er-card,.isa-label)[data-er-culled]:not(:focus){display:none!important}
   }`
   host.append(css)
   let painted=new Set<HTMLElement>(),frame=0
   type Shape=NodeShape
-  const attrHost=host.querySelector<HTMLElement>('#erAttrNodes')
   const attrs=attrHost?attributes(attrHost,schedule):undefined
   const index=new ViewportIndex<HTMLElement,Shape>()
   const feedback=nodeFeedback()
+  // Resolving a font on an attached canvas can synchronously flush
+  // styles for every native editor anchor. Keep the dense drawing surface
+  // detached, with one visible layer for input and presentation.
+  const buffer=document.createElement('canvas')
+  let brush:CanvasRenderingContext2D|null=null
+  let dense=false
+  function discardBuffer(){
+    buffer.width=buffer.height=0
+    brush=null
+  }
   function setNodes(rows:Shape[]){
+    dense=rows.length>1000
+    if(!dense&&brush)discardBuffer()
     if(rows.length<=160)feedback.update(rows.map(row=>row.model.id))
     else feedback.reset()
     index.clear()
@@ -74,7 +95,24 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
   let width=0,height=0
   let lost=false
-  function onLost(){lost=true;clear()}
+  let pass:ReturnType<typeof nodePass>|undefined
+  let profile=currentProfile()
+  let idle=0
+  function release(){
+    clearTimeout(idle);idle=0
+    pass?.dispose();pass=undefined
+    attrs?.release()
+  }
+  // The composited Canvas is independent of the atlas. Release dormant GL
+  // contexts on hidden editors and rebuild lazily when the user returns.
+  function dropHidden(){if(document.hidden){release();discardBuffer()}}
+  document.addEventListener('visibilitychange',dropHidden)
+  function configure(){profile=currentProfile();release();schedule()}
+  function storage(e:StorageEvent){if(e.key===null||e.key==='nkdb.performance.v1')configure()}
+  window.addEventListener('nk:performance',configure)
+  window.addEventListener('storage',storage)
+  let lastX=NaN,lastY=NaN,lastScale=NaN,lastW=0,lastH=0
+  function onLost(){release();lost=true;clear()}
   function onRestored(){lost=false;invalidate()}
   sheet.addEventListener('contextlost',onLost)
   sheet.addEventListener('contextrestored',onRestored)
@@ -87,10 +125,20 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
     const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio)
     if(sheet.width!==w||sheet.height!==h){sheet.width=w;sheet.height=h}
-    sheet.style.width=width+'px'
-    sheet.style.height=height+'px'
-    sheet.style.transform='translate('+(-x/s)+'px,'+(-y/s)+'px) scale('+1/s+')'
-    const c=ctx!
+    if(width!==lastW||height!==lastH){
+      sheet.style.width=width+'px'
+      sheet.style.height=height+'px'
+      lastW=width;lastH=height
+    }
+    if(x!==lastX||y!==lastY||s!==lastScale){
+      sheet.style.transform='translate('+(-x/s)+'px,'+(-y/s)+'px) scale('+1/s+')'
+      lastX=x;lastY=y;lastScale=s
+    }
+    if(dense){
+      if(buffer.width!==w||buffer.height!==h){buffer.width=w;buffer.height=h}
+      brush??=buffer.getContext('2d')
+    }
+    const c=brush&&!brush.isContextLost?.()?brush:ctx!
     c.resetTransform()
     c.clearRect(0,0,w,h)
     c.setTransform(ratio*s,0,0,ratio*s,x*ratio,y*ratio)
@@ -108,7 +156,11 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
       else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
     const count=visible.length+active.length
-    let font:string|undefined
+    const batch:Item[]|undefined=profile==='fast'&&!fast&&count>=180&&count<=3500&&s*ratio<=1&&pass!==null
+      &&!active.some(shape=>shape.title.isContentEditable)?[]:undefined
+    // Canvas serializes font strings on read. Track the last assigned
+    // value only within this pass, independent of context resets.
+    let previousFont:string|undefined
     for(let i=0;i<count;i++){
       const shape=i<visible.length?visible[i]:active[i-visible.length]
       const {node:n,x:a,y:b,w,h,rel,label}=shape
@@ -134,25 +186,43 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
         continue
       }
       if(!fast&&textWidth(label,p.font)>w-(rel?20:12))continue
-      c.fillStyle=p.bg;c.strokeStyle=p.line;c.lineWidth=p.lw
-      outline(c,shape,p.lw/2,p.r)
       if(count<=160)
         feedback.mark(shape.model.id,shape,p.r,p.line,n.classList.contains('selected'))
-      c.fill();c.stroke()
-      if(n.classList.contains('weak')){
-        c.beginPath()
-        c.roundRect(a+4,b+4,w-8,h-8,Math.max(0,p.r-4))
-        c.lineWidth=1.4;c.stroke()
+      const weak=n.classList.contains('weak')
+      if(batch)batch.push({card:shape,style:p,weak})
+      else{
+        paintCard(c,shape,p,weak,fast,previousFont)
+        previousFont=p.font
       }
-      c.fillStyle=p.ink
-      if(font!==p.font)c.font=font=p.font
-      if(fast)c.fillText(label,a+w/2,b+h/2,w-(rel?20:12))
-      else c.fillText(label,a+w/2,b+h/2)
       grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})
       next.add(n)
     }
+    let gpu=false
+    if(batch?.length){
+      try{
+        if(pass===undefined)pass=nodePass()
+        gpu=pass?.draw(c,batch,s*ratio,x*ratio,y*ratio)??false
+      }catch{release();pass=null}
+      if(!gpu)for(const item of batch){
+        paintCard(c,item.card,item.style,item.weak,false,previousFont)
+        previousFont=item.style.font
+      }
+    }
+    const backend=gpu?'webgl2':'canvas'
+    if(sheet.dataset.nodeRenderer!==backend)sheet.dataset.nodeRenderer=backend
     if(feedback.paint(c,performance.now(),s))schedule()
-    attrs?.draw(c,x,y,s,width,height,next,grid.add)
+    const fields=attrs?.draw(c,x,y,s,width,height,next,grid.add,batch?s*ratio:0,fast)
+    const fieldBackend=fields?'webgl2':'canvas'
+    if(sheet.dataset.fieldRenderer!==fieldBackend)sheet.dataset.fieldRenderer=fieldBackend
+    if(gpu||fields||(!idle&&(pass||batch))){
+      clearTimeout(idle);idle=window.setTimeout(release,20000)
+    }
+    if(c!==ctx){
+      ctx!.resetTransform()
+      ctx!.globalCompositeOperation='copy'
+      ctx!.drawImage(buffer,0,0)
+      ctx!.globalCompositeOperation='source-over'
+    }
     if(host.hasAttribute('data-zooming')){
       // Keep native hit target geometry frozen until the overlay returns.
       sheet.hidden=false
@@ -164,8 +234,9 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     sheet.hidden=false
   }
   host.addEventListener('nk:zoom-settled',schedule)
-  function schedule(){if(!frame)frame=requestAnimationFrame(()=>{try{draw()}catch{clear()}})}
+  function schedule(){if(!frame)frame=budget.add(1,()=>{try{draw()}catch{frame=0;clear()}})}
   function invalidate(){styles.clear();attrs?.reset();schedule()}
+  function fontsChanged(){pass?.reset();invalidate()}
   const observer=new MutationObserver(records=>{
     // A drag only changes translation. Keep geometry for unrelated nodes.
     const moved=new Set<HTMLElement>()
@@ -188,27 +259,32 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     }
     schedule()
   })
-  const edges=host.querySelector('#erEdges')
-  if(edges)observer.observe(edges,{childList:true})
+  observer.observe(edges,{childList:true})
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-accent','style','data-motion']})
   const size=new ResizeObserver(()=>{
-    width=host.clientWidth;height=host.clientHeight
+    const w=host.clientWidth,h=host.clientHeight
+    if(width===w&&height===h)return
+    width=w;height=h
     invalidate()
   })
   size.observe(host)
-  document.fonts.addEventListener('loadingdone',invalidate)
+  document.fonts.addEventListener('loadingdone',fontsChanged)
   host.addEventListener('transitionend',invalidate)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
-  return {mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+  return {visible:()=>!sheet.hidden,mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+    release()
+    document.removeEventListener('visibilitychange',dropHidden)
+    window.removeEventListener('nk:performance',configure)
+    window.removeEventListener('storage',storage)
     host.removeEventListener('nk:zoom-settled',schedule)
-    attrs?.destroy();observer.disconnect();size.disconnect();cancelAnimationFrame(frame)
-    document.fonts.removeEventListener('loadingdone',invalidate)
+    attrs?.destroy();observer.disconnect();size.disconnect();budget.cancel(frame)
+    document.fonts.removeEventListener('loadingdone',fontsChanged)
     host.removeEventListener('transitionend',invalidate)
     for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(event,schedule)
     sheet.removeEventListener('contextlost',onLost)
     sheet.removeEventListener('contextrestored',onRestored)
-    clear();index.clear();grid.destroy();sheet.remove();css.remove();fallback.remove()
+    discardBuffer();clear();index.clear();grid.destroy();sheet.remove();sheet.width=sheet.height=0;css.remove();fallback.remove()
   }}
 }
 Object.assign(window,{nkNodeCanvas:nodeCanvas})

@@ -1,10 +1,9 @@
 [package]
 name = "app"
 version = "4.0.0"
-description = "NKDB preview"
+description = "NKDB database design tools"
 authors = ["NKDB"]
-license = ""
-repository = ""
+repository = "https://github.com/NyxKy-N/deepDB"
 edition = "2024"
 rust-version = "1.92"
 
@@ -25,3 +24,4 @@ tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2"
 tempfile = "3"
 rusqlite = { version = "0.37", features = ["bundled"] }
+crc32fast = "1"

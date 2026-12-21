@@ -10,6 +10,7 @@ pub fn run() {
             storage::list_projects,
             workspace::workspace_load,
             electron::workspace_electron,
+            workspace::workspace_patch,
             workspace::workspace_commit
         ])
         .setup(|app| {

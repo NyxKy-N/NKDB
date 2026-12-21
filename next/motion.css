@@ -53,3 +53,46 @@ html[data-nk-motion] .workspace-prefs .nk-motion-options[open]{border-block-end:
 .nk-tour>div{display:flex;flex-wrap:wrap;gap:6px}
 .nk-tour-marker{z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media print{.nk-tour,.nk-tour-marker{display:none!important}}
+
+/* Keep hover-paused notices clear of the shared editor switcher. */
+html body:has(.room-switch) #toastHost.toast-host {
+  top: auto !important;
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Keep all room updates immediate, including portals outside the active view. */
+html[data-room-static="1"],html[data-room-static="1"] *,
+html[data-room-static="1"] *::before,html[data-room-static="1"] *::after,
+html[data-room-static="1"] *::backdrop {
+  animation:none!important;
+  transition:none!important;
+  scroll-behavior:auto!important;
+}
+
+html body #toastHost.toast-host {
+  inset: auto auto calc(64px + env(safe-area-inset-bottom, 0px)) 50% !important;
+  transform: translateX(-50%) !important;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(420px, calc(100vw - 32px));
+  pointer-events: none;
+}
+html body:not([data-route="home"]) #toastHost.toast-host .toast,
+html body #toastHost.toast-host .toast {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  padding: 10px 16px !important;
+  border-radius: 12px !important;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgb(20 20 32 / 15%);
+  pointer-events: auto;
+}
+html body :is(.btn--danger,button.danger,button[data-do^="delete:"]):is(:hover,:active):not(:disabled) {
+  background: color-mix(in srgb, var(--danger, #c73545) 80%, black) !important;
+  border-color: transparent !important;
+  color: white !important;
+  box-shadow: none !important;
+}

@@ -83,7 +83,7 @@ with subprocess.Popen(
                 if action=='pull':
                     assert page.evaluate("WS.list().length===2")
                 page.locator("[data-hdr-settings]").evaluate("el=>el.click()")
-                guide=page.locator('.workspace-prefs details').first
+                guide=page.locator('.workspace-prefs details').filter(has=page.locator('.ws-guide'))
                 guide.locator('summary').click()
                 assert guide.locator('.ws-guide li').count()==4
                 assert page.locator('.workspace-prefs').evaluate("e=>e.scrollWidth<=e.clientWidth+1")

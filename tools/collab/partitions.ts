@@ -11,16 +11,26 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
   const delayed=new Map<string,Timer>()
   const accepted=new Set<string>()
   const recent=new Map<number,Stream>()
-  const requests=new Map<string,Retry>()
+  // A fragmented edit may arrive between two pieces of the seed. Track
+  // repairs by transfer too, so another completion cannot cancel the seed.
+  const requests=new Map<string,Map<number,Retry>>()
   let cleanup:Timer|undefined
   function prune(){
     const now=performance.now()
     for(const [id,item] of recent)if(item.until<=now)recent.delete(id)
     cleanup=recent.size?setTimeout(prune,1000):undefined
   }
-  function stop(peer:string){
-    clearTimeout(requests.get(peer)?.timer)
-    requests.delete(peer)
+  function stop(peer:string,id?:number){
+    const active=requests.get(peer)
+    if(!active)return
+    if(id===undefined){
+      for(const retry of active.values())clearTimeout(retry.timer)
+      active.clear()
+    }else{
+      clearTimeout(active.get(id)?.timer)
+      active.delete(id)
+    }
+    if(!active.size)requests.delete(peer)
   }
   function release(peer:string){
     stop(peer)
@@ -104,12 +114,15 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
     // an entirely lost seed, as well as an expired fragment cache.
     progress(peer:string,id:number,complete:boolean,tail=false){
       if(!accepted.has(peer))return
-      if(complete){stop(peer);return}
-      let retry=requests.get(peer)
-      if(!retry||retry.id!==id){
-        stop(peer)
+      if(complete){stop(peer,id);return}
+      const active=requests.get(peer)??new Map<number,Retry>()
+      let retry=active.get(id)
+      if(!retry){
+        // Bound timer ownership even if a peer repeatedly begins transfers.
+        if(active.size>=4)return
         retry={id,round:0,tail}
-        requests.set(peer,retry)
+        active.set(id,retry)
+        requests.set(peer,active)
       }
       const job=retry
       job.tail ||= tail
@@ -117,10 +130,10 @@ export function partitions(send:Send,missing:(peer:string,id:number)=>number[]|u
       // the host while it builds the next guest's canvas or checkpoint.
       function schedule(delay=job.round===0 ? (job.tail?120:520) : Math.min(2000,1600*2**(job.round-1))){
         clearTimeout(job.timer)
-        if(job.round>=4)return
+        if(job.round>=4)return stop(peer,id)
         job.timer=setTimeout(()=>{
           const offsets=missing(peer,id)
-          if(!offsets?.length)return stop(peer)
+          if(!offsets?.length)return stop(peer,id)
           // A short final frame may overtake an entire backlogged burst.
           // Give broad gaps one extra window, not repeated near-full replays.
           if(job.tail && offsets.length>2 && !job.waited){

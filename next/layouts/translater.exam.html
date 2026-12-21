@@ -5,8 +5,8 @@
 <button type="button" class="btn btn--sm" data-tr="open">Open saved ER</button>
 <button type="button" class="btn btn--sm" data-tr="import">Import JSON</button></div></details><span class="spacer"></span></div><shared-tools active="translater"></shared-tools>
   <div class="tr-body"><section class="tr-pane tr-src">
-<div class="tr-pane-head"><h2>Source ER model</h2><span class="tr-badge" id="trModelName">—</span></div>
-<div class="tr-src-body" id="trSrc"></div></section><section class="tr-pane tr-editor-pane">
+<div class="tr-pane-head"><h2>Source ER model</h2><span class="tr-badge" id="trModelName" :ref="el=>capture('trModelName',el)">—</span></div>
+<div class="tr-src-body" id="trSrc" :ref="el=>capture('trSrc',el)"></div></section><section class="tr-pane tr-editor-pane">
 <div class="tr-pane-head"><h2>Relational schema</h2>
 <div class="tr-head-actions">
   <button type="button" class="btn btn--sm source-toggle" data-i18n-skip aria-expanded="false" @click="toggleSource">{{ t('Source ER','Schema ER','查看 ER 图') }}</button>
@@ -20,6 +20,6 @@
     </div>
   </details>
 </div></div>
-<div class="tr-table-list" id="trTables"></div>
-<div class="tr-out-wrap" id="trOutWrap">  <div class="tr-out-bar"><span>Schema</span>    <button type="button" class="btn btn--sm" data-tr="copy">Copy</button>  </div>  <div class="tr-out-schema" id="trOutSchema"></div></div></section></div></div>
-<div class="tr-chip-menu" id="trMenu" hidden></div>
+<div class="tr-table-list" id="trTables" :ref="el=>capture('trTables',el)"></div>
+<div class="tr-out-wrap" id="trOutWrap" :ref="el=>capture('trOutWrap',el)">  <div class="tr-out-bar"><span>Schema</span>    <button type="button" class="btn btn--sm" data-tr="copy">Copy</button>  </div>  <div class="tr-out-schema" id="trOutSchema" :ref="el=>capture('trOutSchema',el)"></div></div></section></div></div>
+<div class="tr-chip-menu" id="trMenu" :ref="el=>capture('trMenu',el)" hidden></div>

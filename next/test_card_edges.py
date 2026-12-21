@@ -4,6 +4,23 @@ from edge_probe import check_local_then_lose_context
 from playwright.sync_api import sync_playwright
 from edge_probe import observe_edges
 
+def check_cancel(page,selector):
+    result=page.evaluate("""selector=>{
+      const node=document.querySelector(selector)
+      const before=node.style.left
+      const emit=(type,x)=>node.dispatchEvent(new PointerEvent(type,
+        {pointerId:72,button:0,buttons:1,clientX:x,clientY:100,bubbles:true}))
+      emit('pointerdown',100)
+      emit('pointermove',140)
+      const moved=node.style.left!==before
+      window.dispatchEvent(new PointerEvent('pointercancel',{pointerId:73}))
+      if(node.style.left===before)throw Error('wrong pointer ended drag')
+      emit('pointercancel',140)
+      return [moved,node.isConnected,parseFloat(node.style.left)===parseFloat(before)]
+    }""",selector)
+    assert result==[True,True,True],(selector,result)
+
+
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel="chrome")
     page=browser.new_page(service_workers='block',viewport={"width":1450,"height":920})
@@ -21,6 +38,7 @@ with sync_playwright() as pw:
     }""")
     page.wait_for_selector('#noerEdges[data-raster]',state='attached')
     assert not page.locator('#noerEdges path').count()
+    check_cancel(page,'.noer-node')
     assert page.evaluate("""()=>edgeFrame.vectors.length===2&&edgeFrame.vectors.every(v=>v.arrow?.length===3)
       &&edgeFrame.vectors.some(v=>v.path.includes(' C'))""")
     page.evaluate("edgeFrame.worker.onerror(new ErrorEvent('error'))")
@@ -31,6 +49,7 @@ with sync_playwright() as pw:
     page.locator('[data-kind=join]').first.click()
     page.wait_for_selector('#raEdges[data-raster]',state='attached')
     assert not page.locator('#raEdges path').count()
+    check_cancel(page,'.ra-node')
     assert page.evaluate("""()=>edgeFrame.vectors.length===2&&edgeFrame.vectors.every(v=>v.path.includes(' C')&&v.dash.join(',')==='5,4')""")
     page.evaluate("edgeFrame.worker.onerror(new ErrorEvent('error'))")
     check_local_then_lose_context(page,'#raEdges')

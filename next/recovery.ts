@@ -1,3 +1,4 @@
+import {boundedBody} from './response-body'
 import {readJson} from './json-reader'
 import {createBackup} from './recovery-backup'
 import {createCloud} from './recovery-cloud'
@@ -303,17 +304,7 @@ function mount(){
         const tag=res.headers.get('etag');
         if(!strong(tag))throw problem(428);
         const sizeLimit=job.private?33554432:67108864;
-        if(Number(res.headers.get('content-length'))>sizeLimit)throw problem(413);
-        if(!res.body)throw problem(422)
-        const chunks=[], reader=res.body.getReader();
-        let size=0;
-        for(;;){
-          const {value,done}=await reader.read();
-          if(done)break;
-          if((size+=value.length)>sizeLimit){await reader.cancel();throw problem(413);}
-          chunks.push(value);
-        }
-        let remote=await readJson(new Blob(chunks),0);
+        let remote=await readJson(await boundedBody(res,sizeLimit,problem),0);
         if(remote?.format!=='deepDB/2'||!remote.data||Array.isArray(remote.data)||typeof remote.data!=='object'||
           (remote.data.er && (!Array.isArray(remote.data.er.model?.entities)||!Array.isArray(remote.data.er.model?.relationships))))throw problem(422);
         WS.check(remote.data);

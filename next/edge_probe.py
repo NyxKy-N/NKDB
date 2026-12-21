@@ -45,7 +45,9 @@ def observe_edges(page):
           const p=el.getPointAtLength(el.getTotalLength()/2)
           x=p.x;y=p.y
         }
-        const canvas=document.querySelector('#erCanvas > canvas')
+        // The first canvas can be a hidden guide or a node layer.
+        const canvas=document.querySelector('#erCanvas > canvas[data-edge-renderer]')
+        if(!canvas?.clientWidth||!canvas.clientHeight)throw Error('Edge frame has no rendered viewport')
         const rect=canvas.getBoundingClientRect(),view=probe.view
         return [rect.x+(x*view.s+view.x)*rect.width/canvas.clientWidth,
                 rect.y+(y*view.s+view.y)*rect.height/canvas.clientHeight]

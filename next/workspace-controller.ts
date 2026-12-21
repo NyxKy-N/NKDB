@@ -143,7 +143,7 @@ declare const window:Window & typeof globalThis & {
     return restore(pid,obj,expected,valid,{manual,retryNative,
       busy:()=>!!(nativePending||saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
       replacing:v=>{replacing=v},complete(){
-        clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear()
+        clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear();lastComparison=undefined
         if(!expected||manual)dispatchEvent(new Event('nkdb:changed'))
       }
     })
@@ -232,14 +232,24 @@ declare const window:Window & typeof globalThis & {
   const unconfirmed = new Map<string,symbol>(), failed = new Set<string>(), initialModels = new Map<string,string>();
   const flush = () => window.dispatchEvent(new Event('nkdb:flush'));
   const content = (v:Draft|null|undefined) => JSON.stringify(v?.model || v?.tables ? {model:v.model, tables:v.tables} : v);
-  function record(k:string,value:Draft|null,ok:boolean,initial=false) {
+  // The slot and its comparison text refer to the same committed revision.
+  // Never reuse a previous tab's model after conflict handling changes the slot.
+  let lastComparison:{kind:string,raw:string,text:string}|undefined
+  function record(k:string,value:Draft|null,ok:boolean,initial=false,raw?:string) {
     if (!ok) { failed.add(k); return; }
     failed.delete(k);
     const start = initialModels.get(k);
     initialModels.delete(k);
-    if (initial || (start && (!value || start === content(value)))) return;
-    const previous = JSON.parse(baseline.get(k) || 'null')?.data ?? null;
-    if (content(previous) !== content(value)) unconfirmed.set(k, Symbol());
+    const prior=baseline.get(k)
+    const cached=lastComparison
+    lastComparison=undefined
+    if(initial)return
+    const text=content(value)
+    if(raw&&text.length>=1024*1024)lastComparison={kind:k,raw,text}
+    if(start&&(!value||start===text))return
+    const previous=cached&&cached.kind===k&&cached.raw===prior
+      ? cached.text : content(JSON.parse(prior||'null')?.data??null)
+    if(previous!==text)unconfirmed.set(k,Symbol())
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   window.addEventListener('beforeunload', e => {
@@ -291,7 +301,7 @@ declare const window:Window & typeof globalThis & {
       const raw=draftRecord(k,v)
       if (conflict(k,v)) return false;
       localStorage.setItem(DDB.draft.key(k),raw)
-      record(k, v, true, initial)
+      record(k, v, true, initial,raw)
       // A read after setItem could misattribute another tab's edit to us.
       baseline.set(k,raw)
       ok=true

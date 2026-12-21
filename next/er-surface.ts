@@ -1,3 +1,5 @@
+import {dialogOpen} from './dialog-open'
+import {savedModels} from './saved-models'
 import {captureSelection} from './er-input-selection'
 import {sameSnapshot} from '../tools/collab/snapshot'
 import {fields} from './field-tree'
@@ -19,7 +21,7 @@ declare const WS:{t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string
 declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model)=>Schema}
 declare const __EXAM__:boolean
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
-declare const nkLayout:(root:HTMLElement,kind:string,full:boolean)=>void
+declare const nkLayout:(root:HTMLElement,kind:string,full:boolean)=>Record<'erCanvas'|'erWorld'|'erNodes'|'erAttrNodes'|'erOverlay'|'erHint'|'erMenu'|'erEdgeMenu'|'erZoom'|'erCount'|'erOutline'|'erCheckCnt'|'erTabInsp'|'erTabChecks'|'erTabSchema'|'tab_insp'|'tab_checks'|'tab_schema',HTMLElement>&{erEdges:SVGSVGElement;live:HTMLButtonElement;undo:HTMLButtonElement;redo:HTMLButtonElement}
 declare const nkSchema:(host:HTMLElement,schema:Schema|null,t:Translate)=>void
 declare const nkInteraction:typeof import("./interaction").nkInteraction
 declare const nkPointer:typeof import("./interaction").nkPointer
@@ -97,8 +99,8 @@ declare const nkNodeCanvas:typeof import('./node-canvas').nodeCanvas
 
   /* ---------------- 挂载 ---------------- */
 function isRecord(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
-function entityDrag(d:ShapeDrag):d is ShapeDrag&{model:Entity}{
-  return d.ntype==='entity'&&'attributes' in d.model&&'id' in d.model&&d.model.id===d.id
+function ownerDrag(d:ShapeDrag):d is ShapeDrag&{model:Entity|Relation}{
+  return (d.ntype==='entity'||d.ntype==='relationship')&&'attributes' in d.model&&'id' in d.model&&d.model.id===d.id
 }
 export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unknown) {
     const listeners=new AbortController()
@@ -125,25 +127,31 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     let drag:ShapeDrag|null = null;
     let attrDrag:FieldDrag|null = null;
     let pan:(Pan&Pin)|null = null;
-    let pendingFrame = false;
+    let pendingFrame:number|undefined
+    function cancelDragFrame(){
+      if(pendingFrame!==undefined)cancelAnimationFrame(pendingFrame)
+      pendingFrame=undefined
+    }
+    signal.addEventListener('abort',cancelDragFrame,{once:true})
 
     /* ---------- DOM ---------- */
-    nkLayout(root,'er',isFull);
-
-    const $ = (sel:string) => root.querySelector<HTMLElement>(sel)!;
-    const canvasEl = $('#erCanvas');
-    const worldEl = $('#erWorld');
-    const nodesEl = $('#erNodes');
-    const attrNodesEl = $('#erAttrNodes');
-    const edgesEl = root.querySelector<SVGSVGElement>('#erEdges')!;
-    const overlayEl = $('#erOverlay');
+    const refs=nkLayout(root,'er',isFull)
+    const inputs:HTMLInputElement[]=[]
+    const editing=()=>root.contains(document.activeElement)&&document.activeElement instanceof HTMLElement&&document.activeElement.isContentEditable
+    let linkToast:HTMLElement|undefined
+    const canvasEl = refs.erCanvas;
+    const worldEl = refs.erWorld;
+    const nodesEl = refs.erNodes;
+    const attrNodesEl = refs.erAttrNodes;
+    const edgesEl = refs.erEdges;
+    const overlayEl = refs.erOverlay;
     // User model text must not be interpreted by the global UI translator.
     nodesEl.dataset.i18nSkip=''
     attrNodesEl.dataset.i18nSkip=''
     overlayEl.dataset.i18nSkip=''
-    const hintEl = $('#erHint');
-    const menuEl = $('#erMenu');
-    const edgeMenuEl = $('#erEdgeMenu');
+    const hintEl = refs.erHint;
+    const menuEl = refs.erMenu;
+    const edgeMenuEl = refs.erEdgeMenu;
     const EDGE_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
     const CPK_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
 
@@ -195,9 +203,17 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     // A disconnected entity insertion cannot change an existing stem, route
     // or hit target. Retain the old row objects that those layers reference.
     // Reordering, dependencies and any concurrent edits take the full path.
-    function isolatedInsert(next:Model){
+    function canReuseGeometry(){
+      if(heavyScene())return true
+      const m=state.model
+      // Small shared drafts often start with independent, empty entities.
+      // Keep the full pass whenever a geometric dependency could exist.
+      return !!live.active && m.entities.length>0 && !m.relationships.length &&
+        !m.isas.length && m.entities.every(e=>!e.attributes.length&&!e.fks?.length)
+    }
+    function isolatedInsert(next:Model,wire=false){
       const prev=state.model
-      if(!heavyScene()||dirty||next.entities.length<=prev.entities.length||
+      if(!canReuseGeometry()||dirty||next.entities.length<=prev.entities.length||
          next.entities.length-prev.entities.length>64)return false
       // Concurrent writers may insert *before* our local append. Match the
       // previous rows as an ordered subsequence, preserving the CRDT order.
@@ -211,22 +227,37 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           entities.push(old)
           cursor++
         }else{
-          if(row.attributes.length||row.fks.length||nodeById.has(row.id)||ids.has(row.id))return false
-          ids.add(row.id)
-          entities.push(row)
+          const added=wire?normalize({entities:[row]}).entities[0]:row
+          if(added.attributes.length||added.fks.length||nodeById.has(added.id)||ids.has(added.id))return false
+          ids.add(added.id)
+          entities.push(added)
         }
       }
-      if(cursor!==prev.entities.length||
+      if(cursor!==prev.entities.length||!sameSnapshot(prev,{...next,entities:prev.entities})||
          next.relationships.some(r=>r.participants.some(p=>ids.has(p.entityId)))||
          next.isas.some(i=>ids.has(i.id)||i.parentId&&ids.has(i.parentId)||i.childIds.some(id=>ids.has(id))))return false
-      if(!sameSnapshot(prev,{...next,entities:prev.entities}))return false
+      // Every unmodified subtree must come from the editor, never a frozen
+      // partition or a writable reference owned by the transport.
+      if(wire)Object.assign(next,prev)
       next.entities=entities
       next.relationships=prev.relationships
       next.isas=prev.isas
       return true
     }
     let deferredPaint=false
-    const live = DDB.liveShare(root.querySelector<HTMLButtonElement>('[data-act=live]'), {
+    const live = DDB.liveShare(refs.live, {
+      renameQueued(id,before,after){
+        const entity=getEntity(id)
+        if(!entity||entity.name!==before||state.model.locked.some(lock=>lock.id===id)||
+           !after.trim()||after.length>128||!live.lease(id))return false
+        try{
+          entity.name=after
+          commitChange()
+          refresh()
+          return true
+        }finally{live.lease('')}
+      },
+      insertQueued:center=>{addEntity({center})},
       normalizesInput:true,
       peek: () => state.model,
       get: () => util.clone(state.model),
@@ -243,15 +274,21 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           const field=findAttrModel(id);if(field)Object.assign(field,attrDrag.original);
           attrDrag=null;
         }else return;
-        board.guides.clear();renderNodes();drawEdges();
+        cancelDragFrame();board.guides.clear();renderNodes();drawEdges();
         ui.toast(WS.t('Moving elsewhere','Spostamento in corso','其他成员正在拖动'));
       },
-      busy: () => composing || drag || attrDrag || board?.busy() || root.querySelector<HTMLElement>('[contenteditable=true]'),
+      busy: () => composing || drag || attrDrag || board?.busy() || editing(),
       toolbar: updateToolbar,
       lock() { pushNow();root.inert = true; },
       set(model, first) {
-        const next = normalize(model);
-        const isolated=!first&&isolatedInsert(next)
+        // A sparse insertion in a normalized room can reuse existing rows.
+        // Match every existing field and normalize the new rows separately;
+        // historical or concurrently modified rows take the full path.
+        const candidate=!first&&model.entities?.length>256&&
+          model.entities.length>state.model.entities.length ? {...model} : null
+        const direct=candidate&&isolatedInsert(candidate,true)
+        const next = candidate&&direct ? candidate : normalize(model)
+        const isolated=!!direct||(!first&&isolatedInsert(next))
         if (first) {
           deferredPaint=false
           personal = { model: state.model, view: { ...state.view } };
@@ -266,9 +303,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         dirty = false;
         state.model = next;
         roomEdited=true
-        refresh(first?{fit:true}:{isolated});
+        refresh(first?{fit:true,synced:true}:{isolated,synced:true});
         if(restoreSelection){
-          const field=Array.from(root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]')).find(el=>el.dataset.bind===binding);
+          const field=inputs.find(el=>el.dataset.bind===binding);
           if(field)restoreSelection(field);
         }
       },
@@ -299,6 +336,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     const heavyScene=()=>nodeById.size>160||attrElements.size>600
     const lens=camera(canvasEl,signal,()=>state.view,paintView,heavyScene)
     board=boardTools({guest:()=>live.guest,nodeById,moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
+      layers:refs,hasCanvas:()=>!!nodeSheet?.visible(),
       all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
@@ -379,15 +417,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function normalizeSelection() {nkRecords.normalize(state,getNode)}
 
     /* ---------- 视图 ---------- */
-    const panels = nkPanels(root,WS.t);
+    const panels = nkPanels(refs.erOutline,refs.erTabChecks,WS.t);
     function updateFontGeometry(){
-          if(deferredPaint||!state.model||root.querySelector<HTMLElement>('[contenteditable=true]'))return
+          if(deferredPaint||!state.model||editing())return
           attrLayoutCache=Object.create(null);renderNodes();drawEdges()
         }
         document.fonts?.addEventListener('loadingdone',updateFontGeometry)
-        const nodeSheet=nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view);
-    const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
-    const zoomHost=$('#erZoom')
+    const nodeSheet=nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view,attrNodesEl,edgesEl);
+    const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view,()=>drag??attrDrag);
+    const zoomHost=refs.erZoom
     const zoomControl = nkZoom?.(zoomHost, scale => zoomAt(scale/state.view.s));
     function applyView() {
       lens.stop()
@@ -703,7 +741,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     let attrGroups:import('./attribute-layer').Group[] = []
     const {elements:attrElements,update:updateAttributes}=attributeLayer(attrNodesEl)
     function renderAttrNodes(){
-      attrGroups=updateAttributes(state.model,attrLayoutCache,ownerKeyStats,externalIdRelIds)
+      attrGroups=updateAttributes(state.model,attrLayoutCache,ownerKeyStats,externalIdRelIds,live.guest&&!outlineRendered&&nodeById.size>1000)
     }
 
     /* 找到属性（含子属性）的模型对象 */
@@ -741,11 +779,23 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function isaConstraint(isa:Isa) {return nkIsa.constraint(isa)}
 
     /* ---------- 渲染：左侧结构树 ---------- */
+    let outlineLimit=0
+    function outlinePage(){
+      const m=state.model
+      const entities=m.entities.slice(0,outlineLimit)
+      const relationships=m.relationships.slice(0,outlineLimit-entities.length)
+      const isas=m.isas.slice(0,outlineLimit-entities.length-relationships.length)
+      panels.outline({entities,relationships,isas},state.selected??undefined)
+      showOutlineCount()
+    }
     let outlineRendered=false
     function renderOutline() {
         outlineRendered=true
         panels.outline(state.model,state.selected??undefined);
-        const cnt=$('#erCount');
+        showOutlineCount()
+    }
+    function showOutlineCount(){
+        const cnt=refs.erCount;
         if(cnt)cnt.textContent=state.model.entities.length+WS.t(' entities',' entità',' 个实体')+' · '+state.model.relationships.length+WS.t(' relationships',' relazioni',' 个关系');
     }
 
@@ -808,8 +858,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     let inspectorHadSelection=false, issueCount=0;
     function renderInspector() {
-        const host=$('#erTabInsp');
+        const host=refs.erTabInsp;
         if(!state.selected){
+          inputs.length=0
           panels.overview(host,state.model,!__EXAM__ && isFull?issueCount:null);
           if(inspectorHadSelection)host.scrollTop=0;
           inspectorHadSelection=false;
@@ -820,7 +871,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         panels.clearOverview(host);
         nkInspector.er(host,state.model,state.selected,state.selectedAttr??undefined,state.linking||"",TYPES,{
           fkEntries,fkLabel,fkIsIdentifying,fkCandidates,...(__EXAM__ ? {} : {cardHint})
-        });
+        },inputs);
     }
 
     let cardHint:(rel:Relation)=>string, renderChecks:()=>void, renderSchema:()=>void, rebuildOutputs:()=>void, schemaTextOf:(schema:Schema)=>string, schemaSqlOf:(schema:Schema)=>string;
@@ -846,12 +897,22 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     signal.addEventListener('abort',cancelBadge,{once:true})
     renderChecks = function() {
-      if(heavyScene() && state.tab!=='checks'){
+      if((heavyScene()||live.active) && state.tab!=='checks'){
         // Keep one bounded refresh for the badge. Read the current model
         // when it runs, and cancel it if the full panel is opened first.
-        badgeTimer??=window.setTimeout(()=>{
+        badgeTimer??=window.setTimeout(function validateAfterInput(){
           badgeTimer=undefined
-          if(!signal.aborted && root.isConnected)checkCurrentModel()
+          if(!signal.aborted && root.isConnected){
+            // A whole-model check can take several frames on a large graph.
+            // Keep the latest request pending until the current drag finishes.
+            if(drag||attrDrag||pan||board.busy()){
+              badgeTimer=window.setTimeout(validateAfterInput,120)
+              return
+            }
+            const previous=issueCount
+            checkCurrentModel()
+            if(previous!==issueCount&&!state.selected&&state.tab==='insp')renderInspector()
+          }
         },600)
         return
       }
@@ -860,7 +921,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     function checkCurrentModel(){
 
-      const cnt = $('#erCheckCnt');
+      const cnt = refs.erCheckCnt;
       let checks:Issue[] = [];
       let extra:ReturnType<typeof review>|undefined
       try {
@@ -918,9 +979,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       renderSchema();
     }, {signal:listeners.signal});
     renderSchema = function() {
-      if(!DDB.sqlUnlocked()){ const tab=$('#erTabSchema'); if(tab.firstChild)tab.replaceChildren(); return; }
+      if(!DDB.sqlUnlocked()){ const tab=refs.erTabSchema; if(tab.firstChild)tab.replaceChildren(); return; }
       if(state.tab!=='schema')return;
-      const box = $('#erTabSchema');
+      const box = refs.erTabSchema;
       return nkSchema(box,state.schema,WS.t);
     }
 
@@ -953,18 +1014,32 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(viewport)paintEdges(geometry,undefined,undefined,()=>fitView(undefined,false,viewport,geometry))
       else if(!geometry)board.paint()
       else drawEdges(geometry);
-      // A fresh invitation has no personal outline to replace. Let the fitted
-      // canvas paint before mounting thousands of keyboard-accessible buttons.
-      // Any intervening refresh (edit, language change, leave) wins immediately.
-      if(opts.fit&&!outlineRendered&&state.model.entities.length+state.model.relationships.length>256){
-        const mountOutline=()=>{
-          if(!outlineRendered&&root.isConnected)renderOutline()
+      // Mount the visible rows immediately. During collaboration the full
+      // outline can cost several frames, so fill it in pages between edits.
+      const total=state.model.entities.length+state.model.relationships.length+state.model.isas.length
+      if(!outlineRendered && live.guest && total>1000){
+        if(!outlineLimit){
+          outlineLimit=256
+          const tree=refs.erOutline
+          const finish=()=>{if(!outlineRendered&&root.isConnected)renderOutline()}
+          tree.addEventListener('focusin',finish,{signal,once:true})
+          tree.addEventListener('wheel',finish,{signal,passive:true,once:true})
+          tree.addEventListener('touchstart',finish,{signal,passive:true,once:true})
+          document.addEventListener('keydown',event=>{
+            if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f')finish()
+          },{signal})
+          const more=()=>{
+            if(outlineRendered||signal.aborted||!root.isConnected)return
+            if(drag||attrDrag||pan||board.busy()){later(more,120);return}
+            const m=state.model
+            outlineLimit+=256
+            if(outlineLimit>=m.entities.length+m.relationships.length+m.isas.length)return renderOutline()
+            outlinePage()
+            later(more,48)
+          }
+          later(more,100)
         }
-        const fallback=later(mountOutline,120)
-        requestAnimationFrame(()=>{
-          clearTimeout(fallback)
-          if(!signal.aborted&&!outlineRendered)later(mountOutline,0)
-        })
+        outlinePage()
       }else renderOutline();
       if (!__EXAM__) {
       rebuildOutputs();
@@ -978,17 +1053,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       saveDraft(!opts.synced||pruned);
     }
     function updateToolbar() {
-      const u = root.querySelector<HTMLButtonElement>('[data-act="undo"]');
-      const r = root.querySelector<HTMLButtonElement>('[data-act="redo"]');
+      const u = refs.undo;
+      const r = refs.redo;
       if (u) u.disabled = !(live.undo || history).canUndo();
       if (r) r.disabled = !(live.undo || history).canRedo();
     }
     function updateLinkHint() {
-      let el = root.querySelector<HTMLElement>('.er-link-toast');
-      if (!state.linking) { if (el) el.remove(); canvasEl.classList.remove('linking'); return; }
+      let el=linkToast
+      if (!state.linking) { if(el){render(null,el);el.remove();linkToast=undefined} canvasEl.classList.remove('linking'); return; }
       canvasEl.classList.add('linking');
       if (!el) {
         el = document.createElement('div');
+        linkToast=el
         el.className = 'er-link-toast';
         canvasEl.parentNode?.appendChild(el);
       }
@@ -1012,10 +1088,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(name==='checks'){renderChecks();}
       if(name==='schema'){renderSchema();}
       }
-      root.querySelectorAll<HTMLElement>('#erTabs .tab').forEach(function (t) {
-        t.classList.toggle('active', t.dataset.tab === name);
-      });
-      const panels = (__EXAM__ ? ['#erTabInsp'] : ['#erTabInsp', '#erTabChecks', '#erTabSchema']).map(function (sel) { return $(sel); });
+      for(const t of [refs.tab_insp,refs.tab_checks,refs.tab_schema]){
+        t?.classList.toggle('active', t.dataset.tab === name);
+      }
+      const panels = __EXAM__ ? [refs.erTabInsp] : [refs.erTabInsp,refs.erTabChecks,refs.erTabSchema];
       const active = __EXAM__ ? panels[0] : name === 'checks' ? panels[1] : (name === 'schema' ? panels[2] : panels[0]);
       if (prev !== name && ui.switchPanel) ui.switchPanel(panels, active);
       else panels.forEach(function (el) { if (el) el.classList.toggle('hidden', el !== active); });
@@ -1078,7 +1154,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return {x:right+350,y};
     }
     function addEntity(opts?:{center?:Point,focusName?:boolean}) {
-      const isolated=heavyScene()&&!dirty&&!drag&&!attrDrag&&!board.busy()
+      const isolated=canReuseGeometry()&&!dirty&&!drag&&!attrDrag&&!board.busy()
       const c=opts?.center||viewCenter()
       const n=nkMutations.insert(state.model,'entity',vacant(c.x,c.y),uid,uniqueFrom)
       // Match the normalized remote row before publishing the local insert.
@@ -1097,7 +1173,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     function focusInspectorName() {
       later(function () {
-        const list = root.querySelectorAll<HTMLInputElement>('#erTabInsp input[data-bind]');
+        const list = inputs;
         for (let i = 0; i < list.length; i += 1) {
           const binding=JSON.parse(list[i].getAttribute('data-bind')||'{}');
           if (binding.f==='name' && (!state.selectedAttr || (binding.childId || binding.attrId)===state.selectedAttr)) {
@@ -1188,40 +1264,28 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     function openModal() {
       const list = store.list(STORE_KIND);
-      const body = list.length ? '<div class="store-list">' + list.map(function (rec) {
-        return '<div class="store-item"><div><div class="si-name">' + esc(rec.name) + '</div>' +
-          '<div class="si-meta">' + util.fmtAgo(rec.savedAt) + '</div></div>' +
-          '<div class="si-actions"><button class="btn btn--sm btn--primary" data-open="' + esc(rec.name) + '">打开</button>' +
-          '<button class="btn btn--sm btn--danger" data-del="' + esc(rec.name) + '">删除</button></div></div>';
-      }).join('') + '</div>' : '<div class="store-empty">还没有保存过模型。先点击工具栏「保存」。</div>';
-      const m = ui.modal({
-        title: '打开已保存的模型', body: body,
-        actions: [{ label: '关闭', onClick: function (close) { close(); } }],
-        wide: true
-      });
-      m.querySelectorAll<HTMLElement>('[data-open]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          const rec = store.load(STORE_KIND, btn.dataset.open!);
-          if (!rec) { ui.toast('读取失败', 'err'); return; }
-          live.stop(); attrLayoutCache = Object.create(null);
-          state.model = normalize(rec.model);
-          history.reset();
-          state.selected = null; state.selectedAttr = null;
-          refresh();
-          later(fitView, 30);
-          ui.toast('已打开：' + rec.name, 'ok');
-          const closeBtn = m.querySelector<HTMLElement>('[data-close]');
-          if (closeBtn) closeBtn.click();
-          else { const back = document.querySelector<HTMLElement>('.modal-backdrop'); if (back) back.remove(); }
-        });
-      });
-      m.querySelectorAll<HTMLElement>('[data-del]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          store.remove(STORE_KIND, btn.dataset.del!);
-          ui.toast('已删除', 'ok');
-          btn.closest<HTMLElement>('.store-item')?.remove();
-        });
-      });
+      ui.modal({
+        title:'打开已保存的模型',wide:true,
+        actions:[{label:'关闭',onClick:close=>close()}],
+        ...savedModels(list,util.fmtAgo,{
+          primary:true,empty:'还没有保存过模型。先点击工具栏「保存」。',
+          open(name,close){
+            const rec=store.load(STORE_KIND,name)
+            if(!rec){ui.toast('读取失败','err');return}
+            live.stop()
+            attrLayoutCache=Object.create(null)
+            state.model=normalize(rec.model)
+            history.reset()
+            state.selected=null
+            state.selectedAttr=null
+            refresh()
+            later(fitView,30)
+            ui.toast('已打开：'+rec.name,'ok')
+            close()
+          },
+          remove(name){store.remove(STORE_KIND,name);ui.toast('已删除','ok')}
+        })
+      })
     }
     function fileBaseName() {
       return (state.model.name || 'er-model').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-');
@@ -1308,29 +1372,34 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function pointerMove(e:PointerEvent) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
         if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView,board.guides)){
         if(drag)board.track(drag.el,drag.model.x,drag.model.y)
-        if(pendingFrame)return
-        pendingFrame=true;
-        requestAnimationFrame(()=>{
-          pendingFrame=false;
+        if(pendingFrame!==undefined)return
+        const gesture=drag||attrDrag
+        pendingFrame=requestAnimationFrame(()=>{
+          pendingFrame=undefined
+          if(!gesture||gesture!==(drag||attrDrag))return
           if(signal.aborted)return;
-          if(drag&&entityDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,paintEdges.moveCard,clipLabel,markField))board.paint();
+          if(drag&&ownerDrag(drag)&&raster?.moveEntity(drag,state.model,attrLayoutCache,drawnAttrs,board.config,paintEdges.moveCard,clipLabel,markField))board.paint();
           else drawEdges()
+          if(drag||attrDrag)raster?.flushDrag()
         });
       }}
     function pointerUp(e:Event) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+        // up() already repaints authoritative geometry for every moved
+        // gesture. Never rebuild it a second time from a stale RAF callback.
+        cancelDragFrame()
         const d=drag,a=attrDrag,p=pan;board.guides.clear();
         drag=attrDrag=pan=null;
         nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
-          select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView,
-          outputs:()=>{renderOutline();if(!__EXAM__){rebuildOutputs();renderChecks();renderSchema()}}});}
+          select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView});}
     function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh({synced:true})});}
     function dblClick(e:MouseEvent) {if(!(e.target instanceof Element)||e.defaultPrevented||state.linking||e.target.closest<HTMLElement>('[contenteditable=true]'))return;
         const el=nkHits.resolve(canvasEl,e)?.el||e.target;
         const attr=el.closest<HTMLElement>('[data-attr-node]');
         const node=el.closest<HTMLElement>('[data-node]');
         const model=attr?findAttrModel(attr.dataset.attrId!):node&&getNode(node.dataset.ntype!,node.dataset.node!);
-        const title=attr?attr.querySelector<HTMLElement>('.er-attr-name'):node?.querySelector<HTMLElement>('[data-edit-name]');
-        if(model&&title)inlineRename(title,model.name,v=>model.name=v);}
+        const anchor=attr||node
+        const title=anchor&&nkNodes.editableTitle(nodesEl,anchor)
+        if(model&&title instanceof HTMLElement)inlineRename(title,model.name,v=>model.name=v);}
     function wheel(e:WheelEvent) {
       e.preventDefault();
       if(!e.deltaY||drag||attrDrag||pan)return
@@ -1521,7 +1590,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     nkBindEditorKeys(root,{delete:()=>{if(state.selected)deleteSelected()}})
     function onKeyDown(e:KeyboardEvent) {
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) {
         if (e.key === 'Escape' && e.target instanceof HTMLElement && e.target.isContentEditable) return;

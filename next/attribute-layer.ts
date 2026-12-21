@@ -4,7 +4,9 @@ import type {Field,Entity,Relation} from './er-types'
 export type Group=[key:string,items:HTMLElement[],ids:string[],root:string]
 type View=Pick<Field,'id'|'name'|'min'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
 declare const nkNodes:{
-  attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string)=>VNode
+  attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer:boolean)=>VNode
+  prepareAttribute:(el:HTMLElement,name:string,card:string,owner:string,rootKind:string)=>void
+  fieldPages:(host:HTMLElement,items:VNode[])=>void
   layer:(host:HTMLElement,items:VNode[])=>void
 }
 
@@ -13,23 +15,28 @@ declare const nkNodes:{
 export function attributeLayer(host:HTMLElement){
   const views:View[]=[],elements=new Map<string,HTMLElement>()
   let groups:Group[]=[]
-  function update(model:{entities:Entity[],relationships:Relation[]},cache:Record<string,unknown>,keys:(kind:string,id:string)=>{total:number},external:(owner:Entity)=>unknown[]){
+  let paged=false
+  function update(model:{entities:Entity[],relationships:Relation[]},cache:Record<string,unknown>,keys:(kind:string,id:string)=>{total:number},external:(owner:Entity)=>unknown[],defer=false){
+    const lazy=defer&&!views.length
     let cursor=0,dirty=false
     function visit(node:Entity|Relation,entity:boolean){
       if(!node.attributes.length)return
       const root=node.id,rootKind=entity?'entity':'relationship'
-      const keyCount=keys(rootKind,root).total+(entity&&"fks" in node?external(node).length:0)
+      let keyCount:number|undefined
       function field(a:Field,kind:string,owner:string){
         const {id,name,min,nocard}=a
         const cls=['er-attr-node']
         if(a.multi)cls.push('is-multi')
-        if(a.key)cls.push(keyCount>1?'is-key-white':'weak' in node&&node.weak?'is-partial':'is-key')
+        if(a.key){
+          keyCount??=keys(rootKind,root).total+(entity&&"fks" in node?external(node).length:0)
+          cls.push(keyCount>1?'is-key-white':'weak' in node&&node.weak?'is-partial':'is-key')
+        }
         if(a.children?.length)cls.push('is-composite')
         const classes=cls.join(' '),index=cursor++,old=views[index]
         if(old&&old.id===id&&old.name===name&&old.classes===classes&&old.kind===kind&&
           old.owner===owner&&old.rootKind===rootKind&&old.root===root&&old.min===min&&old.nocard===nocard)return
         views[index]={id,name,min,nocard,classes,kind,owner,rootKind,root,
-          vnode:nkNodes.attribute(a,cls,kind,owner,rootKind,root)}
+          vnode:nkNodes.attribute(a,cls,kind,owner,rootKind,root,lazy)}
         dirty=true
       }
       function visitField(a:Field,kind:string,owner:string){
@@ -42,12 +49,15 @@ export function attributeLayer(host:HTMLElement){
     for(const node of model.relationships)visit(node,false)
     if(!dirty&&views.length===cursor)return groups
     views.length=cursor
-    nkNodes.layer(host,views.map(v=>v.vnode))
+    if(!elements.size)paged=defer&&views.length>1000
+    const render=paged?nkNodes.fieldPages:nkNodes.layer
+    render(host,views.map(v=>v.vnode))
     const index=new Map<string,Group>(),parents:Group[]=[],children:Group[]=[]
     elements.clear()
-    for(const {kind,owner,id,root,vnode} of views){
+    for(const {kind,owner,id,root,vnode,name,nocard,min,classes,rootKind} of views){
       const el=vnode.el
       if(!(el instanceof HTMLElement))throw Error('Missing attribute view')
+      if(lazy)nkNodes.prepareAttribute(el,name,nocard?'':'('+(classes.includes('is-multi')?String(min||0)+',N':'0,1')+')',owner,rootKind)
       elements.set(id,el)
       const key=kind+':'+owner
       let group=index.get(key)

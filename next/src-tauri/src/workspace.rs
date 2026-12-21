@@ -1,4 +1,4 @@
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::Manager;
@@ -37,22 +37,110 @@ fn connect(root: &Path) -> Result<Connection> {
         }
         tx.commit().map_err(|_| "upgrade interrupted")?;
     }
+    if schema(&db)? == 1 {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| "workspace busy")?;
+        if schema(&tx)? == 1 {
+            tx.execute_batch("CREATE TABLE delta_base(key TEXT PRIMARY KEY, body BLOB NOT NULL, crc INTEGER NOT NULL);
+            PRAGMA user_version=2;").map_err(|_|"cannot create incremental store")?;
+        }
+        tx.commit().map_err(|_| "upgrade interrupted")?;
+    }
     db.execute_batch("PRAGMA synchronous=FULL;")
         .map_err(|_| "cannot configure workspace")?;
     Ok(db)
 }
 fn schema(db: &Connection) -> Result<i64> {
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)) {
-        Ok(v @ 0..=1) => Ok(v),
+        Ok(v @ 0..=2) => Ok(v),
         Ok(_) => Err("unsupported workspace schema".into()),
         Err(_) => Err("cannot read schema".into()),
     }
 }
+// One byte splice against a stable base, never a chain. UTF-8 is
+// checked after concatenation: a common prefix may end inside a scalar.
+const PATCH: &str = "!nkdb-delta-v1!";
+fn eligible(key: &str) -> bool {
+    key.starts_with("designerdb:v1:draft:")
+        || (key.starts_with("file:") && key.ends_with("/history"))
+}
+fn base(db: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(Vec<u8>, u32)> = db
+        .query_row("SELECT body,crc FROM delta_base WHERE key=?1", [key], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+        .map_err(|_| "base read failed")?;
+    match row {
+        Some((bytes, crc)) if crc32fast::hash(&bytes) == crc => Ok(Some(bytes)),
+        Some(_) => Err("workspace base damaged".into()),
+        None => Ok(None),
+    }
+}
+fn restore(db: &Connection, entry: &mut Entry) -> Result<()> {
+    if !eligible(&entry.key) {
+        return Ok(());
+    }
+    let Some(text) = entry.value.as_deref().and_then(|s| s.strip_prefix(PATCH)) else {
+        return Ok(());
+    };
+    let (left, right, crc, insert): (usize, usize, u32, Vec<u8>) =
+        serde_json::from_str(text).map_err(|_| "invalid workspace delta")?;
+    let old = base(db, &entry.key)?.ok_or("missing workspace base")?;
+    if left > old.len() || right > old.len() - left {
+        return Err("invalid workspace splice".into());
+    }
+    let mut bytes = old[..left].to_vec();
+    bytes.extend(insert);
+    bytes.extend(&old[old.len() - right..]);
+    if crc32fast::hash(&bytes) != crc {
+        return Err("workspace delta damaged".into());
+    }
+    entry.value = Some(String::from_utf8(bytes).map_err(|_| "invalid workspace text")?);
+    Ok(())
+}
+fn encode(db: &Connection, key: &str, value: Option<&str>) -> Result<Option<String>> {
+    if !eligible(key) {
+        return Ok(None);
+    }
+    let Some(raw) = value.filter(|s| s.len() >= 65536) else {
+        db.execute("DELETE FROM delta_base WHERE key=?1", [key])
+            .map_err(|_| "write failed")?;
+        return Ok(None);
+    };
+    let bytes = raw.as_bytes();
+    let crc = crc32fast::hash(bytes);
+    if let Some(old) = base(db, key)? {
+        let left = old.iter().zip(bytes).take_while(|(a, b)| a == b).count();
+        let right = old[left..]
+            .iter()
+            .rev()
+            .zip(bytes[left..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let insert = &bytes[left..bytes.len() - right];
+        if insert.len() <= bytes.len() / 8 && old.len() <= bytes.len() * 2 {
+            let delta = serde_json::to_string(&(left, right, crc, insert))
+                .map_err(|_| "cannot encode delta")?;
+            return Ok(Some(format!("{PATCH}{delta}")));
+        }
+    }
+    db.execute(
+        "INSERT OR REPLACE INTO delta_base VALUES(?1,?2,?3)",
+        params![key, bytes, crc],
+    )
+    .map_err(|_| "write failed")?;
+    Ok(Some(format!("{PATCH}[{},0,{},[]]", bytes.len(), crc)))
+}
 fn load(db: &Connection) -> Result<Vec<Entry>> {
+    let tx = db.unchecked_transaction().map_err(|_| "read failed")?;
+    let db = &tx;
     let mut stmt = db
         .prepare("SELECT key,revision,value FROM records")
         .map_err(|_| "read failed")?;
-    let result = stmt
+    let mut result = stmt
         .query_map([], |r| {
             Ok(Entry {
                 key: r.get(0)?,
@@ -63,13 +151,107 @@ fn load(db: &Connection) -> Result<Vec<Entry>> {
         .map_err(|_| "read failed")?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|_| "invalid workspace".to_string())?;
+    for row in &mut result {
+        restore(db, row)?;
+    }
     Ok(result)
 }
+// A successful transaction must remain readable by disk.ts on restart.
+// Check the wire representation before taking SQLite's writer lock.
+fn valid_binary(text: &str) -> bool {
+    // Match atob: legacy values may omit padding or contain ASCII whitespace.
+    let mut digits = 0;
+    let mut padding = 0;
+    for b in text.bytes() {
+        match b {
+            b' ' | b'\t' | b'\r' | b'\n' | 12 => (),
+            b'=' => padding += 1,
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' if padding == 0 => digits += 1,
+            _ => return false,
+        }
+    }
+    digits % 4 != 1 && padding <= 2 && (padding == 0 || (digits + padding) % 4 == 0)
+}
+
+fn valid_history(value: &serde_json::Value) -> bool {
+    let (Some(pool), Some(rows)) = (value["pool"].as_array(), value["rows"].as_array()) else {
+        return false;
+    };
+    pool.iter().all(|v| v.as_str().is_some_and(valid_binary))
+        && rows.iter().all(|row| {
+            if !row.is_object() {
+                return false;
+            }
+            let db = &row["obj"]["database"];
+            db.is_null()
+                || db.as_str().is_some_and(valid_binary)
+                || db["pool"].as_u64().is_some_and(|i| i < pool.len() as u64)
+                || (db.get("pool").is_none() && db["value"].as_str().is_some_and(valid_binary))
+        })
+}
+
+fn validate_changes(changes: &[Entry]) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for entry in changes {
+        let key = entry.key.as_str();
+        if !seen.insert(key) || !(0..9_007_199_254_740_991).contains(&entry.revision) {
+            return Err("invalid workspace revision".into());
+        }
+        if key == "deepdb:2:electron-import-v1"
+            && (entry.revision != 0 || entry.value.as_deref() != Some("1"))
+        {
+            return Err("invalid import marker".into());
+        }
+        if let Some(path) = key.strip_prefix("file:") {
+            if !matches!(path.split_once('/'),Some((id,"db"|"history")) if !id.is_empty()) {
+                return Err("invalid workspace file".into());
+            }
+        }
+        let Some(raw) = entry.value.as_deref() else {
+            continue;
+        };
+        if key.starts_with("file:") && key.ends_with("/db") {
+            if !valid_binary(raw) {
+                return Err("invalid database".into());
+            }
+            continue;
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(raw).map_err(|_| "invalid workspace JSON")?;
+        let valid = if key.starts_with("file:") {
+            valid_history(&value)
+        } else if key == "deepdb:2:projects" {
+            let mut ids = std::collections::HashSet::new();
+            value.as_array().is_some_and(|rows| {
+                rows.iter().all(|p| {
+                    p["id"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && ids.insert(id))
+                })
+            })
+        } else if key.starts_with("designerdb:v1:draft:") {
+            value["data"].is_object() || value["data"].is_array()
+        } else if key.starts_with("designerdb:v1:index:") {
+            value
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|p| p["name"].is_string()))
+        } else {
+            true
+        };
+        if !valid {
+            return Err("invalid workspace data".into());
+        }
+    }
+    Ok(())
+}
+
 fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "workspace busy")?;
-    schema(&tx)?;
+    if schema(&tx)? != 2 {
+        return Err("unsupported workspace schema".into());
+    }
     if migration
         && tx
             .query_row("SELECT EXISTS(SELECT 1 FROM records)", [], |r| {
@@ -92,7 +274,7 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         key,
         revision,
         value,
-    } in changes
+    } in &changes
     {
         if key.len() > 1024
             || !(key.starts_with("designerdb:v1:")
@@ -107,7 +289,9 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
             tx.execute("INSERT INTO migration VALUES(?1,?2)", params![key, value])
                 .map_err(|_| "migration failed")?;
         }
-        let written = if revision == 0 {
+        let patch = encode(&tx, key, value.as_deref())?;
+        let value = patch.as_ref().or(value.as_ref());
+        let written = if *revision == 0 {
             tx.execute(
                 "INSERT OR IGNORE INTO records VALUES(?1,1,?2)",
                 params![key, value],
@@ -122,8 +306,16 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         if written != 1 {
             return Err("revision conflict".into());
         }
-        // A failed import must never leave the completed marker behind.
-        if migration || importing {
+    }
+    // A later insert (including the marker) may have affected earlier rows.
+    // Verify the final state inside the same transaction before publishing it.
+    if migration || importing {
+        for Entry {
+            key,
+            revision,
+            value,
+        } in &changes
+        {
             let actual: (i64, Option<String>) = tx
                 .query_row(
                     "SELECT revision,value FROM records WHERE key=?1",
@@ -131,7 +323,13 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(|_| "cannot verify import")?;
-            if actual.0 != revision + 1 || actual.1 != value {
+            let mut row = Entry {
+                key: key.clone(),
+                revision: actual.0,
+                value: actual.1,
+            };
+            restore(&tx, &mut row)?;
+            if actual.0 != revision + 1 || row.value != *value {
                 return Err("migration mismatch".into());
             }
         }
@@ -148,6 +346,75 @@ pub async fn workspace_load(app: tauri::AppHandle) -> Result<Vec<Entry>> {
         .await
         .map_err(|_| "load interrupted")?
 }
+#[derive(Deserialize)]
+pub struct Splice {
+    key: String,
+    revision: i64,
+    left: usize,
+    right: usize,
+    middle: String,
+    checksum: u32,
+}
+
+fn checksum(text: &str) -> u32 {
+    text.encode_utf16()
+        .fold(2166136261, |h, c| (h ^ u32::from(c)).wrapping_mul(16777619))
+}
+
+fn patch_batch(db: &mut Connection, mut changes: Vec<Entry>, patches: Vec<Splice>) -> Result<()> {
+    // commit checks every revision again in its write transaction.
+    let tx = db.unchecked_transaction().map_err(|_| "read failed")?;
+    for p in patches {
+        if !eligible(&p.key) || p.revision <= 0 {
+            return Err("invalid patch target".into());
+        }
+        let value = tx
+            .query_row(
+                "SELECT value FROM records WHERE key=?1 AND revision=?2",
+                params![p.key, p.revision],
+                |r| r.get(0),
+            )
+            .map_err(|_| "revision conflict")?;
+        let mut row = Entry {
+            key: p.key,
+            revision: p.revision,
+            value,
+        };
+        restore(&tx, &mut row)?;
+        let old = row.value.take().ok_or("missing patch base")?;
+        let mut units: Vec<u16> = old.encode_utf16().collect();
+        if p.left > units.len() || p.right > units.len() - p.left {
+            return Err("invalid patch bounds".into());
+        }
+        units.splice(p.left..units.len() - p.right, p.middle.encode_utf16());
+        let next = String::from_utf16(&units).map_err(|_| "invalid patch text")?;
+        if checksum(&next) != p.checksum {
+            return Err("workspace patch mismatch".into());
+        }
+        row.value = Some(next);
+        changes.push(row);
+    }
+    tx.commit().map_err(|_| "read interrupted")?;
+    validate_changes(&changes)?;
+    commit(db, changes, false)
+}
+
+#[tauri::command]
+pub async fn workspace_patch(
+    app: tauri::AppHandle,
+    changes: Vec<Entry>,
+    patches: Vec<Splice>,
+) -> Result<()> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "storage unavailable")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        patch_batch(&mut connect(&root)?, changes, patches)
+    })
+    .await
+    .map_err(|_| "save interrupted")?
+}
 #[tauri::command]
 pub async fn workspace_commit(
     app: tauri::AppHandle,
@@ -158,9 +425,12 @@ pub async fn workspace_commit(
         .path()
         .app_local_data_dir()
         .map_err(|_| "storage unavailable")?;
-    tauri::async_runtime::spawn_blocking(move || commit(&mut connect(&root)?, changes, migration))
-        .await
-        .map_err(|_| "save interrupted")?
+    tauri::async_runtime::spawn_blocking(move || {
+        validate_changes(&changes)?;
+        commit(&mut connect(&root)?, changes, migration)
+    })
+    .await
+    .map_err(|_| "save interrupted")?
 }
 #[cfg(test)]
 mod tests {
@@ -171,6 +441,160 @@ mod tests {
             revision: rev,
             value: Some(data.into()),
         }
+    }
+    #[test]
+    fn reject_invalid_native_batches() {
+        let draft = entry("draft:er", 0, r#"{"data":{"model":{}}}"#);
+        let history = Entry {
+            key: "file:local/history".into(),
+            revision: 0,
+            value: Some(r#"{"pool":["AH//"],"rows":[{"obj":{"database":{"pool":0}}}]}"#.into()),
+        };
+        validate_changes(&[draft.clone(), history.clone()]).unwrap();
+        for bad in [
+            r#"{"pool":[],"rows":[{"obj":{"database":{"pool":0}}}]}"#,
+            r#"{"pool":["AH//"],"rows":[{"obj":{"database":{"pool":-1}}}]}"#,
+            r#"{"pool":["bad="],"rows":[null]}"#,
+            r#"{"pool":[false],"rows":[]}"#,
+            r#"{"pool":[],"rows":[{"obj":{"database":"not:base64"}}]}"#,
+            "[]",
+        ] {
+            assert!(validate_changes(&[Entry {
+                value: Some(bad.into()),
+                ..history.clone()
+            }])
+            .is_err());
+        }
+        assert!(validate_changes(&[
+            draft.clone(),
+            Entry {
+                revision: 1,
+                ..draft.clone()
+            }
+        ])
+        .is_err());
+        assert!(validate_changes(&[Entry {
+            revision: i64::MAX,
+            ..draft.clone()
+        }])
+        .is_err());
+        assert!(validate_changes(&[entry("draft:er", 0, "{}")]).is_err());
+        assert!(validate_changes(&[Entry {
+            key: "file:a/b/db".into(),
+            ..draft.clone()
+        }])
+        .is_err());
+        assert!(validate_changes(&[Entry {
+            key: "deepdb:2:electron-import-v1".into(),
+            value: None,
+            ..draft
+        }])
+        .is_err());
+    }
+    #[test]
+    fn later_import_write_cannot_invalidate_earlier_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = connect(temp.path()).unwrap();
+        db.execute_batch("CREATE TRIGGER mismatch AFTER INSERT ON records WHEN NEW.key='deepdb:2:electron-import-v1'
+         BEGIN UPDATE records SET value=NULL WHERE key='designerdb:v1:draft:er'; END;").unwrap();
+        let draft = entry("draft:er", 0, r#"{"data":{"model":{}}}"#);
+        let marker = Entry {
+            key: "deepdb:2:electron-import-v1".into(),
+            revision: 0,
+            value: Some("1".into()),
+        };
+        assert_eq!(
+            commit(&mut db, vec![draft, marker], true).unwrap_err(),
+            "migration mismatch"
+        );
+        assert!(load(&db).unwrap().is_empty());
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM migration", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn history_rebase_and_clear() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        let history = |revision, text: String| Entry {
+            key: "file:p/history".into(),
+            revision,
+            value: Some(serde_json::json!({"rows":[{"name":text}],"pool":[]}).to_string()),
+        };
+        for (i, s) in [
+            "a".repeat(70000),
+            "a".repeat(70001),
+            "b".repeat(71000),
+            "small".to_string(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = history(i as i64, s);
+            validate_changes(std::slice::from_ref(&row)).unwrap();
+            commit(&mut db, vec![row.clone()], false).unwrap();
+            assert_eq!(load(&db).unwrap()[0].value, row.value);
+        }
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM delta_base", [], |row| row
+                .get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn mixed_ipc_delta_is_atomic() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        let old = serde_json::json!({"data":{"name":"甲".repeat(24000)+"😀"}}).to_string();
+        let next = old.replace("😀", "测试🟢");
+        commit(&mut db, vec![entry("draft:er", 0, &old)], true).unwrap();
+        let left = old.split('😀').next().unwrap().encode_utf16().count();
+        let patch = |sum| Splice {
+            key: "designerdb:v1:draft:er".into(),
+            revision: 1,
+            left,
+            right: old.encode_utf16().count() - left - 2,
+            middle: "测试🟢".into(),
+            checksum: sum,
+        };
+        let full = entry("draft:ra", 0, &old);
+        assert!(patch_batch(&mut db, vec![full.clone()], vec![patch(0)]).is_err());
+        assert_eq!(load(&db).unwrap().len(), 1);
+        patch_batch(&mut db, vec![full], vec![patch(checksum(&next))]).unwrap();
+        assert!(patch_batch(&mut db, vec![], vec![patch(checksum(&next))]).is_err());
+        let rows = load(&db).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|r| r.revision == 2 && r.value.as_ref() == Some(&next)));
+    }
+    #[test]
+    fn delta_roundtrip() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        let initial = serde_json::json!({"data":{"name":"甲".repeat(24000)}}).to_string();
+        let changed = initial.replacen("甲", "由", 1);
+        commit(&mut db, vec![entry("draft:er", 0, &initial)], true).unwrap();
+        let count = db.total_changes();
+        commit(&mut db, vec![entry("draft:er", 1, &changed)], false).unwrap();
+        assert_eq!(db.total_changes() - count, 1);
+        assert!(
+            db.query_row("SELECT length(value) FROM records", [], |r| r
+                .get::<_, usize>(0))
+                .unwrap()
+                < 100
+        );
+        assert!(commit(&mut db, vec![entry("draft:er", 1, "stale")], false).is_err());
+        drop(db);
+        let db = connect(d.path()).unwrap();
+        assert_eq!(load(&db).unwrap()[0].value.as_ref(), Some(&changed));
+        db.execute_batch("UPDATE delta_base SET body=x'00'")
+            .unwrap();
+        assert!(load(&db).is_err());
     }
     #[test]
     fn upgrade_once_and_reject_future_schema() {
@@ -196,7 +620,7 @@ mod tests {
                 .unwrap(),
             "旧模型"
         );
-        second.execute_batch("PRAGMA user_version=2").unwrap();
+        second.execute_batch("PRAGMA user_version=3").unwrap();
         assert!(connect(d.path()).is_err());
         assert_eq!(load(&first).unwrap()[0].value.as_deref(), Some("new"));
     }
@@ -244,17 +668,15 @@ mod tests {
         commit(&mut db, vec![entry("draft:er", 0, "模型")], true).unwrap();
         assert!(commit(&mut db, vec![entry("draft:er", 0, "bad")], true).is_err());
         commit(&mut db, vec![entry("draft:er", 1, "aggiornato")], false).unwrap();
-        assert!(
-            commit(
-                &mut db,
-                vec![
-                    entry("draft:ra", 0, "rollback"),
-                    entry("draft:er", 1, "stale")
-                ],
-                false
-            )
-            .is_err()
-        );
+        assert!(commit(
+            &mut db,
+            vec![
+                entry("draft:ra", 0, "rollback"),
+                entry("draft:er", 1, "stale")
+            ],
+            false
+        )
+        .is_err());
         drop(db);
         let db = connect(d.path()).unwrap();
         let rows = load(&db).unwrap();
@@ -363,7 +785,7 @@ mod tests {
         let mut db = connect(d.path()).unwrap();
         connect(d.path())
             .unwrap()
-            .execute_batch("PRAGMA user_version=2")
+            .execute_batch("PRAGMA user_version=3")
             .unwrap();
         assert!(commit(&mut db, vec![entry("draft:er", 0, "bad")], false).is_err());
         assert!(load(&db).unwrap().is_empty());

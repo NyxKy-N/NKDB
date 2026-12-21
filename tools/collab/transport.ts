@@ -121,6 +121,32 @@ export async function frames(bytes:Bytes, threshold=4096) {
   }
   return out;
 }
+// PeerJS owns the channel threshold. Share one waiter per channel, wake
+// on drain or close and keep a bounded fallback for embedded WebViews.
+const drains = new WeakMap<RTCDataChannel,Promise<void>>();
+export function waitForDrain(channel:RTCDataChannel) {
+  const prior=drains.get(channel);
+  if(prior)return prior;
+  const pending=new Promise<void>(resolve=>{
+    const deadline=performance.now()+1200;
+    let timer:ReturnType<typeof setTimeout>;
+    function check(){
+      clearTimeout(timer);
+      if(channel.readyState==='open' && channel.bufferedAmount>131072 && performance.now()<deadline){
+        timer=setTimeout(check,24);
+        return;
+      }
+      channel.removeEventListener('bufferedamountlow',check);
+      channel.removeEventListener('close',check);
+      resolve();
+    }
+    channel.addEventListener('bufferedamountlow',check);
+    channel.addEventListener('close',check);
+    check();
+  }).finally(()=>drains.delete(channel));
+  drains.set(channel,pending);
+  return pending;
+}
 export function assembly() {
   const pool = new Map<string, Transfer>();
   // A replay can arrive after the original completed. Do not allocate a
@@ -140,9 +166,12 @@ export function assembly() {
         if (!transfer.seen.has(offset)) indexes.push(offset / size);
       return indexes;
     },
-    async add(sender:string, frame:Bytes) {
+    release(sender:string) {
+      for(const key of pool.keys())if(key.startsWith(sender+':'))pool.delete(key);
+    },
+    async add(sender:string, frame:Bytes, progress?:(id:number,complete:boolean,tail:boolean)=>void) {
       if (frame[0] !== 11) return frame;
-      if (frame.length < 15) return;
+      if (frame.length < 15 || frame[1]>1) return;
       const h = new DataView(frame.buffer, frame.byteOffset, frame.length);
       const key = sender + ':' + h.getUint32(2),
         n = h.getUint32(6),
@@ -166,12 +195,14 @@ export function assembly() {
       if (v.data.length !== n || v.seen.has(offset) || v.gzip !== frame[1]) return;
       v.seen.add(offset);
       v.data.set(frame.subarray(14), offset);
-      if (v.seen.size !== Math.ceil(n / size)) return;
+      const complete=v.seen.size===Math.ceil(n/size);
+      // Duplicate and malformed frames must not postpone selective repair.
+      progress?.(h.getUint32(2),complete,offset+frame.length-14===n);
+      if (!complete) return;
       pool.delete(key);
       if(completed.size>=256)completed.delete(completed.keys().next().value!);
       completed.set(key,Date.now()+6000);
       if (!v.gzip) return v.data;
-      if (v.gzip !== 1) throw Error('Unknown compression');
       return globalThis.DecompressionStream ? gzip(v.data, DecompressionStream) : inflateBounded(v.data);
     },
   };

@@ -1,3 +1,4 @@
+import {budget} from './frame-budget'
 import {pendingPose} from './marker-position'
 import {currentProfile,economical} from './performance-profile'
 import {markerPass} from './marker-pass'
@@ -67,7 +68,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     for(const child of el.querySelectorAll(shapes))changed.add(child)
   }
   collect(world)
-  const schedule=()=>{if(!frame) frame=requestAnimationFrame(draw)};
+  const schedule=()=>{if(!frame) frame=budget.add(drag?0:2,draw)};
   function configure(){
     box.dataset.corner=String(prefs.corner);
     box.style.setProperty('--map-width',[144,212,296][prefs.size]+'px');
@@ -89,8 +90,12 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   button(t('Opacity','Opacità','透明度'),'◐',()=>prefs.opacity=prefs.opacity===95?65:prefs.opacity===65?40:95);
   for(const name of ['pointerdown','pointermove','pointerup','mousedown','touchstart','click','dblclick','keydown','wheel'])
     box.addEventListener(name,e=>e.stopPropagation());
-  function scan(){
+  function scan(limit=Infinity){
+    let processed=0
     for(const el of changed){
+      if(processed>=limit||(limit!==Infinity&&processed>=256&&processed%128===0&&budget.remaining()<1))break
+      processed++
+      changed.delete(el)
       if(!world.contains(el)){nodes.delete(el);paths.delete(el);continue}
       if(el instanceof HTMLElement&&el.matches(selector)){
         const minor=el.matches('[data-attr-node],.er-attr')
@@ -122,9 +127,9 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
         paths.set(el,path)
       }else{nodes.delete(el);paths.delete(el)}
     }
-    changed.clear()
     dirty=true
   }
+  let firstDenseFrame=true, rebuildOverview=false, initialScan=false
   let bounds:Rect|undefined
   function draw(){
     frame=0;
@@ -136,11 +141,30 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       bounds=undefined
       return
     }
-    if(box.hidden&&!changed.size&&!nodes.size)collect(world)
+    if(firstDenseFrame&&(rebuildOverview||changed.size>1000)&&document.documentElement.dataset.roomStatic==='1'){
+      firstDenseFrame=false
+      initialScan=true
+      schedule()
+      return
+    }
+    if(rebuildOverview){
+      // A full mount supersedes individual mutation records. Rescan the
+      // current tree once, including any edits that arrived before paint.
+      rebuildOverview=false
+      changed.clear();nodes.clear();paths.clear();bounds=undefined
+      collect(world)
+    }else if(box.hidden&&!changed.size&&!nodes.size)collect(world)
+    if(initialScan){
+      // Keep input responsive while the first overview is being indexed.
+      scan(2048)
+      if(changed.size){schedule();return}
+      initialScan=false
+      lastScan=performance.now()
+    }
     // Keep the last complete overview while a pointer owns a dense graph.
     // Repainting every stroke for a transient pose costs more than a frame.
     // The timer also catches cancellation without a final geometry mutation.
-    if(changed.size && nodes.size>10000 && rasterPose && !drag && moving()){
+    if((changed.size||dirty) && nodes.size>10000 && rasterPose && !drag && moving()){
       if(!deferred)deferred=window.setTimeout(()=>{deferred=0;schedule()},100)
       return
     }
@@ -190,8 +214,10 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     // also changes on every wheel tick. Project its cached layer briefly and
     // keep the live viewport and hit testing in the exact current coordinates.
     const scale=rasterPose?a.k/rasterPose.k:1
+    // The overview raster always covers the entire model. Reproject it
+    // through large preset jumps as well, then rebuild once on settle.
     const reuse=!dirty&&key!==previous&&nodes.size>1000&&rasterPose&&
-      scale>=.75&&scale<=1.33&&layer.width===map.width&&layer.height===map.height
+      (nodes.size>10000||scale>=.75&&scale<=1.33)&&layer.width===map.width&&layer.height===map.height
     clearTimeout(settle)
     if(reuse){
       settle=window.setTimeout(()=>{dirty=true;schedule()},120)
@@ -305,10 +331,23 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     e.preventDefault();schedule();
   };
   const observer=new MutationObserver(records=>{
+    if(rebuildOverview)return
+    if(firstDenseFrame&&records.length>1000&&document.documentElement.dataset.roomStatic==='1'){
+      rebuildOverview=true
+      schedule()
+      return
+    }
     for(const r of records){
       const el=r.target instanceof Element?r.target:r.target.parentElement
       if(!el)continue
       if(r.type==='childList'){
+        // Both keyed layers have a flat list of anchors. Vue fragment
+        // delimiters carry no geometry, and captions are not extra shapes.
+        if(el.id==='erNodes'||el.id==='erAttrNodes'||el.classList.contains('nk-field-page')){
+          for(const n of r.removedNodes)if(n instanceof HTMLElement){if(n.classList.contains('nk-field-page')){for(const child of n.children)changed.add(child)}else changed.add(n)}
+          for(const n of r.addedNodes)if(n instanceof HTMLElement){if(n.classList.contains('nk-field-page')){for(const child of n.children)changed.add(child)}else changed.add(n)}
+          continue
+        }
         for(const n of r.removedNodes)if(n instanceof Element)collect(n)
         for(const n of r.addedNodes)if(n instanceof Element)collect(n)
       }
@@ -350,7 +389,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     }else{
       release()
       gpu=undefined
-      theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0;drag=null;
+      theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;budget.cancel(frame);frame=0;drag=null;
     }
   });
   lifecycle.observe(document.getElementById('view')!,{childList:true});
@@ -368,7 +407,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     stems=null;routes=undefined;scene=undefined
     window.removeEventListener('nk:performance',refreshProfile)
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()
-    clearTimeout(settle);clearTimeout(deferred);deferred=0;cancelAnimationFrame(frame);frame=0
+    clearTimeout(settle);clearTimeout(deferred);deferred=0;budget.cancel(frame);frame=0
     changed.clear();nodes.clear();paths.clear()
     layer.width=layer.height=0
     box.remove()

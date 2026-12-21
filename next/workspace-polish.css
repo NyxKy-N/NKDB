@@ -57,7 +57,7 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
   line-height: 1.5;
   padding-block: 4px;
 }
-.ws-shell .ws-versions[open] > summary { color: var(--accent-ink,var(--accent)); }
+.ws-shell .ws-versions[open] > summary { color: var(--ink); }
 .ws-shell .ws-versions section { font-variant-numeric: tabular-nums; }
 html[data-nk-motion] .ws-shell .ws-cards.ws-list { gap: 8px; }
 html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px; }
@@ -111,7 +111,7 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
     border-color: color-mix(in srgb,var(--accent) 55%,var(--line));
   }
   html[data-nk-hover] .ws-cards article:hover .ws-preview > span { border-color: var(--accent); }
-  html[data-nk-hover] .workspace-prefs > details > summary:hover { color: var(--accent-ink,var(--accent)); }
+  html[data-nk-hover] .workspace-prefs > details > summary:hover { color: var(--ink); }
 }
 @media screen and (max-width: 580px) {
   .ws-shell .ws-row > #query { flex-basis: 100%; max-width: none; }

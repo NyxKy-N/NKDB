@@ -26,13 +26,20 @@ def run():
         assert stream.value.headers["content-type"].startswith("text/event-stream")
         clock = page.locator("#clock")
         expect(clock).to_contain_text("已连接", timeout=12000)
-        expect(page.locator("#canvas article")).to_have_count(6)
+        expect(page.locator("#canvas article")).to_have_count(12)
+        if frames and frames[0].get('suite'):
+            suite=frames[0]['suite']
+            expect(page.locator('#proofSource')).to_contain_text('suite'+suite['id'])
+            expect(page.locator('#devTasks details').first).to_be_visible()
+            assert len(suite['rows'])>0
         expect(page.locator("#net article")).to_have_count(6)
         expect(page.locator("#team article").first).to_be_visible()
         # Verify a real completed regression entry and its state, independent of dashboard counters.
         passed = [row.split()[0] for row in (ROOT / "regression.txt").read_text().splitlines()
                   if row.endswith(" 0")]
         assert passed, "No successful run recorded in the local test ledger"
+        # Regression history belongs to the full plan, outside the active session.
+        page.locator("#session").select_option("all")
         key = passed[0]
         page.locator("#filter").fill(key)
         expect(page.locator("#jobs")).to_contain_text(key)

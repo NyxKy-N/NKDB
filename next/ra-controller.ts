@@ -1,10 +1,16 @@
+import {dialogOpen} from './dialog-open'
+import {savedModels} from './saved-models'
+import {cardView} from './card-view'
+import {editorLifetime} from './editor-lifetime'
+import {bindPinch} from './card-pinch'
+import {bindCards} from './card-pointer'
 import {validation,expression} from './editor-feedback'
 import {render} from 'vue'
 import {algebraTour} from './algebra-tour'
 import {list as parseList,renameRule,type Expression} from './algebra-engine'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
-import {bindDraft} from './draft-lifecycle'
+import {editorPending,editorHistory} from './editor-pending'
 export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
@@ -17,8 +23,6 @@ type Kinds=Record<string,{sym:string,label:string,arity:number,ph?:string,prop?:
 type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
 type Issue={level:string,msg:string,target?:string}
 type Branch={n:Expr,ox:number,oy:number}
-type Drag={id:string,items:Branch[],pointerId:number}
-type Pan={pointerId:number}
 type Surface={view():void,destroy():void}
 type Adapter={
  root:HTMLElement,cancelDrag(id:string):void,view():View,follow(view:View):void,read():Model,
@@ -32,10 +36,10 @@ declare const DDB:{
  ui:{toast(s:string,type?:string):void,switchPanel?(panels:HTMLElement[],active:HTMLElement):void,
  prompt(opts:{title:string,label:string,value:string}):Promise<string|null>,
  modal(opts:{title:string,body:string,wide:boolean,onMount(el:HTMLElement,close:()=>void):void,actions?:unknown[]}):HTMLElement}
- createHistory(opts:{get():string,set(value:string):void,onChange():void,limit:number}):History
+ createHistory(opts:{get():Model,set(value:Model):void,onChange():void,limit:number}):History
  store:{save(k:string,n:string,m:Model):boolean,list(k:string):{name:string,savedAt:number}[],load(k:string,n:string):Snapshot|null,remove(k:string,n:string):void}
  io:{pickFile(a:string):Promise<{name:string,text:string}|null>,download(n:string,t:string,m:string):void,copy(t:string):Promise<boolean>}
- room:{active:boolean,guest:boolean,change(k:string):void,history(k:string):History|null,attach(k:string,a:Adapter):void}
+ room:{lease(id:string):boolean,active:boolean,guest:boolean,change(k:string):void,history(k:string):History|null,attach(k:string,a:Adapter):void}
  draft:{clear(k:string):void,save(k:string,s:Snapshot):void,load(k:string):Snapshot|null}
  sqlUnlocked():boolean
 }
@@ -43,23 +47,36 @@ declare const nkFields:{
  findNode(n:Expr,id:string,parent?:Expr):{node:Expr}|null,
  operation(state:State,kind:string|null,id:string|null,create:(k:string)=>Expr,kinds:Kinds):boolean|string
 }
-declare const nkLayout:(root:HTMLElement,k:string,full:boolean)=>void
+type LayoutRefs={
+  act_redo:HTMLButtonElement
+  act_undo:HTMLButtonElement
+  raCanvas:HTMLElement
+  raCheckCnt:HTMLElement
+  raEdges:SVGElement
+  raHint:HTMLElement
+  raNodes:HTMLElement
+  raOutline:HTMLElement
+  raTabChecks:HTMLElement
+  raTabExpr:HTMLElement
+  raTabInsp:HTMLElement
+  raWorld:HTMLElement
+  raZoom:HTMLElement
+  tab_checks:HTMLButtonElement
+  tab_expr:HTMLButtonElement
+  tab_insp:HTMLButtonElement
+}
+declare const nkLayout:(root:HTMLElement,k:string,full:boolean)=>LayoutRefs
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>ReturnType<typeof import('./minimap').minimap>
 declare const nkEdges:typeof import('./edges').mountEdges
 declare const nkCardCanvas:(canvas:HTMLElement,nodes:HTMLElement,view:()=>View)=>Surface
 declare const nkSize:{card(el:HTMLElement):{w:number,h:number}}
 declare const nkInspector:{ra(host:HTMLElement,n:Expr|undefined,k:Kinds,text?:string,names?:string[]|null):void}
-declare const nkNodes:{layer(el:HTMLElement,rows:unknown[]):void,algebra(n:Expr,def:Kinds[string],lines:{t:string,dim?:boolean}[],names:string[]|null):unknown}
+declare const nkNodes:{cards(el:HTMLElement,rows:unknown[]):Map<string,HTMLElement>,algebra(n:Expr,def:Kinds[string],lines:{t:string,dim?:boolean}[],names:string[]|null):unknown}
 declare const nkTools:{algebra(el:HTMLElement,rows:{id:string,depth:number,text:string}[],selected:string|null,t:typeof WS.t):void}
 declare const nkModels:{ra(m:unknown,empty:()=>Model,uid:(k:string)=>string,mkNode:(k:string)=>Expr,kinds:Kinds):Model}
 declare const nkExport:{json(io:typeof DDB.io,name:string,m:Model):void}
 declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string,unknown>):unknown}
-declare const nkPointer:{owns(e:Event,owner:Drag|Pan|null):boolean}
-declare const nkCardPointer:{
- start(e:PointerEvent,context:object):{card?:Drag,pan?:Pan}|null,
- move(e:PointerEvent,drag:Drag|null,pan:Pan|null,context:object):void,
- end(e:Event,drag:Drag|null,pan:Pan|null,context:object):void
-}
+
 ;(()=>{
 
   function slug(s:string) { return String(s).replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-'); }
@@ -210,6 +227,10 @@ declare const nkCardPointer:{
 
   /* ---------------- mount ---------------- */
   function mount(root:HTMLElement) {
+    const events=new AbortController()
+    function listen<K extends keyof HTMLElementEventMap>(name:K,handler:(event:HTMLElementEventMap[K])=>void){
+      root.addEventListener(name,handler,{signal:events.signal})
+    }
 
     const state:State = {
       model: emptyModel(),
@@ -217,15 +238,14 @@ declare const nkCardPointer:{
       tab: 'insp',
       view: { x: 60, y: 30, s: 1 }
     };
+    let mountedCards=new Map<string,HTMLElement>()
     let geo:Record<string,{w:number,h:number}>=Object.create(null);
-    let histTimer:number|undefined;
-    let draftTimer:number|undefined;
 
     const history = DDB.createHistory({
-      get: function () { return JSON.stringify(state.model); },
+      get: function () { return state.model; },
       set: function (s) {
-        try { state.model = JSON.parse(s); } catch (e) { }
-        if (state.sel && !findNode(state.model.root, state.sel)) state.sel = null;
+        state.model = s;
+        state.sel = null;
         refresh();
       },
       limit: 120,
@@ -234,25 +254,15 @@ declare const nkCardPointer:{
 
     /* 草稿：刷新后保留当前表达式 */
     function isEmptyModel(m:Model) { return !m || !m.root || m.root.kind === 'slot'; }
-    function saveDraft() {
-      DDB.room.change('ra');
-      if(DDB.room.active)updateToolbar();
-      if(DDB.room.guest){clearTimeout(draftTimer);draftTimer=undefined;return;}
-      clearTimeout(draftTimer);draftTimer=undefined;
-      draftTimer = setTimeout(writeDraft, 200);
+    const drafts=editorPending(()=>DDB.room.guest,()=>{
+      if(isEmptyModel(state.model))return DDB.draft.clear('ra')
+      return DDB.draft.save('ra',{model:state.model,view:state.view})
+    },()=>state.view)
+    function saveDraft(){
+      DDB.room.change('ra')
+      if(DDB.room.active)updateToolbar()
+      drafts.schedule()
     }
-    function writeDraft() {
-      draftTimer=undefined;
-      if(DDB.room.guest)return;
-        if (isEmptyModel(state.model)) { DDB.draft.clear('ra'); return; }
-        DDB.draft.save('ra', { model: state.model, view: state.view });
-    }
-    function flushDraft(){
-      if(!root.isConnected||DDB.room.guest||(!draftTimer&&!histTimer) )return;
-      clearTimeout(draftTimer);draftTimer=undefined;
-      writeDraft();
-    }
-    const releaseDraftListeners=bindDraft(flushDraft)
     function loadDraft() {
       const d = DDB.draft.load('ra');
       if (!d || !d.model || !d.model.root) return false;
@@ -263,47 +273,39 @@ declare const nkCardPointer:{
       return !isEmptyModel(state.model);
     }
 
-    nkLayout(root,'ra',true);
+    const viewRefs=nkLayout(root,'ra',true);
 
-    const $ = (sel:string)=>root.querySelector<HTMLElement & {__list?:Issue[]}>(sel)!;
-    const canvasEl = $('#raCanvas');
-    const worldEl = $('#raWorld');
-    const nodesEl = $('#raNodes');
+    const canvasEl = viewRefs.raCanvas;
+    const worldEl = viewRefs.raWorld;
+    const nodesEl = viewRefs.raNodes;
     const tour=__EXAM__?undefined:algebraTour(root,()=>state.model.root,KINDS,WS.t)
-    const edgesEl = root.querySelector<SVGElement>('#raEdges')!;
+    const edgesEl = viewRefs.raEdges;
 
     /* ---------- 历史 ---------- */
-    function pushNow() { clearTimeout(histTimer);histTimer=undefined; history.push(); updateToolbar(); saveDraft(); }
-    function schedulePush() {
-      DDB.room.change('ra');
-      clearTimeout(histTimer);histTimer=undefined;
-      histTimer = setTimeout(function () { histTimer=undefined;history.push(); saveDraft(); }, 500);
+    const steps=editorHistory(()=>history.push())
+    function pushNow(){steps.commit();saveDraft()}
+    function schedulePush(){steps.schedule()}
+    function moveHistory(op:'undo'|'redo'){
+      const shared=DDB.room.history('ra')
+      if(shared){shared[op]();updateToolbar();return}
+      steps.finish()
+      history[op]()
     }
-    function undo() { const shared=DDB.room.history('ra');if(shared){shared.undo();updateToolbar();return;} if (history.undo()) { state.sel = null; refresh(); } }
-    function redo() { const shared=DDB.room.history('ra');if(shared){shared.redo();updateToolbar();return;} if (history.redo()) { state.sel = null; refresh(); } }
+    function undo(){moveHistory('undo')}
+    function redo(){moveHistory('redo')}
 
     /* ---------- 视图 ---------- */
     const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
     const paintConnections=cardEdges(edgesEl,raster,updateMap)
-    function applyView() {
-      raster?.view();
-      cards?.view();
-      updateMap();
-      worldEl.style.transform = 'translate(' + state.view.x + 'px, ' + state.view.y + 'px) scale(' + state.view.s + ')';
-      worldEl.style.transformOrigin = '0 0';
-      const z = $('#raZoom');
-      if (z) z.textContent = Math.round(state.view.s * 100) + '%';
-    }    function zoomAt(cx:number, cy:number, factor:number) {
-      const v = state.view;
-      const ns = util.clamp(v.s * factor, 0.25, 2.2);
-      const k = ns / v.s;
-      v.x = cx - (cx - v.x) * k;
-      v.y = cy - (cy - v.y) * k;
-      v.s = ns;
-      applyView();
-    }
+    const camera=cardView(worldEl,viewRefs.raZoom,()=>state.view,2.2,()=>{
+      raster?.view()
+      cards?.view()
+      updateMap()
+    })
+    function applyView(){camera.applyView()}
+    function zoomAt(x:number,y:number,factor:number){camera.zoomAt(x,y,factor)}
     function fitView() {
       const b = bounds();
       if (!b) return;
@@ -398,29 +400,22 @@ declare const nkCardPointer:{
       const emptyRoot = !state.model.root || state.model.root.kind === 'slot';
       const list:Expr[]=[];
       if (!emptyRoot) everyNode(state.model.root, function (n) { list.push(n); });
-      nkNodes.layer(nodesEl,list.map(n=>{
+      mountedCards=nkNodes.cards(nodesEl,list.map(n=>{
         const names = __EXAM__?null:schemaNames(n);
         return nkNodes.algebra(n,KINDS[n.kind]||KINDS.slot,n.kind==='slot'?[]:infoLines(n),names);
       }));
 
       geo=Object.create(null);
-      const index=new Map(list.map(n=>[n.id,n]));
-      // 先测量，再布局，再定位
-      const els = nodesEl.querySelectorAll<HTMLElement>('.ra-node');
-      els.forEach(function (el) {
-
-        geo[el.dataset.node!] = nkSize.card(el);
-      });
-      if (!emptyRoot) relayout();
-      els.forEach(function (el) {
-        const id = el.dataset.node!;
-        const n=index.get(id);
-        if (!n) return;
-        el.style.left = n.x + 'px';
-        el.style.top = n.y + 'px';
-        el.classList.toggle('selected', state.sel === id);
-      });
-      const hint = $('#raHint');
+      for(const [id,el] of mountedCards)geo[id]=nkSize.card(el)
+      if(!emptyRoot)relayout()
+      for(const n of list){
+        const el=mountedCards.get(n.id)
+        if(!el)continue
+        el.style.left=n.x+'px'
+        el.style.top=n.y+'px'
+        el.classList.toggle('selected',state.sel===n.id)
+      }
+      const hint = viewRefs.raHint;
       if (hint) hint.style.display = emptyRoot ? '' : 'none';
     }
 
@@ -446,7 +441,7 @@ declare const nkCardPointer:{
 
     /* ---------- 大纲 ---------- */
     function renderOutline() {
-      const box = $('#raOutline');
+      const box = viewRefs.raOutline;
       if (!box) return;
       const rows:{id:string,depth:number,text:string}[]=[];
       function walk(n:Expr,depth:number) {
@@ -468,7 +463,7 @@ declare const nkCardPointer:{
 
     /* ---------- 属性面板 ---------- */
 
-    function renderInspector() {const host=$('#raTabInsp');
+    function renderInspector() {const host=viewRefs.raTabInsp;
         if(!host)return;
         const selected=state.sel ? findNode(state.model.root,state.sel):null;
         if(__EXAM__)return nkInspector.ra(host,selected?.node,KINDS);
@@ -530,15 +525,17 @@ declare const nkCardPointer:{
       return list;
     }
 
+    let issues:Issue[]=[]
     function renderChecks() {
       if(__EXAM__)return;
-      const box = $('#raTabChecks');
-      const cnt = $('#raCheckCnt');
+      const box = viewRefs.raTabChecks;
+      const cnt = viewRefs.raCheckCnt;
       if (!box) return;
       const list = checks();
       const errs = list.filter(function (c) { return c.level === 'err'; }).length;
       const warns = list.filter(function (c) { return c.level === 'warn'; }).length;
       if (cnt) cnt.textContent = errs ? String(errs) : (warns ? String(warns) : '');
+      issues=list
       validation(box,list,WS.t,true)
     }
 
@@ -548,40 +545,40 @@ declare const nkCardPointer:{
       if(!DDB.sqlUnlocked())setTab('insp');
       renderExpr();
     }
-    if(!__EXAM__)window.addEventListener('ddb:sql-unlock',unlock);
+    if(!__EXAM__)window.addEventListener('ddb:sql-unlock',unlock,{signal:events.signal});
     function renderExpr() {
       if(__EXAM__)return;
-      if(!DDB.sqlUnlocked()){const host=$('#raTabExpr');if(host)render(null,host);return;}
-      const box = $('#raTabExpr');
+      if(!DDB.sqlUnlocked()){const host=viewRefs.raTabExpr;if(host)render(null,host);return;}
+      const box = viewRefs.raTabExpr;
       if (!box) return;
       const txt = exprOf(state.model.root);
       const schema = schemaNames(state.model.root);
       expression(box,txt,schema,WS.t)
     }
 
+    const tabs=[viewRefs.tab_insp,viewRefs.tab_checks,viewRefs.tab_expr].filter(Boolean)
+    const tabPanels:Record<string,HTMLElement>=__EXAM__?{insp:viewRefs.raTabInsp}:{insp:viewRefs.raTabInsp,checks:viewRefs.raTabChecks,expr:viewRefs.raTabExpr}
     function setTab(name:string) {
       const prev = state.tab;
       state.tab = name;
-      root.querySelectorAll('[data-tab]').forEach(function (b) {
+      tabs.forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab')! === state.tab);
       });
-      const ids:Record<string,string> = __EXAM__?{insp:'#raTabInsp'}:{ insp: '#raTabInsp', checks: '#raTabChecks', expr: '#raTabExpr' };
-      const panels = Object.keys(ids).map(function (k) { return $(ids[k]); });
-      const active = $(ids[name]);
+      const panels = Object.values(tabPanels);
+      const active = tabPanels[name];
       if (prev !== name && ui.switchPanel) ui.switchPanel(panels, active);
       else panels.forEach(function (el) { if (el) el.classList.toggle('hidden', el !== active); });
     }
     function updateToolbar() {
-      const u = root.querySelector<HTMLButtonElement>('[data-act="undo"]');
-      const r = root.querySelector<HTMLButtonElement>('[data-act="redo"]');
+      const u = viewRefs.act_undo;
+      const r = viewRefs.act_redo;
       if (u) { u.disabled = !(DDB.room.history('ra')||history).canUndo(); u.style.opacity = u.disabled ? '.5' : ''; }
       if (r) { r.disabled = !(DDB.room.history('ra')||history).canRedo(); r.style.opacity = r.disabled ? '.5' : ''; }
-      root.querySelectorAll('[data-tab]').forEach(function (b) {
+      tabs.forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab')! === state.tab);
       });
-      const ids:Record<string,string> = __EXAM__?{insp:'#raTabInsp'}:{ insp: '#raTabInsp', checks: '#raTabChecks', expr: '#raTabExpr' };
-      Object.keys(ids).forEach(function (k) {
-        const el = $(ids[k]);
+      Object.keys(tabPanels).forEach(function (k) {
+        const el = tabPanels[k];
         if (el) el.classList.toggle('hidden', state.tab !== k);
       });
     }
@@ -596,6 +593,7 @@ declare const nkCardPointer:{
     /* ---------- 保存 / 打开 / 导入导出 ---------- */
     function save() {
       ui.prompt({ title: '保存表达式', label: '名称', value: state.model.name || 'Untitled expression' }).then(function (name) {
+        if(events.signal.aborted)return
         if (!name) return;
         state.model.name = name;
         if (DDB.store.save('ra', name, state.model)) ui.toast('已保存「' + name + '」', 'ok');
@@ -604,39 +602,29 @@ declare const nkCardPointer:{
     }
     function open() {
       const items = DDB.store.list('ra');
-      const body = items.length
-        ? '<div class="store-list">' + items.map(function (it) {
-          return '<div class="store-item"><div><div class="si-name">' + util.esc(it.name) + '</div>' +
-            '<div class="si-meta">' + util.esc(util.fmtAgo(it.savedAt)) + '</div></div>' +
-            '<div class="si-actions"><button class="btn btn--sm" data-open="' + util.esc(it.name) + '">打开</button>' +
-            '<button class="btn btn--sm btn--danger" data-del="' + util.esc(it.name) + '">删除</button></div></div>';
-        }).join('') + '</div>'
-        : '<div class="store-empty">还没有保存过表达式。</div>';
-      const m = ui.modal({
-        title: '打开表达式', body: body, wide: false,
-        onMount: function (el, close) {
-          el.addEventListener('click', function (e) {
-            const o = util.closest(e.target, '[data-open]');
-            if (o) {
-              const rec = DDB.store.load('ra', o.getAttribute('data-open')!);
-              if (rec && rec.model) { state.model = normalize(rec.model); state.sel = null; history.reset(); refresh(); fitView(); close(); }
-              return;
-            }
-            const d = util.closest(e.target, '[data-del]');
-            if (d) {
-              const name = d.getAttribute('data-del')!;
-              DDB.store.remove('ra', name);
-              d.closest('.store-item')?.remove();
-              ui.toast('已删除「' + name + '」');
-            }
-          });
-        }
-      });
-      void m;
+      ui.modal({
+        title:'打开表达式',wide:false,
+        ...savedModels(items,util.fmtAgo,{
+          empty:'还没有保存过表达式。',
+          open(name,close){
+            const rec=DDB.store.load('ra',name)
+            if(!rec?.model)return
+            state.model=normalize(rec.model)
+            state.sel=null
+            history.reset()
+            refresh()
+            fitView()
+            close()
+          },
+          remove(name){DDB.store.remove('ra',name);ui.toast('已删除「'+name+'」')}
+        })
+      })
+
     }
     function exportJSON() {nkExport.json(DDB.io,slug(state.model.name||'relational-algebra')+'.ra',state.model)}
     function importJSON() {
       DDB.io.pickFile('.json,application/json').then(function (f) {
+        if(events.signal.aborted)return
         if (!f) return;
         try {
           const obj = JSON.parse(f.text);
@@ -648,11 +636,16 @@ declare const nkCardPointer:{
     }
     function exportExpr() {
       if(__EXAM__)return;DDB.io.download(slug(state.model.name||'relational-algebra')+'.txt',exprOf(state.model.root)+'\n','text/plain');ui.toast('已下载表达式文本','ok')}
+    let copyTimer=0
     function copyExpr(btn:HTMLElement) {
       if(__EXAM__)return;
       DDB.io.copy(exprOf(state.model.root)).then(function (ok) {
+        if(events.signal.aborted)return
         ui.toast(ok ? '已复制表达式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
-        if (btn) { btn.textContent = '已复制'; setTimeout(function () { btn.textContent = '复制'; }, 1200); }
+        if (!ok || !btn?.isConnected) return
+        clearTimeout(copyTimer)
+        btn.textContent = WS.t('Copied','Copiato','已复制')
+        copyTimer=window.setTimeout(()=>{btn.textContent=WS.t('Copy','Copia','复制')},1200)
       });
     }
 
@@ -660,7 +653,7 @@ declare const nkCardPointer:{
     function normalize(model:unknown) {return nkModels.ra(model,emptyModel,uid,mkNode,KINDS)}
 
     /* ---------- 命令 ---------- */
-    function command(act:string, el:HTMLElement) {return nkCommands.ra(act,el,{ui,state,canvasEl,history,addOp,applyView,deleteNode,emptyModel,everyNode,exportJSON,fitView,importJSON,open,pushNow,redo,refresh,save,scrollSelectedIntoView,undo,zoomAt,...(__EXAM__?{}:{$,copyExpr,exportExpr,renderExpr,sampleModel,setTab})})}
+    function command(act:string, el:HTMLElement) {return nkCommands.ra(act,el,{ui,state,canvasEl,history,addOp,applyView,deleteNode,emptyModel,everyNode,exportJSON,fitView,importJSON,open,pushNow,redo,refresh,save,scrollSelectedIntoView,undo,zoomAt,...(__EXAM__?{}:{issues,copyExpr,exportExpr,renderExpr,sampleModel,setTab})})}
 
     function scrollSelectedIntoView(){
       if(!state.sel)return
@@ -691,7 +684,7 @@ declare const nkCardPointer:{
     }
 
     /* ---------- 事件 ---------- */
-    root.addEventListener('click', function (e) {
+    listen('click', function (e) {
       const tab = util.closest(e.target, '[data-tab]');
       if (tab && root.contains(tab)) {
         const name = tab.getAttribute('data-tab')!;
@@ -717,7 +710,7 @@ declare const nkCardPointer:{
       refresh();
     });
 
-    root.addEventListener('input', function (e) {
+    listen('input', function (e) {
       const el = e.target as HTMLInputElement;
       if (!el || !el.getAttribute || !el.getAttribute('data-bind')) return;
       const key = el.getAttribute('data-bind');
@@ -728,10 +721,10 @@ declare const nkCardPointer:{
       schedulePush();
       refresh({ keepInspector: true });
     });
-    root.addEventListener('change', function (e) {
+    listen('change', function (e) {
       const el = e.target as HTMLInputElement;
       if (!el || !el.getAttribute || !el.getAttribute('data-bind')) return;
-      pushNow();
+      steps.finish();
       refresh({ keepInspector: true });
     });
 
@@ -739,10 +732,8 @@ declare const nkCardPointer:{
       e.preventDefault();
       const rect = canvasEl.getBoundingClientRect();
       zoomAt(e.clientX - rect.left, e.clientY - rect.top, e.deltaY < 0 ? 1.12 : 1 / 1.12);
-    }, { passive: false });
+    }, { passive: false,signal:events.signal });
 
-    let pan:Pan|null=null;
-    let nodeDrag:Drag|null=null;
     function subtreeOf(id:string) {
       const found = findNode(state.model.root, id);
       const list:Branch[]=[];
@@ -751,33 +742,23 @@ declare const nkCardPointer:{
       return list;
     }
 
-        function contextForGesture(){
-          return {root,canvasEl,state,applyView,room:DDB.room,renderEdges,pushNow,
-            busy:()=>ui.toast(WS.t('In use','In uso','其他成员正在拖动')),
-            subtreeOf,finish:(id:string)=>{state.sel=id;pushNow();refresh();scrollSelectedIntoView()}};
-        }
-        canvasEl.addEventListener('pointerdown',e=>{
-          if(nodeDrag||pan)return;
-          const start=nkCardPointer.start(e,contextForGesture());
-          if(start){nodeDrag=start.card||null;pan=start.pan||null}
-        });
-        function onPointerMove(e:PointerEvent){
-          if(nodeDrag||pan)nkCardPointer.move(e,nodeDrag,pan,contextForGesture())
-        }
-        function onPointerUp(e:Event){
-          if(!nkPointer.owns(e,nodeDrag||pan))return;
-          const d=nodeDrag,p=pan;
-          nodeDrag=pan=null;
-          nkCardPointer.end(e,d,p,contextForGesture())
-        }
-        window.addEventListener('blur',onPointerUp);
-      window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
+    const gesture=bindCards({root,canvasEl,state,applyView,room:DDB.room,renderEdges,pushNow,
+      busy:()=>ui.toast(WS.t('In use','In uso','其他成员正在拖动')),
+      subtreeOf,get elements(){return mountedCards},
+      boxes(){
+        const rows=new Map<string,XY&{w:number,h:number}>()
+        everyNode(state.model.root,n=>{
+          const g=geo[n.id]
+          if(g&&n.x!=null&&n.y!=null)rows.set(n.id,{...g,x:n.x+g.w/2,y:n.y+g.h/2})
+        })
+        return rows
+      },
+      finish:(id:string)=>{state.sel=id;pushNow();refresh();scrollSelectedIntoView()}},events.signal)
+
 
     nkBindEditorKeys(root,{delete:()=>{if(state.sel)deleteNode(state.sel)},'zoom-selection':()=>{if(state.sel)scrollSelectedIntoView()}})
     function onKeyDown(e:KeyboardEvent) {
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;
@@ -792,7 +773,7 @@ declare const nkCardPointer:{
       if (k === 'escape') { if (state.sel) { state.sel = null; refresh(); } return; }
       if (k === 'l' && !ctrl) { refresh(); fitView(); }
     }
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown,{signal:events.signal});
 
     /* ---------- 初始化 ---------- */
     const restored = loadDraft();
@@ -804,18 +785,14 @@ declare const nkCardPointer:{
     const initialFit=restored ? setTimeout(fitView,60) : undefined;
 
     function applyShared(value:Model) {
-      clearTimeout(draftTimer);draftTimer=undefined; clearTimeout(histTimer);histTimer=undefined;
+      clearTimeout(initialFit); drafts.cancel(); steps.cancel();
 
       state.model = normalize(value || emptyModel());
       if(state.sel&&!findNode(state.model.root,state.sel))state.sel=null; history.reset(); refresh();
     }
     DDB.room.attach('ra',{
       root,
-      cancelDrag(id){
-        if(nodeDrag?.id!==id)return;
-        nodeDrag.items.forEach(it=>Object.assign(it.n,{ox:it.ox,oy:it.oy}));
-        nodeDrag=null;refresh();
-      },
+      cancelDrag:gesture.cancel,
       view:()=>({...state.view}),
       follow:v=>{Object.assign(state.view,v);applyView()},
       read(){
@@ -826,89 +803,21 @@ declare const nkCardPointer:{
       snapshot:()=>structuredClone({model:state.model,view:state.view}),
       write:applyShared,
       restore(saved){state.view=saved.view;applyShared(saved.model);applyView()},
-      busy:()=> (!!root.querySelector('.dragging'))
+      busy:gesture.busy
     });
 
     /* 触屏双指缩放（手机 / 平板） */
-    const removePinch = (function () {
-      const pts = new Map<number,XY>();
-      let active = false, startDist = 0, startS = 1, startVX = 0, startVY = 0;
-      let startMid = { x: 0, y: 0 }, swallowUntil = 0;
-      function midPoint(r:DOMRect) {
-        const list = Array.from(pts.values());
-        return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
-      }
-      function down(e:PointerEvent) {
-        if(e.target instanceof Element && e.target.closest('.nk-map'))return;
-        if (e.pointerType === 'mouse') return;
-        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pts.size !== 2) return;
-        const list = Array.from(pts.values());
-        const r = canvasEl.getBoundingClientRect();
-        active = true;
-        startDist = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || 1;
-        startS = state.view.s; startVX = state.view.x; startVY = state.view.y;
-        startMid = midPoint(r);
-        swallowUntil = Date.now() + 500;
-        e.preventDefault(); e.stopPropagation();
-      }
-      function move(e:PointerEvent) {
-        if (!pts.has(e.pointerId)) return;
-        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (!active || pts.size < 2) return;
-        const list = Array.from(pts.values());
-        const r = canvasEl.getBoundingClientRect();
-        const m = midPoint(r);
-        const d = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || startDist;
-        const ns = Math.max(0.25, Math.min(2.2, startS * (d / startDist)));
-        const wx = (startMid.x - startVX) / startS;
-        const wy = (startMid.y - startVY) / startS;
-        state.view.s = ns;
-        state.view.x = m.x - wx * ns;
-        state.view.y = m.y - wy * ns;
-        applyView();
-        renderEdges();
-        e.preventDefault(); e.stopPropagation();
-      }
-      function up(e:PointerEvent) {
-        if (!pts.has(e.pointerId)) return;
-        pts.delete(e.pointerId);
-        if (active && pts.size < 2) { active = false; swallowUntil = Date.now() + 350; }
-      }
-      function swallowClick(e:MouseEvent) {
-        if (Date.now() < swallowUntil) { e.preventDefault(); e.stopPropagation(); }
-      }
-      canvasEl.addEventListener('pointerdown', down, true);
-      window.addEventListener('pointermove', move, { passive: false, capture: true });
-      window.addEventListener('pointerup', up, true);
-      window.addEventListener('pointercancel', up, true);
-      canvasEl.addEventListener('click', swallowClick, true);
-      return function () {
-        canvasEl.removeEventListener('pointerdown', down, true);
-        window.removeEventListener('pointermove', move, true);
-        window.removeEventListener('pointerup', up, true);
-        window.removeEventListener('pointercancel', up, true);
-        canvasEl.removeEventListener('click', swallowClick, true);
-      };
-    })();
+    bindPinch(canvasEl,state,2.2,gesture.interrupt,()=>{applyView();renderEdges()},events.signal)
     return function unmount() {
-      tour?.destroy()
-      if(!__EXAM__)window.removeEventListener('ddb:sql-unlock',unlock);
+      events.abort(); clearTimeout(copyTimer); tour?.destroy()
       clearTimeout(initialFit);
-      releaseDraftListeners();
-      if (removePinch) removePinch();
-      clearTimeout(histTimer);histTimer=undefined;
-      clearTimeout(draftTimer);draftTimer=undefined;
-      if (!DDB.room.guest)writeDraft();
-      document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);window.removeEventListener('blur',onPointerUp);
+      drafts.dispose();
+      steps.cancel();
       cards?.destroy();
       updateMap.destroy();
       raster?.destroy();
       root.replaceChildren();
     };
   }
-  DDB.registerTool('ra', { title: 'designQT basic · 关系代数', mount: mount });
+  DDB.registerTool('ra', { title: 'designQT basic · 关系代数', mount: editorLifetime(mount) });
 })();

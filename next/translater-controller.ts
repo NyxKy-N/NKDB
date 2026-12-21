@@ -1,3 +1,7 @@
+import {dialogOpen} from './dialog-open'
+import {savedModels} from './saved-models'
+import {editorLifetime} from './editor-lifetime'
+import {editorPending} from './editor-pending'
 import {h,render,Fragment,type VNode} from 'vue'
 
 declare const __EXAM__:boolean
@@ -28,8 +32,9 @@ type ToolServices={
   loadModel?:(model:unknown)=>void,sampleModel?:()=>Source,ddlOf?:TextExport
 }
 declare const DDB:{
-  registerTool:(kind:string,c:{title:string,mount:(root:HTMLElement)=>void})=>void
-  ui:UI,util:{uid:(kind:string)=>string,esc:(value:string)=>string,fmtAgo:(at:number)=>string}
+  registerTool:(kind:string,c:{title:string,mount:(root:HTMLElement)=>()=>void})=>void
+  ui:UI,util:{inField:(e:KeyboardEvent)=>boolean,uid:(kind:string)=>string,esc:(value:string)=>string,fmtAgo:(at:number)=>string}
+  createHistory(opts:{get():Table[],set(value:Table[]):void,limit:number}):{push():void,reset():void,undo():boolean,redo():boolean}
   sqlUnlocked?:()=>boolean
   store:{list:(kind:string)=>{name:string,savedAt:number}[],load:(kind:string,name:string)=>{model:unknown}|null}
   io:{pickFile:(accept:string)=>Promise<{name:string,text:string}|null>}
@@ -41,9 +46,21 @@ declare const DDB:{
 }
 declare const WS:{t:Translate}
 declare const nkModels:{source:(data:unknown)=>Source|null}
-declare const nkLayout:(root:HTMLElement,kind:string,standard:boolean)=>void
+type LayoutRefs={
+  out_schema:HTMLButtonElement
+  out_sql:HTMLButtonElement
+  trDone:HTMLElement
+  trMenu:HTMLElement
+  trModelName:HTMLElement
+  trOutSchema:HTMLElement
+  trOutSql:HTMLElement
+  trOutWrap:HTMLElement
+  trSrc:HTMLElement
+  trTables:HTMLElement
+}
+declare const nkLayout:(root:HTMLElement,kind:string,standard:boolean)=>LayoutRefs
 declare const nkInspector:{source:(el:HTMLElement,m:Source|null,t:Translate)=>void}
-declare const nkNodes:{tables:(el:HTMLElement,tables:Table[],match:(name:string)=>SourceName|null,t:Translate)=>void}
+declare const nkNodes:{tables:(el:HTMLElement,tables:Table[],match:(name:string)=>SourceName|null,t:Translate,inputs:Map<string,HTMLInputElement>)=>()=>void}
 declare const nkTools:{validation:(el:HTMLElement,state:Issue[]|null,t:Translate)=>void}
 declare const nkCommands:{translater:(target:Element,c:ToolServices)=>void}
 declare const nkMenus:{chip:(el:HTMLElement,t:Table,a:Field,anchor:HTMLElement,ui:UI,opts:object,tr:Translate)=>void,
@@ -118,13 +135,14 @@ function schemaView(tables:Table[]){
 
 
 function mount(root:HTMLElement){
-    const {util,ui,store}=DDB,{uid,esc}=util
+    const {util,ui,store}=DDB,{uid}=util
+    const events=new AbortController()
+    const {signal}=events
     const KIND='er',norm=nkModels.source
     const {textOf,markdownOf,safeFileBase}=nkSchemaExport
     const state:State={model:null,tables:[],issues:[],checked:false,outMode:'schema'}
-    nkLayout(root,'translater',true)
-    const $=(s:string)=>root.querySelector<HTMLElement>(s)!
-    var srcEl = $('#trSrc'), tablesEl = $('#trTables'), doneEl = $('#trDone'), outSchemaEl = $('#trOutSchema'), outSqlEl = $('#trOutSql'), nameEl = $('#trModelName'), menuEl = $('#trMenu');
+    const viewRefs=nkLayout(root,'translater',true)
+    var srcEl = viewRefs.trSrc, tablesEl = viewRefs.trTables, doneEl = viewRefs.trDone, outSchemaEl = viewRefs.trOutSchema, outSqlEl = viewRefs.trOutSql, nameEl = viewRefs.trModelName, menuEl = viewRefs.trMenu;
     var CHIP_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
 
     function tableById(id:string|null) {return state.tables.find(t=>t.id===id)||null}
@@ -139,11 +157,20 @@ function mount(root:HTMLElement){
     function orderAttrs(t:Table) {nkTables.order(t)}
 
 
-    let frame=0
+    let frame=0,pkLines:()=>void=()=>{}
+    function scheduleKeys(){
+      if(frame||signal.aborted)return
+      frame=requestAnimationFrame(()=>{frame=0;if(!signal.aborted)pkLines()})
+    }
+    const keySize=new ResizeObserver(scheduleKeys)
+    keySize.observe(tablesEl)
+    document.fonts?.addEventListener('loadingdone',scheduleKeys,{signal})
+    const attrInputs=new Map<string,HTMLInputElement>()
     function renderTables(){
-      nkNodes.tables(tablesEl,state.tables,match,WS.t)
-      cancelAnimationFrame(frame)
-      frame=requestAnimationFrame(pkLines)
+      if(signal.aborted)return
+      attrInputs.clear()
+      pkLines=nkNodes.tables(tablesEl,state.tables,match,WS.t,attrInputs)
+      scheduleKeys()
     }
     const inputTable=(el:HTMLInputElement)=>tableById(el.dataset.tableName??el.dataset.attrInput??null)
     function append(inp:HTMLInputElement){
@@ -156,14 +183,14 @@ function mount(root:HTMLElement){
     tablesEl.addEventListener('input',({target})=>{
       if(!(target instanceof HTMLInputElement)||!target.hasAttribute('data-table-name'))return
       const t=inputTable(target)
-      if(t){t.name=target.value;clear();DDB.room.change('translater')}
-    })
+      if(t){t.name=target.value;clear();DDB.room.change('translater');drafts.schedule()}
+    },{signal})
     tablesEl.addEventListener('change',({target})=>{
       if(target instanceof HTMLInputElement&&target.hasAttribute('data-table-name'))commit(inputTable(target),target)
-    })
+    },{signal})
     tablesEl.addEventListener('focusout',({target})=>{
       if(target instanceof HTMLInputElement&&target.hasAttribute('data-attr-input'))append(target)
-    })
+    },{signal})
     tablesEl.addEventListener('keydown',e=>{
       const inp=e.target
       if(!(inp instanceof HTMLInputElement)||e.isComposing)return
@@ -174,8 +201,8 @@ function mount(root:HTMLElement){
       }else if(inp.hasAttribute('data-attr-input')&&(e.key===','||e.key==='Enter')){
         e.preventDefault();append(inp)
       }else return
-      tablesEl.querySelector<HTMLInputElement>('[data-attr-input="'+CSS.escape(t.id)+'"]')?.focus()
-    })
+      attrInputs.get(t.id)?.focus()
+    },{signal})
     function entry(el:HTMLElement){
       const t=tableById(el.dataset.table??null)
       const a=t?.attrs.find(x=>x.id===el.dataset.chip)
@@ -188,10 +215,10 @@ function mount(root:HTMLElement){
       if(!current)return
       e.preventDefault();e.stopPropagation();hideMenu()
       const name=(await ui.prompt({title:WS.t('Rename attribute','Rinomina attributo','重命名属性'),label:WS.t('Name','Nome','名称'),value:current.a.name}))?.trim()
-      if(!name||entry(chip)?.a!==current.a)return
+      if(signal.aborted||!name||entry(chip)?.a!==current.a)return
       current.a.name=name
       renderTables();renderOut();clear()
-    })
+    },{signal})
     tablesEl.addEventListener('click',async e=>{
       if(!(e.target instanceof Element))return
       const chip=e.target.closest<HTMLElement>('[data-chip]')
@@ -209,36 +236,17 @@ function mount(root:HTMLElement){
       const ok=await ui.confirm({title:WS.t('Delete table','Elimina tabella','删除表'),
         message:WS.t('Delete table "'+tb.name+'" and its attributes?','Eliminare la tabella "'+tb.name+'" e i suoi attributi?','删除表“'+tb.name+'”及其属性？'),
         okLabel:WS.t('Delete','Elimina','删除'),danger:true})
-      if(!ok||tableById(tb.id)!==tb)return
+      if(signal.aborted||!ok||tableById(tb.id)!==tb)return
       state.tables=state.tables.filter(t=>t!==tb)
       renderTables();renderOut();clear()
-    })
+    },{signal})
     function commit(t:Table|null, inp:HTMLInputElement) {
       if (!t) return;
-      var raw = String(t.name || '').trim(); if (!raw) return;
-      var m = match(raw);
+      const raw = String(t.name || '').trim();
+      const m = raw ? match(raw) : null;
       t.name = (m ? m.name : raw).toUpperCase();
       inp.value = t.name;
       renderTables(); renderOut(); clear();
-    }
-
-    function pkLines() {
-      tablesEl.querySelectorAll('.tr-chips').forEach(function (box) {
-        var line = box.querySelector<HTMLElement>('.tr-pk-line'); if (!line) return;
-        var chipsEl = box.querySelectorAll('.tr-chip.pk');
-        box.classList.remove('is-pk-wrapped');
-        if (!chipsEl.length) { line.style.display = 'none'; return; }
-        var b = box.getBoundingClientRect(), f = chipsEl[0].getBoundingClientRect(), l = chipsEl[chipsEl.length - 1].getBoundingClientRect();
-        if (Math.abs(l.top - f.top) > 6) {
-          line.style.display = 'none';
-          box.classList.add('is-pk-wrapped');
-          return;
-        }
-        line.style.display = 'block';
-        line.style.left = (f.left - b.left) + 'px';
-        line.style.width = Math.max(10, l.right - f.left) + 'px';
-        line.style.top = (f.bottom - b.top + 3) + 'px';
-      });
     }
 
     let menuFor:MenuEntry|null=null;
@@ -246,16 +254,46 @@ function mount(root:HTMLElement){
     function hideMenu(immediate=false) {menuFor=null;nkMenus.hide(menuEl,!immediate,ui,CHIP_POP)}
     menuEl.addEventListener('click',e=>nkChipAction(
         (e.target as Element).closest<HTMLElement>('[data-chip-act]')?.dataset.chipAct,menuFor,
-        {tableById,hideMenu,ui,orderAttrs,state,renderTables,renderOut,clear}));
-root.addEventListener('click', function (e) {
+        {tableById,hideMenu,ui,orderAttrs,state,renderTables,renderOut,clear}),{signal});
+    root.addEventListener('click', function (e) {
       if (!menuEl.hidden && !(e.target as Element).closest('#trMenu') && !(e.target as Element).closest('[data-chip]')) hideMenu();
-    });
+    },{signal});
 
-    function renderOut(animateSwitch=false,initial=false){
-      const sample=window.nkRenderSample,start=sample?performance.now():0
-      DDB.room.change('translater')
+    function draftSnapshot(){
       const snapshot:Snapshot={model:state.model,tables:state.tables}
       if(!__EXAM__)snapshot.sql=DDB.sqlUnlocked?.()?nkSchemaExport.ddlOf(state.tables,state.model?.name):''
+      return snapshot
+    }
+    const drafts=editorPending(()=>DDB.room.guest,()=>DDB.draft.save('translater',draftSnapshot()))
+    let source=state.model
+    const history=DDB.createHistory({
+      get:()=>state.tables,
+      set:value=>{state.tables=value},
+      limit:60
+    })
+    function trackTables(reset=false){
+      if(reset||source!==state.model||DDB.room.active||DDB.room.guest){
+        source=state.model
+        history.reset()
+      }else history.push()
+    }
+    document.addEventListener('keydown',e=>{
+      if(DDB.room.active||e.defaultPrevented||e.isComposing||e.altKey||!(e.ctrlKey||e.metaKey))return
+      if(!root.isConnected||!root.offsetParent||root.inert||util.inField(e)||dialogOpen())return
+      const key=e.key.toLowerCase()
+      if(key!=='z'&&key!=='y')return
+      e.preventDefault()
+      trackTables()
+      const moved=key==='y'||e.shiftKey?history.redo():history.undo()
+      if(moved){hideMenu();clear();renderTables();renderOut()}
+    },{signal})
+    function renderOut(animateSwitch=false,initial=false){
+      if(signal.aborted)return
+      const sample=window.nkRenderSample,start=sample?performance.now():0
+      DDB.room.change('translater')
+      trackTables(initial)
+      drafts.cancel()
+      const snapshot=draftSnapshot()
       if(!DDB.room.guest)DDB.draft.save('translater',snapshot,initial)
       render(schemaView(state.tables),outSchemaEl)
       if(!__EXAM__){
@@ -269,7 +307,7 @@ root.addEventListener('click', function (e) {
         outSchemaEl.classList.toggle('hidden', state.outMode !== 'schema');
         outSqlEl.classList.toggle('hidden', state.outMode !== 'sql');
       }
-      root.querySelectorAll('[data-tr-out]').forEach(function (tab) {
+      ;[viewRefs.out_schema,viewRefs.out_sql].filter(Boolean).forEach(function (tab) {
         var on = tab.getAttribute('data-tr-out') === state.outMode;
         tab.classList.toggle('active', on);
         tab.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -283,6 +321,7 @@ root.addEventListener('click', function (e) {
       if(!__EXAM__)nkTools.validation(doneEl,null,WS.t)
     }
     function loadModel(m:unknown) {
+      if(signal.aborted)return
       if(DDB.room.active){
         ui.toast(WS.t('Shared source follows designER','La sorgente segue designER','协作时源模型跟随 designER'),'warn');
         return;
@@ -297,29 +336,26 @@ root.addEventListener('click', function (e) {
     function openSaved() {
       var list = store.list(KIND);
       if (!list.length) { ui.toast('No saved ER models yet — save one in designER first', 'warn'); return; }
-      var m = ui.modal({
-        title: 'Open saved ER model', wide: true,
-        body: '<div class="store-list">' + list.map(function (r) {
-          return '<div class="store-item"><div><div class="si-name">' + esc(r.name) + '</div><div class="si-meta">' + util.fmtAgo(r.savedAt) + '</div></div>' +
-          '<div class="si-actions"><button class="btn btn--sm btn--primary" data-open="' + esc(r.name) + '">Load</button></div></div>';
-        }).join('') + '</div>',
-        actions: [{ label: 'Close', onClick: function (close) { close(); } }]
-      });
-      m.querySelectorAll('[data-open]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var rec = store.load(KIND, b.getAttribute('data-open')!);
-          if (!rec) { ui.toast('Could not read the model', 'err'); return; }
-          if(DDB.room.active)return loadModel(rec.model);
-          loadModel(rec.model);
-          ui.toast('Loaded: ' + b.getAttribute('data-open'), 'ok');
-          var c = m.querySelector<HTMLElement>('.icon-btn'); if (c) c.click();
-        });
-      });
+      ui.modal({
+        title:'Open saved ER model',wide:true,
+        actions:[{label:'Close',onClick:close=>close()}],
+        ...savedModels(list,util.fmtAgo,{
+          primary:true,label:'Load',
+          open(name,close){
+            const rec=store.load(KIND,name)
+            if(!rec){ui.toast('Could not read the model','err');return}
+            if(DDB.room.active)return loadModel(rec.model)
+            loadModel(rec.model)
+            ui.toast('Loaded: '+name,'ok')
+            close()
+          }
+        })
+      })
     }
 
     async function importJson() {
       var f = await DDB.io.pickFile('.json,.er,application/json');
-      if (!f) return;
+      if (signal.aborted||!f) return;
       try {
         let data:unknown = JSON.parse(f.text);
         if (bridge.DDB_ER_ADAPT) data = bridge.DDB_ER_ADAPT(data);
@@ -429,7 +465,7 @@ root.addEventListener('click', function (e) {
         state.outMode = 'schema';
       }
       renderOut(false);
-    });
+    },{signal});
 
       Object.assign(commands,{isSqlUnlocked,translateAll,renderDone,validate,loadModel,sampleModel,ddlOf:nkSchemaExport.ddlOf})
     }
@@ -437,7 +473,7 @@ root.addEventListener('click', function (e) {
       if(!(e.target instanceof Element))return
       commands.active=DDB.room.active
       nkCommands.translater(e.target,commands)
-    })
+    },{signal})
 function consumeHandoff(model:unknown) {
       if (!model) return;
       bridge.DDB_TR_HANDOFF = null;
@@ -465,7 +501,16 @@ function consumeHandoff(model:unknown) {
     window.addEventListener('ddb:translater-load', function (ev) {
       var m = (ev instanceof CustomEvent&&ev.detail?.model) || bridge.DDB_TR_HANDOFF;
       if (m) consumeHandoff(m);
-    });
+    },{signal});
+    return ()=>{
+      events.abort()
+      keySize.disconnect()
+      cancelAnimationFrame(frame)
+      render(null,tablesEl)
+      drafts.dispose()
+      render(null,outSchemaEl)
+      root.replaceChildren()
+    }
   }
 
-DDB.registerTool('translater',{title:'translatER · ER → schema',mount})
+DDB.registerTool('translater',{title:'translatER · ER → schema',mount:editorLifetime(mount)})

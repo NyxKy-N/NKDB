@@ -3,6 +3,7 @@
 
 # Desktop build outputs
 desktop/node_modules/
+preview-motion/node_modules/
 desktop/web/
 desktop/dist/
 desktop-mac/node_modules/
@@ -17,3 +18,4 @@ tools/collab/node_modules/
 tools/studio/node_modules/
 docker/node_modules/
 tools/word/node_modules/
+__pycache__/

@@ -52,11 +52,15 @@ export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,pain
     frame=requestAnimationFrame(step)
   }
   host.addEventListener('pointerdown',stop,{capture:true,signal})
-  document.addEventListener('visibilitychange',()=>{
-    if(!goal||!document.hidden)return
+  const settle=()=>{
+    if(!goal)return
     Object.assign(current(),goal)
     stop()
     paint()
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)settle()},{signal})
+  window.addEventListener('nk:room-motion',()=>{
+    if(document.documentElement.dataset.roomStatic==='1')settle()
   },{signal})
   signal.addEventListener('abort',stop,{once:true})
   return {stop,to,snapshot:()=>goal??current(),targetScale:()=>wheel&&goal?goal.s:current().s}

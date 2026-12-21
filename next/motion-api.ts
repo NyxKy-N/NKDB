@@ -11,7 +11,7 @@ export type Motion={
   ms(duration:number):number
   scene(nodes:number,fields?:number,edges?:number):void
   enter(el:HTMLElement,kind:Entry,origin?:DOMRect|null):void
-  exit(el:HTMLElement):void
+  exit(el:HTMLElement,origin?:DOMRect|null):void
   move(el:HTMLElement,dx:number,dy:number):void
   cancel(el:HTMLElement):void
   count():number

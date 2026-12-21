@@ -1,3 +1,5 @@
+import {rasterWorker} from './edge-raster'
+import {currentProfile} from './performance-profile'
 import {size} from './dimensions'
 import {edgePoint} from './geometry'
 import {commandBounds} from './path-geometry'
@@ -5,10 +7,10 @@ type View={x:number,y:number,s:number}
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
 type Field={id:string,key?:boolean,children?:Field[],x?:number|null,y?:number|null}
-type Entity=Point&{id:string,attributes:Field[],fks?:unknown[]}
+type Entity=Point&{id:string,name:string,attributes:Field[],fks?:unknown[]}
 type Drag={ntype:string,id:string,model:Entity}
 type Participant={id:string,entityId:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
-export type RouteSegment={p1:Point,p2:Point,from:string,field:Participant,total:boolean}
+export type RouteSegment={p1:Point,p2:Point,from:string,field:Participant,total:boolean,fromBox:Box,toBox:Box,external?:boolean}
 type Branch={owners:string[],count:number,move:(id:string,center:Point)=>boolean}
 export type ScenePath={
   branch?:Branch,
@@ -21,132 +23,9 @@ type Row=Box&{attrId:string,el:HTMLElement,model:Field}
 type Layout=Point&{rows:Row[]}
 type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Box,line?:{isConnected?:boolean,setAttribute:(name:string,value:string)=>void}}
 type Ink={stroke:string,width:number,alpha:number,dash?:number[]}
-type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
+export type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
-type Job={changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
-
-// This function is serialized into an isolated worker, so it has no external dependencies.
-function rasterWorker(target?:HTMLCanvasElement){
-  let vectors:(Vector&{shape?:Path2D})[]=[]
-  let lines:Float64Array=new Float64Array(0)
-  let surface:OffscreenCanvas|undefined
-  // A stationary camera needs only patched offsets retested against the
-  // viewport. Never rescan tens of thousands of offscreen stems per drag.
-  const visible=new Set<number>()
-  let lastRatio=0
-  let l=NaN,r=NaN,t=NaN,b=NaN
-  function classify(i:number){
-    const x=lines[i],y=lines[i+1],u=lines[i+2],v=lines[i+3]
-    if(Math.max(x,u)<l||Math.min(x,u)>r||Math.max(y,v)<t||Math.min(y,v)>b)visible.delete(i)
-    else visible.add(i)
-  }
-  const arrow=new Path2D('M-9,-5 L1,0 L-9,5 Z')
-  return (data:Job)=>{
-    const {view:{x,y,s},seq,ratio,w,h,ink}=data
-    const width=Math.ceil(w*ratio),height=Math.ceil(h*ratio)
-    const left=(-x-4)/s,right=(w-x+4)/s,top=(-y-4)/s,bottom=(h-y+4)/s
-    const reset=data.lines||l!==left||r!==right||t!==top||b!==bottom
-    // A worker transfers ownership of its whole bitmap after each paint.
-    // Only the persistent main-thread layer can safely retain untouched pixels.
-    let region=!!(target&&!reset&&data.patch&&data.patch.length<=144&&
-      !data.changedVectors&&!data.vectors&&lastRatio===ratio&&
-      target.width===width&&target.height===height)
-    lastRatio=ratio
-    let x0=width,y0=height,x1=0,y1=0
-    if(data.lines)lines=data.lines
-    if(data.patch){
-      const patch=data.patch
-      for(let i=0;i<patch.length;i+=6){
-        const j=patch[i]
-        if(region){
-          // Include both stroke footprints, with rounded device-pixel edges.
-          const pad=2+2*s*ratio
-          x0=Math.min(x0,Math.floor((x+s*Math.min(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio-pad))
-          y0=Math.min(y0,Math.floor((y+s*Math.min(lines[j+1],lines[j+3],patch[i+2],patch[i+4]))*ratio-pad))
-          x1=Math.max(x1,Math.ceil((x+s*Math.max(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio+pad))
-          y1=Math.max(y1,Math.ceil((y+s*Math.max(lines[j+1],lines[j+3],patch[i+2],patch[i+4]))*ratio+pad))
-        }
-        lines[j]=patch[i+1];lines[j+1]=patch[i+2];lines[j+2]=patch[i+3]
-        lines[j+3]=patch[i+4];lines[j+4]=patch[i+5]
-      }
-    }
-    if(data.vectors)vectors=data.vectors
-    if(data.changedVectors)for(const [i,v] of data.changedVectors)vectors[i]=v
-    if(target){
-      if(target.width!==width)target.width=width
-      if(target.height!==height)target.height=height
-    }else if(!surface||surface.width!==width||surface.height!==height)surface=new OffscreenCanvas(width,height)
-    const ctx=target?target.getContext('2d'):surface!.getContext('2d')
-    if(!ctx||ctx.isContextLost?.())throw Error('Canvas context lost')
-    if(target){
-      ctx.resetTransform()
-      x0=Math.max(0,x0);y0=Math.max(0,y0)
-      x1=Math.min(width,x1);y1=Math.min(height,y1)
-      region=region&&x1>x0&&y1>y0&&(x1-x0)*(y1-y0)<width*height*.4
-      if(region){
-        ctx.save()
-        ctx.beginPath();ctx.rect(x0,y0,x1-x0,y1-y0);ctx.clip()
-        ctx.clearRect(x0,y0,x1-x0,y1-y0)
-      }else ctx.clearRect(0,0,width,height)
-    }
-    ctx.setTransform(s*ratio,0,0,s*ratio,x*ratio,y*ratio)
-    ctx.setLineDash([])
-    ctx.lineCap='round'
-    const paths=ink.map(()=>new Path2D())
-    if(reset){
-      l=left;r=right;t=top;b=bottom
-      visible.clear()
-      for(let i=0;i<lines.length;i+=5)classify(i)
-    }else if(data.patch){
-      for(let i=0;i<data.patch.length;i+=6)classify(data.patch[i])
-    }
-    for(const i of visible){
-      const a=lines[i],b=lines[i+1],c=lines[i+2],d=lines[i+3]
-      const path=paths[lines[i+4]]
-      path.moveTo(a,b)
-      path.lineTo(c,d)
-    }
-    paths.forEach((path,i)=>{
-      ctx.setLineDash(ink[i].dash||[])
-      ctx.strokeStyle=ink[i].stroke
-      ctx.lineWidth=ink[i].width
-      ctx.globalAlpha=ink[i].alpha
-      ctx.stroke(path)
-    })
-    for(const v of vectors){
-      const [x0,y0,x1,y1]=v.bounds
-      if(x1<left||x0>right||y1<top||y0>bottom)continue
-      v.shape??=new Path2D(v.path)
-      ctx.lineWidth=v.width
-      ctx.lineCap=v.cap
-      ctx.lineJoin=v.join
-      ctx.setLineDash(v.dash)
-      if(v.fill!=='none'){
-        ctx.fillStyle=v.fill
-        ctx.globalAlpha=v.alpha*v.fillAlpha
-        ctx.fill(v.shape)
-      }
-      if(v.stroke!=='none'&&v.width>0){
-        ctx.strokeStyle=v.stroke
-        ctx.globalAlpha=v.alpha*v.strokeAlpha
-        ctx.stroke(v.shape)
-        if(v.arrow){
-          const [x,y,a]=v.arrow
-          ctx.save()
-          ctx.translate(x,y)
-          ctx.rotate(a)
-          ctx.scale(.7*v.width,.7*v.width)
-          ctx.fillStyle=v.stroke
-          ctx.fill(arrow)
-          ctx.restore()
-        }
-      }
-    }
-    if(target){if(region)ctx.restore();return}
-    const bitmap=surface!.transferToImageBitmap()
-    ;(self as unknown as {postMessage:(v:unknown,t:Transferable[])=>void}).postMessage({seq,bitmap},[bitmap])
-  }
-}
+export type Job={fast:boolean,changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,revision:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // ER paths originate from the same world geometry used for hit testing
 // and export. The only style dependency is the active theme's CSS palette.
@@ -180,7 +59,7 @@ function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
   return {strokes,vectors}
 }
 
-export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
+export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,gesture?:()=>object|null){
   if(!window.Path2D)return
   function newLayer(){
     const layer=document.createElement('canvas')
@@ -188,6 +67,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     layer.setAttribute('aria-hidden','true')
     layer.addEventListener('contextlost',failWorker)
     return layer
+  }
+  let fast=currentProfile()==='fast'
+  function profileChange(){
+    fast=currentProfile()==='fast'
+    schedule()
   }
   let canvas=newLayer()
   let presenter:ImageBitmapRenderingContext|null=null
@@ -198,7 +82,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   if(!ctx&&!presenter)return
   let local:ReturnType<typeof rasterWorker>|undefined
   let timeout=0
-  let worker:Worker|undefined,seq=0,busy=false,dirty=false,frame=0,disabled=false
+  let worker:Worker|undefined,seq=0,revision=0,busy=false,dirty=false,frame=0,disabled=false
   let stems:Record<string,Stem>={},active=false
   // Slot ownership changes only when the stem set changes. Coalesce multiple
   // pointer moves while a worker job is in flight.
@@ -208,8 +92,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   const branches=new Map<string,number[]>()
   const curved=new Set<string>()
   let routes:RouteSegment[]=[],hover:string|undefined
-  const byParticipant=new Map<Participant,number>()
   const byNode=new Map<string,number[]>(),pendingRoutes=new Set<number>()
+  // Participants are editable objects. Snapshot the destination ID when
+  // indexing so an in-place retarget cannot leave a stale adjacency list.
+  const destinations:string[]=[]
+  function sameSegment(a:{p1:Point,p2:Point},b:{p1:Point,p2:Point}){
+    return a.p1.x===b.p1.x&&a.p1.y===b.p1.y&&a.p2.x===b.p2.x&&a.p2.y===b.p2.y
+  }
   function routeInk({from,field,total}:RouteSegment){
     return hover&&(hover===from||hover===field.entityId)?4:total?3:2
   }
@@ -220,9 +109,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     if(hover)for(const i of byNode.get(hover)||[])pendingRoutes.add(i)
     hover=id
     if(id)for(const i of byNode.get(id)||[])pendingRoutes.add(i)
-    if(pendingRoutes.size||vectorDirty)patchFrame()
+    if(pendingRoutes.size||vectorDirty){revision++;patchFrame()}
   }
   host.addEventListener('pointerover',hoverRoutes)
+  window.addEventListener('nk:performance',profileChange)
   const changedVectors=new Map<number,Vector>()
   let vectorDirty=true
   const style=document.createElement('style')
@@ -230,12 +120,20 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // surface is populated by the owning editor only on worker failure.
   style.textContent=`#${edges.id}[data-raster]{opacity:0!important}
     @media screen {#${edges.id}[data-raster]>line.attr{display:none!important}}`
-  type Frame={view:View,w:number,h:number,padX:number,padY:number}
+  type Frame={view:View,w:number,h:number,padX:number,padY:number,revision:number}
   let requested:Frame|undefined,presented:Frame|undefined
-  function position(frame:Frame){
+  let moving:object|null|undefined
+  let invalidated=0
+  function position(frame:Frame,partial=false){
     const v=getView(),scale=v.s/frame.view.s
     const x=v.x-(frame.view.x+frame.padX)*scale,y=v.y-(frame.view.y+frame.padY)*scale
-    if(x>0||y>0||x+frame.w*scale<frame.w-2*frame.padX||y+frame.h*scale<frame.h-2*frame.padY)return false
+    const right=x+frame.w*scale,bottom=y+frame.h*scale
+    const width=frame.w-2*frame.padX,height=frame.h-2*frame.padY
+    if(partial){
+      // Reproject only the intersection. Newly revealed margins are filled
+      // by the next worker frame, never by stretching the old edge geometry.
+      if(x>=width||y>=height||right<=0||bottom<=0)return false
+    }else if(x>0||y>0||right<width||bottom<height)return false
     canvas.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')'
     return true
   }
@@ -245,24 +143,34 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     edges.removeAttribute('data-raster')
   }
   let recover:(()=>void)|undefined
+  function releaseWorker(){
+    clearTimeout(timeout)
+    moving=null
+    worker?.terminate()
+    worker=undefined
+    requested=undefined
+    busy=false
+  }
+  function releaseCanvas(){
+    canvas.removeEventListener('contextlost',failWorker)
+    canvas.remove()
+    canvas.width=canvas.height=0
+    presenter=null
+    ctx=null
+  }
   function failWorker(){
     if(disabled)return
     if(!local&&host.isConnected){
       try{
         // A transferred buffer is detached. Rebuild all slots from scene
         // geometry before accepting patches on the replacement layer.
-        clearTimeout(timeout)
-        worker?.terminate()
-        worker=undefined
-        busy=false
-        const fresh=newLayer()
-        ctx=fresh.getContext('2d')
+        releaseWorker()
+        fallback()
+        releaseCanvas()
+        canvas=newLayer()
+        ctx=canvas.getContext('2d')
         if(!ctx)throw Error('No Canvas2D')
-        local=rasterWorker(fresh)
-        presenter=null
-        canvas.removeEventListener('contextlost',failWorker)
-        canvas.remove()
-        canvas=fresh
+        local=rasterWorker(canvas)
         dirty=vectorDirty=true
         schedule()
         return
@@ -274,36 +182,59 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   }
   let cameraTimer=0
   function stop(){
-    clearTimeout(timeout)
-    canvas.removeEventListener('contextlost',failWorker)
-    clearTimeout(cameraTimer)
+    if(disabled)return
     disabled=true
+    resize.disconnect()
+    theme.disconnect()
+    releaseWorker()
+    clearTimeout(cameraTimer)
     host.removeEventListener('pointerover',hoverRoutes)
+    window.removeEventListener('nk:performance',profileChange)
     fallback()
-    worker?.terminate()
     cancelAnimationFrame(frame)
-    canvas.remove()
+    releaseCanvas()
+    local=undefined
+    routes=[];scene=[];stems={}
+    slots.clear();pending.clear();pendingRoutes.clear();changedVectors.clear()
+    byNode.clear();destinations.length=0;branches.clear();curved.clear()
     style.remove()
   }
   function schedule(){
     if(!active||disabled)return
-    ++seq
+    // Theme, renderer and viewport-size changes invalidate even a frame
+    // whose model revision is still current.
+    invalidated=++seq
     fallback()
     if(!busy&&!frame)frame=requestAnimationFrame(draw)
   }
   function camera(){
     if(!active||disabled)return
     clearTimeout(cameraTimer)
-    cameraTimer=window.setTimeout(()=>{
+    cameraTimer=window.setTimeout(function trimOverscan(){
+      // Reallocating both backing stores during a drag interrupts the
+      // stream of small incident-edge updates. Keep the same bounded pad
+      // until capture ends, even when the last wheel event was long ago.
+      if(gesture?.()&&active&&!disabled){
+        cameraTimer=window.setTimeout(trimOverscan,120)
+        return
+      }
       cameraTimer=0
       // Return to a viewport-sized backing store without exposing the SVG.
       if(presented?.padX||requested?.padX){++seq;patchFrame()}
     },180)
-    // Reproject a complete frame while the worker catches up. A small margin
-    // also covers short pans and zoom-outs. Never expose a clipped bitmap.
-    if(!presented||!position(presented))return schedule()
+    // The raster path has no live SVG fallback. A zoom-out beyond the
+    // overscan must retain the shared area instead of blinking every edge.
+    if(presented&&!position(presented,presented.revision===revision))fallback()
     ++seq
     patchFrame()
+  }
+  // pointerMove has already coalesced input into a single animation frame.
+  // Dispatch now instead of waiting for a second frame. Busy workers consume
+  // the accumulated patches on completion.
+  function flushDrag(){
+    if(!frame||busy||disabled||!active)return
+    cancelAnimationFrame(frame)
+    draw()
   }
   function patchFrame(){
     // Keep the last bitmap while a single stem group is moving. Re-enabling
@@ -318,24 +249,34 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     canvas.hidden=false
     if(!edges.hasAttribute('data-raster'))edges.setAttribute('data-raster','')
   }
-  let width=0,height=0
+  let width=0,height=0,inflight=0
   function draw(){
     frame=0
     if(!active||disabled||!host.isConnected)return
     try{
       if(!worker&&!local&&(!window.Worker||!window.OffscreenCanvas))local=rasterWorker(canvas)
       if(!worker&&!local){
-        const url=URL.createObjectURL(new Blob(['const draw=('+rasterWorker.toString()+')();self.onmessage=e=>draw(e.data)'],{type:'text/javascript'}))
-        try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+        worker=new Worker(new URL('assets/js/edge-worker.js',document.baseURI))
         const source=worker
         worker.onerror=e=>{e.preventDefault();if(worker===source)failWorker()}
         worker.onmessageerror=()=>{if(worker===source)failWorker()}
-        worker.onmessage=({data:{seq:id,bitmap}})=>{
+        worker.onmessage=({data:{seq:id,revision:version,batched,bitmap}})=>{
+          // Only the outstanding job may release the in-flight slot. A
+          // duplicate late reply must not cancel a newer request's watchdog.
           try{
-            if(worker!==source||disabled)return
+            if(worker!==source||disabled||!busy||id!==inflight)return
             clearTimeout(timeout)
             busy=false
-            if(id===seq&&active&&!disabled&&requested&&position(requested)){
+            // Complex routes are rebuilt every pointer frame. A worker that
+            // takes longer than one frame would otherwise discard every bitmap.
+            // Gesture frames remain bound to the exact pointer owner. A
+            // camera-only reprojection may lag, but never cross a revision,
+            // theme/size invalidation, or a new gesture.
+            const current=id===seq&&version===revision
+            const intermediate=moving && moving===gesture?.()
+            const reproject=!current&&!moving&&!gesture?.()&&id>invalidated&&version===revision
+            moving=null
+            if((current||intermediate||reproject)&&active&&requested&&position(requested,reproject)){
               if(canvas.width!==bitmap.width)canvas.width=bitmap.width
               if(canvas.height!==bitmap.height)canvas.height=bitmap.height
               if(presenter)presenter.transferFromImageBitmap(bitmap)
@@ -343,8 +284,16 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
                 ctx!.globalCompositeOperation='copy'
                 ctx!.drawImage(bitmap,0,0)
               }
+              const mode=batched?'webgl2':'canvas'
+              if(canvas.dataset.stems!==mode)canvas.dataset.stems=mode
               show(requested)
-              if(vectorDirty||pending.size||pendingRoutes.size||changedVectors.size)patchFrame()
+              if(!current||vectorDirty||pending.size||pendingRoutes.size||changedVectors.size){
+                // Send the latest small patch while the worker is free.
+                // Full scene rebuilds still coalesce at the next paint.
+                if(intermediate&&!dirty&&!vectorDirty&&!frame&&
+                   (pending.size||pendingRoutes.size)&&pending.size+pendingRoutes.size<=64)draw()
+                else patchFrame()
+              }
             }else patchFrame()
           }catch{failWorker()}finally{bitmap.close()}
         }
@@ -357,10 +306,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       const padY=cameraTimer?Math.min(96,Math.ceil(height*.1)):0
       const w=width+2*padX,h=height+2*padY
       const view={...getView()}
-      requested={view,w,h,padX,padY}
+      requested={view,w,h,padX,padY,revision}
       const paint=(!ink||vectorDirty)?scenePaint(host,scene,hover):undefined
       if(paint)ink=paint.strokes
-      const job:Job={seq,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
+      const job:Job={fast,seq:++seq,revision,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){
         job.vectors=paint!.vectors
         vectorDirty=false
@@ -389,13 +338,17 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         let offset=0
         for(const key of pending){
           const {p1,p2,cls}=stems[key]
-          job.patch.set([slots.get(key)!,p1.x,p1.y,p2.x,p2.y,Number(cls==='attr child')],offset)
-          offset+=6
+          job.patch[offset++]=slots.get(key)!
+          job.patch[offset++]=p1.x;job.patch[offset++]=p1.y
+          job.patch[offset++]=p2.x;job.patch[offset++]=p2.y
+          job.patch[offset++]=Number(cls==='attr child')
         }
         for(const i of pendingRoutes){
           const route=routes[i],{p1,p2}=route
-          job.patch.set([(slots.size+i)*5,p1.x,p1.y,p2.x,p2.y,routeInk(route)],offset)
-          offset+=6
+          job.patch[offset++]=(slots.size+i)*5
+          job.patch[offset++]=p1.x;job.patch[offset++]=p1.y
+          job.patch[offset++]=p2.x;job.patch[offset++]=p2.y
+          job.patch[offset++]=routeInk(route)
         }
       }
       pending.clear()
@@ -406,13 +359,19 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         return
       }
       busy=true
+      moving=gesture?.()
+      inflight=job.seq
       const transfer=job.lines||job.patch
       // A terminated or stalled worker may never fire onerror.
       timeout=window.setTimeout(failWorker,5000)
       worker!.postMessage(job,transfer?[transfer.buffer]:[])
     }catch{failWorker()}
   }
-  const resize=new ResizeObserver(()=>{width=host.clientWidth;height=host.clientHeight;schedule()})
+  const resize=new ResizeObserver(()=>{
+    const w=host.clientWidth,h=host.clientHeight
+    if(width===w&&height===h)return
+    width=w;height=h;schedule()
+  })
   resize.observe(host)
   function geometry(){
     active=!!(scene.length||routes.length||Object.keys(stems).length)
@@ -426,33 +385,24 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
   // During a gesture only simple straight links can be re-routed locally.
   // Cache references for this gesture only. Reconciliation, remote updates
   // and a different drag invalidate them before the next pointer frame.
-  type Link={route:number,field:Participant,relation:Box}
-  let localLinks=new WeakMap<Drag,Link[]>()
-  function incident(drag:Drag,model:Model,clip:(name:string,limit:number)=>string){
-    const known=localLinks.get(drag)
-    if(known)return known
-    const links:Link[]=[]
-    for(const rel of model.relationships){
-      let field:Participant|undefined
-      for(const participant of rel.participants){
-        if(participant.entityId!==drag.id)continue
-        if(field||participant.bendX||participant.bendY)return
-        field=participant
-      }
-      if(!field)continue
-      const route=byParticipant.get(field)
-      if(route===undefined)return
-      const {w,h}=size('relationship',clip(rel.name,14))
-      links.push({field,route,relation:{x:rel.x+w/2,y:rel.y+h/2,w,h}})
-    }
-    localLinks.set(drag,links)
-    return links
+  // Verify membership in constant time throughout an active drag. A
+  // deletion, reorder or remote replacement invalidates the slot.
+  const dragSlots=new WeakMap<Drag,number>()
+  function currentOwner(drag:Drag,rows:Point[]){
+    const slot=dragSlots.get(drag)
+    if(slot!==undefined&&rows[slot]===drag.model)return true
+    const found=rows.indexOf(drag.model)
+    if(found<0)return false
+    dragSlots.set(drag,found)
+    return true
   }
   type MoveCard=(relId:string,pid:string,x:number,y:number)=>void
-  function reroute(links:Link[],box:Box,moveCard:MoveCard){
-    const entity={...box,ntype:'entity'}
-    for(const {route,field,relation} of links){
-      const a=edgePoint(relation,entity,{...relation,ntype:'relationship'})
+  function reroute(links:number[],box:Box,relationDrag:boolean,moveCard:MoveCard){
+    for(const route of links){
+      const {fromBox,toBox,field}=routes[route]
+      const relation={...(relationDrag?box:fromBox),ntype:'relationship'}
+      const entity={...(relationDrag?toBox:box),ntype:'entity'}
+      const a=edgePoint(relation,entity,relation)
       const b=edgePoint(entity,relation,entity)
       const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1
       routes[route].p1=a;routes[route].p2=b
@@ -461,16 +411,26 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
     }
   }
   return {
-    // An entity with automatic fields is a rigid group. Translate
+    // An owner with automatic fields is a rigid group. Translate
     // its existing geometry and leave routing, layout and other owners alone.
     // Complex keys, manual anchors and special routes need the general layout.
+    flushDrag,
     get nativeStems(){return !disabled},
     onFailure(callback:()=>void){recover=callback},
     moveEntity(drag:Drag,model:Model,layout:Record<string,Layout>,drawn:WeakMap<Element,unknown>,config:{lines?:string,bridges?:boolean},moveCard:MoveCard,clip:(name:string,limit:number)=>string,mark:(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly:boolean)=>void){
       const entity=drag.model
-      if(disabled||!active||drag.ntype!=='entity'||!entity||entity.id!==drag.id||
-         !model.entities.includes(entity)||entity.fks?.length||
+      const relationDrag=drag.ntype==='relationship'
+      if(disabled||!active||(!relationDrag&&drag.ntype!=='entity')||!entity||entity.id!==drag.id||
+         !currentOwner(drag,relationDrag?model.relationships:model.entities)||entity.fks?.length||
          config.bridges||(config.lines&&config.lines!=='straight'))return false
+      // Reuse the current paint's adjacency index. Arbitrary curves and
+      // identifying keys have extra geometry that must move with the edge.
+      if(curved.has(drag.id))return false
+      const links=byNode.get(drag.id)||[]
+      for(const i of links){
+        const {field,external}=routes[i]
+        if(field.bendX||field.bendY||(relationDrag&&external))return false
+      }
       // Validate the entire subtree before changing any cached coordinates.
       const groups:Layout[]=[]
       function collect(key:string,attrs:Field[]):boolean{
@@ -485,13 +445,17 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         }
         return true
       }
-      if(!collect('entity:'+entity.id,entity.attributes))return false
+      const ownerKey=drag.ntype+':'+entity.id
+      if(entity.attributes.length){
+        if(!collect(ownerKey,entity.attributes))return false
+      }else if(layout[ownerKey]?.rows.length)return false
       const group=groups[0]
-      const links=incident(drag,model,clip)
-      if(!links)return false
-      const box=stems[group.rows[0].attrId].parent
-      const dx=entity.x+box.w/2-group.x,dy=entity.y+box.h/2-group.y
-      if(!dx&&!dy)return true
+      // A plain owner without attributes has no stem carrying its box.
+      const dimensions=group?stems[group.rows[0].attrId].parent:size(drag.ntype,clip(entity.name,14))
+      const {w,h}=dimensions
+      const box={x:entity.x+w/2,y:entity.y+h/2,w,h}
+      const dx=group?box.x-group.x:0,dy=group?box.y-group.y:0
+      if(group&&!dx&&!dy)return true
       for(const layer of groups){
         layer.x+=dx;layer.y+=dy
       }
@@ -506,7 +470,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         for(const point of [stem.p1,stem.p2]){point.x+=dx;point.y+=dy}
         pending.add(row.attrId)
       }
-      reroute(links,box,moveCard)
+      reroute(links,box,relationDrag,moveCard)
       // Each ISA owns consecutive vector slots for its triangle, trunk and drops.
       // Only hit geometry waits for pointer-up, when capture ends.
       for(const index of branches.get(entity.id)||[]){
@@ -516,6 +480,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         const local=scenePaint(host,scene.slice(index,index+branch.count),hover)
         local.vectors.forEach((v,i)=>changedVectors.set(index+i,v))
       }
+      // A drag is a stream of ordered deltas against the same model.
+      // Keep presenting intermediate positions even if input outruns the worker.
       patchFrame()
       return true
     },
@@ -536,18 +502,27 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
         if(path.from)curved.add(path.from)
         if(path.to)curved.add(path.to)
       }
-      localLinks=new WeakMap()
       if(routes.length||segments.length){
-        dirty=true
-        ink=undefined
+        // A release recomputes authoritative placement. If the dense graph
+        // has the same topology, send only the corrections since preview.
+        let reuse=!dirty&&routes.length>=512&&routes.length===segments.length
+        if(reuse)for(let i=0;i<routes.length;i++){
+          const a=routes[i],b=segments[i]
+          if(a.from!==b.from||destinations[i]!==b.field.entityId){reuse=false;break}
+          if(a.total!==b.total||!sameSegment(a,b))pendingRoutes.add(i)
+        }
         routes=segments
-        byNode.clear();byParticipant.clear();pendingRoutes.clear()
-        for(const [i,route] of routes.entries()){
-          byParticipant.set(route.field,i)
-          for(const id of [route.from,route.field.entityId]){
-            const incident=byNode.get(id)
-            if(incident)incident.push(i)
-            else byNode.set(id,[i])
+        if(!reuse){
+          dirty=true
+          ink=undefined
+          byNode.clear();pendingRoutes.clear();destinations.length=0
+          for(const [i,route] of routes.entries()){
+            destinations.push(route.field.entityId)
+            for(const id of [route.from,route.field.entityId]){
+              const incident=byNode.get(id)
+              if(incident)incident.push(i)
+              else byNode.set(id,[i])
+            }
           }
         }
       }
@@ -555,14 +530,16 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View){
       if(!dirty&&keys.length===slots.size){
         for(const key of keys){
           if(!slots.has(key)){dirty=true;break}
-          if(next[key]!==stems[key])pending.add(key)
+          const a=next[key],b=stems[key]
+          if(a!==b&&(a.cls!==b.cls||!sameSegment(a,b)))pending.add(key)
         }
       }else dirty=true
       stems=next
+      if(dirty||vectorDirty||pending.size||pendingRoutes.size)revision++
       if(dirty||vectorDirty||!active)geometry()
-      else if(pending.size)patchFrame()
+      else if(pending.size||pendingRoutes.size)patchFrame()
     },
     view:camera,
-    destroy(){recover=undefined;resize.disconnect();theme.disconnect();stop()}
+    destroy(){recover=undefined;stop()}
   }
 }

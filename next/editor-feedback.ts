@@ -12,7 +12,6 @@ export function validation(host:HTMLElement,items:Issue[],t:Translate,wrap=false
         c.target?h('button',{class:'cgo',type:'button','data-act':'locate-check','data-idx':i},
           t('Locate','Individua','定位')):null])))
   // Keep the command's lookup table in precisely the same order as the list.
-  Object.assign(host,{__list:items})
   render(wrap?h('div',{class:'insp'},[view]):view,host)
 }
 

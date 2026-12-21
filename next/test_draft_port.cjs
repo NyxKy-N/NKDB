@@ -37,3 +37,9 @@ const smaller=JSON.stringify({name:'payload'.repeat(200000)})
 a.setItem(key,smaller)
 assert.ok(raw.startsWith('NKDB-DRAFT-1:'))
 assert.equal(b.getItem(key),smaller)
+
+// Verify the historical checksum independently of the new block reducer.
+let lo=1,hi=0
+for(const x of Buffer.from(smaller)){lo=(lo+x)%65521;hi=(hi+lo)%65521}
+assert.equal(raw.split(':')[2],(hi*65536+lo).toString(16))
+console.log('PASS historical compressed draft checksum')

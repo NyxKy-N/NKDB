@@ -1,7 +1,13 @@
+import {dialogOpen} from './dialog-open'
+import {savedModels} from './saved-models'
+import {cardView} from './card-view'
+import {editorLifetime} from './editor-lifetime'
+import {bindPinch} from './card-pinch'
+import {bindCards} from './card-pointer'
 import {referenceLabels,validation} from './editor-feedback'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
-import {bindDraft} from './draft-lifecycle'
+import {editorPending,editorHistory} from './editor-pending'
 export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
@@ -17,8 +23,6 @@ type Target={cid:string,fid?:string,chid?:string}
 type Issue={level:'err'|'warn'|'info',msg:string,target?:Target}
 type Refresh={keepView?:boolean,keepInspector?:boolean}
 type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
-type Drag={cid:string,ox:number,oy:number,pointerId:number}
-type Pan={pointerId:number}
 type UID=(kind:string)=>string
 type Unique=(base:string,taken:string[])=>string
 type Translate=(en:string,it:string,zh:string)=>string
@@ -35,7 +39,7 @@ declare const DDB:{
   draft:{load:(k:string)=>Draft|null,save:(k:string,d:Draft)=>void}
   store:{save:(k:string,n:string,m:Model)=>boolean,list:(k:string)=>{name:string,savedAt:number}[],load:(k:string,n:string)=>{model:Model,name:string}|null,remove:(k:string,n:string)=>void}
   io:{pickFile:(accept:string)=>Promise<{name:string,text:string}|null>}
-  room:{active:boolean,guest:boolean,history:(k:string)=>History|null,change:(k:string)=>void,attach:(k:string,o:{root:HTMLElement,cancelDrag:(id:string)=>void,view:()=>View,follow:(v:View)=>void,read:()=>Model,snapshot:()=>Draft,write:(m:Model)=>void,restore:(d:Draft)=>void,busy:()=>boolean})=>void}
+  room:{lease(id:string):boolean,active:boolean,guest:boolean,history:(k:string)=>History|null,change:(k:string)=>void,attach:(k:string,o:{root:HTMLElement,cancelDrag:(id:string)=>void,view:()=>View,follow:(v:View)=>void,read:()=>Model,snapshot:()=>Draft,write:(m:Model)=>void,restore:(d:Draft)=>void,busy:()=>boolean})=>void}
 }
 declare const nkModels:{noer:(input:unknown,empty:()=>Model,uid:UID)=>Model}
 declare const nkFields:{
@@ -46,14 +50,33 @@ declare const nkFields:{
  deleteField:(s:State,cid:string,fid:string,chid:string|null)=>boolean|undefined
 }
 declare const nkSize:{card:(el:HTMLElement)=>{w:number,h:number}}
-declare const nkLayout:(root:HTMLElement,kind:string,standard:boolean)=>void
-declare const nkNodes:{collections:(host:HTMLElement,items:Collection[],sel:Sel|null,nested:(f:Field)=>boolean,ref:(cid:string,fid:string,chid?:string)=>Collection|null|undefined,t:Translate)=>void}
+type LayoutRefs={
+  act_redo:HTMLButtonElement
+  act_ref_mode:HTMLButtonElement
+  act_undo:HTMLButtonElement
+  noerCanvas:HTMLElement
+  noerCheckCnt:HTMLElement
+  noerCount:HTMLElement
+  noerEdges:SVGElement
+  noerHint:HTMLElement
+  noerNodes:HTMLElement
+  noerOutline:HTMLElement
+  noerOverlay:HTMLElement
+  noerTabChecks:HTMLElement
+  noerTabInsp:HTMLElement
+  noerTabs:HTMLElement
+  noerWorld:HTMLElement
+  noerZoom:HTMLElement
+  tab_checks:HTMLButtonElement
+  tab_insp:HTMLButtonElement
+}
+declare const nkLayout:(root:HTMLElement,kind:string,standard:boolean)=>LayoutRefs
+declare const nkNodes:{collections:(host:HTMLElement,items:Collection[],sel:Sel|null,nested:(f:Field)=>boolean,ref:(cid:string,fid:string,chid?:string)=>Collection|null|undefined,t:Translate)=>Map<string,HTMLElement>}
 declare const nkTools:{collections:(host:HTMLElement,items:Collection[],id:string|undefined,t:Translate)=>void}
 declare const nkInspector:{noer:(el:HTMLElement,items:Collection[],sel:Sel|null,mode:boolean,types:{id:string,label:string}[],choices:string[],nested:(f:Field)=>boolean,refs:Ref[],t:Translate)=>void}
 declare const nkCommands:{noer:(act:string,el:HTMLElement,context:object)=>void}
 declare const nkExport:{json:(io:typeof DDB.io,name:string,m:Model)=>void}
-declare const nkPointer:{owns:(e:Event,owner:Drag|Pan|null)=>boolean}
-declare const nkCardPointer:{start:(e:PointerEvent,c:object)=>{card?:Drag,pan?:Pan}|undefined,move:(e:PointerEvent,d:Drag|null,p:Pan|null,c:object)=>void,end:(e:Event,d:Drag|null,p:Pan|null,c:object)=>void}
+
 declare const nkCardCanvas:(canvas:HTMLElement,nodes:HTMLElement,view:()=>View)=>Layer|undefined
 declare const nkEdges:typeof import('./edges').mountEdges
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>void,fit:()=>void,k:string)=>ReturnType<typeof import('./minimap').minimap>
@@ -147,22 +170,18 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       tab: 'insp',
     };
     let initialFit:number|undefined
-    let histTimer:number|undefined;
-    let draftTimer:number|undefined;
     let dirty = false;
-    let drag:Drag|null=null;
-    let pan:Pan|null=null;
     let geo:Record<string,XY&{w:number,h:number}>=Object.create(null);
 
-    nkLayout(root,'noer',!__EXAM__);
+    const viewRefs=nkLayout(root,'noer',!__EXAM__);
 
-    const $=(sel:string)=>root.querySelector<HTMLElement>(sel)!;
-    const canvasEl = $('#noerCanvas');
-    const worldEl = $('#noerWorld');
-    const nodesEl = $('#noerNodes');
-    const edgesEl = root.querySelector<SVGElement>('#noerEdges')!;
-    const overlayEl = $('#noerOverlay');
-    const hintEl = $('#noerHint');
+    const tabs=[viewRefs.tab_insp,viewRefs.tab_checks].filter(Boolean)
+    const canvasEl = viewRefs.noerCanvas;
+    const worldEl = viewRefs.noerWorld;
+    const nodesEl = viewRefs.noerNodes;
+    const edgesEl = viewRefs.noerEdges;
+    const overlayEl = viewRefs.noerOverlay;
+    const hintEl = viewRefs.noerHint;
 
     /* ---------------- 历史 ---------------- */
     const history = DDB.createHistory({
@@ -173,24 +192,14 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     history.reset();
 
     /* 草稿：刷新后保留当前编辑内容 */
-    function saveDraft() {
-      DDB.room.change('noer');
-      if(DDB.room.active)updateToolbar();
-      if(DDB.room.guest){clearTimeout(draftTimer);draftTimer=undefined;return;}
-      clearTimeout(draftTimer);draftTimer=undefined;
-      draftTimer = setTimeout(writeDraft, 200);
+    const drafts=editorPending(()=>DDB.room.guest,()=>{
+      return DDB.draft.save('noer',{model:state.model,view:state.view})
+    },()=>state.view)
+    function saveDraft(){
+      DDB.room.change('noer')
+      if(DDB.room.active)updateToolbar()
+      drafts.schedule()
     }
-    function writeDraft() {
-      draftTimer=undefined;
-      if(DDB.room.guest)return;
-        DDB.draft.save('noer', { model: state.model, view: state.view });
-    }
-    function flushDraft(){
-      if(!root.isConnected||DDB.room.guest||(!draftTimer&&!(dirty)) )return;
-      clearTimeout(draftTimer);draftTimer=undefined;
-      writeDraft();
-    }
-    const releaseDraftListeners=bindDraft(flushDraft)
     function loadDraft() {
       const d = DDB.draft.load('noer');
       if (!d || !d.model || !Array.isArray(d.model.collections)) return false;
@@ -206,32 +215,24 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       return state.model.collections.length > 0;
     }
 
-    function pushNow() {
-      if (!dirty) return;
-      clearTimeout(histTimer);
-      dirty = false;
-      history.push();
-      updateToolbar();
-      saveDraft();
+    const steps=editorHistory(()=>{
+      dirty=false
+      history.push()
+      updateToolbar()
+    })
+    function pushNow(){
+      if(!dirty)return
+      steps.commit()
+      saveDraft()
     }
-    function schedulePush() {
-      DDB.room.change('noer');
-      dirty = true;
-      clearTimeout(histTimer);
-      histTimer = setTimeout(function () {
-        if (!dirty) return;
-        dirty = false;
-        history.push();
-        updateToolbar();
-        saveDraft();
-      }, 500);
-    }
+    function schedulePush(){dirty=true;steps.schedule()}
     function undo() { const shared=DDB.room.history('noer');if(shared){shared.undo();updateToolbar();return;}
       pushNow();
       if (history.undo()) { normalizeSel(); refresh(); }
       else ui.toast('没有可撤销的操作');
     }
     function redo() { const shared=DDB.room.history('noer');if(shared){shared.redo();updateToolbar();return;}
+      steps.finish();
       if (history.redo()) { normalizeSel(); refresh(); }
       else ui.toast('没有可重做的操作');
     }
@@ -281,23 +282,13 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
     const paintConnections=cardEdges(edgesEl,raster,updateMap)
-    function applyView() {
-      raster?.view();
-      cards?.view();
-      updateMap();
-      worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
-      const z = $('#noerZoom');
-      if (z) z.textContent = Math.round(state.view.s * 100) + '%';
-    }
-    function zoomAt(cx:number,cy:number,factor:number) {
-      const s0 = state.view.s;
-      const s1 = util.clamp(s0 * factor, 0.25, 2.4);
-      if (s1 === s0) return;
-      state.view.x = cx - (cx - state.view.x) * (s1 / s0);
-      state.view.y = cy - (cy - state.view.y) * (s1 / s0);
-      state.view.s = s1;
-      applyView();
-    }
+    const camera=cardView(worldEl,viewRefs.noerZoom,()=>state.view,2.4,()=>{
+      raster?.view()
+      cards?.view()
+      updateMap()
+    })
+    function applyView(){camera.applyView()}
+    function zoomAt(x:number,y:number,factor:number){camera.zoomAt(x,y,factor)}
     function fitView() {
       const cs = state.model.collections;
       if (!cs.length) { state.view = { x: 40, y: 30, s: 1 }; applyView(); return; }
@@ -329,13 +320,11 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     /* ---------------- 渲染：节点 ---------------- */
     function renderNodes() {
-      nkNodes.collections(nodesEl,state.model.collections,state.sel,hasChildren,getRefTarget,WS.t);
+      const mounted=nkNodes.collections(nodesEl,state.model.collections,state.sel,hasChildren,getRefTarget,WS.t);
       geo=Object.create(null);
-      const byId=new Map(state.model.collections.map(c=>[c.id,c]));
-      for(const el of nodesEl.children){
-        if(!(el instanceof HTMLElement)||!el.dataset.col)continue
-        const c=byId.get(el.dataset.col);
-        if(c)geo[c.id]={x:c.x,y:c.y,...nkSize.card(el)};
+      for(const c of state.model.collections){
+        const el=mounted.get(c.id)
+        if(el)geo[c.id]={x:c.x,y:c.y,...nkSize.card(el)}
       }
       hintEl.style.display = state.model.collections.length ? 'none' : '';
     }
@@ -395,18 +384,18 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     /* ---------------- 渲染：左栏 / 顶栏 ---------------- */
     function renderOutline() {
-      const box = $('#noerOutline');
+      const box = viewRefs.noerOutline;
       const cs = state.model.collections;
-      const cnt = $('#noerCount');
+      const cnt = viewRefs.noerCount;
       if (cnt) cnt.textContent = cs.length + WS.t(' collections',' raccolte',' 个集合');
       return nkTools.collections(box,cs,state.sel?.cid,WS.t);
     }
     function setTab(name:string) {
       if (state.tab === name) return;
       state.tab = name;
-      root.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab')! === state.tab); });
-      if(__EXAM__){$('#noerTabInsp').classList.remove('hidden');return}
-      const pInsp = $('#noerTabInsp'), pChecks = $('#noerTabChecks');
+      tabs.forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab')! === state.tab); });
+      if(__EXAM__){viewRefs.noerTabInsp.classList.remove('hidden');return}
+      const pInsp = viewRefs.noerTabInsp, pChecks = viewRefs.noerTabChecks;
       const target = name === 'checks' ? pChecks : pInsp;
       if (ui.switchPanel) ui.switchPanel([pInsp, pChecks], target);
       else {
@@ -415,22 +404,26 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       }
     }
     function updateToolbar() {
-      root.querySelectorAll<HTMLButtonElement>('[data-act="undo"]').forEach(function (b) { b.disabled = !(DDB.room.history('noer')||history).canUndo(); b.style.opacity = (DDB.room.history('noer')||history).canUndo() ? '' : '.45'; });
-      root.querySelectorAll<HTMLButtonElement>('[data-act="redo"]').forEach(function (b) { b.disabled = !(DDB.room.history('noer')||history).canRedo(); b.style.opacity = (DDB.room.history('noer')||history).canRedo() ? '' : '.45'; });
-      root.querySelectorAll<HTMLButtonElement>('[data-act="ref-mode"]').forEach(function (b) { b.classList.toggle('btn--primary', state.refMode); });
-      root.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab')! === state.tab); });
+      const stack=DDB.room.history('noer')||history
+      for(const button of [viewRefs.act_undo,viewRefs.act_redo]){
+        if(!button)continue
+        button.disabled=button===viewRefs.act_undo?!stack.canUndo():!stack.canRedo()
+        button.style.opacity=button.disabled?'.45':''
+      }
+      viewRefs.act_ref_mode?.classList.toggle('btn--primary',state.refMode)
+      tabs.forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab')! === state.tab); });
       ['insp', 'checks'].forEach(function (t) {
-        const panel = $('#noerTab' + t.charAt(0).toUpperCase() + t.slice(1));
+        const panel = t==='insp'?viewRefs.noerTabInsp:viewRefs.noerTabChecks;
         if (panel) panel.classList.toggle('hidden', t !== state.tab);
       });
-      const sel = $('#noerTabInsp');
-      if (state.refMode) sel.classList.add('ref');
+      const sel = viewRefs.noerTabInsp;
+      sel.classList.toggle('ref',state.refMode);
       canvasEl.classList.toggle('linking', state.refMode);
     }
 
     /* ---------------- 渲染：属性面板 ---------------- */
 
-    function renderInspector() {nkInspector.noer($('#noerTabInsp'),state.model.collections,state.sel,state.refMode,TYPES,ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);}
+    function renderInspector() {nkInspector.noer(viewRefs.noerTabInsp,state.model.collections,state.sel,state.refMode,TYPES,ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);}
 
     /* ---------------- 检查 ---------------- */
     const checks=__EXAM__?undefined:function checks() {
@@ -509,14 +502,16 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       });
       return out;
     }
+    let issues:Issue[]=[]
     const renderChecks=__EXAM__?undefined:function renderChecks() {
       const list = checks!();
       const bad = list.filter(function (x) { return x.level !== 'info'; }).length;
-      const cnt = $('#noerCheckCnt');
+      const cnt = viewRefs.noerCheckCnt;
       if (cnt) { cnt.textContent = String(bad); cnt.style.display = bad ? '' : 'none'; }
-      const box = $('#noerTabChecks');
+      const box = viewRefs.noerTabChecks;
       const order = { err: 0, warn: 1, info: 2 };
       const sorted = list.slice().sort(function (a, b) { return order[a.level] - order[b.level]; });
+      issues=sorted
       validation(box,sorted,WS.t)
     }
 
@@ -565,7 +560,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         const count=allRefs().filter(r=>r.target===cid).length
         const message='删除集合「'+c.name+'」会同时删除它的 '+c.fields.length+' 个字段。'+(count?'另有 '+count+' 个引用字段指向它，删除后这些引用将失效。':'')
         ui.confirm({title:'删除集合',message,okLabel:'删除',danger:true}).then(ok=>{
-          if(!ok||getCol(cid)!==c)return
+          if(events.signal.aborted||!ok||getCol(cid)!==c)return
           nkFields.removeCollection(state.model,cid);if(state.sel?.cid===cid)state.sel=null
           dirty=true;pushNow();refresh();ui.toast('已删除集合 '+c.name,'ok')})}
     function deleteField(cid:string,fid:string,chid:string|null) {const result=nkFields.deleteField(state,cid,fid,chid)
@@ -682,6 +677,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     function exportJSON() {nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model);ui.toast('已导出模型 JSON','ok')}
     function importJSON() {
       DDB.io.pickFile('.json,application/json').then(function (res) {
+        if(events.signal.aborted)return
         if (!res) return;
         try {
           const m = JSON.parse(res.text);
@@ -699,6 +695,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     }
     function save() {
       DDB.ui.prompt({ title: '保存文档模型', label: '名称', value: state.model.name || 'Untitled document model' }).then(function (name) {
+        if(events.signal.aborted)return
         if (!name) return;
         state.model.name = name;
         if (DDB.store.save('noer', name, state.model)) ui.toast('已保存到浏览器：' + name, 'ok');
@@ -709,41 +706,32 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     function open() {
       const list = DDB.store.list('noer');
       if (!list.length) { ui.toast('还没有保存的文档模型', 'info'); return; }
-      const body = '<div class="store-list">' + list.map(function (r) {
-        return '<div class="store-item"><div><div class="si-name">' + util.esc(r.name) + '</div>' +
-          '<div class="si-meta">' + util.fmtAgo(r.savedAt) + '</div></div>' +
-          '<div class="si-actions"><button class="btn btn--sm" data-load="' + util.esc(r.name) + '">打开</button>' +
-          '<button class="btn btn--sm btn--danger" data-rm="' + util.esc(r.name) + '">删除</button></div></div>';
-      }).join('') + '</div>';
       DDB.ui.modal({
-        title: '打开已保存的文档模型', body: body, wide: false,
-        onMount: function (modal, close) {
-          modal.querySelectorAll('[data-load]').forEach(function (b) {
-            b.addEventListener('click', function () {
-              const rec = DDB.store.load('noer', b.getAttribute('data-load')!);
-              if (!rec || !rec.model) { ui.toast('读取失败', 'err'); return; }
-              close();
-              state.model = normalize(rec.model);
-              state.sel = null;
-              history.reset();
-              refresh();
-              fitView();
-              ui.toast('已打开：' + rec.name, 'ok');
-            });
-          });
-          modal.querySelectorAll('[data-rm]').forEach(function (b) {
-            b.addEventListener('click', function () {
-              const name = b.getAttribute('data-rm')!;
-              ui.confirm({ title: '删除存档', message: '确定删除「' + name + '」？', danger: true, okLabel: '删除' }).then(function (ok) {
-                if (!ok) return;
-                DDB.store.remove('noer', name);
-                close();
-                ui.toast('已删除存档');
-              });
-            });
-          });
-        }
-      });
+        title:'打开已保存的文档模型',wide:false,
+        ...savedModels(list,util.fmtAgo,{
+          document:true,
+          open(name,close){
+            const rec=DDB.store.load('noer',name)
+            if(!rec?.model){ui.toast('读取失败','err');return}
+            close()
+            state.model=normalize(rec.model)
+            state.sel=null
+            history.reset()
+            refresh()
+            fitView()
+            ui.toast('已打开：'+rec.name,'ok')
+          },
+          remove(name,close){
+            return ui.confirm({title:'删除存档',message:'确定删除「'+name+'」？',danger:true,okLabel:'删除'}).then(ok=>{
+              if(events.signal.aborted||!ok)return false
+              DDB.store.remove('noer',name)
+              close()
+              ui.toast('已删除存档')
+              return true
+            })
+          }
+        })
+      })
     }
     function setRefMode(on:boolean) {
       state.refMode = !!on;
@@ -754,7 +742,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     }
 
     /* ---------------- 命令 ---------------- */
-    function command(act:string,el:HTMLElement) {return nkCommands.noer(act,el,{ui,state,canvasEl,history,addChild,addCollection,addField,autoLayout,centerCol,deleteCollection,deleteField,emptyModel,exportJSON,fitView,importJSON,open,redo,refresh,save,setRefMode,undo,zoomAt,...(__EXAM__?{}:{$,normalize,sampleModel,updateToolbar})})}
+    function command(act:string,el:HTMLElement) {return nkCommands.noer(act,el,{ui,state,canvasEl,history,addChild,addCollection,addField,autoLayout,centerCol,deleteCollection,deleteField,emptyModel,exportJSON,fitView,importJSON,open,redo,refresh,save,setRefMode,undo,zoomAt,...(__EXAM__?{}:{issues,normalize,sampleModel,updateToolbar})})}
 
     /* ---------------- 事件 ---------------- */
     listen('click', function (e) {
@@ -849,7 +837,9 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         value: util.lowerFirst(tgt.name) + 'Ref',
         hint:__EXAM__?undefined: 'ref 字段存放目标集合的 _id。'
       }).then(function (name) {
+        if(events.signal.aborted)return
         if (!name) return;
+        if(getCol(src.id)!==src||getCol(tgt.id)!==tgt)return
         const f = newField(name, 'ref');
         f.ref = tgt.id;
         src.fields.push(f);
@@ -867,31 +857,20 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       const r = canvasEl.getBoundingClientRect();
       const f = e.deltaY < 0 ? 1.1 : 1 / 1.1;
       zoomAt(e.clientX - r.left, e.clientY - r.top, f);
-    }, { passive: false });
+    }, { passive: false,signal:events.signal });
 
-        function contextForGesture(){
-          return {root,canvasEl,state,applyView,room:DDB.room,renderEdges,pushNow,
-            busy:()=>ui.toast(WS.t('In use','In uso','其他成员正在拖动')),
-            getCol,renderNodes};
-        }
-        canvasEl.addEventListener('pointerdown',e=>{
-          if(drag||pan)return;
-          const start=nkCardPointer.start(e,contextForGesture());
-          if(start){drag=start.card||null;pan=start.pan||null}
-        });
-        function onPointerMove(e:PointerEvent){
-          if(drag||pan)nkCardPointer.move(e,drag,pan,contextForGesture())
-        }
-        function onPointerUp(e:Event){
-          if(!nkPointer.owns(e,drag||pan))return;
-          const d=drag,p=pan;
-          drag=pan=null;
-          nkCardPointer.end(e,d,p,contextForGesture())
-        }
-        window.addEventListener('blur',onPointerUp);
-      window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
+    const gesture=bindCards({root,canvasEl,state,applyView,room:DDB.room,renderEdges,pushNow:()=>{dirty=true;pushNow()},
+      busy:()=>ui.toast(WS.t('In use','In uso','其他成员正在拖动')),
+      getCol,renderNodes,
+      boxes:()=>new Map(Object.entries(geo).map(([id,g])=>[id,{...g,x:g.x+g.w/2,y:g.y+g.h/2}])),
+      moveCard(id:string,col:XY,el:HTMLElement){
+        const bounds=geo[id]
+        if(!bounds||!el.isConnected){renderNodes();return}
+        bounds.x=col.x;bounds.y=col.y
+        el.style.left=col.x+'px'
+        el.style.top=col.y+'px'
+      }},events.signal)
+
 
     /* 双击集合名内联重命名 */
     listen('dblclick', function (e) {
@@ -926,7 +905,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     }
     nkBindEditorKeys(root,{delete:removeSelection,'zoom-selection':()=>{if(state.sel?.cid)centerCol(state.sel.cid)}})
     function onKeyDown(e:KeyboardEvent) {
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||document.querySelector("dialog[open],#modalHost .modal-backdrop"))return
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
       if (!root.isConnected || !root.offsetParent) return;
       if (util.inField(e)) return;
       const ctrl = e.ctrlKey || e.metaKey;
@@ -941,7 +920,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         else if (state.sel) { state.sel = null; refresh(); }
       }
     }
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown,{signal:events.signal});
 
     /* ---------------- 初始化 ---------------- */
     function boot() {
@@ -964,105 +943,33 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     function applyShared(value:unknown) {
       clearTimeout(initialFit)
-      clearTimeout(draftTimer);draftTimer=undefined; clearTimeout(histTimer);
+      drafts.cancel(); steps.cancel();
       dirty=false;state.refMode=false;state.refFrom=null;
       state.model = normalize(value || emptyModel());
       normalizeSel(); history.reset(); refresh();
     }
     DDB.room.attach('noer',{
       root,
-      cancelDrag(id){
-        if(drag?.cid!==id)return;
-        const target=getCol(id);if(target)Object.assign(target,{x:drag.ox,y:drag.oy});drag=null;renderNodes();renderEdges();
-      },
+      cancelDrag:gesture.cancel,
       view:()=>({...state.view}),
       follow:v=>{Object.assign(state.view,v);applyView()},
       read:()=>structuredClone(state.model),
       snapshot:()=>structuredClone({model:state.model,view:state.view}),
       write:applyShared,
       restore(saved){state.view=saved.view;applyShared(saved.model);applyView()},
-      busy:()=>!!drag || (!!root.querySelector('.dragging'))
+      busy:gesture.busy
     });
 
     /* 触屏双指缩放（手机 / 平板） */
-    const removePinch = (function () {
-      const pts=new Map<number,XY>();
-      let active = false, startDist = 0, startS = 1, startVX = 0, startVY = 0;
-      let startMid = { x: 0, y: 0 }, swallowUntil = 0;
-      function midPoint(r:DOMRect) {
-        const list = Array.from(pts.values());
-        return { x: (list[0].x + list[1].x) / 2 - r.left, y: (list[0].y + list[1].y) / 2 - r.top };
-      }
-      function down(e:PointerEvent) {
-        if(e.target instanceof Element&&e.target.closest('.nk-map'))return;
-        if (e.pointerType === 'mouse') return;
-        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (pts.size !== 2) return;
-        const list = Array.from(pts.values());
-        const r = canvasEl.getBoundingClientRect();
-        active = true;
-        startDist = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || 1;
-        startS = state.view.s; startVX = state.view.x; startVY = state.view.y;
-        startMid = midPoint(r);
-        swallowUntil = Date.now() + 500;
-        e.preventDefault(); e.stopPropagation();
-      }
-      function move(e:PointerEvent) {
-        if (!pts.has(e.pointerId)) return;
-        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (!active || pts.size < 2) return;
-        const list = Array.from(pts.values());
-        const r = canvasEl.getBoundingClientRect();
-        const m = midPoint(r);
-        const d = Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) || startDist;
-        const ns = Math.max(0.25, Math.min(2.4, startS * (d / startDist)));
-        const wx = (startMid.x - startVX) / startS;
-        const wy = (startMid.y - startVY) / startS;
-        state.view.s = ns;
-        state.view.x = m.x - wx * ns;
-        state.view.y = m.y - wy * ns;
-        applyView();
-        renderEdges();
-        e.preventDefault(); e.stopPropagation();
-      }
-      function up(e:PointerEvent) {
-        if (!pts.has(e.pointerId)) return;
-        pts.delete(e.pointerId);
-        if (active && pts.size < 2) { active = false; swallowUntil = Date.now() + 350; }
-      }
-      function swallowClick(e:MouseEvent) {
-        if (Date.now() < swallowUntil) { e.preventDefault(); e.stopPropagation(); }
-      }
-      canvasEl.addEventListener('pointerdown', down, true);
-      window.addEventListener('pointermove', move, { passive: false, capture: true });
-      window.addEventListener('pointerup', up, true);
-      window.addEventListener('pointercancel', up, true);
-      canvasEl.addEventListener('click', swallowClick, true);
-      return function () {
-        canvasEl.removeEventListener('pointerdown', down, true);
-        window.removeEventListener('pointermove', move, true);
-        window.removeEventListener('pointerup', up, true);
-        window.removeEventListener('pointercancel', up, true);
-        canvasEl.removeEventListener('click', swallowClick, true);
-      };
-    })();
+    bindPinch(canvasEl,state,2.4,gesture.interrupt,()=>{applyView();renderEdges()},events.signal)
     return function unmount() {
-      clearTimeout(initialFit);events.abort();releaseDraftListeners();
-      if (removePinch) removePinch();
-      clearTimeout(histTimer);
-      clearTimeout(draftTimer);
-      if (!DDB.room.guest && (dirty||draftTimer||state.model.collections.length)) {
-        DDB.draft.save('noer', { model: state.model, view: state.view });
-      }
-      document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);window.removeEventListener('blur',onPointerUp);
+      clearTimeout(initialFit);events.abort();drafts.dispose();
+      steps.cancel();
       updateMap.destroy();
       cards?.destroy();
       raster?.destroy();
       root.replaceChildren();
     };
   }
-  DDB.registerTool('noer', { title: 'noER · 文档数据库设计', mount: mount });
+  DDB.registerTool('noer', { title: 'noER · 文档数据库设计', mount: editorLifetime(mount) });
 })();

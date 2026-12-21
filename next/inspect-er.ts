@@ -1,6 +1,6 @@
 import {parentField} from './field-tree'
-import {h,type VNodeChild} from 'vue'
-import {actions,bind,button,check,danger,field,hint,input,options,section,show,type Named,type Choice,type Data} from './controls'
+import {h,isVNode,type VNodeChild} from 'vue'
+import {actions,bind,button,check,danger,field,hint,input,options,section,show as renderControls,type Named,type Choice,type Data} from './controls'
 
 declare const __EXAM__:boolean
 import type {Field as Attribute,Entity,Relation,Model,Entry as Fk} from './er-types'
@@ -106,7 +106,20 @@ function participants(rel:Relation,choices:Choice[],linking:boolean){
     __EXAM__?null:hint('参与端 (min,max)：N 表示多；min=1 为完全参与（双线）。')
   ])
 }
-export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:string|undefined,link:string,types:string[],helpers:Helpers){
+export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:string|undefined,link:string,types:string[],helpers:Helpers,inputs:HTMLInputElement[]){
+  function show(panel:HTMLElement,key:string,children:VNodeChild[]){
+    renderControls(panel,key,children)
+    inputs.length=0
+    // Collect only this patch's bound text controls, in visual order.
+    function index(child:unknown){
+      if(Array.isArray(child))child.forEach(index)
+      else if(isVNode(child)){
+        if(child.type==='input'&&child.props?.['data-bind']&&child.el instanceof HTMLInputElement&&child.el.type==='text')inputs.push(child.el)
+        else if(child.type!=='select')index(child.children)
+      }
+    }
+    index(children)
+  }
   const {id,ntype:kind}=sel
   const entity=kind==='entity'
   const owner:Owner|undefined=entity?m.entities.find(e=>e.id===id):m.relationships.find(e=>e.id===id)

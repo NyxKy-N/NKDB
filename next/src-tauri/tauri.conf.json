@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "NKDB",
   "version": "4.0.0",
-  "identifier": "app.nkdb.preview",
+  "identifier": "app.nkdb.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",

@@ -8,12 +8,12 @@ type Settings = Record<string, boolean | string | number>
 type Services = {
   WS: {
     id:string
+    readonly writeFailed?:boolean
     kinds:readonly string[]
     t:(en:string,it:string,zh:string)=>string
     base64:(bytes:Uint8Array)=>string
     list:()=>{id:string,name:string,migration?:string,deleted?:boolean}[]
-    create:(name:string, project:Project, route:null)=>Promise<string>
-    meta:(data:{migration:string},id:string)=>void
+    create:(name:string, project:Project, route:null, migration?:string)=>Promise<string>
     readProject:(id:string)=>Promise<Pick<Project,'data'|'database'|'history'>>
     check:(value:unknown)=>void
     file:(key:string)=>Promise<unknown>
@@ -72,18 +72,19 @@ export function createBackup({WS,DDB}:Services){
     const work=async()=>{
       const existing=list().find(row=>row.migration===fingerprint&&!row.deleted);
       if(existing){
+        // A failed native commit leaves the entire import queued in the
+        // private cache. Its catalog entry alone does not imply durability.
+        if(WS.writeFailed)await WS.syncSnapshot();
         DDB.ui.toast(t('Already imported. The existing project was preserved.','Progetto già importato e conservato.','已导入过该项目，保留已有内容。'));
         return existing.id;
       }
-      const pid=await restore(data,true);
-      WS.meta({migration:fingerprint},pid);
-      return pid;
+      return restore(data,true,fingerprint);
     };
     return navigator.locks?navigator.locks.request('nkdb-import-'+fingerprint,work):work();
   }
-  async function restore(data:unknown,originalName=false){
+  async function restore(data:unknown,originalName=false,migration?:string){
     project(data,WS.kinds);
-    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),data,null);
+    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),data,null,migration);
     const copy=await WS.readProject(id);
     if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
     return id;

@@ -49,6 +49,27 @@ with sync_playwright() as pw:
       if(!next.every((v,i)=>Math.abs(v-final[i])<.01))throw Error(JSON.stringify({next,final}))
       return true
     }""")
+    page.evaluate("""async()=>{
+      const rel=document.querySelector('#erNodes [data-node=r]')
+      const rect=rel.getBoundingClientRect()
+      const fire=(type,dx)=>rel.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:101,
+        clientX:rect.x+rect.width/2+dx,clientY:rect.y+rect.height/2,button:0,buttons:1}))
+      const original=edgeFrame.lines
+      const read=()=>[...edgeFrame.lines.slice(10),...['p0','p1'].flatMap(id=>{
+        const label=document.querySelector('#erOverlay [data-pid='+id+']')
+        return [parseFloat(label.style.left),parseFloat(label.style.top)]
+      })]
+      const before=read()
+      fire('pointerdown',0)
+      fire('pointermove',42)
+      await edgeFrame.until(()=>read()[0]!==before[0]&&read()[5]!==before[5])
+      const preview=read()
+      if(original!==edgeFrame.lines)throw Error('relation rebuilt all lines')
+      fire('pointerup',42)
+      await edgeFrame.until(()=>edgeFrame.lines!==original)
+      const final=read()
+      if(!preview.every((x,i)=>Math.abs(x-final[i])<.01))throw Error(JSON.stringify({preview,final}))
+    }""")
     assert not errors,errors
     browser.close()
     print("PASS incident line identity, preview endpoint and role label position")

@@ -54,7 +54,7 @@ html[data-nk-motion] .check-list .cgo{cursor:pointer;flex:none;font:inherit;font
 html[data-nk-motion] .check-list .cgo:hover{color:var(--accent);border-color:currentColor}
 .nk-resolution{display:block;color:var(--ink-2);font-size:12px;margin-top:6px;line-height:1.5}
 @media(min-width:1050px){
-  html[data-nk-motion] .tool-bar [data-act="add-entity"],html[data-nk-motion] .tool-bar [data-act="add-col"]{background:var(--accent-soft);color:var(--accent-ink,var(--accent));border-color:transparent;font-weight:650}
+  html[data-nk-motion] .tool-bar [data-act="add-entity"],html[data-nk-motion] .tool-bar [data-act="add-col"]{background:var(--brand-selected);color:var(--ink);border-color:transparent;font-weight:650}
   html[data-nk-motion] .tool-bar .spacer{flex:1 1 auto}
   html[data-nk-motion] .tool-bar .nk-layout-open{margin-inline-start:auto}
   html[data-nk-motion] .nk-project-actions [data-do=install]{margin-inline-start:auto}
@@ -102,3 +102,22 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
 .nk-perf dt{color:var(--ink-2)}
 .nk-perf dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
 @media print{.nk-perf{display:none!important}}
+@media screen {
+  html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :is(button,a[href],summary,select,input,textarea,[role="tab"],[role="menuitem"]):focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    scroll-margin: 6px;
+  }
+  html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :is(input,textarea)::placeholder {
+    color: var(--ink-2);
+    opacity: 1;
+  }
+  html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :is(input,select,textarea):user-invalid {
+    border-color: var(--danger);
+  }
+}
+@media (forced-colors:active) {
+  html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+}

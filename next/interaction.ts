@@ -170,7 +170,7 @@ function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:
 }
 type End=Pick<Start,'canvasEl'|'menuEl'|'state'|'hideNodeMenu'|'hideEdgeMenu'|'getNode'|'findAttrModel'|'live'>&{
   select:(kind:string|null,id?:string,attr?:string)=>void,showNodeMenu:(kind:string,id:string)=>void,
-  save:()=>void,drawEdges:()=>void,renderNodes:()=>void,applyView:()=>void,outputs:()=>void
+  save:()=>void,drawEdges:()=>void,renderNodes:()=>void,applyView:()=>void
 }
 function up(e:Event,d:ShapeDrag|null,a:FieldDrag|null,p:(Pan&Pin)|null,c:End){
   if(d||a)c.live.lease('')
@@ -195,7 +195,9 @@ function up(e:Event,d:ShapeDrag|null,a:FieldDrag|null,p:(Pan&Pin)|null,c:End){
     if(a.moved)c.save()
     c.drawEdges()
   }else if(d){
-    if(d.moved){c.save();c.outputs();c.drawEdges();return}
+    // The outline, SQL and validation depend on names and structure, never
+    // on diagram coordinates. Keep their existing edit-driven invalidation.
+    if(d.moved){c.save();c.drawEdges();return}
     const close=c.menuEl._toggleIntent===d.ntype+'|'+d.id
     c.menuEl._toggleIntent=null
     if(close)c.hideNodeMenu(true)

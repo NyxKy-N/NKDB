@@ -15,9 +15,18 @@ followup={
  'candidate-final':'新版大图基准'
 }
 labels.update(followup)
+limits=json.loads(Path(__file__).with_name('rc1.json').read_text(encoding='utf8'))
+labels.update(long31='RC1 31 / endurance',room31='RC1 31 / collaboration endurance')
+labels.update(render33='RC1 33 / render',feedback33='RC1 33 / feedback',long33='RC1 33 / endurance',room33='RC1 33 / collaboration endurance')
+labels.update(render32='RC1 32 / render',feedback32='RC1 32 / feedback')
+labels.update(render31='RC1 31 / render',feedback31='RC1 31 / feedback')
+labels.update(render30='RC1 30 / render',feedback30='RC1 30 / feedback')
+labels.update(render29='当前集成 · 大图基准',feedback29='当前集成 · 缩放反馈')
+labels.update(render39='第39轮 · 大图十轮')
 def name(x):
- m=re.fullmatch(r'ab-(new|end|rc|opt|view|burst|tail|notice)(\d+)-(join|dense)',x)
- if m:return {'new':'基线','end':'集成','rc':'复测','opt':'节点复用','view':'可见区域','burst':'并发绘制','tail':'分批到达','notice':'成员通知'}[m[1]]+(' · 十人加入' if m[3]=='join' else ' · 三人密集图')+' · '+m[2]+'/10'
+ m=re.fullmatch(r'ab-(new|end|rc|opt|view|burst|tail|notice|round|candidate|invite|localrc|unified|prefetch|integrated|transport|audit[0-9]+[a-z]?-)(\d+)-(join|dense)',x)
+ if m and m[1].startswith('audit'):return x
+ if m:return {'audit39-':'第39轮','transport':'RC1 33 retry','integrated':'RC1 33','prefetch':'RC1 32 preload','unified':'RC1 32','localrc':'RC1 31','invite':'RC1 30 preload','candidate':'RC1 30','new':'基线','end':'集成','rc':'复测','opt':'节点复用','view':'可见区域','burst':'并发绘制','tail':'分批到达','notice':'成员通知','round':'当前集成'}[m[1]]+(' · 十人加入' if m[3]=='join' else ' · 三人密集图')+' · '+m[2]+'/10'
  return html.escape(labels.get(x,x))
 import subprocess,threading,urllib.parse
 cache={}
@@ -170,6 +179,9 @@ def queue_eta(finished,now,active=None):
  for i in range(1,11):jobs.append((f'ab-tail{i}-join',costs['join']))
  for i in range(1,11):jobs.append((f'ab-notice{i}-join',costs['join']))
  for i in range(1,11):jobs.append((f'ab-notice{i}-dense',costs['dense']))
+ for i in range(1,11):
+  for scenario in ('join','dense'):jobs.append((f'ab-integrated{i}-{scenario}',costs[scenario]))
+ jobs.extend([('render33',estimate(['candidate-final'])),('feedback33',estimate(['feedback']))])
  queue=[]
  for key,cost in jobs:
   if key in finished:continue
@@ -182,6 +194,58 @@ def queue_eta(finished,now,active=None):
   queue.append([name(key),max(1,round(cost)) if cost else None])
  return dict(seconds=sum(t or 0 for _,t in queue),unknown=sum(t is None for _,t in queue),unfinished=len(queue),queue=queue)
 
+def batches():
+ result=[]
+ for script in r.glob('*.py'):
+  match=re.fullmatch(r'[a-z]+(\d+)',script.stem)
+  if not match:continue
+  try:
+   src=script.read_text(encoding='utf8')
+   if "run(" not in src:continue
+   jobs=[]
+   prefix=None
+   for loop in ast.parse(src).body:
+    if not isinstance(loop,ast.For) or not isinstance(loop.target,ast.Name):continue
+    seq=loop.iter
+    if isinstance(seq,ast.Call) and isinstance(seq.func,ast.Attribute) and seq.func.attr=='split' and isinstance(seq.func.value,ast.Constant):
+     values=str(seq.func.value.value).split()
+    elif isinstance(seq,(ast.Tuple,ast.List)):
+     values=[v.value for v in seq.elts if isinstance(v,ast.Constant) and isinstance(v.value,str)]
+    else:continue
+    for call in ast.walk(loop):
+     if not isinstance(call,ast.Call) or not isinstance(call.func,ast.Name) or call.func.id!='run' or not call.args:continue
+     arg=call.args[0]
+     if not isinstance(arg,ast.BinOp) or not isinstance(arg.op,ast.Add) or not isinstance(arg.left,ast.Constant) or not isinstance(arg.right,ast.Name) or arg.right.id!=loop.target.id:continue
+     stem=str(arg.left.value)
+     key=re.fullmatch(r'([a-z]+\d+-)([\w-]*)',stem)
+     if not key or prefix and prefix!=key[1]:continue
+     prefix=key[1]
+     jobs.extend(key[2]+v for v in values if re.fullmatch(r'[\w-]+',v) and ('if not file.exists()' not in src or (root/'next'/('test_'+v+'.py')).exists()))
+   rows=[]
+   for n in jobs:
+    path=r/(prefix+n+'.log')
+    if not path.exists():continue
+    st=path.stat()
+    rows.append([n,st.st_mtime,round(max(0,st.st_mtime-log_start(st)),2)])
+   if rows:result.append(dict(id=prefix[:-1],jobs=jobs,rows=rows))
+  except (OSError,UnicodeError,SyntaxError):continue
+ return result
+
+def live_suite():
+ # Only structured exit records, never infer success from a log file.
+ paths=[p for p in r.glob('suite*.txt') if re.fullmatch(r'suite[0-9]+',p.stem)]
+ if not paths:return None
+ path=max(paths,key=lambda p:p.stat().st_mtime_ns)
+ rows={}
+ for line in path.read_text(encoding='utf-8-sig',errors='replace').splitlines():
+  m=re.fullmatch(r'([a-zA-Z0-9_.-]+) (-?[0-9]+)',line)
+  if not m:continue
+  key=m[1]
+  log=r/(key+'.log')
+  ts=log.stat().st_mtime if log.exists() else None
+  rows[key]=[int(m[2]),ts]
+ return dict(id=path.stem[5:],ts=path.stat().st_mtime,rows=rows)
+
 def metrics():
  now=time.time()
  groups={}
@@ -192,10 +256,13 @@ def metrics():
  for key,file,mark in [('test_motion','motion-retest.log','PASS 100 routes'),('test_responsive','viewport.log','2560 []'),('test_recovery_backup-node','backup-retest.log','PASS plain and password')]:
   if (r/file).exists() and mark in (r/file).read_text(errors='replace'):fixed.add(key)
  reg=[(k,'retested' if k in fixed and v else 'failed' if v else 'passed') for k,v in groups['regression']]
+ suite=live_suite()
+ if suite:groups['stages'].extend((key,v[0]) for key,v in suite['rows'].items())
  finished=dict(groups['stages'])
  logs={}
  for p in r.glob('*.log'):
-  if p.stem not in labels and not re.fullmatch('ab-(new|end|rc|opt|view|burst|tail|notice)[0-9]+-(join|dense)|retest-[a-z_]+',p.stem):continue
+  if re.fullmatch(r'(render|memory)[0-9]+[a-z]?',p.stem):labels[p.stem]=p.stem
+  if not (suite and p.stem in suite['rows']) and p.stem not in labels and not re.fullmatch('ab-(new|end|rc|opt|view|burst|tail|notice|round|candidate|invite|localrc|unified|prefetch|integrated|transport|audit[0-9]+[a-z]?-)[0-9]+-(join|dense)|retest-[a-z_]+',p.stem):continue
   try:logs[p.stem]=p.stat()
   except OSError:continue
  files={k:st.st_mtime for k,st in logs.items()}
@@ -209,6 +276,8 @@ def metrics():
  current=last[-1] if last else {}
  canvas=max((k for k in files if k in labels and k!='room-soak' and any('fps' in x for x in samples(k))),key=files.get,default='')
  frame=[x for x in samples(canvas) if 'fps' in x]
+ if frame:
+  frame=[x for x in frame if x['size']==frame[-1]['size']]
  fields=['fps','input','zoom','slowPct','rss','heap']
  stats={field:[round((max(x[field]) if field=='zoom' else x[field])/(1048576 if field in ('rss','heap') else 1),2) for x in frame[-60:] if field in x] for field in fields}
  stats['zoom95']=p95([n for x in frame for n in x['zoom']])
@@ -216,15 +285,23 @@ def metrics():
  stats['samples']=len(frame)
  stats['size']=frame[-1]['size'] if frame else 0
  stats['source']=name(canvas)
+ if frame:
+  row=frame[-1]
+  stats.update(workers=row.get('workers'),nodes=row.get('domNodes'),peak=max(row.get('frameMs') or [None]))
+  intervals=sorted(row.get('frameMs',[]))
+  if intervals:stats['p99']=intervals[math.ceil(.99*len(intervals))-1]
  stats['age']=round(now-files.get(canvas,now))
  network={}
  for tag in ('join','dense'):
-  for part in ('notice','tail','burst','view','opt','rc','end','new'):
+  audits=sorted({m[1] for k in files if (m:=re.fullmatch(r'ab-(audit[0-9]+[a-z]?-)[0-9]+-'+tag,k)) and finished.get(k)==0})
+  for part in (*audits,'transport','integrated','prefetch','unified','localrc','invite','candidate','round','notice','tail','burst','view','opt','rc','end','new'):
    keys=[k for k in files if re.fullmatch(f'ab-{part}[0-9]+-{tag}',k) and finished.get(k)==0]
    if not keys:continue
    rows=[x for k in sorted(keys,key=files.get) for x in samples(k)]
    network[tag+'-'+part]={'rounds':len(keys),'time':time.strftime('%H:%M:%S',time.localtime(max(files[k] for k in keys))),'values':{key:[x[key] for x in rows if x.get(key) is not None] for key in ('preview_ms','join_ms','editable_ms','batch_ms','sent_bytes','navigation_ms','initial_sync_ms','partition_repairs','received_bytes','sent_messages','received_messages','sent_fragments','received_fragments','consistent')}}
-   network.setdefault(tag,network[tag+'-'+part])
+   entry=network[tag+'-'+part]
+   entry.update(source=part.rstrip('-'),ts=max(files[k] for k in keys))
+   if entry['ts']>network.get(tag,{}).get('ts',0):network[tag]=entry
  code=diffs()
  files_changed=code['0689f54']
  ram=psutil.virtual_memory()
@@ -248,9 +325,9 @@ def metrics():
  stats['nodes']=next((n for x in reversed(samples(canvas)) if (n:=x.get('domNodes',x.get('performance',{}).get('Nodes'))) is not None),None)
  stats['workers']=next((x.get('workers') for x in reversed(samples(canvas)) if 'workers' in x),None)
  stats['renderer']=next((x.get('renderer') for x in reversed(samples(canvas)) if 'renderer' in x),None)
- return dict(events=events(),commits=commits(),details=details,summary=summary,eta=queue_eta(finished,now,active),also=[name(k) for k in active if k!=latest],recent=[(k,[l for l in v['lines'] if l.startswith(('+','-'))][:6]) for k,v in list(files_changed.items())[:1]],clock=time.strftime('%H:%M:%S'),cpu=psutil.cpu_percent(interval=.15),memory=ram.percent,ram=round(ram.available/2**30,1),
-  ports=[check(4174),check(4175)],active=name(latest),step=current.get('step'),size=current.get('size'),run=current.get('run'),age=round(now-files.get(latest,now)),elapsed=current.get('elapsed'),total={'soak2500':1800,'soak5000':900}.get(latest),
-  done=not active,stats=stats,network=network,reg=reg,tests=[[name(k),v] for g in ('collabfinal','faultphase','stages') for k,v in groups[g]],
+ return dict(suite=suite,events=events(),commits=commits(),details=details,summary=summary,eta=queue_eta(finished,now,active),also=[name(k) for k in active if k!=latest],recent=[(k,[l for l in v['lines'] if l.startswith(('+','-'))][:6]) for k,v in list(files_changed.items())[:1]],clock=time.strftime('%H:%M:%S'),cpu=psutil.cpu_percent(interval=.15),memory=ram.percent,ram=round(ram.available/2**30,1),
+  ports=[check(4174),check(4175)],active=name(latest),step=current.get('step'),size=current.get('size'),run=current.get('run'),age=round(now-files.get(latest,now)),elapsed=current.get('elapsed'),total=({2500:1800,5000:900}.get(current.get('size')) if latest in ('long31','long33') else {'soak2500':1800,'soak5000':900}.get(latest)),
+  limits=limits,done=not active,stats=stats,network=network,reg=reg,tests=[[name(k),v] for g in ('collabfinal','faultphase','stages') for k,v in groups[g]],
   git=dict(head=code['head'],dirty=len(code['HEAD']),rows=[[k,v['plus'],v['minus'],v['time'],k in code['HEAD']] for k,v in files_changed.items()]))
 
 last_time=-100
@@ -261,6 +338,7 @@ def snapshot():
  with measure_lock:
   if time.monotonic()-last_time>=2:
    last_snapshot=metrics()
+   last_snapshot['batches']=batches()
    last_time=time.monotonic()
   return last_snapshot
 
@@ -272,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
   local_hosts={"127.0.0.1","localhost"}
   for addresses in psutil.net_if_addrs().values():
    local_hosts.update(address.address.split("%",1)[0] for address in addresses if address.family in (socket.AF_INET,socket.AF_INET6))
-  if not host_header.endswith(":4176") or host_name not in local_hosts:return self.send_error(403)
+  if not host_header.endswith(f":{self.server.server_port}") or host_name not in local_hosts:return self.send_error(403)
   if self.path=='/events':
    self.send_response(200)
    self.send_header('Content-Type','text/event-stream; charset=utf-8')

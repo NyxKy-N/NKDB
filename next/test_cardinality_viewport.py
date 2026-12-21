@@ -25,6 +25,21 @@ with sync_playwright() as pw:
     first.wait_for()
     assert not last.count()
     assert 0<page.locator('#erOverlay [data-pid]').count()<50
+    assert page.evaluate("""async()=>{
+      const rel=document.querySelector('#erNodes [data-node=r0]')
+      const label=document.querySelector('#erOverlay [data-pid=p0]')
+      const before=label.style.left
+      const rect=rel.getBoundingClientRect()
+      const fire=(type,dx)=>rel.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:100,
+          clientX:rect.x+rect.width/2+dx,clientY:rect.y+rect.height/2,button:0,buttons:1}))
+      fire('pointerdown',0)
+      fire('pointermove',36)
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+      fire('pointerup',36)
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      return label.isConnected&&label===document.querySelector('#erOverlay [data-pid=p0]')&&
+        label.style.left!==before
+    }""")
     for i,shown,hidden in ((299,last,first),(0,first,last)):
         page.locator('#erOutline [data-id=r'+str(i)+']').evaluate("e=>e.click()")
         shown.wait_for()
@@ -32,7 +47,15 @@ with sync_playwright() as pw:
         assert shown.is_enabled()
         hidden.wait_for(state='detached')
     first.click()
-    page.locator('#erEdgeMenu').wait_for()
+    menu=page.locator('#erEdgeMenu')
+    menu.wait_for()
+    option=menu.locator('[data-act=set-min]:not(.on)')
+    chosen=int(option.get_attribute('data-v'))
+    option.click()
+    menu.wait_for(state='hidden',timeout=2000)
+    page.wait_for_timeout(250)
+    assert menu.is_hidden()
+    assert page.evaluate("async()=>Number((await WS.pack()).data.er.model.relationships[0].participants[0].min)")==chosen
     assert page.evaluate("""async()=>{
       const links=(await WS.pack()).data.er.model.relationships
       return links.length===300&&links.every((r,i)=>r.participants.length===2&&r.participants[1].role==='Role'+(2*i+1))

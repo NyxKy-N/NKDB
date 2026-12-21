@@ -44,7 +44,7 @@ fn copy_tree(from: &Path, to: &Path, locks: &mut Vec<fs::File>) -> std::io::Resu
     }
     Ok(())
 }
-fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<Entry>>> {
+fn extract(source: &Path, exe: &Path, script: &Path, exam: bool) -> std::io::Result<Vec<Vec<Entry>>> {
     // Chromium on macOS uses a dangling SingletonLock symlink while open.
     // exists() follows its nonexistent target and would miss the lock.
     #[cfg(target_os = "macos")]
@@ -70,8 +70,12 @@ fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<
         }
     }
     drop(locks);
-    let status = Command::new(exe)
-        .arg(script)
+    let mut reader = Command::new(exe);
+    reader.arg(script);
+    if exam {
+        reader.arg("--nkdb-exam");
+    }
+    let status = reader
         .arg(tmp.path())
         .env_remove("ELECTRON_RUN_AS_NODE")
         .status()?;
@@ -84,8 +88,11 @@ fn extract(source: &Path, exe: &Path, script: &Path) -> std::io::Result<Vec<Vec<
         tmp.path().join("snapshot.json"),
     )?)?)
 }
+fn is_exam(id: &str) -> bool {
+    id.split('.').any(|part| part == "exam")
+}
 fn profiles(id: &str) -> [&'static str; 2] {
-    if id.split('.').any(|part| part == "exam") {
+    if is_exam(id) {
         ["NKDB Exam", "deepDB Clean"]
     } else {
         ["NKDB", "deepDB"]
@@ -93,6 +100,8 @@ fn profiles(id: &str) -> [&'static str; 2] {
 }
 #[test]
 fn isolated() {
+    assert_eq!(profiles("app.nkdb.exam"), ["NKDB Exam", "deepDB Clean"]);
+    assert_eq!(profiles("app.nkdb.desktop"), ["NKDB", "deepDB"]);
     assert_eq!(
         profiles("app.nkdb.exam.preview"),
         ["NKDB Exam", "deepDB Clean"]
@@ -112,6 +121,7 @@ pub fn reader_binary() -> &'static str {
 pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>, String> {
     use tauri::Manager;
     let id = &app.config().identifier;
+    let exam = is_exam(id);
     let sources = if id.starts_with("app.nkdb.smoke.") {
         let root = app
             .path()
@@ -161,9 +171,9 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>
             {
                 return Err(String::from("invalid profile"));
             }
-            let rows = extract(&source, &exe, script.path()).map_err(|e| {
+            let rows = extract(&source, &exe, script.path(), exam).map_err(|_e| {
                 #[cfg(debug_assertions)]
-                eprintln!("Migration read failure: {:?} {:?}",e.kind(),e.raw_os_error());
+                eprintln!("Migration read failure: {:?} {:?}",_e.kind(),_e.raw_os_error());
                 "legacy import failed"
             })?;
             results.extend(rows);
@@ -176,6 +186,11 @@ pub async fn workspace_electron(app: tauri::AppHandle) -> Result<Vec<Vec<Entry>>
 #[test]
 #[cfg(any(windows, target_os = "macos"))]
 fn import_copy() {
+    check_import_copy(false);
+    check_import_copy(true);
+}
+#[cfg(all(test, any(windows, target_os = "macos")))]
+fn check_import_copy(exam: bool) {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let exe = base
         .join("../../desktop/node_modules/electron/dist")
@@ -185,10 +200,13 @@ fn import_copy() {
         .prefix("nkdb-import-")
         .tempdir()
         .unwrap();
+    let mut fixture = Command::new(&exe);
+    fixture.arg(&script).arg("--fixture");
+    if exam {
+        fixture.arg("--nkdb-exam");
+    }
     assert!(
-        Command::new(&exe)
-            .arg(&script)
-            .arg("--fixture")
+        fixture
             .arg(tmp.path())
             .status()
             .unwrap()
@@ -196,12 +214,26 @@ fn import_copy() {
     );
     let lock = fs::File::open(tmp.path().join("Local Storage/leveldb/LOCK")).unwrap();
     lock.try_lock().unwrap();
-    assert!(extract(tmp.path(), &exe, &script).is_err());
+    assert!(extract(tmp.path(), &exe, &script, exam).is_err());
     drop(lock);
     let expected = fs::read(tmp.path().join("snapshot.json")).unwrap();
-    let rows = extract(tmp.path(), &exe, &script).unwrap();
+    assert!(extract(tmp.path(), &exe, &script, !exam).unwrap().is_empty());
+    let rows = extract(tmp.path(), &exe, &script, exam).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r.len() == 3));
+    for source in &rows {
+        let entries = serde_json::to_value(source).unwrap();
+        let history = entries.as_array().unwrap().iter()
+            .find(|row| row["key"] == "file:local/history").unwrap();
+        let payload: serde_json::Value =
+            serde_json::from_str(history["value"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["pool"], serde_json::json!(["AH//"]));
+        let first = &payload["rows"][0];
+        assert_eq!(first["unconfirmed"], true);
+        assert!(first.get("outgoing").is_none());
+        assert_eq!(first["obj"]["database"]["name"], "Legacy DB");
+        assert_eq!(payload["rows"][1]["obj"]["database"]["name"], "Previous DB");
+    }
     assert_eq!(
         serde_json::to_value(rows).unwrap(),
         serde_json::from_slice::<serde_json::Value>(&expected).unwrap()

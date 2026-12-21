@@ -10,7 +10,7 @@ with sync_playwright() as pw:
     errors=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.goto(base)
-    p.wait_for_selector('.ah-word')
+    p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert not p.evaluate("!!window.nkMotion")
     p.goto(base+'#/tools/settings')
     p.click('.nk-motion-options summary')
@@ -90,7 +90,7 @@ with sync_playwright() as pw:
     p.goto(base+'#/tools/projects')
     p.wait_for_selector('#sort')
     p.goto(base+'#/')
-    p.wait_for_selector('.ah-word')
+    p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert p.evaluate("!document.documentElement.hasAttribute('data-nk-motion')&&!nkMotion.count()")
     assert not errors,errors[:8]
     print('PASS 100 routes, menus, dialogs, cancellation, settings, lesson, off and home isolation')

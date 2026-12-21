@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>NK.DB — Motion preview</title>
+<link rel=stylesheet href=style.css>
+<link rel=preload as=image href=shots/designer.png>
+<link rel=preload as=image href=shots/translater.png>
+<link rel=preload as=image href=shots/noer.png>
+<link rel=preload as=image href=shots/designqt.png>
+<script defer src=node_modules/gsap/dist/gsap.min.js></script>
+<script defer src=node_modules/gsap/dist/ScrollTrigger.min.js></script>
+<script defer src=node_modules/lenis/dist/lenis.min.js></script>
+<script defer src=main.js></script>
+<script defer src=covers.js></script>
+<script defer src=lens.js></script>
+<script defer src=gallery.js></script>
+<link rel=stylesheet href=responsive.css>
+<link rel=stylesheet href=polish.css>
+<body><header><a class=logo href="#top"><b>N&K</b> NK.<em>DB</em></a><nav><a href="#tools" data-t="Tools|工具|Strumenti"></a><a href="#flow" data-t="Workflow|工作流|Come funziona"></a><a href="#team" data-t="Collaboration|协作|Collabora"></a><a href="#get" data-t="Download|下载|Scarica"></a></nav><select aria-label="Language"><option>EN</option><option>中文</option><option>IT</option></select><a class=pill data-app href="#/tools/projects"><span data-t="Open NKDB|打开 NKDB|Apri NKDB"></span> →</a><button id=burger aria-label=Menu>☰</button></header>
+<main id=top>
+<div id=stage><canvas></canvas><div id=ticks></div>
+<section id=intro><h1 data-t="Design your<br>database|设计你的<br>数据库|Disegna il<br>database"></h1><h1 data-t="Now make<br>it (real)|让模型<br>（动起来）|Ora rendilo<br>(reale)"></h1><div class=notes><span data-t="From the first entity to a complete relational schema.|从第一个实体，到完整的关系模式。|Dalla prima entità allo schema relazionale."></span><span data-t="Draw, translate, model and query in one workspace.|建模、转换、设计与查询，一个工作区搞定。|Disegna, traduci e interroga in un solo spazio."></span><span data-t="No sign-up needed|无需注册|Senza registrazione"></span></div></section>
+<section id=lib><article><h2 data-t="Start with<br>the right<br>tool|从合适的<br>工具开始|Parti dallo<br>strumento<br>giusto"></h2><p data-t="Four editors. One project.|四个编辑器，一个项目。|Quattro editor. Un progetto."></p><p data-t="Follow your data from a sketch to a query.|让数据从草图走到查询。|Dallo schizzo alla query."></p><a class=pill href="#tools" data-t="Explore tools →|探索工具 →|Scopri gli strumenti →"></a></article></section>
+<section id=tools><div id=list></div></section>
+<section id=bridge><h2 data-t="Follow the (data)|跟随（数据）|Segui i (dati)"></h2></section>
+<section id=flow><div id=screen></div><div id=steps></div></section>
+<section id=edit><h2 data-t="Move an<br>entity|拖动实体|Sposta<br>un’entità"></h2><div id=diagram><svg viewBox="0 0 600 300" preserveAspectRatio="none"><path/></svg><button>STUDENT</button><button>COURSE</button><strong><span>Enrols</span></strong></div><button id=reset data-t="Reset ↺|复位 ↺|Ripristina ↺"></button></section>
+<section id=team><article><h2 data-t="Different minds.<br>One (workspace)|不同想法<br>同一（工作区）|Più idee.<br>Un solo (spazio)"></h2><p data-t="Share a P2P link. Edit the same model together.|分享 P2P 链接，一起编辑同一个模型。|Condividi un link P2P e modifica il modello insieme."></p></article><aside><img src=shots/designer.png alt="designER"><i>Kevin</i><i>Ada</i><i>Leo</i></aside></section>
+<section id=device><h2 data-t="Desktop<br>+ tablet|电脑与平板|Computer<br>e tablet"></h2><div id=phone><img src=shots/designer.png alt=designER></div><p data-t="Open in your browser or take the desktop app with you.|在浏览器中打开，或使用桌面应用。|Apri nel browser o usa l’app desktop."></p></section>
+<section id=export><article><h2 data-t="Make it once.<br>→ Share it|一次设计<br>→ 随时分享|Crea una volta.<br>→ Condividi"></h2><p>PNG　 SVG　 PDF　 JSON</p><a class=pill data-app href="#/tools/er" data-t="Open designER →|进入 designER →|Apri designER →"></a></article></section>
+</div></main>
+<footer id=get><h2 data-t="Take NK.DB<br>with you.|带上 NK.DB<br>随时出发。|Porta NK.DB<br>con te."></h2><div id=downloads></div><h3>FAQ</h3><div id=faq></div><a class=end href="#top">NK.<em>DB</em> ↑</a><small>© NK.DB　 /　 <a data-app href="#/about" data-t="About|关于|Informazioni"></a>　 /　 <a data-app href="#/tools/settings" data-t="Settings|设置|Impostazioni"></a>　 /　 <a href="https://github.com/NyxKy-N/deepDB">GitHub</a></small></footer></body></html>

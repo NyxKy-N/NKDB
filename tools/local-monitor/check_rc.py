@@ -7,6 +7,10 @@ import sys
 from pathlib import Path
 
 
+RUNS = dict(round=29, candidate=30, invite=30, localrc=31, unified=32, prefetch=32, integrated=33, transport=33, **{"audit34-":34,"audit35-":35,"audit36-":36,"audit37-":37,"audit38-":38})
+
+RUNS["audit42-"]=42
+
 def percentile(values):
     return sorted(values)[math.ceil(.95 * len(values)) - 1]
 
@@ -29,7 +33,8 @@ def assess(root, phase="notice"):
                            outcome="PASS" if passed else "FAIL" if valid else "INCOMPLETE"))
 
     for size, limit, zoom, duration in [(2500, 5000, 80, 1800), (5000, 10000, 150, 900)]:
-        for label in ("full2", "auto2", "candidate-final", "soak" + str(size)):
+        labels = (f"render{RUNS[phase]}",) if phase in RUNS else ("full2", "auto2", "candidate-final", "soak" + str(size))
+        for label in labels:
             rows = [json.loads(l) for l in lines(label) if l.startswith("{")]
             rows = [r for r in rows if r.get("size") == size]
             frames = [r for r in rows if "step" in r]
@@ -66,7 +71,7 @@ def assess(root, phase="notice"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory",type=Path)
-    parser.add_argument("--phase",choices=["rc","opt","view","burst","tail","notice"],default="notice")
+    parser.add_argument("--phase",choices=["rc","opt","view","burst","tail","notice",*RUNS],default="notice")
     args = parser.parse_args()
     checks = assess(args.directory,args.phase)
     print(json.dumps(checks,indent=2,allow_nan=False))

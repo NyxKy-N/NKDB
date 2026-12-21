@@ -7,6 +7,69 @@ import * as Y from 'yjs'
 import {partitionReader,read,snapshotEditor,initialSnapshot} from './model-read.ts'
 import {patch} from './model-patch.ts'
 import {sameSnapshot} from './snapshot.ts'
+import {overview,sample,DETAIL_REGION,detailKey} from './overview.ts'
+import {issueTickets,editTicket} from './region-edit.ts'
+{
+  const host=new Y.Doc(),guest=new Y.Doc(),root=host.getMap('er')
+  const entities=Array.from({length:128},(_,i)=>({id:'e'+i,name:'Node'+i,x:10*i,y:3*i,attributes:[]}))
+  entities[0].attributes.push({id:'a',name:'Address',children:[{id:'zip',name:'Zip'}]})
+  const relationships=[{id:'r',name:'Lives',attributes:[{id:'since',name:'Since'}],
+    participants:[{id:'1',entityId:'e0'},{id:'2',entityId:'e1'}]}]
+  const input={entities,relationships,locked:[]}
+  host.transact(()=>patch(root,{},input,false,true))
+  const region=DETAIL_REGION*256+1
+  const tile=overview(sample(input,{x:0,y:0,requestId:region}).subarray(1))
+  const first=issueTickets(root,tile),second=issueTickets(root,tile)
+  const key=name=>detailKey(tile.details.findIndex(item=>item[2]===name))
+  const deliver=(tickets,name,value,blocked='')=>editTicket(root,tickets,region,key(name),value,id=>id===blocked)
+  const creates=issueTickets(root,tile)
+  const link=(end,blocked='')=>editTicket(root,creates,region,'e2',{add:'link',name:'Studies',end},id=>id===blocked)
+  assert.equal(link('e3','e3'),false)
+  assert.equal(link('e127'),false)
+  assert.equal(link('e2'),false)
+  root.get('entities').delete('e4')
+  assert.equal(link('e4'),false)
+  assert.equal(link('e3'),true)
+  assert.equal(link('e3'),false)
+  assert.deepEqual(read(root).relationships[1].participants.map(p=>p.entityId),['e2','e3'])
+  assert.equal(deliver(creates,'Address',{add:'field',name:'Street'}),true)
+  assert.equal(read(root).entities[0].attributes[0].children[1].name,'Street')
+  assert.equal(deliver(creates,'Lives',{add:'field',name:'City'}),true)
+  assert.equal(editTicket(root,creates,region,'e1',{add:'field',name:'Age'},()=>false),true)
+  assert.equal(editTicket(root,second,region,'e1',{add:'field',name:'Age'},()=>false),false)
+  assert.equal(editTicket(root,second,region,'e1',{add:'field',name:'Phone'},()=>false),true)
+  assert.equal(read(root).entities[1].attributes.length,2)
+  const member=root.get('entities').get('e5')
+  member.set('attributes',new Y.Map())
+  assert.equal(editTicket(root,first,region,'e5',{add:'field',name:'Stale'},()=>false),false)
+  assert.equal(member.get('attributes').size,0)
+  const former=root.get('entities').get('e1').get('attributes')
+  const [old,remaining]=[...former.keys()]
+  former.delete(old)
+  former.get(remaining).set('_order',17)
+  assert.equal(editTicket(root,first,region,'e1',{add:'field',name:'Region'},()=>false),true)
+  assert.deepEqual(read(root).entities[1].attributes.map(a=>a.name),['Phone','Region'])
+  assert.equal(deliver(first,'Zip','CAP','a'),false)
+  assert.equal(deliver(first,'Since','Start','r'),false)
+  assert.equal(deliver(first,'Lives',[0,0]),false)
+  assert.equal(deliver(first,'Lives','Resides'),true)
+  assert.equal(deliver(second,'Lives','Overwrite'),false)
+  assert.equal(deliver(first,'Lives','Replay'),false)
+  assert.equal(deliver(first,'Zip','CAP'),true)
+  assert.equal(deliver(second,'Since','Start'),true)
+  root.get('entities').get('e0').get('attributes').delete('a')
+  assert.equal(deliver(second,'Address','Recreated'),false)
+  const replacement=new Y.Map()
+  root.get('entities').get('e0').get('attributes').set('a',replacement)
+  replacement.set('id','a')
+  replacement.set('name',new Y.Text('Address'))
+  assert.equal(deliver(second,'Address','Recreated'),false)
+  assert.equal(replacement.get('name').toString(),'Address')
+  Y.applyUpdate(guest,Y.encodeStateAsUpdate(host))
+  assert.deepEqual(read(guest.getMap('er')),read(root))
+  assert.equal(read(root).relationships[0].attributes[0].name,'Start')
+  host.destroy();guest.destroy()
+}
 assert.ok(sameSnapshot({a:1,b:[{c:'x'}]},{b:[{c:'x'}],a:1}))
 assert.ok(!sameSnapshot({x:undefined},{y:undefined}))
 assert.ok(!sameSnapshot({x:1,y:2},{x:1}))
@@ -82,6 +145,14 @@ function verify(expected){
   handed.entities.pop()
   assert.equal(first.entities.length,view.entities.length)
   assert.equal(snapshotEditor(view,baseline),baseline)
+  const large={annotations:[],locked:[],entities:Array.from({length:256},(_,i)=>({id:String(i),name:'A'}))}
+  const inserted=structuredClone(large)
+  inserted.entities.unshift({id:'new',name:'B'})
+  inserted.entities[100].name='changed'
+  const shifted=snapshotEditor(inserted,large)
+  assert.deepEqual(shifted,inserted)
+  assert.equal(shifted.entities[255],large.entities[254])
+  assert.notEqual(shifted.entities[100],inserted.entities[100])
   const updated=view.entities.findIndex(e=>e.id==='a')
   view.entities[updated].attributes[0].name='editor change'
   const next=snapshotEditor(view,baseline)

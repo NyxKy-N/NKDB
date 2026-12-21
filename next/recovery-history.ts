@@ -1,3 +1,4 @@
+import {boundedBody} from './response-body'
 import {readJson} from './json-reader'
 // Immutable version payloads share one conditional index per workspace.
 // The getter keeps every asynchronous boundary tied to the live connection.
@@ -74,17 +75,7 @@ export function createHistory(env:Env) {
     return res
   }
   async function readPayload(job:HistoryBinding,name:string,res:Response) {
-    if(!res.body)throw problem(422)
-    const reader=res.body.getReader(), chunks:BlobPart[]=[]
-    const limit=limitFor(job,name)
-    let size=0
-    for(;;){
-      const {value,done}=await reader.read()
-      if(done)break
-      if((size+=value.length)>limit){await reader.cancel();throw problem(413)}
-      chunks.push(value)
-    }
-    const obj:Snapshot & {workspace?:string,versions?:Row[],versionId?:string}=await readJson(new Blob(chunks),0)
+    const obj:Snapshot & {workspace?:string,versions?:Row[],versionId?:string}=await readJson(await boundedBody(res,limitFor(job,name),problem),0)
     assertCurrent(job)
     if(obj?.format!=='deepDB/2'||obj.workspace!==new URL(job.url).pathname)throw problem(422)
     return obj

@@ -49,7 +49,7 @@ with sync_playwright() as pw:
         }""")
         page.keyboard.press('Escape')
         page.goto(base+'#/')
-        page.wait_for_selector('.ah-word')
+        page.frame_locator('#nk-landing').locator('#intro.active').wait_for()
         assert page.locator('.nk-action-mark,html[data-nk-motion]').count()==0
         page.close()
     assert not faults, faults

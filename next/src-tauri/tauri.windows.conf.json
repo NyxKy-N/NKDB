@@ -1,0 +1,16 @@
+{
+  "mainBinaryName": "NKDB",
+  "bundle": {
+    "useLocalToolsDir": true,
+    "publisher": "NyxKy",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Italian", "SimpChinese"],
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico",
+        "compression": "zlib"
+      }
+    }
+  }
+}

@@ -13,10 +13,10 @@ const original={name:'Città · 项目',format:'deepDB/2',database:'AQID',histor
 const rows=[]
 const WS={
   kinds:['er','ra','noer','translater'],t:en=>en,base64:data=>Buffer.from(data).toString('base64'),
-  create:async(name,project,route)=>{
+  create:async(name,project,route,migration)=>{
     assert.equal(route,null)
     const id=String(rows.length)
-    rows.push({id,...structuredClone(project),name})
+    rows.push({id,...structuredClone(project),name,migration})
     return id
   },
   list:()=>rows,readProject:async id=>rows[id],meta:(fields,id)=>Object.assign(rows[id],fields)

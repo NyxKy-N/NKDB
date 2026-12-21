@@ -1,3 +1,4 @@
+import {loadRoomTransport} from './room-transport'
 import {roomOverview} from './room-overview'
 import {createRoom} from './room-controller'
 import {peerColor,type App,type Cursor,type Entry,type HostEditor,type Room,type Runtime,type Workspace} from './room-types'
@@ -11,30 +12,22 @@ const sharedReturn = location.hash.match(
 if (sharedReturn) history.replaceState(null, '', '#/tools/er?join=' + sharedReturn[2]);
 
 const invitation = () => location.hash.match(/^#\/tools\/er\?join=([a-f0-9]{32}\.[a-f0-9]{32})$/)?.[1];
-const scripts = (DDB.collabScripts ||= {});
-function load(name:string) {
-  return (scripts[name] ||= new Promise<void>((resolve, reject) => {
-    const script = document.createElement('script');
-    script.onload = ()=>resolve();
-    script.onerror = () => {
-      script.remove();
-      delete scripts[name];
-      reject(Error(name));
-    };
-    script.src = 'assets/js/' + name + '.js';
-    document.head.appendChild(script);
-  }));
-}
-function dependencies(){
-  const sync=load('sync.min')
-  if(typeof window.RTCPeerConnection!=='function')return sync
-  return Promise.all([sync,load('peerjs.min').catch(()=>{})])
-}
+const dependencies=()=>loadRoomTransport(DDB.collabScripts ||= {})
 // Prepare local bundles in parallel with the editor on a valid invitation.
 // No transport or project data is opened until the guest accepts.
-if(invitation())void dependencies().catch(()=>{})
+if(invitation()){
+  void dependencies().catch(()=>{})
+}
 
 DDB.room=createRoom()
+function roomMotion(paused:boolean){
+  const root=document.documentElement
+  if(paused===(root.dataset.roomStatic==='1'))return
+  if(paused)root.dataset.roomStatic='1'
+  else delete root.dataset.roomStatic
+  window.dispatchEvent(new Event('nk:room-motion'))
+  if(paused)for(const animation of document.getAnimations())animation.cancel()
+}
 function liveShare(button:HTMLButtonElement,editor:HostEditor) {
   let invite = invitation(),
     previous:string|null|undefined = null;
@@ -51,6 +44,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     dialog:HTMLDialogElement|undefined;
   // Only transient events belong here. Saved revisions come from the room itself.
   const presence:Entry[] = [];
+  let presenceTimer=0,drainTimer=0
   const erCursors=new Set<string>();
   function clearER(){
     for(const id of erCursors)editor.cursor(id,null);
@@ -70,6 +64,8 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
   }
   function stop() {
     generation++;
+    clearTimeout(presenceTimer);clearTimeout(drainTimer);
+    presenceTimer=drainTimer=0;
     joining = false;
     closeOverview?.();closeOverview=undefined;
     clearTimeout(timeout);
@@ -77,7 +73,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     clearER();
     const wasActive=!!active
     active?.stop();
-    DDB.room.end();
+    try { DDB.room.end(); } finally { roomMotion(false); }
     active = null;
     button.textContent = 'P2P';
     delete button.dataset.host;
@@ -491,11 +487,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         ),
       );
     }
-    let presenceTimer=0
     let previousCount:number|null = null,
       previousConnection:boolean|undefined, previousStatus:string|undefined;
     const token = ++generation;
     joining = true;
+    roomMotion(true);
     button.textContent = 'P2P …';
     const fail = () => {
       if (token !== generation) return;
@@ -541,7 +537,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           tile(model){if(token===generation)closeOverview?.update(model)},
           overview(model,request) {
             if(token!==generation || !id || closeOverview)return
-            closeOverview=roomOverview(model, WS.t,request)
+            closeOverview=roomOverview(model, WS.t,request,!!editor.insertQueued,message=>{if(token===generation)DDB.ui.toast(message)})
           },
           initial: DDB.room.initial,
           receive: (...args)=>{if(token===generation)return DDB.room.receive(...args)},
@@ -595,7 +591,28 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           status(ready, count, direct, relay, isHost, turns, syncing) {
             if (token !== generation) return;
             if (ready) {
+              const queued=closeOverview?.take()
               closeOverview?.();closeOverview=undefined;
+              if(queued?.length){
+                // status() can run inside render() and before begin(). Only
+                // submit normal editor commands after both have completed.
+                const drain=()=>{
+                  if(token!==generation)return
+                  if(!active||active.viewsPending||editor.busy()){
+                    drainTimer=window.setTimeout(drain,80)
+                    return
+                  }
+                  for(const point of queued){
+                    if(token!==generation)return
+                    if('id' in point){
+                      if(!editor.renameQueued?.(point.id,point.before,point.after)){
+                        DDB.ui.toast(WS.t('Rename skipped. Check the current entity.','Rinomina non applicata. Controlla l’entità attuale.','未应用改名，请核对当前实体。'),'warn')
+                      }
+                    }else editor.insertQueued?.(point)
+                  }
+                }
+                drainTimer=window.setTimeout(drain,0)
+              }
               clearTimeout(timeout);
               if (sharedReturn && id === sharedReturn[2] && !returned) {
                 returned = true;
@@ -610,7 +627,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
               document.documentElement.lang].join('|');
             if (previousStatus === signature) return;
             previousStatus = signature;
-            button.dataset.host = String(isHost);
+            if(button.dataset.host!==String(isHost))button.dataset.host = String(isHost);
             const text = !ready ? 'P2P …' : (isHost ? '★ ' : '● ') + 'P2P · ' + (count + 1);
             if (button.textContent !== text) button.textContent = text;
             const state = !navigator.onLine
@@ -645,9 +662,9 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             if (ready && previousConnection === false && connected)
               DDB.ui.toast(t('连接已恢复', 'Reconnected', 'Riconnesso'));
             if (ready) previousConnection = connected;
-            button.dataset.sync = state;
-            button.dataset.i18nSkip = '';
-            button.title =
+            if(button.dataset.sync!==state)button.dataset.sync = state;
+            if(button.dataset.i18nSkip!=='')button.dataset.i18nSkip = '';
+            const title =
               state +
               ' · ' +
               (turns ? 'TURN × ' + turns + ' · ' : '') +
@@ -655,6 +672,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
               ' · WebRTC × ' +
               (direct - turns) +
               (relay ? ' · ' + t('加密中继', 'Encrypted relay', 'Relay cifrato') : '');
+            if(button.title!==title)button.title=title;
             editor.toolbar();
           },
         },

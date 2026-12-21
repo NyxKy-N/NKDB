@@ -1,4 +1,4 @@
-import {deferPose,clearPose} from './marker-position'
+import {deferPose,clearPose,mountContent} from './marker-position'
 import {size} from './dimensions'
 import {h, render, Fragment, type VNode} from 'vue'
 type Node={id:string,name:string,x:number,y:number,weak?:boolean}
@@ -21,18 +21,39 @@ function layer(host:HTMLElement, children:VNode[]){
 }
 type NodeBounds={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string}
 export type NodeShape=NodeBounds&{node:HTMLElement,title:HTMLElement,diamond?:HTMLElement}
-type Overlay=NodeBounds&{key:string,name:string,weak:boolean,vnode:VNode,title:VNode,diamond?:VNode}
+type Overlay=NodeBounds&{page?:number,key:string,name:string,weak:boolean,vnode:VNode,title?:VNode,diamond?:VNode,lazy:boolean,prepared?:boolean,shape?:NodeShape}
+function content(entity:boolean,name:string,label:string){
+  const title=h(entity?'span':'div',{title:name,'data-edit-name':'',class:entity?'er-entity-name':'er-rel-title'},label)
+  const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
+  return {title,diamond,children:diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])]}
+}
+// Initial room mounts need a keyed anchor for every row, but only visible
+// anchors need an editor. The nested Vue root owns its children throughout
+// the anchor lifetime, including subsequent label edits.
+function prepareEditor(item:Overlay){
+  const el=item.vnode.el as HTMLElement & {nkMountContent?:()=>void}
+  item.prepared=true
+  el.nkMountContent=()=>{
+    const body=content(!item.rel,item.name,item.label)
+    render(h(Fragment,null,body.children),el)
+    item.title=body.title
+    item.diamond=body.diamond
+  }
+  if(item.vnode.props?.style)mountContent(el)
+}
 const layers=new WeakMap<HTMLElement,Overlay[]>()
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>,defer=false){
   const initial=defer&&!layers.has(host)
   const scene:Overlay[]=[],before=layers.get(host)??[]
+  // Keep the original page on each anchor. An insertion must not move
+  // thousands of live Vue children (including the active name editor).
+  const paged=initial?model.entities.length+model.relationships.length>1000:before[0]?.page!==undefined
+  let page=0
   let changed=false
   // Inserting entities shifts every following relationship. Match the old
   // suffix by ID on the first mismatch, then use the same scalar guards.
   let shifted:Map<string,Overlay>|undefined
   const node=(n:Node,entity:boolean)=>{
-    const label=clip(n.name,14)
-    const {w,h:height}=size(entity?'entity':'relationship',label)
     const x=Math.round(n.x),y=Math.round(n.y),weak=!!n.weak
     let old:Overlay|undefined=before[scene.length]
     if(old&&old.key!==n.id){
@@ -46,6 +67,18 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
       old=shifted.get(n.id)
       shifted.delete(n.id)
     }
+    if(paged){
+      if(initial)page=Math.floor(scene.length/96)
+      else if(old?.page!==undefined){
+        // A model reorder can cross an existing page boundary. Recreate
+        // just the crossing anchor so its editor and pose refs stay valid.
+        if(old.page<page)old=undefined
+        else page=old.page
+      }
+    }
+    const sameName=old&&old.key===n.id&&old.name===n.name&&old.rel!==entity
+    const label=sameName&&old?old.label:clip(n.name,14)
+    const {w,h:height}=size(entity?'entity':'relationship',label)
     // Preserve native edit targets on remote object replacement. Compare
     // scalar snapshots since a drag mutates its model row in place.
     if(old&&old.key===n.id&&old.name===n.name&&old.weak===weak&&old.rel!==entity&&
@@ -55,37 +88,79 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
       return
     }
     changed=true
-    const title=h(entity?'span':'div',{title:n.name,'data-edit-name':'',class:entity?'er-entity-name':'er-rel-title'},label)
-    const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
+    const lazy=initial||!!(old?.lazy&&old.key===n.id)
+    const body=lazy?undefined:content(entity,n.name,label)
     const vnode=h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
       class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
       style:initial?undefined:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
-    },diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])])
-    scene.push({key:n.id,name:n.name,weak,vnode,model:n,x,y,w,h:height,rel:!entity,label,title,diamond})
+    },body?.children)
+    scene.push({page:paged?page:undefined,key:n.id,name:n.name,weak,vnode,model:n,x,y,w,h:height,rel:!entity,label,lazy,title:body?.title,diamond:body?.diamond})
   }
   for(const item of model.entities)node(item,true)
   for(const item of model.relationships)node(item,false)
   if(changed||scene.length!==before.length){
-    layer(host,scene.map(item=>item.vnode))
+    if(paged){
+      const pages:VNode[]=[]
+      for(let i=0;i<scene.length;){
+        const key=scene[i].page!
+        const children:VNode[]=[]
+        while(i<scene.length&&scene[i].page===key)children.push(scene[i++].vnode)
+        pages.push(h('div',{key,class:'nk-field-page'},children))
+      }
+      layer(host,pages)
+    }else layer(host,scene.map(item=>item.vnode))
     layers.set(host,scene)
     targets.clear()
     for(const item of scene){
       const el=item.vnode.el as HTMLElement
+      if(item.lazy&&!item.prepared)prepareEditor(item)
       if(initial)deferPose(el,item.x,item.y,item.w,item.h)
       else if(item.vnode.props?.style)clearPose(el)
       targets.set(item.key,el)
     }
   }
-  return scene.map(({model,x,y,w,h,rel,label,vnode,title,diamond})=>({model,x,y,w,h,rel,label,
-    node:vnode.el as HTMLElement,title:title.el as HTMLElement,diamond:diamond?.el as HTMLElement|undefined}))
+  return scene.map(item=>{
+    const {model,x,y,w,h,rel,label,vnode}=item
+    const node=vnode.el as HTMLElement
+    if(!item.lazy)return {model,x,y,w,h,rel,label,node,title:item.title!.el as HTMLElement,diamond:item.diamond?.el as HTMLElement|undefined}
+    if(item.shape&&item.shape.node===node){
+      Object.assign(item.shape,{model,x,y,w,h})
+      return item.shape
+    }
+    return item.shape={model,x,y,w,h,rel,label,node,
+      get title(){mountContent(node);return item.title!.el as HTMLElement},
+      get diamond(){mountContent(node);return item.diamond?.el as HTMLElement|undefined}}
+  })
 }
 type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}
-function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string){
+function captions(name:string,card:string){
+  return [h('span',{class:'er-attr-name'},name),card?h('span',{class:'er-attr-card'},card):null]
+}
+function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer=false){
+  if(defer)return h('div',{key:Symbol(a.id),class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
+    'data-nid':root,'data-owner-kind':kind})
+  const card=a.nocard?'':'('+(a.multi?String(a.min||0)+',N':'0,1')+')'
+  // A deferred marker owns an independent child root. Replace the anchor
+  // on a later content change so Vue never diffs against untracked children.
   return h('div',{key:a.id,class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
-    'data-owner-kind':kind,'data-owner-id':owner,'data-nid':root,'data-nk':rootKind,'data-dir':'up'},[
-    h('span',{class:'er-attr-name'},a.name),
-    a.nocard?null:h('span',{class:'er-attr-card'},'('+(a.multi?String(a.min||0)+',N':'0,1')+')')
-  ])
+    'data-owner-kind':kind,'data-owner-id':owner,'data-nid':root,'data-nk':rootKind,'data-dir':'up'},
+    captions(a.name,card))
+}
+function fieldPages(host:HTMLElement,items:VNode[]){
+  const pages:VNode[]=[]
+  for(let i=0;i<items.length;i+=96){
+    pages.push(h('div',{key:i,class:'nk-field-page'},items.slice(i,i+96)))
+  }
+  layer(host,pages)
+}
+function prepareAttribute(el:HTMLElement & {nkMountContent?:()=>void,nkDirection?:string},name:string,card:string,owner:string,kind:string){
+  el.nkMountContent=()=>{
+    el.dataset.ownerId=owner
+    el.dataset.nk=kind
+    el.dataset.dir=el.nkDirection||'up'
+    el.nkDirection=undefined
+    render(h(Fragment,null,captions(name,card)),el)
+  }
 }
 function fieldFeedback(v:VNode){
   const el=v.el
@@ -93,10 +168,19 @@ function fieldFeedback(v:VNode){
 }
 type Field={id:string,name:string,type:string,itemType?:string,ref?:string,required?:boolean,unique?:boolean,key?:boolean,children?:Field[]}
 type Collection=Node&{fields:Field[]}
+// Resolve only freshly mounted Vue card roots. Nested fields may also
+// carry data-col; they are never gesture targets in this registry.
+function cards(host:HTMLElement,children:VNode[]){
+  layer(host,children)
+  const mounted=new Map<string,HTMLElement>()
+  for(const node of children)if(typeof node.key==='string'&&node.el instanceof HTMLElement)
+    mounted.set(node.key,node.el)
+  return mounted
+}
 function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:string,chid?:string}|null,
                      nested:(f:Field)=>boolean,ref:(c:string,f:string)=>Collection|undefined,t:Translate){
   const byId=new Map(items.map(c=>[c.id,c]))
-  layer(host,items.map(c=>{
+  return cards(host,items.map(c=>{
     const current=sel?.cid===c.id
     const rows:VNode[]=[]
     function field(f:Field,child?:Field){
@@ -130,16 +214,25 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
   }))
 }
 type Table={id:string,name:string,attrs:{name:string,id:string,pk?:boolean,fk?:boolean}[]}
-function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefined,t:Translate){
+function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefined,t:Translate,inputs?:Map<string,HTMLInputElement>){
   if(!items.length){
     layer(host,[h('div',{class:'tr-empty tr-empty-editor'},[
       h('b',t('No tables yet','Nessuna tabella','暂无表')),
       h('span',t('Add a table and enter its name.','Aggiungi una tabella e inserisci il nome.','添加表后输入表名。'))
     ])])
-    return
+    return ()=>{}
   }
+  const fields=new Map<string,VNode>()
+  const keys:{box:VNode,line:VNode,first?:VNode,last?:VNode}[]=[]
   layer(host,items.map((item,i)=>{
     const linked=match(item.name)
+    const field=h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),spellcheck:false})
+    fields.set(item.id,field)
+    const chips=item.attrs.map(a=>h('button',{key:a.id,type:'button',onVnodeMounted:fieldFeedback,class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null]))
+    const line=h('span',{class:'tr-pk-line'})
+    const box=h('div',{class:'tr-chips','data-chips':item.id},[...chips,line])
+    const pk=chips.filter((_,index)=>item.attrs[index].pk)
+    keys.push({box,line,first:pk[0],last:pk[pk.length-1]})
     return h('div',{key:item.id,class:'tr-table','data-table':item.id},[
       h('div',{class:'tr-table-head'},[
         h('span',{class:'tr-table-idx'},i+1),
@@ -147,12 +240,26 @@ function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefin
         linked?h('span',{class:'tr-match'},'= '+linked.name):null,
         h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
       ]),
-      h('div',{class:'tr-paren'},['(',h('div',{class:'tr-chips','data-chips':item.id},[
-        ...item.attrs.map(a=>h('button',{key:a.id,type:'button',onVnodeMounted:fieldFeedback,class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null])),
-        h('span',{class:'tr-pk-line'})
-      ]),h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),spellcheck:false}),')'])
+      h('div',{class:'tr-paren'},['(',box,field,')'])
     ])
   }))
+  if(inputs)for(const [id,field] of fields)if(field.el instanceof HTMLInputElement)inputs.set(id,field.el)
+  // Read every row before writing styles to avoid repeated forced layout.
+  return ()=>{
+    const updates=keys.map(({box,line,first,last})=>{
+      const group=box.el as HTMLElement, bar=line.el as HTMLElement
+      const f=first?.el?.getBoundingClientRect(), l=last?.el?.getBoundingClientRect()
+      const rect=group.getBoundingClientRect()
+      return ()=>{
+        const wrap=!!f&&!!l&&Math.abs(l.top-f.top)>6
+        group.classList.toggle('is-pk-wrapped',wrap)
+        if(!f||!l||wrap){bar.style.display='none';return}
+        Object.assign(bar.style,{display:'block',left:f.left-rect.left+'px',
+          width:Math.max(10,l.right-f.left)+'px',top:f.bottom-rect.top+3+'px'})
+      }
+    })
+    for(const apply of updates)apply()
+  }
 }
 function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boolean},lines:{dim:boolean,t:string}[],names:string[]|null){
   return h('div',{class:'ra-node',key:n.id,'data-node':n.id},[n.kind==='slot'?
@@ -163,6 +270,12 @@ function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boo
       names?.length?h('div',{class:'ra-cols'},[...names.slice(0,10).map(x=>h('span',x)),names.length>10?h('span','…'):null]):null
     ])])
 }
-const nkNodes={layer,er,attribute,collections,tables,algebra}
+// Resolve the Vue title only on edit, including deferred guest mounts.
+function editableTitle(host:HTMLElement,anchor:HTMLElement){
+  mountContent(anchor)
+  if(anchor.hasAttribute('data-attr-node'))return anchor.firstElementChild
+  return layers.get(host)?.find(view=>view.vnode.el===anchor)?.title?.el
+}
+const nkNodes={editableTitle,layer,cards,er,attribute,prepareAttribute,fieldPages,collections,tables,algebra}
 export type { nkNodes }
 Object.assign(window,{nkNodes})

@@ -26,6 +26,7 @@ with sync_playwright() as pw:
         assert not page.locator('.e-keyhit').count()
         page.wait_for_function("document.getAnimations().every(a=>a.playState!=='running'||a.effect.getTiming().iterations===Infinity)")
         point=page.evaluate("""async()=>{
+          await edgeFrame.until(()=>document.querySelector('#erCanvas > canvas[data-edge-renderer]')?.clientWidth>0)
           const [x,y]=edgeFrame.position('dot')
           document.querySelectorAll('#erEdges .e-keydot,.er-cpk').forEach(el=>el.remove())
           await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)))

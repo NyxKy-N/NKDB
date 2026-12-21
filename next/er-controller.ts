@@ -1,3 +1,4 @@
+import {editorLifetime} from './editor-lifetime'
 import {mountSurface} from './er-surface'
 import {adaptModel,importModel} from './er-import'
 
@@ -8,18 +9,7 @@ declare const nkModels:{er:(source:Record<string,unknown>,uid:(prefix:string)=>s
 function readProject(raw:unknown){
   return importModel(raw,source=>nkModels.er(source,prefix=>DDB.util.uid(prefix)),WS.check)
 }
-const sessions=new WeakMap<HTMLElement,()=>void>()
-function mount(root:HTMLElement){
-  sessions.get(root)?.()
-  const dispose=mountSurface(root,adaptModel)
-  function close(){
-    if(sessions.get(root)!==close)return
-    sessions.delete(root)
-    dispose()
-  }
-  sessions.set(root,close)
-  return close
-}
+const mount=editorLifetime(root=>mountSurface(root,adaptModel))
 
 Object.assign(window,{DDB_ER_ADAPT:adaptModel,DDB_ER_IMPORT:readProject})
 DDB.registerTool('er',{title:'designER · 关系模型',mount})

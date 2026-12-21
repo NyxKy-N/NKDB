@@ -7,8 +7,10 @@ app.setPath('userData',root)
 if(process.platform==='darwin')app.dock?.hide()
 app.disableHardwareAcceleration()
 const seed=process.argv.includes('--fixture')
+// Both NKDB Exam and deepDB Clean shipped on a separate loopback origin.
+const firstPort=process.argv.includes('--nkdb-exam')?17972:17872
 async function read(seed){
-  if(seed)localStorage.setItem('designerdb:v1:draft:notes',JSON.stringify({kind:'notes',data:{text:location.port==='17874'?'旧项目':'第二份'}}))
+  if(seed)localStorage.setItem('designerdb:v1:draft:notes',JSON.stringify({kind:'notes',data:{text:['17874','17974'].includes(location.port)?'旧项目':'第二份'}}))
   const rows=[]
   for(const key of Object.keys(localStorage)){
     if(key==='deepdb:2:projects'||/^designerdb:v1:(draft|index|er|noer|ra|translater|sql|nf|documents|study|notes|layout|report):/.test(key))
@@ -26,7 +28,8 @@ async function read(seed){
       const store=tx.objectStore('files')
       if(seed){
         store.put(new Uint8Array([0,127,255]),'local/db')
-        store.put([{label:'Legacy',obj:{database:{value:'AH//'}}}],'local/history')
+        store.put([{label:'Legacy',obj:{database:{value:'AH//',name:'Legacy DB'}},outgoing:{uid:'old',id:'pending'}},
+          {label:'Previous',obj:{database:{value:'AH//',name:'Previous DB'}}}],'local/history')
       }
       const q=store.openCursor()
       q.onsuccess=()=>{
@@ -45,10 +48,17 @@ async function read(seed){
             if(!Array.isArray(v))return tx.abort()
             const pool=[],index=new Map()
             for(const r of v){
+              // The old binding and its credentials stay in Electron. Protect
+              // unsent versions locally, just like WS.releaseVersions does.
+              if(r.outgoing){
+                delete r.outgoing
+                r.unconfirmed=true
+              }
               const d=r.obj?.database?.value
               if(typeof d!=='string')continue
               if(!index.has(d))index.set(d,pool.push(d)-1)
-              r.obj.database={pool:index.get(d)}
+              const {value,...metadata}=r.obj.database
+              r.obj.database={...metadata,pool:index.get(d)}
             }
             value=JSON.stringify({pool,rows:v})
           }
@@ -66,8 +76,8 @@ app.whenReady().then(async()=>{
   s.protocol.handle('http',()=>new Response('<!doctype html>',{headers:{'content-type':'text/html','content-security-policy':"default-src 'none'"}}))
   const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
   let result=[]
-  for(let port=17872;port<=17892;port++){
-    if(seed&&port!==17874&&port!==17875)continue
+  for(let port=firstPort;port<=firstPort+20;port++){
+    if(seed&&port!==firstPort+2&&port!==firstPort+3)continue
     await w.loadURL('http://127.0.0.1:'+port+'/index.html')
     const rows=await w.webContents.executeJavaScript('('+read+')('+seed+')')
     if(!rows.length)continue

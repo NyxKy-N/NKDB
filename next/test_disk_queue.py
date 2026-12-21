@@ -48,5 +48,51 @@ with sync_playwright() as pw:
       await flush()
       if(writes.at(-1)!=='draft'+i)throw Error('missing final draft')
     }""")
+    page.evaluate("""async()=>{
+      const key='local/history'
+      const tx=nkDisk.db.transaction('files','readwrite')
+      tx.objectStore('files').put(['first','second'].map(name=>({obj:{database:{name,value:'AA=='}}})),key)
+      await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=no})
+      window.rows=[]
+      __TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+        if(cmd==='workspace_load')return rows
+        if(cmd==='workspace_electron')return []
+        if(cmd==='workspace_commit')rows.push(...args.changes)
+      }
+      await nkDisk.flush([key])
+      if(JSON.parse(rows[0].value).pool.length!==1)throw Error('duplicate payload')
+    }""")
+    page.add_script_tag(content=bundle)
+    page.evaluate("""async()=>{
+      await nkReady
+      const req=nkDisk.db.transaction('files').objectStore('files').get('local/history')
+      const [a,b]=await new Promise((ok,no)=>{req.onsuccess=()=>ok(req.result);req.onerror=no})
+      if(a.obj.database.name!=='first'||b.obj.database.name!=='second')throw Error('metadata lost')
+      a.obj.database.value='new'
+      if(b.obj.database.value!=='AA==')throw Error('shared mutable history')
+    }""")
+    page.evaluate("""async()=>{
+      const key='designerdb:v1:draft:er'
+      const before=JSON.stringify({data:{name:'A'.repeat(70000)+'😀'}})
+      const after=before.replace('😀','😁')
+      let phase=0
+      __TAURI_INTERNALS__.invoke=async(cmd,args)=>{
+        if(phase++===0){
+          if(cmd!=='workspace_commit'||args.changes[0].value!==before)throw Error('missing base')
+          return
+        }
+        if(cmd!=='workspace_patch'||args.changes.length||args.patches.length!==1)throw Error('missing patch')
+        const d=args.patches[0]
+        if(d.revision!==1||d.middle!=='😁'||before.slice(0,d.left)+d.middle+before.slice(before.length-d.right)!==after)throw Error('bad splice')
+        if(phase===2)throw Error('temporary failure')
+      }
+      nkDisk.storage.setItem(key,before)
+      await nkDisk.flush()
+      nkDisk.storage.setItem(key,after)
+      await nkDisk.flush().catch(()=>{})
+      if(!nkDisk.failed||!nkDisk.needsFlush)throw Error('lost retry')
+      await nkDisk.flush()
+      if(phase!==3||nkDisk.failed||nkDisk.needsFlush)throw Error('retry failed')
+    }""")
     browser.close()
-    print("PASS native queued A/B/A, revision order and bounded continuous save")
+    print("PASS native queued A/B/A, revision order and bounded continuous save and isolated pooled history")

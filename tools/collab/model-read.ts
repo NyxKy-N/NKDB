@@ -119,7 +119,7 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
       // Nested lists are almost always in insertion order. Decode directly
       // into the final array and materialize an ordering index only if a
       // concurrent insert or restore put rows out of order.
-      if (immutable && !readRow && field!=='childIds') {
+      if ((immutable && !readRow || reusable) && field!=='childIds') {
         const rows:Data[]=[]
         let prev=-Infinity,previousId='',ordered=true
         value.forEach((row,id)=>{
@@ -131,13 +131,14 @@ export function read<T extends object=Data>(map:Row, depth = 0, reset = true, re
           if(order<prev||order===prev&&id<previousId)ordered=false
           prev=order
           previousId=id
-          rows.push(read<Data>(row,depth+1,reset,undefined,true))
+          rows.push(readRow ? readRow(row) : read<Data>(row,depth+1,reset,undefined,true))
         })
         if(!ordered)rows.sort((a,b)=>{
           const x=a.id as string,y=b.id as string
           return (value.get(x).get('_order')??0)-(value.get(y).get('_order')??0)||(x<y?-1:x>y?1:0)
         })
-        result[field]=Object.freeze(rows)
+        result[field]=immutable ? Object.freeze(rows) : rows
+        if(reusable)readRow.rememberList?.(value,rows)
         return
       }
       const entries:Entry[] = [];
@@ -188,9 +189,25 @@ export function snapshotEditor<T extends object>(view:T,previous:T):T {
     const current=snapshot[key], prior=(previous as Data)[key];
     if (Array.isArray(current) && Array.isArray(prior)) {
       let next:unknown[]|undefined;
+      // A peer can insert ahead of a local edit. Reuse equal detached
+      // baseline rows across index shifts instead of deep-copying the
+      // entire remaining suffix. Identity alone never proves equality.
+      let byId:Map<string,unknown>|undefined
       for (let i=0;i<current.length;i++) {
         if (sameSnapshot(current[i],prior[i])) continue;
         next ??= prior.slice(0,current.length);
+        const id=current[i]?.id
+        if(i<prior.length && prior.length>=128 && typeof id==='string' && prior[i]?.id!==id){
+          if(!byId){
+            byId=new Map()
+            for(const row of prior)if(typeof row?.id==='string')byId.set(row.id,row)
+          }
+          const match=byId.get(id)
+          if(match && sameSnapshot(current[i],match)){
+            next[i]=match
+            continue
+          }
+        }
         next[i]=JSON.parse(JSON.stringify(current[i]));
       }
       snapshot[key]=next || (prior.length===current.length ? prior : prior.slice(0,current.length));

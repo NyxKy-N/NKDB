@@ -42,7 +42,7 @@ with sync_playwright() as pw:
       await new Promise(resolve=>q.onsuccess=resolve)
       const tx=q.result.transaction('files','readwrite')
       tx.objectStore('files').put(new Uint8Array([0,127,255]),'local/db')
-      tx.objectStore('files').put([{label:'Old',obj:{database:{value:'AH//'}}}],'local/history')
+      tx.objectStore('files').put([{label:'Old',obj:{database:{value:'AH//',name:'Legacy DB'}}}],'local/history')
       await new Promise(resolve=>tx.oncomplete=resolve)
       q.result.close()
     }''')
@@ -54,6 +54,12 @@ with sync_playwright() as pw:
     page.evaluate("location.hash='#/tools/er'")
     page.locator('[data-act=add-entity]').first.click()
     page.evaluate("WS.snapshot('Test')")
+    assert page.evaluate("""()=>{
+      const disk=JSON.parse(sessionStorage.getItem('mock-disk'))
+      const history=JSON.parse(disk['file:local/history'].value)
+      const db=history.rows.find(row=>row.label==='Old').obj.database
+      return db.name==='Legacy DB' && history.pool[db.pool]==='AH//'
+    }""")
     assert page.evaluate("JSON.parse(sessionStorage.getItem('test:local')).data.er.model.entities.length") == 1
     page.reload()
     page.wait_for_selector('#erNodes [data-node]')

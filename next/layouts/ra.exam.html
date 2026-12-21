@@ -11,8 +11,8 @@
       </div>
     </details>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>
-    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>
+    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('act_undo',el)" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('act_redo',el)" title="重做 (Ctrl+Y)">↷</button>
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="layout">自动布局</button>
     <span class="spacer"></span>
@@ -41,26 +41,26 @@
       </div>
       <div class="panel-body">
         <div class="panel-title">表达式树</div>
-        <div class="outline-list" id="raOutline"></div>
+        <div class="outline-list" id="raOutline" :ref="el=>capture('raOutline',el)"></div>
       </div>
       <details class="nk-tool-help"><summary>快捷键</summary><div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除节点 · Esc 取消选中 · 滚轮缩放画布</div></details>
     </aside>
     <div class="tool-canvas">
-      <div class="canvas" id="raCanvas">
-        <div class="world" id="raWorld">
-          <svg class="edges" id="raEdges" width="4000" height="3000"></svg>
-          <div class="nodes" id="raNodes"></div>
+      <div class="canvas" id="raCanvas" :ref="el=>capture('raCanvas',el)">
+        <div class="world" id="raWorld" :ref="el=>capture('raWorld',el)">
+          <svg class="edges" id="raEdges" :ref="el=>capture('raEdges',el)" width="4000" height="3000"></svg>
+          <div class="nodes" id="raNodes" :ref="el=>capture('raNodes',el)"></div>
         </div>
-        <div class="ra-root-empty" id="raHint"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span></div>
-        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out">−</button><span class="zval" id="raZoom">100%</span><button class="icon-btn" data-act="zoom-in">＋</button><button class="icon-btn" data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
+        <div class="ra-root-empty" id="raHint" :ref="el=>capture('raHint',el)"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span></div>
+        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out">−</button><span class="zval" id="raZoom" :ref="el=>capture('raZoom',el)">100%</span><button class="icon-btn" data-act="zoom-in">＋</button><button class="icon-btn" data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
         <div class="canvas-legend">σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ ∩ − 集合运算 · γ 聚合</div>
       </div>
     </div>
     <aside class="tool-right">
       <div class="tabbar">
-        <button class="tab active" data-tab="insp">属性</button>
+        <button class="tab active" data-tab="insp" :ref="el=>capture('tab_insp',el)">属性</button>
       </div>
-      <div class="tab-panel" id="raTabInsp"></div>
+      <div class="tab-panel" id="raTabInsp" :ref="el=>capture('raTabInsp',el)"></div>
     </aside>
   </div>
 </div>

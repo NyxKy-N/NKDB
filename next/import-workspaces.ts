@@ -58,6 +58,13 @@ export function mergeWorkspaces(base:Entry[],sources:Entry[][]){
       all.push({...p,id,name})
     }
     const index=new Map<string,Named[]>()
+    const metadata=new Map<string,Map<string,Named>>()
+    for(const r of rows){
+      if(!r.key.startsWith(prefix+'index:')||!r.value)continue
+      const entries:Named[]=JSON.parse(r.value)
+      if(!Array.isArray(entries))throw Error('Invalid save index')
+      metadata.set(r.key,new Map(entries.map(q=>[q.name,q])))
+    }
     for(const r of rows){
       if(r.key===catalog||r.key.startsWith(prefix+'index:'))continue
       const part=split(r.key)
@@ -71,7 +78,7 @@ export function mergeWorkspaces(base:Entry[],sources:Entry[][]){
       for(let i=2;records.has(key+name)&&records.get(key+name)?.value!==r.value;i++)name=original+' ('+i+')'
       put(key+name,name===original?r.value!:JSON.stringify({...value,name}))
       const list:Named[]=index.get(idx)??JSON.parse(records.get(idx)?.value||'[]')
-      if(!list.some(q=>q.name===name))list.push({name,savedAt:value.savedAt})
+      if(!list.some(q=>q.name===name))list.push({savedAt:value.savedAt,...metadata.get(idx)?.get(original),name})
       index.set(idx,list)
     }
     for(const [key,list] of index)put(key,JSON.stringify(list))

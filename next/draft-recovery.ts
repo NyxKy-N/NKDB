@@ -5,7 +5,81 @@ type Options={
   readProject:(id:string)=>Promise<{data:Record<string,unknown>,database:string}>,
   create:(name:string,archive:Partial<Archive>,route:false)=>Promise<string|undefined>
 }
-type Entry={raw:string,at:number,name:string}
+type Entry={raw:string,at:number,name:string,revision?:number}
+type Patch=Omit<Entry,'raw'>&{version:1,left:number,right:number,middle:string,suffix:string,hash:number}
+type Base={text:string,hash:number}
+function hash(text:string){
+  let h=2166136261
+  for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619)
+  return h>>>0
+}
+// Keep the volatile save timestamp outside the splice so a single rename
+// doesn't turn into a replacement of the entire tail of a large project.
+function split(raw:string){
+  const at=raw.lastIndexOf(',"savedAt":')
+  return at>=0&&/^,"savedAt":\d+}$/.test(raw.slice(at))?
+    [raw.slice(0,at),raw.slice(at)]:[raw,'']
+}
+function decode(row:Entry|Patch|undefined,base:Base|undefined):Entry|undefined{
+  if(!row)return
+  if('raw' in row&&typeof row.raw==='string')return row
+  if(!base||typeof base.text!=='string'||hash(base.text)!==base.hash||!('version' in row)||row.version!==1)
+    throw Error('Invalid recovery base')
+  const {left,right,middle,suffix,at,name,revision}=row
+  if(!Number.isSafeInteger(left)||!Number.isSafeInteger(right)||left<0||right<0||
+     left+right>base.text.length||typeof middle!=='string'||typeof suffix!=='string')
+    throw Error('Invalid recovery offsets')
+  const raw=base.text.slice(0,left)+middle+base.text.slice(base.text.length-right)+suffix
+  if(hash(raw)!==row.hash)throw Error('Damaged recovery draft')
+  return {raw,at,name,revision}
+}
+// Read and conditionally replace both records in the same transaction.
+// A deleted or damaged base is never treated as an empty draft.
+function transact(db:IDBDatabase,key:string,value?:Entry|null,expected?:Entry){
+  return new Promise<Entry|undefined>((resolve,reject)=>{
+    const tx=db.transaction('files',value===undefined?'readonly':'readwrite')
+    const store=tx.objectStore('files'),baseKey=key+'/@base'
+    const main=store.get(key),snapshot=store.get(baseKey)
+    let result:Entry|undefined,problem:unknown
+    tx.oncomplete=()=>resolve(result)
+    tx.onabort=()=>reject(problem||tx.error)
+    snapshot.onsuccess=()=>{
+      try{
+        const base:Base|undefined=snapshot.result
+        const current=decode(main.result,base)
+        if(value===undefined){result=current;return}
+        if(expected&&(!current||current.raw!==expected.raw||current.at!==expected.at||current.revision!==expected.revision))return
+        if(!value){store.delete(key);store.delete(baseKey);result=current;return}
+        if(current?.revision&&current.revision>=(value.revision||0))throw Error('Stale recovery update')
+        if(value.raw.length<65536){
+          store.put(value,key)
+          if(base)store.delete(baseKey)
+          return
+        }
+        const {raw,at,name,revision}=value
+        const [text,suffix]=split(raw)
+        const old=base?.text||''
+        let left=0,right=0
+        const n=Math.min(text.length,old.length)
+        // Native string comparisons skip unchanged blocks without creating
+        // millions of individual character values inside the IDB transaction.
+        const block=8192
+        while(left+block<=n&&text.slice(left,left+block)===old.slice(left,left+block))left+=block
+        while(left<n&&text.charCodeAt(left)===old.charCodeAt(left))left++
+        while(right+block<=n-left&&
+          text.slice(text.length-right-block,text.length-right)===
+          old.slice(old.length-right-block,old.length-right))right+=block
+        while(right<n-left&&text.charCodeAt(text.length-1-right)===old.charCodeAt(old.length-1-right))right++
+        if(!base||text.length-left-right>text.length/8||old.length>2*text.length){
+          store.put({text,hash:hash(text)},baseKey)
+          left=text.length;right=0
+        }
+        const patch:Patch={version:1,at,name,revision,left,right,middle:text.slice(left,text.length-right),suffix,hash:hash(raw)}
+        store.put(patch,key)
+      }catch(e){problem=e;tx.abort()}
+    }
+  })
+}
 export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:Options){
   // Separate keys prevent a new tab or a restarted WebView replacing an
   // interrupted editor's unsaved revision before it can be inspected.
@@ -23,9 +97,11 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       tx.onabort=()=>reject(tx.error)
     })
   }
+  let revision=0
   function change(k:string,value?:Entry){
     if(!kinds.includes(k))return
-    const write=value?access('readwrite',s=>s.put(value,writer+k)):access('readwrite',s=>s.delete(writer+k))
+    if(value)value.revision=++revision
+    const write=db().then(d=>transact(d,writer+k,value??null))
     void write.then(()=>{if(last)refresh()}).catch(()=>{
       if(!warned){warned=true;problem()}
     })
@@ -50,7 +126,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       if(typeof key!=='string')continue
       const k=key.slice(key.lastIndexOf('/')+1)
       if(!kinds.includes(k))continue
-      const entry=await access<Entry|undefined>('readonly',s=>s.get(key))
+      const entry=await transact(await db(),key).catch(()=>{problem();return undefined})
       if(!entry)continue
       const row=document.createElement('p')
       const label=entry.name+' · '+k+' · '+new Date(entry.at).toLocaleString()
@@ -70,14 +146,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       const discard=button(t('Discard','Elimina','丢弃'),async()=>{
         if(!confirm(t('Discard this recovery copy?','Eliminare questa copia?','丢弃这份恢复草稿？')))return
         try{
-          let removed=false
-          await access('readwrite',s=>{
-            const req=s.get(key)
-            req.onsuccess=()=>{
-              if(req.result?.raw===entry.raw){s.delete(key);removed=true}
-            }
-            return req
-          })
+          const removed=await transact(await db(),key,null,entry)
           if(removed)row.remove()
           else notify(t('Draft changed. Reopen this list.','Bozza modificata. Riapri la lista.','草稿已变更，请重新打开列表。'))
         }catch{problem()}
@@ -93,7 +162,8 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
   function refresh(){
     const tabs=document.querySelector('.ws-tabs')
     if(!tabs)return
-    void access('readonly',s=>s.count(range)).then(count=>{
+    void access('readonly',s=>s.getAllKeys(range)).then(keys=>{
+      const count=keys.filter(key=>typeof key==='string'&&kinds.includes(key.slice(key.lastIndexOf('/')+1))).length
       if(!tabs.isConnected)return
       tabs.querySelector('[data-recover-drafts]')?.remove()
       if(!count)return

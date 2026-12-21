@@ -12,10 +12,10 @@
     <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
       </div>
     </details>
-    <button class="btn btn--sm" data-act="live">P2P</button>
+    <button class="btn btn--sm" data-act="live" :ref="el=>capture('live',el)">P2P</button>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>
-    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>
+    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('undo',el)" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('redo',el)" title="重做 (Ctrl+Y)">↷</button>
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="add-entity">＋ 实体</button>
     <button class="btn btn--sm" data-act="add-rel">＋ 关系</button>
@@ -27,29 +27,29 @@
   <div class="tool-body">
     <aside class="tool-left">
       <div class="panel-body">
-        <div class="panel-title">模型结构 <span class="hint" id="erCount"></span></div>
-        <div class="outline-list" id="erOutline"></div>
+        <div class="panel-title">模型结构 <span class="hint" id="erCount" :ref="el=>capture('erCount',el)"></span></div>
+        <div class="outline-list" id="erOutline" :ref="el=>capture('erOutline',el)"></div>
       </div>
       <details class="nk-tool-help"><summary>快捷键</summary><div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除 · Esc 取消<br>双击改名 · 滚轮缩放 · 拖动平移</div></details>
     </aside>
     <div class="tool-canvas">
-      <div class="canvas" id="erCanvas">
-        <div class="world" id="erWorld">
-          <svg class="edges" id="erEdges"></svg>
-          <div class="overlay" id="erOverlay"></div>
-          <div class="nodes" id="erNodes" data-i18n-skip></div>
-          <div class="attr-layer" id="erAttrNodes" data-i18n-skip></div>
+      <div class="canvas" id="erCanvas" :ref="el=>capture('erCanvas',el)">
+        <div class="world" id="erWorld" :ref="el=>capture('erWorld',el)">
+          <svg class="edges" id="erEdges" :ref="el=>capture('erEdges',el)"></svg>
+          <div class="overlay" id="erOverlay" :ref="el=>capture('erOverlay',el)"></div>
+          <div class="nodes" id="erNodes" :ref="el=>capture('erNodes',el)" data-i18n-skip></div>
+          <div class="attr-layer" id="erAttrNodes" :ref="el=>capture('erAttrNodes',el)" data-i18n-skip></div>
         </div>
-        <div class="canvas-hint" id="erHint">
+        <div class="canvas-hint" id="erHint" :ref="el=>capture('erHint',el)">
           <b>空白模型</b><span>从「＋ 实体」开始</span>
         </div>
-        <div class="node-menu" id="erMenu" hidden></div>
-        <div class="node-menu edge-menu" id="erEdgeMenu" hidden></div>
+        <div class="node-menu" id="erMenu" :ref="el=>capture('erMenu',el)" hidden></div>
+        <div class="node-menu edge-menu" id="erEdgeMenu" :ref="el=>capture('erEdgeMenu',el)" hidden></div>
       </div>
       <div class="canvas-tools">
         <div class="zoom-chip">
           <button data-act="zoom-out" title="缩小">−</button>
-          <span class="zval" id="erZoom">100%</span>
+          <span class="zval" id="erZoom" :ref="el=>capture('erZoom',el)">100%</span>
           <button data-act="zoom-in" title="放大">＋</button>
           <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
@@ -59,10 +59,10 @@
       </div>
     </div>
     <aside class="tool-right">
-      <div class="tabbar" id="erTabs">
-        <button class="tab active" data-tab="insp">属性</button>
+      <div class="tabbar" id="erTabs" :ref="el=>capture('erTabs',el)">
+        <button class="tab active" data-tab="insp" :ref="el=>capture('tab_insp',el)">属性</button>
       </div>
-      <div class="tab-panel" id="erTabInsp"></div>
+      <div class="tab-panel" id="erTabInsp" :ref="el=>capture('erTabInsp',el)"></div>
     </aside>
   </div>
 </div>

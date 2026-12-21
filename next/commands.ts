@@ -31,18 +31,18 @@ type NoModel={collections:unknown[]}
 type Doc=Cards&Services<'addCollection'|'addField'|'addChild'|'deleteCollection'|'deleteField'|'autoLayout'|'centerCol'|'updateToolbar'>&{
   state:{model:NoModel,sel:Location|null,refMode:boolean,tab:string},setRefMode:(yes:boolean)=>void
   emptyModel:()=>NoModel,sampleModel:()=>NoModel,normalize:(model:NoModel)=>NoModel
-  $:(selector:string)=>{__list?:{target?:Location}[]}
+  issues:{target?:Location}[]
 }
 type Tree={root:unknown}
 type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addOp'|'deleteNode'|'setTab'|'renderExpr'|'exportExpr'>&{
   state:{model:Tree,sel:string|null,tab:string,view:{x:number,y:number,s:number}}
   emptyModel:()=>Tree,sampleModel:()=>Tree,copyExpr:(el:HTMLElement)=>void
   everyNode:(root:unknown,fn:(node:{ox:number,oy:number})=>void)=>void
-  $:(selector:string)=>{__list?:{target?:string}[]}
+  issues:{target?:string}[]
 }
 
 function er(act:string,btn:HTMLElement,services:Er){
-  const {ui, state, canvasEl, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
+  const {ui, state, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
   const d=(btn?.dataset||{}) as Record<string,string>
   if(!__EXAM__){
     const {fileBaseName, sampleModel, schemaSqlOf, schemaTextOf}=services
@@ -128,13 +128,7 @@ function er(act:string,btn:HTMLElement,services:Er){
       else part.max = d.v === 'N' ? 'N' : '1';
       commitChange();
       refresh({ keepInspector: true });
-      hideEdgeMenu(false);
-      (function (relId, pid) {
-        setTimeout(function () {
-          var lbl = canvasEl.querySelector('[data-act="edit-card"][data-rel-id="' + CSS.escape(relId) + '"][data-pid="' + CSS.escape(pid) + '"]');
-          if (lbl) showCardMenu(relId, pid, lbl.getBoundingClientRect());
-        }, 0);
-      })(d.relId, d.pid);
+      hideEdgeMenu(true);
       break;
     }
     case 'set-isa': {
@@ -273,7 +267,7 @@ function er(act:string,btn:HTMLElement,services:Er){
 function noer(act:string,el:HTMLElement,services:Doc){
   const {ui, state, canvasEl, history, addChild, addCollection, addField, autoLayout, centerCol, deleteCollection, deleteField, emptyModel, exportJSON, fitView, importJSON, open, redo, refresh, save, setRefMode, undo, zoomAt}=services
   if(!__EXAM__){
-    const {$, normalize, sampleModel, updateToolbar}=services
+    const {issues, normalize, sampleModel, updateToolbar}=services
     switch(act){
       case 'sample': {
         const load = function () {
@@ -292,7 +286,7 @@ function noer(act:string,el:HTMLElement,services:Doc){
         break;
       }
       case 'locate-check': {
-        const list = $('#noerTabChecks').__list || [];
+        const list = issues;
         const item = list[+(el.dataset.idx||'')];
         if (!item || !item.target) break;
         state.sel = { cid: item.target.cid, fid: item.target.fid || null, chid: item.target.chid || null };
@@ -338,7 +332,7 @@ function noer(act:string,el:HTMLElement,services:Doc){
 function ra(act:string,el:HTMLElement,services:Algebra){
   const {ui, state, canvasEl, history, addOp, applyView, deleteNode, emptyModel, everyNode, exportJSON, fitView, importJSON, open, pushNow, redo, refresh, save, scrollSelectedIntoView, undo, zoomAt}=services
   if(!__EXAM__){
-    const {$, copyExpr, exportExpr, renderExpr, sampleModel, setTab}=services
+    const {issues, copyExpr, exportExpr, renderExpr, sampleModel, setTab}=services
     switch(act){
       case 'sample': {
         if(!sampleModel)break;state.model = sampleModel(); state.sel = null; history.reset(); refresh(); fitView();
@@ -346,8 +340,7 @@ function ra(act:string,el:HTMLElement,services:Algebra){
         return;
       }
       case 'locate-check': {
-        const box = $('#raTabChecks');
-        const list = box && box.__list ? box.__list : [];
+        const list = issues;
         const idx = parseInt((el.dataset.idx||''), 10);
         const c = list[idx];
         if (c && c.target) {

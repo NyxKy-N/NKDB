@@ -230,6 +230,22 @@ function patternTranslate(base:string) {
   return null;
 }
 
+// Scope short labels to editor chrome. Identical project or field names
+// must remain verbatim in every locale.
+const modes=new Map([
+  ['FULL',['Full','Completo','完整']],
+  ['BASIC',['Basic','Base','基础']],
+  ['DOCUMENTS',['Documents','Documenti','文档']],
+  ['ER → schema',['ER to schema','Da ER a schema','ER 转模式']],
+  ['basic · 关系代数',['Basic · Relational algebra','Base · Algebra relazionale','基础 · 关系代数']]
+])
+function toolLabel(el:Element|null,value:string){
+  const key=value.trim()
+  if(key==='File'&&el?.closest('.tool-bar .dd-file-sum'))return lang==='zh'?'文件':'File'
+  const mode=modes.get(key)
+  if(mode&&el?.matches('.tool-title .tool-mode'))return mode[lang==='zh'?2:lang==='it'?1:0]
+}
+
 function doText(node:Node) {
   var skipped = skip(node);
   if (skipped) return;
@@ -240,7 +256,7 @@ function doText(node:Node) {
   var out = base;
   {
     var isCJK = /[\u3400-\u9fff]/.test(base);
-    var val = lookup(mapOf('texts'), base);
+    var val = toolLabel(node.parentElement,base) ?? lookup(mapOf('texts'), base);
     if (val == null && !skipped && lang !== 'zh') val = patternTranslate(base.trim());
     if (val == null && !skipped && lang !== 'en' && !isCJK) val = patternTranslateEn(base.trim());
     if (val == null && !skipped && isCJK && base.trim().length >= 2) {
@@ -279,7 +295,7 @@ function doAttrs(el:Element) {
     var base = saved[name];
     var out = base;
     {
-      var v = lookup(map, base);
+      var v = (name==='aria-label'?toolLabel(el,base):undefined) ?? lookup(map, base);
       if (v == null && /[\u3400-\u9fff]/.test(base) && base.trim().length <= 60) {
         var fa = fragReplace(base);
         if (fa !== base) v = fa;
@@ -351,12 +367,17 @@ function schedule(){
   })
 }
 function observe(records:MutationRecord[]){
+  // Keyed canvas mounts produce thousands of adjacent records on the
+  // same skipped layer. The observer never changes tree membership here.
+  let ignored:Node|undefined
   for(const record of records){
     const target=record.target
-    if(!target.isConnected)continue
+    if(target===ignored||!target.isConnected)continue
+    if(target instanceof HTMLElement && (target.id==='erNodes'||target.id==='erAttrNodes') &&
+       target.hasAttribute('data-i18n-skip')){ignored=target;continue}
     if(record.type==='childList'&&!record.addedNodes.length)continue
     if(record.type==='characterData'&&lastText.get(target)===target.nodeValue)continue
-    if(skip(target))continue
+    if(skip(target)){ignored=target;continue}
     if(record.type==='characterData')pending.add(target)
     else if(record.type==='attributes'&&target instanceof Element)doAttrs(target)
     else for(const child of record.addedNodes)if(child.isConnected)pending.add(child)

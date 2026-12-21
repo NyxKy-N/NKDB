@@ -19,13 +19,22 @@ async def run(port):
         async def accept(dialog):
             await dialog.accept()
 
-        async def visit(link):
+        async def visit(link,guest_index=0):
             p = await b.new_page(
                 viewport={"width": 1440, "height": 920}, service_workers="block"
             )
             other=os.getenv("NKDB_GUEST_BUNDLE" if "join=" in link else "NKDB_HOST_BUNDLE")
             if other:
                 await p.route("**/assets/js/sync.min.js*", lambda route: route.fulfill(path=other))
+            if guest_index==0 and 'join=' in link and os.getenv('NKDB_TEST_RETRY')=='1':
+                failed=set()
+                async def fail_once(route):
+                    name=route.request.url.split('?')[0].split('/')[-1]
+                    if name in ('next.js','sync.min.js') and name not in failed:
+                        failed.add(name)
+                        return await route.abort()
+                    return await route.continue_()
+                await p.route('**/assets/js/*',fail_once)
             mode=os.getenv("NKDB_BENCH_MODE")
             if mode:
                 await p.add_init_script("localStorage.setItem('nkdb.motion.v1',"+json.dumps(json.dumps({'mode':mode}))+")")
@@ -33,7 +42,7 @@ async def run(port):
             p.on("pageerror", lambda e: errors.append(e.name))
             await p.add_init_script(
                 """window.RTCPeerConnection=undefined;
-     window.sentBytes=0;
+     window.sentBytes=0;window.openTestSockets=0;
      window.receivedBytes=window.sentMessages=window.receivedMessages=0;
      const bytes=new TextEncoder();
      window.WebSocket=class extends WebSocket{
@@ -44,6 +53,8 @@ async def run(port):
        }
        constructor(url,...args){
          super('ws://127.0.0.1:TEST_PORT',...args)
+         window.openTestSockets++
+         this.addEventListener('close',()=>window.openTestSockets--,{once:true})
          this.addEventListener('message',({data})=>{
            window.receivedMessages++;
            window.receivedBytes+=typeof data==='string'?bytes.encode(data).length:data.byteLength??data.size;
@@ -82,8 +93,79 @@ async def run(port):
                         resolve(!!locked && isolated && before>0 && before!==bytes())
                       }))
                     }"""), "Preview was not independently interactive"
+                    if early:
+                        await p.evaluate('''()=>{
+                          const add=document.querySelector('[data-queue-entity]')
+                          add.click();add.click()
+                          document.querySelector('[data-cancel-entity]').click()
+                          if(sizeForTest()!==0)throw Error('Partial write')
+                        }''')
                     await p.locator('.nk-room-preview canvas').press('ArrowDown')
                     await p.wait_for_function("()=>DDB.room.diagnostics().metrics.previewTiles>0",timeout=5500)
+                    if early and os.getenv('NKDB_TEST_INSERT')=='1' and guest_index==0:
+                        for item in ('Field','Child','Link'):
+                            await p.evaluate("""item=>{
+                              const panel=document.querySelector('.nk-room-preview')
+                              const [select,to]=panel.querySelectorAll('select')
+                              select.selectedIndex=item==='Child'?select.querySelector('[data-kind=attribute]').index:item==='Field'?5:6
+                              select.dispatchEvent(new Event('change'))
+                              if(item==='Link'){to.selectedIndex=8;to.dispatchEvent(new Event('change'))}
+                              panel.querySelector('input').value='Early'+item
+                              const button=panel.querySelector(item==='Link'?'[data-live-link]':'[data-live-field]')
+                              if(button.hidden||button.disabled||sizeForTest()!==0)throw Error('Missing insert '+item)
+                              button.click()
+                            }""",item)
+                            await p.wait_for_function("item=>document.querySelector('.nk-room-preview')?.dataset.liveInserted==='Early'+item && sizeForTest()===0",arg=item,timeout=2000)
+                    if early and os.getenv('NKDB_TEST_DETAILS')=='1' and guest_index==0:
+                        for kind in ('attribute','relationship'):
+                            key=await p.evaluate("""kind=>{
+                              const panel=document.querySelector('.nk-room-preview')
+                              const select=panel.querySelector('select')
+                              const option=select.querySelectorAll('[data-kind="'+kind+'"]')[kind==='attribute'&&panel.dataset.liveInserted?1:0]
+                              if(!option||sizeForTest()!==0)throw Error('Missing live '+kind)
+                              delete panel.dataset.liveApplied
+                              select.selectedIndex=option.index
+                              select.dispatchEvent(new Event('change'))
+                              if(!panel.querySelector('[data-live-move]').disabled)throw Error('Invalid move')
+                              panel.querySelector('input').value='BeforeSync'+kind
+                              panel.querySelector('[data-live-rename]').click()
+                              return option.value
+                            }""",kind)
+                            await p.wait_for_function("key=>document.querySelector('.nk-room-preview')?.dataset.liveApplied===key && sizeForTest()===0",arg=key,timeout=2000)
+                    if early and os.getenv('NKDB_TEST_MOVE')=='1' and guest_index==0:
+                        await p.wait_for_selector('[data-live-move]:visible',timeout=2000)
+                        key=await p.evaluate("""()=>{
+                          const b=document.querySelector('[data-live-move]')
+                          const select=b.parentElement.querySelector('select')
+                          select.selectedIndex=3
+                          const id=select.value
+                          if(!id||b.disabled||sizeForTest()!==0)throw Error('Missing move control')
+                          b.click()
+                          return id
+                        }""")
+                        await p.wait_for_function("key=>document.querySelector('.nk-room-preview')?.dataset.liveMoved===key && sizeForTest()===0",arg=key,timeout=3500)
+                        await h.wait_for_function("""key=>{
+                          const item=modelForTest().entities.find(e=>e.id===key),n=Number(key.slice(1))
+                          return item&&(item.x!==420*(n%15)||item.y!==300*Math.floor(n/15))
+                        }""",arg=key,timeout=3500)
+                    if early and os.getenv('NKDB_TEST_RENAME')=='1':
+                        await p.wait_for_selector('[data-queue-rename]:visible',timeout=2000)
+                        immediate=os.getenv('NKDB_TEST_INSTANT')=='1'
+                        await p.evaluate('''([index,immediate])=>{
+                          const b=document.querySelector('[data-queue-rename]')
+                          const select=b.parentElement.querySelector('select')
+                          select.selectedIndex=index
+                          select.dispatchEvent(new Event('change'))
+                          b.previousElementSibling.value='PreviewRename'+index
+                          const target=immediate?document.querySelector('[data-live-rename]'):b
+                          if(target.hidden||target.disabled)throw Error('Missing rename control')
+                          target.click()
+                          if(sizeForTest()!==0)throw Error('Partial rename')
+                        }''',[guest_index,immediate])
+                        if immediate:
+                            # Observe ACK and incomplete seed atomically. The seed can finish during the host round trip.
+                            await p.wait_for_function("()=>document.querySelector('.nk-room-preview[data-live-applied]') && sizeForTest()===0",timeout=3500)
+                            await h.wait_for_function("name=>modelForTest().entities.some(e=>e.name===name)",arg='PreviewRename'+str(guest_index),timeout=3500)
                 # A virtualized canvas may have no mounted label for the first
                 # entity. Verify the complete seed and an unlocked edit action.
                 await p.wait_for_function("""n=>{
@@ -91,8 +173,10 @@ async def run(port):
                   return button && button.getClientRects().length && !button.disabled &&
                     !button.closest('[inert]') && window.DDB?.room?.diagnostics?.()?.metrics?.initialSyncMs!=null &&
                     window.sizeForTest?.()===n
-                }""",arg=seed+1)
+                }""",arg=seed+1+(people-1 if early else 0))
                 now = perf_counter()
+                if guest_index==0 and os.getenv('NKDB_TEST_RETRY')=='1':
+                    assert failed=={'next.js','sync.min.js'}
                 editable_ms[p] = round((now-start)*1000)
                 navigation_ms[p] = round((now-navigation_start)*1000)
                 assert not await p.locator(".nk-room-preview").count()
@@ -127,13 +211,15 @@ async def run(port):
               location.hash='#/tools/er'
             }""",[seed,grid,nested])
             await h.wait_for_selector('#erNodes [data-node=e0]')
-        expected=seed+people+1
+        early=os.getenv("NKDB_TEST_EARLY")=="1"
+        if early:assert os.getenv("NKDB_TEST_NETWORK")=="slow-seed"
+        expected=seed+people+1+(people-1 if early else 0)
         await h.locator("[data-act=add-entity]").first.click()
         await h.locator("[data-act=live]").click()
         link = await h.locator(".collab-panel input[readonly]").input_value()
         await h.locator(".collab-panel button").last.click()
         start=perf_counter()
-        clients = [h, *await asyncio.gather(*(visit(link) for _ in range(people-1)))]
+        clients = [h, *await asyncio.gather(*(visit(link,i) for i in range(people-1)))]
         await asyncio.gather(
             *(
                 p.wait_for_function(
@@ -142,6 +228,8 @@ async def run(port):
                 for p in clients
             )
         )
+        if early:
+            await h.wait_for_function("n=>sizeForTest()===n",arg=seed+people)
         joined=perf_counter()
         async def sample():
             return await asyncio.gather(*(p.evaluate("[sentBytes, performance.memory.usedJSHeapSize,receivedBytes,sentMessages,receivedMessages]") for p in clients))
@@ -177,6 +265,19 @@ async def run(port):
                 p.evaluate("JSON.stringify(modelForTest())") for p in clients
             ))]
         models = await documents()
+        inserted=early and os.getenv('NKDB_TEST_INSERT')=='1'
+        if inserted:
+            for doc in models:
+                fields=[a for e in doc['entities'] for a in e['attributes']]
+                assert sum(a['name']=='EarlyField' for a in fields)==1
+                assert sum(c['name']=='EarlyChild' for a in fields for c in a.get('children',[]))==1
+                assert sum(r['name']=='EarlyLink' for r in doc['relationships'])==1
+        if early and os.getenv('NKDB_TEST_DETAILS')=='1':
+            for doc in models:
+                assert any(a['name']=='BeforeSyncattribute' for e in doc['entities'] for a in e['attributes'])
+                assert any(r['name']=='BeforeSyncrelationship' for r in doc['relationships'])
+        if early and os.getenv('NKDB_TEST_RENAME')=='1':
+            assert {f'PreviewRename{i}' for i in range(people-1)} <= {n['name'] for n in models[0]['entities']}
         assert len({e["id"] for e in models[0]["entities"]}) == expected
         if nested:
             for m in models:
@@ -184,7 +285,7 @@ async def run(port):
                 assert [fk["refAttrId"] for fk in owner["fks"]]==["leaf"], "Nested foreign key lost"
         if grid:
             edges = models[0]["relationships"]
-            assert len(edges) == max(seed-15,0) + seed - (seed+14)//15
+            assert len(edges) == max(seed-15,0) + seed - (seed+14)//15 + int(inserted)
             assert len({link["id"] for link in edges}) == len(edges)
             assert all(len(link["participants"])==2 for link in edges)
             print("Grid relationships",len(edges))
@@ -262,8 +363,13 @@ async def run(port):
             await guest.wait_for_function("""()=>{
               const el=document.querySelector('#erNodes [data-node="'+CSS.escape(distant)+'"]')
               const attrs=Array.from(document.querySelectorAll('#erAttrNodes [data-nid="'+CSS.escape(distant)+'"]'))
-              return el && !el.hasAttribute('data-er-culled') && el.style.transform &&
-                el.offsetWidth && attrs.length && attrs.every(a=>a.style.transform && a.offsetWidth)
+              const caption=el?.querySelector('[data-edit-name]')
+              const owner=modelForTest().entities.find(e=>e.id===distant)
+              return caption && owner && caption.title===owner.name &&
+                !el.hasAttribute('data-er-culled') && el.style.transform &&
+                el.offsetWidth && attrs.length && attrs.every(a=>a.style.transform && a.offsetWidth &&
+                  a.querySelector('.er-attr-name')?.textContent &&
+                  (a.hasAttribute('data-er-culled') || a.querySelector('.er-attr-card') || !owner.attributes.find(f=>f.id===a.dataset.attrId&&!f.nocard)))
             }""",timeout=6000)
             assert all(m==models[0] for m in await documents())
             print("PASS distant entity and attributes restored on navigation")
@@ -280,13 +386,17 @@ async def run(port):
             assert await h.evaluate("!window.nkRenderSample&&!document.querySelector('.nk-perf')")
             print("PASS live room monitor, counters and shutdown")
         minutes = float(os.getenv("NKDB_SOAK_MINUTES", "0"))
-        if minutes > 0:
+        simulate = int(os.getenv("NKDB_SIMULATE_EDITS", "0"))
+        if simulate and minutes:
+            raise ValueError("Choose simulated edits or a timed soak")
+        if minutes > 0 or simulate > 0:
             began = perf_counter()
             timings = []
             now = final
             peak = sum(x[1] for x in final)
-            while perf_counter() - began < 60 * minutes:
-                await asyncio.sleep(min(15, max(0, 60 * minutes - (perf_counter() - began))))
+            while len(timings) < simulate or perf_counter() - began < 60 * minutes:
+                if not simulate:
+                    await asyncio.sleep(min(15, max(0, 60 * minutes - (perf_counter() - began))))
                 writer = clients[len(timings) % len(clients)]
                 start = perf_counter()
                 await writer.evaluate("document.querySelector('[data-act=add-entity]').click()")
@@ -302,10 +412,29 @@ async def run(port):
                 now = await sample()
                 heap = sum(x[1] for x in now)
                 peak = max(peak, heap)
-                print("SOAK", len(timings), timings[-1], round(heap/1048576,1), flush=True)
-            print("PASS soak", dict(seconds=round(perf_counter()-began),
+                print("SIM" if simulate else "SOAK", len(timings), timings[-1], round(heap/1048576,1), flush=True)
+            print("PASS simulation" if simulate else "PASS soak", dict(seconds=round(perf_counter()-began),
                 rounds=len(timings), peak_mib=round(peak/1048576,1),
                 sent_bytes=sum(x[0] for x in now), latency_ms=timings))
+        if os.getenv("NKDB_CHECK_RELEASE") == "1":
+            async def release(page):
+                cd = await page.context.new_cdp_session(page)
+                assert await page.evaluate("""()=>document.documentElement.dataset.nkMotion==='off'
+                  && !window.nkMotion.enabled('collaboration')
+                  && !document.getAnimations().some(a=>a.playState==='running')""")
+                await page.evaluate("""()=>{
+                  if(!document.querySelector('.collab-panel'))
+                    document.querySelector('[data-act=live]').click()
+                }""")
+                await page.locator(".collab-panel button").nth(1).click(timeout=5000)
+                await page.wait_for_function("()=>openTestSockets===0 && !document.querySelector('.collab-panel')", timeout=8000)
+                await page.wait_for_function("()=>!document.documentElement.dataset.roomStatic", timeout=2500)
+                if os.getenv("NKDB_BENCH_MODE") in ("full","off"):
+                    assert await page.evaluate("document.documentElement.dataset.nkMotion") == os.environ["NKDB_BENCH_MODE"]
+                await cd.send("HeapProfiler.collectGarbage")
+                return dict(heap=(await cd.send("Runtime.getHeapUsage"))["usedSize"], workers=len(page.workers))
+            print("PASS release", await asyncio.gather(*(release(p) for p in clients)))
+            assert not errors, errors
         await b.close()
 
 

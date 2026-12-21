@@ -27,15 +27,15 @@ export function createRouter(modules:Record<string,()=>string>){
     register(key,label()+' · NKDB',['er-schema','recovery','studio'],true)
   }
 
-  function parseRoute(){
-    const raw=location.hash.split('?join=')[0].replace(/^#\/?/,'').replace(/\/+$/,'')
+  function parseRoute(hash=location.hash){
+    const raw=hash.split('?join=')[0].replace(/^#\/?/,'').replace(/\/+$/,'')
     if(__NEXT__&&raw==='tools/settings')return routes.get('tools/projects')!
     const path=/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)?'tools/projects':
       /^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)?'changelog':raw
     return routes.get(path)??routes.get('')!
   }
   function routeReady({key}:Route){
-    if(key==='home')return !!runtime.DDB_HOMEALT
+    if(key==='home')return (__NEXT__&&location.hash!=='#/classic')||!!runtime.DDB_HOMEALT
     if(key==='about')return true
     if(key==='changelog')return !!runtime.mountChangelog
     if(key==='er'&&(!runtime.boardTools||!runtime.nkMap))return false
@@ -49,15 +49,27 @@ export function createRouter(modules:Record<string,()=>string>){
     const cached=scripts.get(name)
     if(cached)return cached
     const task=new Promise<void>((resolve,reject)=>{
-      const el=document.createElement('script')
-      el.src='assets/js/'+name+'.js'
-      el.async=false
-      el.onload=()=>resolve()
-      el.onerror=()=>{
-        el.remove()
-        reject(Error('Failed to load '+name))
+      const route=location.hash
+      const invite=/^#\/tools\/er\?join=[a-f0-9]{32}\.[a-f0-9]{32}$/.test(route)
+      function request(retry:boolean){
+        const el=document.createElement('script')
+        el.src='assets/js/'+name+'.js'+(retry?'?retry=1':'')
+        el.async=false
+        el.onload=()=>resolve()
+        el.onerror=()=>{
+          el.remove()
+          if(invite&&!retry&&location.hash===route&&navigator.onLine){
+            // Keep a single promise per script. Never include the invitation
+            // in the resource URL, even when bypassing a failed preload.
+            window.setTimeout(()=>{
+              if(location.hash===route)request(true)
+              else reject(Error('Navigation cancelled'))
+            },150+Math.floor(Math.random()*100))
+          }else reject(Error('Failed to load '+name))
+        }
+        document.head.append(el)
       }
-      document.head.append(el)
+      request(false)
     }).catch(error=>{
       scripts.delete(name)
       throw error

@@ -1562,50 +1562,15 @@ html[data-theme="light"] .brand-text strong{ color: var(--accent) !important; }/
   transition-duration: .16s !important;
 }.er-entity .er-entity-head, .er-rel .er-rel-head{ transition: none !important; }/* 11. mobile: keep header + file dropdown usable */
 @media (max-width: 700px){
-  .dd-nav-pill .ddq-tool span { display: none; }
-  .dd-nav-pill .ddq-tool { width: 30px; padding: 0; justify-content: center; }
-  .dd-nav-pill .ddq-tool::after { content: "\2197"; }
   .dd-file-pop { left: auto; right: 0; }
   .tool-canvas, .tool-left, .tool-right { border-radius: 18px !important; }
-}/* mobile: expanded nav pill becomes a full-width dropdown instead of a long pill */
-@media (max-width: 900px){
-  .dd-nav-pill.open {
-    position: fixed;
-    top: calc(var(--header-h, 68px) + 8px);
-    left: 12px;
-    right: 12px;
-    width: auto !important;
-    max-width: none !important;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 8px;
-    border-radius: 20px !important;
-    z-index: 130;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, .32);
-  }
-  .dd-nav-pill.open .dd-menu-btn { order: -1; align-self: flex-end; margin-bottom: 4px; width: auto; }
-  .dd-nav-pill.open .ddq,
-  .dd-nav-pill.open .ddq-tool {
-    width: 100% !important;
-    max-width: 100% !important;
-    opacity: 1 !important;
-    visibility: visible !important;
-    justify-content: space-between;
-    height: 42px;
-    padding: 0 12px;
-    gap: 8px;
-  }
-  .dd-nav-pill.open .ddq-tool span { display: inline !important; }
-  .dd-nav-pill.open .ddq-tool::after { content: none !important; }
-  body.dd-nav-open::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    background: rgba(8, 8, 6, .28);
-    z-index: 125;
-  }
-}/* tool links must exist; they are only visually collapsed while the pill is closed */
-.dd-nav-pill .ddq-tool{ display: inline-flex !important; }@media (max-width: 900px){.dd-nav-pill.open .ddq-tool{ display: flex !important; }}@media (max-width: 900px){.dd-nav-pill .ddq{ display: none !important; }.dd-nav-pill.open{ position: static !important; flex-direction: row; padding: 0; box-shadow: none; }}/* dots must be blocks so width/height apply */
+}
+/* At narrow widths the Menu button opens the dedicated drawer. Settings
+   can keep the desktop pill pinned across a resize, even behind its modal. */
+@media (max-width: 900px) {
+  .dd-nav-pill .ddq { display: none !important; }
+}
+/* dots must be blocks so width/height apply */
 .dd-dots b,
 .ah-dots b{ display: block !important; }/* home Menu dots: transparent holder, one dim + one bright dot */
 .ah-menu .ah-dots{

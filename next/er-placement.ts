@@ -1,4 +1,4 @@
-import {deferPose,clearPose} from './marker-position'
+import {deferPose,clearPose,mountContent,faceMarker} from './marker-position'
 import {fields,parentField} from './field-tree'
 type Point={x:number,y:number}
 type Box=Point&{w:number,h:number}
@@ -73,6 +73,8 @@ export function createPlacement(ctx:Context){
     const geo = preGeo || computeGeo();
     if (!attrGroups.length) return pos;
     const blockedById = edgeAnglesByOwner(geo);
+    // Regular grids repeat the same incident angles. Keep exact inputs local to this layout.
+    const angleSets = new Map<string, number[]>();
     const index=new Map<string,Field>();
     for(const owner of [...ctx.model.entities,...ctx.model.relationships]){
       for(const a of owner.attributes){
@@ -163,7 +165,14 @@ export function createPlacement(ctx:Context){
           }
           cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
         } else {
-          openAngles ||= nkGeometry.angles(n, blocked);
+          if (!openAngles) {
+            const key = n + ':' + blocked.join(',');
+            openAngles = angleSets.get(key);
+            if (!openAngles) {
+              openAngles = nkGeometry.angles(n, blocked);
+              if (angleSets.size < 128) angleSets.set(key, openAngles);
+            }
+          }
           const ang = openAngles[i] != null ? openAngles[i] : (-Math.PI / 2 + (i * Math.PI * 2) / n);
           const scale=Math.max(1,(i+1)*84/(Math.PI*(baseRx+baseRy)));
           cx = owner.x + Math.cos(ang) * baseRx * scale;
@@ -203,22 +212,24 @@ export function createPlacement(ctx:Context){
       /* Keep composite names perpendicular to the child branch. */
       if (rec.comp) dir = Math.abs(dx) > Math.abs(dy) ? 'up' : 'right';
       const nextDir=rec.model.labelDir||dir;rec.direction=nextDir;
-      if(el.dataset.dir!==nextDir)el.dataset.dir=nextDir;
+      const deferred=!drawnAttrs.has(el)&&ctx.deferMarkers?.()
+      faceMarker(el,nextDir)
       const lx=rec.model.labelX||0, ly=rec.model.labelY||0;
       const x=Math.round(rec.x-rec.w/2), y=Math.round(rec.y-rec.h/2);
       const prev=drawnAttrs.get(el);
-      if(!prev || prev.lx!==lx || prev.ly!==ly){
+      if(prev ? prev.lx!==lx || prev.ly!==ly : lx||ly){
         // Default captions have no offset. Avoid creating an inline style,
         // transform layer and mutation record for each label on first paint.
-        const label=el.firstElementChild as HTMLElement
-        if(lx||ly)label.style.translate=lx+'px '+ly+'px'
-        else if(label.hasAttribute('style'))label.style.removeProperty('translate')
+        if(lx||ly)mountContent(el)
+        const label=el.firstElementChild as HTMLElement|null
+        if(label&&(lx||ly))label.style.translate=lx+'px '+ly+'px'
+        else if(label?.hasAttribute('style'))label.style.removeProperty('translate')
       }
       ctx.mark(el,x,y,rec.w,rec.h)
       if(!prev || prev.x!==x || prev.y!==y){
         // Keep offscreen markers in the spatial index without forcing unique
         // inline style resolution for the whole collaboration seed.
-        if(!prev&&ctx.deferMarkers?.())deferPose(el,x,y)
+        if(deferred)deferPose(el,x,y)
         else {
           clearPose(el)
           el.style.transform='translate('+x+'px,'+y+'px)'

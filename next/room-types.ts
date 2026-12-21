@@ -50,6 +50,8 @@ export type Room={
   update(typing?:boolean):boolean|undefined
 }
 export type HostEditor={
+  renameQueued?(id:string,before:string,after:string):boolean
+  insertQueued?(center:{x:number,y:number}):void
   get():Model
   normalizesInput?:boolean
   peek?():Model

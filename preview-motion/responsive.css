@@ -1,0 +1,45 @@
+.tool{text-align:left;position:relative}#launch{justify-self:start;margin:24px 0 0 6vw}
+#bridge h2{transform:translateY(-28svh);font-size:min(6vw,9vh)}
+#edit h2{font-size:min(5vw,8vh)}#edit{padding-top:12svh}
+#team [aria-live]{min-height:2.4em;color:#7142db}
+#screen img{max-height:100%;object-fit:contain}
+#phone{background:white}
+#wallTitle{position:absolute;top:8%;left:5%;font-size:min(7vw,10vh);line-height:.93;letter-spacing:-.07em;opacity:0;color:white;mix-blend-mode:difference;pointer-events:none}
+.sidePhone{position:absolute;top:52%;left:50%;width:min(24vw,36vh);aspect-ratio:1/2;border-radius:4vw;border:6px solid #25232d;box-shadow:0 12px 32px #0002;display:grid;place-items:center;overflow:hidden;background:linear-gradient(115deg,#dad7e5,#fff,#e4e0ef);font-size:3vw;font-weight:bold}
+.sidePhone img{height:100%;object-fit:cover}
+#device h2{position:relative;z-index:2}
+#bridge h2{white-space:nowrap}
+#screen{background:#1b1920}
+.notes{font-size:clamp(13px,1.14vw,20px)}
+@media(min-width:761px){#bridge h2{transform:none;color:white;mix-blend-mode:difference}#bridge{mix-blend-mode:difference}}
+#intro{mix-blend-mode:normal}
+#export h2{font-size:6vw}
+@media(max-width:760px){
+.logo b{display:none}header{inset:2svh 3vw auto}.logo{font-size:17px}
+#bridge h2{font-size:11vw;transform:translateY(-14svh)}
+#export h2,#edit h2{font-size:10vw}
+#edit h2{font-size:min(9vw,7svh)}
+#team{gap:1vh}#team h2{font-size:min(9vw,6.6svh)}
+#lib h2,.tool{font-size:min(11vw,7svh)}
+#lib p{max-width:90%;margin:10px 0}
+#device h2{font-size:min(10vw,7svh)}
+#phone{top:54%;width:21svh}
+#flow{gap:2svh}#steps b{font-size:5.7vw}
+#screen{flex-shrink:0}#launch{margin-top:12px}
+#steps{gap:12px 8px}#diagram button{padding:10px}
+#team aside{max-height:36svh}
+#team aside img{max-height:36svh;object-fit:cover}
+#reset{top:18%}
+}
+@media(max-height:540px) and (orientation:landscape){
+header{top:4px;padding-block:2px}.pill{padding:8px 12px}
+#team,#flow{flex-direction:row;align-items:center;padding-top:12vh}
+#team article,#steps,#screen,aside{width:48%}
+#steps{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#steps b{font-size:20px}#steps p,p,.notes{font-size:12px}
+#team h2,#export h2,#lib h2,#edit h2,.tool,h1{font-size:8vh}
+#intro{display:flex;padding-top:18vh}h1:last-of-type{margin:0}
+#device h2{font-size:6vw}#device p{width:25%}#phone{width:32vh}
+#diagram strong{width:12vh;height:12vh}#diagram{inset:39% 5% 4%}
+#edit,#device,#lib,#tools,#export{padding-top:17vh}#export p{margin:8px 0}
+}

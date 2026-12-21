@@ -6,14 +6,13 @@ type Target={ntype:string,id:string,attrId?:string,participantId?:string}
 type Issue={level:string,msg:string,target?:Target,fix?:string}
 type Translate=(en:string,it:string,zh:string)=>string
 
-function mountPanels(root:HTMLElement,t:Translate){
+function mountPanels(tree:HTMLElement,checks:HTMLElement,t:Translate){
   let showingOverview=false
-  const tree=root.querySelector<HTMLElement>('#erOutline')!
   // The model labels are user data. Count suffixes and empty hints use t().
   tree.dataset.i18nSkip=''
   type Row={id:string,kind:string,name:string,count:string,active:boolean,vnode:VNode}
   let previous:Row[]=[]
-  const checks=root.querySelector<HTMLElement>('#erTabChecks')!
+  let byKey=new Map<string,Row>()
   const locate=({ntype,id,attrId,participantId}:Target)=>({'data-participant-id':participantId,'data-attr-id':attrId,'data-act':'locate','data-ntype':ntype,'data-id':id})
   return {
     overview(box:HTMLElement,m:Model&{name:string},count:number|null){
@@ -39,7 +38,8 @@ function mountPanels(root:HTMLElement,t:Translate){
       const rows:Row[]=[]
       let changed=false
       function add(item:Item,kind:string,name:string,count:string){
-        const old=previous[rows.length]
+        const old=byKey.get(kind+':'+item.id)
+        if(old!==previous[rows.length])changed=true
         const active=selection?.ntype===kind&&selection.id===item.id
         if(old&&old.id===item.id&&old.kind===kind&&old.name===name&&old.count===count&&old.active===active){
           rows.push(old)
@@ -57,6 +57,7 @@ function mountPanels(root:HTMLElement,t:Translate){
       for(const a of m.isas)add(a,'isa','△ '+a.name,a.childIds.length+children)
       if(!changed&&rows.length&&rows.length===previous.length)return
       previous=rows
+      byKey=new Map(rows.map(row=>[row.kind+':'+row.id,row]))
       const views=rows.map(row=>row.vnode)
       if(!views.length)views.push(h('div',{class:'hint'},t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。')))
       if(views.length<=256){
@@ -66,12 +67,18 @@ function mountPanels(root:HTMLElement,t:Translate){
       // Browser-managed windowing keeps all names keyboard- and find-in-page
       // reachable. Avoid forcing thousands of offscreen text layouts up front.
       const pages=[]
-      for(let i=0;i<views.length;i+=32){
-        const page=views.slice(i,i+32)
-        pages.push(h('div',{key:i,style:{
-          display:'grid',gap:'2px',minWidth:0,contentVisibility:'auto',
-          containIntrinsicBlockSize:'auto '+(32*page.length-2)+'px'
-        }},page))
+      // Appending an entity must not shift every relationship to a new page.
+      // Keep the DOM order and all keyboard / find-in-page targets intact.
+      let offset=0
+      for(const group of [m.entities,m.relationships,m.isas]){
+        for(let i=0;i<group.length;i+=32){
+          const page=views.slice(offset+i,offset+Math.min(i+32,group.length))
+          pages.push(h('div',{key:rows[offset].kind+':'+i,style:{
+            display:'grid',gap:'2px',minWidth:0,contentVisibility:'auto',
+            containIntrinsicBlockSize:'auto '+(32*page.length-2)+'px'
+          }},page))
+        }
+        offset+=group.length
       }
       render(h(Fragment,null,pages),tree)
     },

@@ -7,12 +7,18 @@ type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
 type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
   retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
-type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
+type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
+// Old readers can attach version-specific metadata to database wrappers.
+// The public API still exposes a base64 string, but a read-modify-write
+// transaction must not discard those fields on unaffected rows.
+const legacyDatabases=new WeakMap<HistoryRow,{value:string}>()
 function compactHistory(rows:HistoryRow[]){
   const pool=new Map<string,{value:string}>()
   return rows.map(row=>{
     const db=row?.obj?.database
+    const wrapper=legacyDatabases.get(row)
+    if(wrapper&&wrapper.value===db)return {...row,obj:{...row.obj,database:wrapper}}
     if(!db||typeof db!=='string')return row
     if(!pool.has(db))pool.set(db,{value:db})
     return {...row,obj:{...row.obj,database:pool.get(db)}}
@@ -22,7 +28,10 @@ function expandHistory(rows:HistoryRow[]){
   if(!Array.isArray(rows))return rows
   for(const row of rows){
     const value=row?.obj?.database
-    if(row?.obj&&value&&typeof value==='object'&&typeof value.value==='string')row.obj.database=value.value
+    if(row?.obj&&value&&typeof value==='object'&&typeof value.value==='string'){
+      if(Object.keys(value).length>1)legacyDatabases.set(row,value)
+      row.obj.database=value.value
+    }
   }
   return rows
 }
@@ -304,38 +313,55 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       if (u.href === location.href) location.reload();
       else location.replace(u.href);
     }
-    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false= 'er') {
+    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string) {
       if (!name?.trim()) return;
       check(obj);
-      const pid = uid('project'),
-        written:string[] = [];
-      try {
-        for (const k of kinds)
-          if (obj.data?.[k]) {
-            const target = original(k) + ':' + pid;
-            storage.setItem(target, JSON.stringify({ kind: k, data: obj.data[k], savedAt: Date.now() }));
-            written.push(target);
-          }
-        if (obj.database)
-          await file(
-            pid + '/db',
-            Uint8Array.from(atob(obj.database), (c) => c.charCodeAt(0)),
-          );
-        if (Array.isArray(obj.history)) await file(pid + '/history', obj.history.slice(0, 30));
-        meta(
-          {
-            name: name.trim(),
-            updated: Date.now(),
-            preview: obj.data?.er?.model?.entities?.slice(0, 8).map((e) => e.name),
-          },
-          pid,
-        );
-      } catch (e) {
-        written.forEach((k) => storage.removeItem(k));
-        await Promise.allSettled([file(pid+'/history',null),file(pid+'/db',null)]);
-        throw e;
+      const pid=uid('project'),at=Date.now()
+      const drafts=new Map<string,string>(),attachments=new Map<string,unknown>()
+      for(const kind of kinds)if(obj.data?.[kind]){
+        drafts.set(original(kind)+':'+pid,JSON.stringify({kind,data:obj.data[kind],savedAt:at}))
       }
-      if(disk)await disk.flush();
+      if(obj.database)attachments.set(pid+'/db',Uint8Array.from(atob(obj.database),c=>c.charCodeAt(0)))
+      if(Array.isArray(obj.history)){
+        if(obj.history.length>30)throw Error('Too many history entries')
+        attachments.set(pid+'/history',compactHistory(publicHistory(obj.history)))
+      }
+      // Do not publish a partial project or a migration ID before its files
+      // have been staged. All native records share one SQLite transaction.
+      const publish=()=>{
+        if(list().some(p=>p.id===pid))throw Error('Project ID already exists')
+        const written:string[]=[]
+        try{
+          for(const [target,value] of drafts){
+            if(storage.getItem(target)!==null)throw Error('Draft already exists')
+            storage.setItem(target,value)
+            written.push(target)
+          }
+          meta({name:name.trim(),updated:at,...(migration?{migration}:{}),
+            preview:obj.data?.er?.model?.entities?.slice(0,8).map(e=>e.name)},pid)
+        }catch(error){
+          for(const target of written)if(storage.getItem(target)===drafts.get(target))storage.removeItem(target)
+          throw error
+        }
+      }
+      if(attachments.size){
+        const d=disk?.db||await db()
+        await new Promise<void>((ok,no)=>{
+          const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
+          tx.onabort=()=>no(tx.error||Error('Project import failed'))
+          tx.oncomplete=()=>ok()
+          try{for(const [path,value] of attachments)store.add(value,path)}
+          catch(error){tx.abort();no(error)}
+        })
+        try{publish()}catch(error){
+          // All keys were newly inserted by the successful add-only transaction.
+          const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
+          for(const path of attachments.keys())store.delete(path)
+          await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error)})
+          throw error
+        }
+      }else publish()
+      if(disk)await disk.flush([...attachments.keys()])
       if (route) await open(pid, route);
       return pid;
     }

@@ -19,6 +19,8 @@ function pool(){
     while(queue.length){
       const job=queue[0]
       if(blocked){queue.shift();job.run();continue}
+      // A downgrade must also bound previously created idle workers.
+      if(count-idle.size>=limit)return
       if(bytes&&bytes+job.file.size>32*1024*1024)return
       let worker=idle.keys().next().value
       if(worker){
@@ -37,7 +39,11 @@ function pool(){
     }
   }
   return (file:Blob,priority=1,signal?:AbortSignal):Promise<any>=>{
-    const local=async()=>JSON.parse(await file.text())
+    const local=async()=>{
+      const text=await file.text()
+      signal?.throwIfAborted()
+      return JSON.parse(text)
+    }
     if(signal?.aborted)return Promise.reject(signal.reason)
     if(currentProfile()==='compatibility'||file.size<524288||blocked||!window.Worker)return local()
     return new Promise((resolve,reject)=>{
@@ -90,5 +96,10 @@ function pool(){
 }
 declare global { interface Window {nkReadJson?:ReturnType<typeof pool>} }
 export const readJson:ReturnType<typeof pool>=typeof window==='undefined'
-  ? async file=>JSON.parse(await file.text())
+  ? async (file,_priority,signal)=>{
+      signal?.throwIfAborted()
+      const text=await file.text()
+      signal?.throwIfAborted()
+      return JSON.parse(text)
+    }
   : window.nkReadJson??=pool()

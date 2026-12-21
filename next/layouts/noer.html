@@ -12,30 +12,30 @@
       </div>
     </details>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>
-    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>
+    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('act_undo',el)" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('act_redo',el)" title="重做 (Ctrl+Y)">↷</button>
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="add-col">＋ 集合</button>
-    <button class="btn btn--sm" data-act="ref-mode" title="引用模式：先点源集合，再点目标集合 (L)">引用</button>
+    <button class="btn btn--sm" data-act="ref-mode" :ref="el=>capture('act_ref_mode',el)" title="引用模式：先点源集合，再点目标集合 (L)">引用</button>
     <button class="btn btn--sm" data-act="layout" title="重新排布所有集合">自动布局</button>
   </div>
   <shared-tools active="noer"></shared-tools>
   <div class="tool-body">
     <aside class="tool-left">
       <div class="panel-body">
-        <div class="panel-title">集合列表 <span class="hint" id="noerCount"></span></div>
-        <div class="outline-list" id="noerOutline"></div>
+        <div class="panel-title">集合列表 <span class="hint" id="noerCount" :ref="el=>capture('noerCount',el)"></span></div>
+        <div class="outline-list" id="noerOutline" :ref="el=>capture('noerOutline',el)"></div>
       </div>
       <details class="nk-tool-help"><summary>文档模型要点</summary><div class="hint">每个集合自带 _id<br>嵌套 = 内嵌 object<br>一对多放在「多」侧<br>unique 字段自动建索引</div></details>
     </aside>
     <div class="tool-canvas">
-      <div class="canvas" id="noerCanvas">
-        <div class="world" id="noerWorld">
-          <svg class="edges" id="noerEdges"></svg>
-          <div class="overlay" id="noerOverlay"></div>
-          <div class="nodes" id="noerNodes"></div>
+      <div class="canvas" id="noerCanvas" :ref="el=>capture('noerCanvas',el)">
+        <div class="world" id="noerWorld" :ref="el=>capture('noerWorld',el)">
+          <svg class="edges" id="noerEdges" :ref="el=>capture('noerEdges',el)"></svg>
+          <div class="overlay" id="noerOverlay" :ref="el=>capture('noerOverlay',el)"></div>
+          <div class="nodes" id="noerNodes" :ref="el=>capture('noerNodes',el)"></div>
         </div>
-        <div class="canvas-hint" id="noerHint">
+        <div class="canvas-hint" id="noerHint" :ref="el=>capture('noerHint',el)">
           <b>空白文档模型</b><span>点击左上角「＋ 集合」开始设计<br>或载入示例模型快速体验</span>
           <div style="margin-top:14px;pointer-events:auto"><button class="btn btn--sm btn--primary" data-act="sample">载入示例模型</button></div>
         </div>
@@ -43,7 +43,7 @@
       <div class="canvas-tools">
         <div class="zoom-chip">
           <button data-act="zoom-out" title="缩小">−</button>
-          <span class="zval" id="noerZoom">100%</span>
+          <span class="zval" id="noerZoom" :ref="el=>capture('noerZoom',el)">100%</span>
           <button data-act="zoom-in" title="放大">＋</button>
           <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
@@ -53,12 +53,12 @@
       </div>
     </div>
     <aside class="tool-right">
-      <div class="tabbar" id="noerTabs">
-        <button class="tab active" data-tab="insp">属性</button>
-        <button class="tab" data-tab="checks">检查<span class="cnt" id="noerCheckCnt">0</span></button>
+      <div class="tabbar" id="noerTabs" :ref="el=>capture('noerTabs',el)">
+        <button class="tab active" data-tab="insp" :ref="el=>capture('tab_insp',el)">属性</button>
+        <button class="tab" data-tab="checks" :ref="el=>capture('tab_checks',el)">检查<span class="cnt" id="noerCheckCnt" :ref="el=>capture('noerCheckCnt',el)">0</span></button>
       </div>
-      <div class="tab-panel" id="noerTabInsp"></div>
-      <div class="tab-panel hidden" id="noerTabChecks"></div>
+      <div class="tab-panel" id="noerTabInsp" :ref="el=>capture('noerTabInsp',el)"></div>
+      <div class="tab-panel hidden" id="noerTabChecks" :ref="el=>capture('noerTabChecks',el)"></div>
     </aside>
   </div>
 </div>

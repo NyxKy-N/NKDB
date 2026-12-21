@@ -15,6 +15,7 @@ const sheet=document.createElement('style')
 sheet.textContent=style+surface+polish
 const running=new Map<HTMLElement,Animation>()
 const ghosts=new Set<HTMLElement>()
+const enteringShell=new WeakMap<HTMLElement,HTMLElement>()
 const visited=new Set<string>()
 let timeline:Timeline|undefined, targets:HTMLElement[]=[]
 let scroll:IntersectionObserver|undefined,changes:MutationObserver|undefined
@@ -35,6 +36,8 @@ function endTimeline(){
   last?.revert()
 }
 function cancel(el:HTMLElement){
+  const shell=enteringShell.get(el)
+  if(shell){enteringShell.delete(el);cancel(shell)}
   if(targets.includes(el))endTimeline()
   const old=running.get(el)
   if(old){running.delete(el);old.cancel()}
@@ -51,11 +54,29 @@ function stop(){
   themeTransition=undefined
 }
 function play(el:HTMLElement,frames:Keyframe[],time:number,easing=decel){
-  if(!time||!el.isConnected||!el.animate||document.hidden)return
+  if(document.documentElement.dataset.roomStatic==='1'||!time||!el.isConnected||!el.animate||document.hidden)return
   cancel(el)
   try{
     const anim=el.animate(frames,{duration:ms(time),easing})
     running.set(el,anim)
+    // A cold compositor can consume the whole opening duration before
+    // presenting its first frame. Limit initial progress until the panel
+    // is visible, then give timing back to the compositor.
+    if(el.matches('.modal')&&frames[0].opacity!==undefined&&Number(frames[0].opacity)<1&&
+       document.timeline.currentTime!==null&&performance.now()<2500){
+      anim.pause()
+      let last:number|undefined,elapsed=0
+      const begin=(now:number)=>{
+        if(running.get(el)!==anim)return
+        if(!el.isConnected||document.hidden){cancel(el);return}
+        if(last!==undefined)elapsed+=Math.min(48,Math.max(0,now-last))
+        last=now
+        anim.currentTime=elapsed
+        if(elapsed>=32)anim.play()
+        else requestAnimationFrame(begin)
+      }
+      requestAnimationFrame(begin)
+    }
     const release=()=>{if(running.get(el)===anim)cancel(el)}
     anim.finished.then(release,release)
   }catch{cancel(el)}
@@ -70,16 +91,36 @@ function enter(el:HTMLElement,kind:Entry,origin?:DOMRect|null){
       const y=matchMedia('(max-width:640px)').matches?24:origin?Math.max(-20,Math.min(20,(origin.y-innerHeight/2)*.08)):8
       start.translate=x+'px '+y+'px'
       start.scale='.977'
+      if(origin&&origin.width&&origin.height&&enabled('shared')&&ghosts.size<6){
+        const b=el.getBoundingClientRect()
+        if(b.width&&b.height){
+          const shell=document.createElement('div')
+          shell.className='nk-motion-shell'
+          shell.ariaHidden='true'
+          shell.inert=true
+          const css=getComputedStyle(el)
+          const dx=origin.x+origin.width/2-b.x-b.width/2
+          const dy=origin.y+origin.height/2-b.y-b.height/2
+          Object.assign(shell.style,{left:b.x+'px',top:b.y+'px',width:b.width+'px',height:b.height+'px',
+            borderRadius:css.borderRadius,backgroundColor:css.backgroundColor})
+          document.body.append(shell)
+          play(shell,[{opacity:.65,transform:'translate('+dx+'px,'+dy+'px) scale('+origin.width/b.width+','+origin.height/b.height+')'},{opacity:0,transform:'none'}],210)
+          if(running.has(shell)){ghosts.add(shell);enteringShell.set(el,shell)}
+          else shell.remove()
+          start.opacity=0
+        }
+      }
     }else if(kind==='member')start.scale='.88'
     else if(kind!=='row')start.translate='0 '+(kind==='toast'?-7:kind==='menu'?-4:kind==='card'?10:5)+'px'
   }
   play(el,[start,{}],times[kind])
 }
 // Silhouette only. Never copy controls, user content, IDs or a canvas tree.
-function exit(el:HTMLElement){
+function exit(el:HTMLElement,origin?:DOMRect|null){
   const key=el.matches('.toast')?'toast':el.matches('.modal')?'dialog':el.closest('.ws-cards')?'page':'collaboration'
   if(!enabled(key)||!el.isConnected||ghosts.size>=6||document.documentElement.dataset.motion==='reduced')return
-  const b=el.getBoundingClientRect()
+  const opening=enteringShell.get(el)
+  const b=(opening?.isConnected?opening:el).getBoundingClientRect()
   if(!b.width||b.bottom<0||b.top>innerHeight)return
   const box=document.createElement('div')
   box.inert=true
@@ -89,7 +130,11 @@ function exit(el:HTMLElement){
   Object.assign(box.style,{left:b.x+'px',top:b.y+'px',width:b.width+'px',height:b.height+'px',
     borderRadius:css.borderRadius,backgroundColor:css.backgroundColor})
   document.body.append(box)
-  play(box,[{opacity:.55},{opacity:0,scale:'.96'}],130,'ease-in')
+  if(origin&&origin.width&&origin.height&&origin.bottom>0&&origin.top<innerHeight&&origin.right>0&&origin.left<innerWidth){
+    const dx=origin.x+origin.width/2-b.x-b.width/2
+    const dy=origin.y+origin.height/2-b.y-b.height/2
+    play(box,[{opacity:.72,transform:'none'},{opacity:0,transform:'translate('+dx+'px,'+dy+'px) scale('+origin.width/b.width+','+origin.height/b.height+')'}],205,'cubic-bezier(.4,0,1,1)')
+  }else play(box,[{opacity:.55},{opacity:0,scale:'.96'}],130,'ease-in')
   if(running.has(box))ghosts.add(box)
   else box.remove()
 }
@@ -98,6 +143,7 @@ function move(el:HTMLElement,dx:number,dy:number){
     play(el,[{translate:dx+'px '+dy+'px'},{translate:'0px 0px'}],285)
 }
 function preview(el:HTMLElement){
+  if(document.documentElement.dataset.roomStatic==='1')return
   endTimeline()
   if(!active){
     const config=pref.read()
@@ -141,14 +187,26 @@ function entrance(first:boolean){
 }
 const nav='.app-header .ddq-tool.is-active'
 function before(){
-  const current=document.querySelector<HTMLElement>(nav)
-  indicator=current&&active&&active!=='home'&&visible(current)?current.getBoundingClientRect():undefined
+  const current=enabled('page')?document.querySelector<HTMLElement>(nav):null
+  indicator=current&&active&&active!=='home'&&enabled('page')&&visible(current)?current.getBoundingClientRect():undefined
   stop()
   scope?.abort()
   scope=undefined
   scroll?.disconnect()
   changes?.disconnect()
+  scroll=undefined
+  changes=undefined
   active=''
+}
+// Dense room layers keep stable pages on a cached editor. Count pages'
+// children without flattening the tree or requesting any layout.
+function layerSize(id:string){
+  const host=document.getElementById(id)
+  if(!host)return 0
+  if(!host.firstElementChild?.classList.contains('nk-field-page'))return host.childElementCount
+  let size=0
+  for(const page of host.children)size+=page.childElementCount
+  return size
 }
 function route(key:string){
   if(key==='home'){
@@ -158,8 +216,7 @@ function route(key:string){
     return
   }
   if(key==='er'){
-    const board=document.getElementById('erNodes')
-    if(board)pref.scene(board.childElementCount,document.getElementById('erAttrNodes')?.childElementCount)
+    pref.scene(layerSize('erNodes'),layerSize('erAttrNodes'))
   }
   const first=!visited.has(key)
   visited.add(key)
@@ -169,37 +226,38 @@ function route(key:string){
   scope=new AbortController()
   const signal=scope.signal
   desktopMotion(view,signal,{enabled,play,cancel})
-  const selected=document.querySelector<HTMLElement>(nav)
-  if(indicator&&selected&&visible(selected)&&enabled('page')){
+  const selected=indicator&&enabled('page')?document.querySelector<HTMLElement>(nav):null
+  if(indicator&&selected&&enabled('page')&&visible(selected)){
     const next=selected.getBoundingClientRect()
     // Move the highlight, never the navigation hit targets.
-    const delta=indicator.x-next.x
-    if(Math.abs(delta)>1){
+    const delta=indicator.x+indicator.width/2-next.x-next.width/2
+    const offset=indicator.y+indicator.height/2-next.y-next.height/2
+    if(next.width&&next.height&&(Math.abs(delta)+Math.abs(offset)>1||indicator.width!==next.width)){
       const highlight=document.createElement('i')
       highlight.className='nk-highlight'
       highlight.ariaHidden='true'
       Object.assign(highlight.style,{left:next.x+'px',top:next.y+'px',width:next.width+'px',height:next.height+'px'})
       document.body.append(highlight)
-      play(highlight,[{translate:delta+'px 0',opacity:.65},{translate:'0 0',opacity:0}],240)
+      play(highlight,[{translate:delta+'px '+offset+'px',scale:indicator.width/next.width+' '+indicator.height/next.height,opacity:.65},{translate:'0 0',opacity:0}],240)
       if(running.has(highlight))ghosts.add(highlight)
       else highlight.remove()
     }
   }
   indicator=undefined
   // Interaction takes precedence over any entrance transform.
-  document.addEventListener('pointerdown',()=>{if(timeline)endTimeline()},{capture:true,signal})
+  document.addEventListener('pointerdown',()=>{cancelAnimationFrame(frame);frame=0;if(timeline)endTimeline()},{capture:true,signal})
   // Route-scoped delegation avoids listeners per card or field.
   document.addEventListener('toggle',event=>{
     const d=event.target
-    if(d instanceof HTMLDetailsElement&&d.open){
+    if(d instanceof HTMLDetailsElement&&d.open&&enabled(feature.panel)){
       const child=d.querySelector<HTMLElement>(':scope > :not(summary)')
       if(child)enter(child,'panel')
     }
   },{capture:true,signal})
   document.addEventListener('click',event=>{
-    if(!(event.target instanceof Element))return
+    if(!enabled('hover')||!(event.target instanceof Element))return
     const action=event.target.closest<HTMLElement>('[data-tab],.ws-toggle input,.seg button,.swatch,[aria-pressed],.ws-fold summary')
-    if(action&&enabled('hover'))play(action,[{scale:'.978'},{scale:'1'}],135)
+    if(action)play(action,[{scale:'.978'},{scale:'1'}],135)
   },{capture:true,signal})
   document.addEventListener('invalid',e=>{
     if(e.target instanceof HTMLElement&&enabled('dialog'))play(e.target,[{opacity:.55},{opacity:1}],140)
@@ -207,20 +265,19 @@ function route(key:string){
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()},{signal})
   window.addEventListener('beforeprint',stop,{signal})
   window.addEventListener('pagehide',stop,{signal})
-  window.addEventListener('storage',e=>{
-    if(e.key==='nkdb.motion.v1'){pref.unmount();pref.mount();stop()}
-  },{signal})
   if(key==='about'||key==='changelog'||key==='report'){
     const seen=new WeakSet<HTMLElement>()
     if('IntersectionObserver' in window){
       scroll=new IntersectionObserver(entries=>{
-        for(const row of entries)if(row.isIntersecting){
+        if(signal.aborted)return
+        for(const row of entries)if(row.isIntersecting&&row.target.isConnected){
           const el=row.target as HTMLElement
           scroll?.unobserve(el)
           if(!targets.includes(el)&&enabled('decoration'))enter(el,'card')
         }
       },{threshold:.04})
       function watch(){
+        if(signal.aborted)return
         view.querySelectorAll<HTMLElement>('.about-card,.release-list>details,.ws-report section,.ws-report article').forEach(el=>{
           if(!seen.has(el)){seen.add(el);if(!visible(el))scroll?.observe(el)}
         })
@@ -230,7 +287,19 @@ function route(key:string){
       changes.observe(view,{subtree:true,childList:true})
     }
   }
-  frame=requestAnimationFrame(()=>{frame=0;entrance(first)})
+  // A cold route may still be mounting the lazy workspace when the
+  // first frame arrives. Retry only until a real target is available.
+  let attempts=0
+  function begin(){
+    frame=0
+    if(signal.aborted||active!==key||!enabled('page'))return
+    if(first&&attempts++<12&&!view.querySelector('.about-title,.release-page h1,.ws-shell,.tool-bar,.tr-body,.ws-report')){
+      frame=requestAnimationFrame(begin)
+      return
+    }
+    entrance(first)
+  }
+  if(enabled('page'))frame=requestAnimationFrame(begin)
 }
 function theme(update:()=>void,el:HTMLElement){
   if(!enabled('decoration')||!document.startViewTransition||document.querySelector('.view-tool #erCanvas'))return update()

@@ -644,11 +644,13 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
   findAttr:(id:string)=>Field|undefined
   moveView?:(v:XY&{s:number})=>void
   guest:()=>boolean
+  layers:{erNodes:HTMLElement,erAttrNodes:HTMLElement,erOverlay:HTMLElement,live:HTMLButtonElement}
+  hasCanvas:()=>boolean
 }
 declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
@@ -659,7 +661,7 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
   tool.type = 'button';
   tool.dataset.board = 'tools';
   tool.textContent = '✦ ' + t('Canvas', 'Tela', '画布');
-  root.querySelector('[data-act=live]')!.after(tool);
+  layers.live.after(tool);
   const status = document.createElement('div');
   status.className = 'board-status';
   status.dataset.i18nSkip = '';
@@ -754,27 +756,49 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
   const observer=new MutationObserver(records=>{
     for(const r of records)for(const el of r.removedNodes){
       if(!(el instanceof HTMLElement)||el.parentNode===r.target)continue
+      if(el.classList.contains('nk-field-page')){
+        for(const child of el.children)if(child instanceof HTMLElement){
+          markers.delete(child);pendingMarkers.delete(child);onScreen.delete(child)
+        }
+      }
       markers.delete(el);pendingMarkers.delete(el);onScreen.delete(el)
     }
   })
-  for(const layer of world.querySelectorAll('#erNodes,#erAttrNodes,#erOverlay'))observer.observe(layer,{childList:true})
+  for(const layer of [layers.erNodes,layers.erAttrNodes,layers.erOverlay])observer.observe(layer,{childList:true,subtree:layer!==layers.erOverlay})
   let renderCards:((bounds?:{left:number,top:number,right:number,bottom:number})=>void)|undefined
   // Keep the native interaction tile stable while the camera is zooming.
   // Canvas uses the live world viewport independently. Reconcile native
   // targets as soon as the gesture settles or the next interaction starts.
-  let previousScale=state.view.s,zoomTimer=0
+  let previousScale=state.view.s,zoomTimer=0,zoomFrame=0
   function settleZoom(){
     if(!zoomTimer)return
     clearTimeout(zoomTimer)
+    cancelAnimationFrame(zoomFrame)
+    zoomFrame=0
     zoomTimer=0
     canvas.removeAttribute('data-zooming')
     paint()
     canvas.dispatchEvent(new Event('nk:zoom-settled'))
   }
+  function settleWhenIdle(){
+    // Never unhide the entire interaction tree midway through a long drag.
+    // The global up/cancel/blur handlers release occupied() outside the board.
+    // A cold GPU or an occluded window can delay the first paint past
+    // the idle timeout. Don't remount the native tree over a stale frame.
+    if(zoomFrame&&!document.hidden){
+      zoomTimer=window.setTimeout(settleWhenIdle,16)
+      return
+    }
+    if(occupied()){
+      zoomTimer=window.setTimeout(settleWhenIdle,80)
+      return
+    }
+    settleZoom()
+  }
   function settleBeforePress(event:PointerEvent){
     // A node body remains a live hit target during a zoom. Avoid forcing
     // thousands of hidden labels into layout before its first drag frame.
-    // The existing 125 ms deadline remains in effect even on lost capture.
+    // The idle check also restores controls after leaving the canvas.
     if(zoomTimer&&event.button===0&&event.target instanceof Element&&
       event.target.closest('#erNodes [data-node]')&&!event.target.closest('button,input,[contenteditable]'))return
     settleZoom()
@@ -790,10 +814,11 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
     previousScale=v.s
     if(zooming&&region&&nodeById.size>1000&&!pendingMarkers.size&&!highlights.size&&!marked.size&&
       (nodeById.size>=2500||window.nkMotion?.read().mode!=='full')&&!state.selectedAttr&&
-      !world.contains(document.activeElement)&&canvas.querySelector('.nk-node-sheet:not([hidden])')){
+      !world.contains(document.activeElement)&&hasCanvas()){
       clearTimeout(zoomTimer)
       if(!zoomTimer)canvas.setAttribute('data-zooming','')
-      zoomTimer=window.setTimeout(settleZoom,125)
+      if(!zoomFrame)zoomFrame=requestAnimationFrame(()=>{zoomFrame=0})
+      zoomTimer=window.setTimeout(settleWhenIdle,125)
       updateMap()
       return
     }
@@ -836,7 +861,8 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
           onScreen.add(el)
           mountPose(el,p.x,p.y)
         }
-        if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
+        if(fullScan&&outside)el.toggleAttribute('data-er-culled',true)
+        else if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
       }
       renderCards?.(region)
       pendingMarkers.clear()
@@ -936,6 +962,7 @@ function boardTools({guest,nodeById,moveView,distribute,geometry,siblings,occupi
     },
     stemLayer:updateMap.setStems,yieldDrag:gestures.yieldDrag,busy:()=>gestures.busy()||controller.busy(),destroy(){
       clearTimeout(zoomTimer)
+      cancelAnimationFrame(zoomFrame)
       canvas.removeAttribute('data-zooming')
       canvas.removeEventListener('pointerdown',settleBeforePress,true)
       canvas.removeEventListener('pointerup',settleZoom,true)

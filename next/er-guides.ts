@@ -1,54 +1,10 @@
 import {duration} from './er-motion'
+import {axes,index,nearest,type Shape,type Index} from './snap-index'
 // A guide session is local to one gesture. Never write presentation state into the model.
 type P={x:number,y:number}
-type Shape=P&{w:number,h:number}
 type Source=()=>Record<string,Shape>
-type Match={value:number,line:number,gap:number}
-type Index={x:Match[],y:Match[]}
 type Request={moving?:Set<string>,field?:string,anchor?:P}
 export type Snap=ReturnType<typeof guides>
-const axes=['x','y'] as const
-function index(points:Shape[],box:Shape){
-  const result:Index={x:[],y:[]}
-  for(const key of axes){
-    const size=key==='x'?'w':'h'
-    const half=box[size]/2
-    const values=new Map<number,Match>()
-    const add=(value:number,line:number,gap=0)=>{
-      if(!values.has(value))values.set(value,{value,line,gap})
-    }
-    const centers=new Set<number>()
-    for(const p of points){
-      const center=p[key],extent=p[size]/2
-      add(center,center)
-      if(half&&extent){
-        add(center-extent+half,center-extent)
-        add(center+extent-half,center+extent)
-      }
-      centers.add(center)
-    }
-    const sorted=[...centers].sort((a,b)=>a-b)
-    for(let i=1;i<sorted.length;i++){
-      const a=sorted[i-1],b=sorted[i]
-      if(b-a<Math.max(28,2*half))continue
-      if(b-a>Math.max(56,half*4))add((a+b)/2,(a+b)/2,(b-a)/2)
-      add(2*b-a,2*b-a,b-a)
-      add(2*a-b,2*a-b,b-a)
-    }
-    result[key]=[...values.values()].sort((a,b)=>a.value-b.value)
-  }
-  return result
-}
-function nearest(rows:Match[],v:number,t:number):Match|undefined{
-  let l=0,r=rows.length
-  while(l<r){
-    const m=(l+r)>>>1
-    if(rows[m].value<v)l=m+1;else r=m
-  }
-  const a=rows[l-1],b=rows[l]
-  const best=!a?b:!b||Math.abs(v-a.value)<Math.abs(v-b.value)?a:b
-  return best&&Math.abs(best.value-v)<=t?best:undefined
-}
 export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<string,string|boolean>,geometry:Source,fields:(id:string)=>P[]){
   let token:object|undefined,targets:Index,center:P,width=0,height=0
   // The world may contain tens of thousands of markers. Appending and

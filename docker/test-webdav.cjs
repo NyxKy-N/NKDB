@@ -7,7 +7,7 @@ const { once } = require('node:events');
 const { resolve, join } = require('node:path');
 const storage = require('./webdav.cjs');
 const tmp = fs.mkdtempSync(join(require('node:os').tmpdir(), 'dav-'));
-const root = fs.existsSync('deepdb/index.html') ? resolve('deepdb') : resolve('.');
+const root = process.env.NKDB_TEST_WEB_ROOT ? resolve(process.env.NKDB_TEST_WEB_ROOT) : fs.existsSync('deepdb/index.html') ? resolve('deepdb') : resolve('.');
 const token = require('node:crypto').randomUUID();
 const project = '{"format":"deepDB/2","name":"test","data":{}}';
 const davPath = '/remote.php/dav/files/me/NK%20DB/';
@@ -119,7 +119,10 @@ async function run() {
     assert.equal(await err.text(),'');
   }
   const js = await (await fetch(base+'/assets/js/studio.js')).text();
-  assert(js.includes('davList') && !js.includes('app-password'));
+  const split = js.includes('WS.mountStudio');
+  if (split) assert(js.includes('const dockerDAV = true;'));
+  const client = split ? await (await fetch(base+'/assets/js/next.js')).text() : js;
+  assert(client.includes('davList') && !client.includes('app-password') && !js.includes('app-password'));
   new Function(js);
   assert.deepEqual(fs.readdirSync(tmp),[]);
   if (process.argv.includes('--browser')) {

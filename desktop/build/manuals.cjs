@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('../dist/qa/node_modules/playwright');
-const guides=require('./guide-data.cjs'),v=require('../package.json').version;
+const guides=require('./guide-data.cjs'),v=process.env.NKDB_VERSION||require('../package.json').version;
 const folder=path.resolve(process.argv[2]),dir='NKDB-'+v+'-macOS',zip=dir+'-Universal.zip';
 const min=process.env.MAC_MIN||'13.0';
 const release='https://github.com/NyxKy-N/NKDB/releases/tag/v'+v;

@@ -1,8 +1,9 @@
 node_modules/
 dist/
 dist-exam/
+release/
 src-tauri/icons/android/
 src-tauri/icons/ios/
 public/
-index.html
+/index.html
 __pycache__/

@@ -11,7 +11,7 @@ with sync_playwright() as pw:
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.set_default_timeout(12000)
     p.goto(base)
-    p.wait_for_selector('.ah-word')
+    p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert not p.evaluate('!!window.nkMotion')
     p.wait_for_function('!!navigator.serviceWorker.controller')
     assert p.evaluate("async()=>!!await caches.match(new URL('assets/js/motion.js',location.href))")
@@ -20,7 +20,7 @@ with sync_playwright() as pw:
         ('tools/projects','#sort'), ('tools/er','#erCanvas'), ('tools/translater','#trSrc'),
         ('tools/noer','#noerCanvas'), ('tools/ra','#raCanvas'), ('tools/report','#cover'),
         ('tools/settings','.nk-motion-options'), ('about','.info-page'),
-        ('changelog','.release-list'), ('','.ah-word')
+        ('changelog','.release-list'), ('','#nk-landing')
     ]:
         p.goto(base+'#/'+route)
         if route=='tools/projects':
@@ -29,6 +29,7 @@ with sync_playwright() as pw:
         if route:
             assert p.evaluate('!!window.nkMotion'),route
         print('PASS offline',route or 'home')
+    p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert not p.evaluate("document.documentElement.hasAttribute('data-nk-motion')")
     assert not errors,errors
     browser.close()

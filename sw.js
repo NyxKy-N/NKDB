@@ -1,6 +1,11 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + '-v14-' + (self.NKDB_EDITION || 'standard');
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v16-':'-v14-') + (self.NKDB_EDITION || 'standard');
 const shell = [
+  ...(self.NKDB_NEXT ? [
+    'index.html','main.js','gallery.js','covers.js','gallery-worker.js','lens.js',
+    'style.css','responsive.css','polish.css','vendor/gsap/dist/gsap.min.js',
+    'vendor/gsap/dist/ScrollTrigger.min.js','vendor/lenis/dist/lenis.min.js'
+  ].map(name=>'./assets/landing/'+name) : []),
   './',
   './index.html',
   './README.md',
@@ -19,7 +24,7 @@ const shell = [
     'network',
     'peerjs.min',
     'sync.min',
-    ...(self.NKDB_NEXT?['motion']:[]),
+    ...(self.NKDB_NEXT?['motion','shell']:[]),
     'minimap', self.NKDB_NEXT ? 'next' : 'board',
     'core',
     'live',

@@ -29,5 +29,15 @@ with sync_playwright() as pw:
       return statuses
     }""")
     assert result==['failed','saved'],result
+    assert page.evaluate("""async()=>{
+      const order=[]
+      window.__TAURI_INTERNALS__.invoke=async(cmd,{payload})=>{
+        const {revision}=JSON.parse(payload)
+        if(revision===1)await new Promise(r=>setTimeout(r,40))
+        order.push(revision)
+      }
+      await Promise.all([nkStore('same',{revision:1}),nkStore('same',{revision:2})])
+      return order
+    }""")==[1,2]
     browser.close()
     print("PASS native IPC failure propagated and next save succeeded")

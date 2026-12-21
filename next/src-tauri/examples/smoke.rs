@@ -16,6 +16,7 @@ fn finish_smoke(app: tauri::AppHandle, stage: String) {
 
 const CHECK: &str = r#"
 addEventListener('DOMContentLoaded',async()=>{
+  if(window!==window.top)return
   const send=stage=>window.__TAURI_INTERNALS__.invoke('finish_smoke',{stage})
   let stage="boot"
   try {
@@ -102,6 +103,7 @@ fn main() {
             storage::list_projects,
             workspace::workspace_load,
             electron::workspace_electron,
+            workspace::workspace_patch,
             workspace::workspace_commit,
             finish_smoke
         ])
@@ -113,8 +115,12 @@ fn main() {
                 let base=std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
                 let source=root.join("nkdb-import-test");
                 std::fs::create_dir_all(&source)?;
-                assert!(std::process::Command::new(base.join("../../desktop/node_modules/electron/dist").join(electron::reader_binary()))
-                    .arg(base.join("../electron-reader.cjs")).arg("--fixture").arg(&source).status()?.success());
+                let mut fixture=std::process::Command::new(base.join("../../desktop/node_modules/electron/dist").join(electron::reader_binary()));
+                fixture.arg(base.join("../electron-reader.cjs")).arg("--fixture");
+                if app.config().identifier.split('.').any(|part|part=="exam") {
+                    fixture.arg("--nkdb-exam");
+                }
+                assert!(fixture.arg(&source).status()?.success());
                 check.insert_str(0,"window.electronFixture=true;");
             }
             tauri::WebviewWindowBuilder::new(

@@ -1,10 +1,17 @@
+FROM node:22-bookworm-slim AS build
+WORKDIR /src
+COPY next/package*.json next/
+COPY desktop/package*.json desktop/
+RUN npm ci --prefix next --no-audit --no-fund && npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+COPY . .
+RUN npm --prefix next run build
+
 FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 RUN mkdir -p /data && chown node:node /data
 COPY docker/package*.json /srv/
 RUN cd /srv && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY docker/server.cjs docker/webdav.cjs docker/private-server.cjs /srv/
-COPY index.html sw.js webmanifest.json README.md /srv/deepdb/
-COPY assets /srv/deepdb/assets
+COPY --from=build /src/next/dist/ /srv/deepdb/
 USER node
 EXPOSE 8080
 VOLUME /data

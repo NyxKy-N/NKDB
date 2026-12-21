@@ -1,0 +1,43 @@
+<style>
+#nk-intro{display:none}
+#nk-intro[data-show]{position:fixed;inset:0;display:grid;place-items:center;z-index:2147483646;background:var(--paper,#f7f8fa);color:var(--ink,#1d1d27);animation:nk-end .25s 1.15s ease forwards;pointer-events:auto}
+#nk-intro strong{font:750 clamp(48px,8vw,82px)/1 Arial,sans-serif;letter-spacing:-.088em;animation:nk-in .6s cubic-bezier(.2,.8,.2,1) both}
+#nk-intro span{color:var(--accent,#7042d9)}
+#nk-intro strong:after{content:'';display:block;margin-top:18px;height:3px;border-radius:4px;background:var(--accent,#7042d9);transform-origin:left;animation:nk-draw 1.1s cubic-bezier(.45,.05,.22,1) both}
+@keyframes nk-draw{from{transform:scaleX(0)}}
+@keyframes nk-in{from{opacity:0;transform:translateY(12px)}}
+@keyframes nk-end{to{opacity:0;visibility:hidden}}
+#nk-welcome{width:min(780px,94vw);max-width:94vw;max-height:90dvh;padding:0;border:1px solid var(--line,#dedee6);border-radius:24px;background:var(--panel,#fff);color:var(--ink,#1d1d27);margin:auto;box-shadow:0 24px 96px #120e2a38;overflow:hidden;font:400 15px/1.58 system-ui,sans-serif;letter-spacing:normal}
+#nk-welcome[open]{display:flex;flex-direction:column;animation:nk-in .32s ease-out both}
+#nk-welcome::backdrop{background:rgba(15,13,28,.54)}
+#nk-welcome header,#nk-welcome footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px clamp(18px,4vw,36px);flex:none;position:static;background:inherit}
+#nk-welcome header{border-bottom:1px solid var(--line,#dedee6)}
+#nk-welcome footer{border-top:1px solid var(--line,#dedee6)}
+#nk-welcome strong{font:750 22px/1 Arial,sans-serif;letter-spacing:-.07em}
+#nk-welcome strong span,#nk-welcome small{color:var(--accent,#7042d9)}
+#nk-welcome small{font:600 12px/1.5 monospace;letter-spacing:.08em}
+#nk-welcome select{font:inherit;font-size:14px;max-width:45%;color:inherit;background-color:inherit;border:1px solid var(--line,#dedee6);border-radius:10px;padding:7px 26px 7px 10px}
+#nk-welcome article{overflow-y:auto;overscroll-behavior:contain;padding:28px clamp(18px,4vw,36px);min-height:0}
+#nk-welcome h1{font:700 clamp(27px,4vw,40px)/1.16 system-ui;letter-spacing:-.035em;margin:8px 0 14px}
+#nk-welcome p{margin:0 0 22px}
+#nk-welcome details{border-top:1px solid var(--line,#dedee6);padding:0}
+#nk-welcome summary{display:flex;gap:13px;align-items:center;cursor:pointer;font-size:16px;font-weight:650;line-height:1.35;padding:16px 0;list-style:none}
+#nk-welcome summary::after{content:'+';margin-left:auto;font:400 22px/1 system-ui}
+#nk-welcome details[open] summary::after{content:'−'}
+#nk-welcome ul{margin:0;padding:0 0 12px 20px}
+#nk-welcome li{margin-bottom:10px;overflow-wrap:anywhere}
+#nk-welcome li::marker{color:var(--accent,#7042d9)}
+#nk-welcome button{cursor:pointer;padding:11px 18px;font:600 14px/1.3 system-ui;border:none;border-radius:12px;background:#6435c7;color:white}
+#nk-welcome button:hover{background:#5226ad}
+#nk-welcome button:first-child{padding-left:0;background:transparent;color:inherit;text-decoration:underline;text-underline-offset:4px}
+#nk-welcome :focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){#nk-intro[data-show],#nk-welcome[open]{animation:none}#nk-intro[data-show]{display:none}}
+</style>
+<div id="nk-intro" aria-hidden="true"><strong>NK.<span>DB</span></strong></div>
+<script>
+if (window.top===window && (!location.hash||location.hash==='#/') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+ const intro=document.getElementById('nk-intro')
+ intro.dataset.show=String(performance.now())
+ setTimeout(()=>intro.remove(),1600)
+}
+</script>
