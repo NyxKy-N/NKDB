@@ -170,7 +170,11 @@ function bind(c:Context){
   document.addEventListener('keydown',e=>{
     if(!active()||c.root.inert||e.altKey||e.isComposing||e.keyCode===229||e.defaultPrevented||c.inField(e)||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
     const k=e.key.toLowerCase()
-    if(e.code==='Space'){stop(e);space=true;c.space(true);c.paint();return}
+    if(e.code==='Space'){
+      // Keep native keyboard activation on the dock controls above the board.
+      if(e.target instanceof Element && e.target.closest('.side-toggle,#erEdgeMenu button'))return
+      stop(e);space=true;c.space(true);c.paint();return
+    }
     if(e.ctrlKey||e.metaKey){
       const fn=({c:c.copy,v:c.paste,l:c.lock,f:()=>c.panel(true)} as Record<string,()=>void>)[k]
       if(fn){stop(e);fn();return}

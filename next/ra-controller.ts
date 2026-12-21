@@ -765,7 +765,6 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       const k = e.key.toLowerCase();
       if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
-      if (ctrl && k === 's') { e.preventDefault(); save(); return; }
       if (k === 'delete' || k === 'backspace') {
         if (state.sel) { e.preventDefault(); deleteNode(state.sel); }
         return;

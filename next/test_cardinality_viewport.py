@@ -52,9 +52,22 @@ with sync_playwright() as pw:
     option=menu.locator('[data-act=set-min]:not(.on)')
     chosen=int(option.get_attribute('data-v'))
     option.click()
+    page.wait_for_timeout(300)
+    assert menu.is_visible()
+    for field,value in [('max','1'),('min','0'),('min',str(chosen)),('max','N'),('max','1')]:
+        target=menu.locator(f'[data-act=set-{field}][data-v="{value}"]')
+        target.click()
+        assert target.get_attribute('aria-pressed')=='true' and menu.is_visible()
+        assert menu.locator('.edge-menu-opt.on').count()==2
+    assert menu.locator('.edge-menu-head b').text_content()==f'({chosen},1)'
+    page.keyboard.press('Escape')
     menu.wait_for(state='hidden',timeout=2000)
-    page.wait_for_timeout(250)
-    assert menu.is_hidden()
+    first.click()
+    menu.wait_for()
+    assert menu.locator('.edge-menu-head b').text_content()==f'({chosen},1)'
+    page.locator('#erCanvas').click(position={'x':90,'y':70})
+    menu.wait_for(state='hidden',timeout=2000)
+    assert page.evaluate("async()=>(await WS.pack()).data.er.model.relationships[0].participants[0].max")=='1'
     assert page.evaluate("async()=>Number((await WS.pack()).data.er.model.relationships[0].participants[0].min)")==chosen
     assert page.evaluate("""async()=>{
       const links=(await WS.pack()).data.er.model.relationships

@@ -213,7 +213,7 @@ function layerSize(id:string){
   for(const page of host.children)size+=page.childElementCount
   return size
 }
-function route(key:string){
+function route(key:string,{entered=false}={}){
   if(key==='home'){
     before()
     pref.unmount()
@@ -304,7 +304,7 @@ function route(key:string){
     }
     entrance(first)
   }
-  if(enabled('page'))frame=requestAnimationFrame(begin)
+  if(!entered&&enabled('page'))frame=requestAnimationFrame(begin)
 }
 function theme(update:()=>void,el:HTMLElement){
   if(!enabled('decoration')||!document.startViewTransition||document.querySelector('.view-tool #erCanvas'))return update()
@@ -325,6 +325,7 @@ function theme(update:()=>void,el:HTMLElement){
   }catch{commit()}
 }
 const motion:Motion={...pref,prepare(key){
+  if(!sheet.isConnected)document.head.append(sheet)
   pref.mount()
   if(key!=='er')pref.reset()
 },enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>running.size+Number(!!timeline)}

@@ -20,7 +20,7 @@ export type Motion={
   preview(el:HTMLElement):void
   prepare(key:string):void
   before():void
-  route(key:string):void
+  route(key:string,options?:{entered?:boolean}):void
   theme(update:()=>void,el:HTMLElement):void
   stop():void
 }

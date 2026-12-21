@@ -1,3 +1,6 @@
+import {createSpaceCloud} from './space-cloud'
+import {catalogue,lockedCatalogue,owner} from './workspace-state'
+import {question,saveControls} from './save-controls'
 import {draftPort,draftData,draftRecord} from './draft-port'
 import {compareDiagram} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
@@ -5,7 +8,7 @@ import {nkProjectServices,type Archive,type Disk,type Project} from './project-s
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
 type Model={entities?:Entity[],relationships?:Entity[]}
 type Draft={model?:Model,tables?:unknown}
-type Room={guest:boolean,active:boolean,saveFailed:boolean,currentER:()=>Model,checkpoint:()=>Promise<void>,saveTogether:(name?:string)=>Promise<void>}
+type Room={guest:boolean,active:boolean,saveFailed:boolean,currentER:()=>Model,checkpoint:()=>Promise<void>,saveTogether:(name?:string)=>Promise<{saved:number,total:number}|undefined>}
 declare const DDB:{draft:{key:(k:string)=>string,load:(k:string)=>Draft|null,save:(k:string,v:Draft,initial?:boolean)=>boolean,clear:(k:string)=>boolean},
  store:{save:(k:string,name:string,model:Model)=>boolean},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
  ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>void}}
@@ -13,7 +16,7 @@ declare const DDB_BOOT:{theme:(prefs:object)=>void}
 declare const WS:{focusResult:object}
 declare const window:Window & typeof globalThis & {
   nkDisk?:Disk&{storage:Storage},WS:object,StudioExtras:unknown,deepdbDesktop?:{platform:string},
-  NKStorage?:{queueVersion:()=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
+  NKStorage?:{isLinked:()=>boolean,syncMode:()=>string,saveAndUpload:()=>Promise<void>,queueVersion:(manual?:boolean)=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
 }
 /* Lightweight workspace state, loaded before the router. */
 (() => {
@@ -37,15 +40,23 @@ declare const window:Window & typeof globalThis & {
   const id=[requested,sessionStorage.getItem(key+'project'),json('current','local')]
     .find(candidate=>available.some(p=>p.id===candidate)) || available[0]?.id || 'local';
   sessionStorage.setItem(key + 'project', id);
-  const list = () =>
-    json<(Project&{updated:number})[]>('projects', [
+  type Item=Project&{updated:number,preview?:string[]}
+  const list = ():Item[] => {
+    const raw=localStorage.getItem(key+'projects')
+    if(raw!==null){
+      const rows=JSON.parse(raw)
+      if(!Array.isArray(rows)||rows.some(p=>!p?.id||typeof p.name!=='string'))throw Error('Unreadable project index')
+      return rows
+    }
+    return json<Item[]>('projects', [
       { id: 'local', name: t('My workspace', 'Il mio spazio', '我的工作区'), updated: Date.now() },
     ]);
-  const current = () => list().find((p) => p.id === id) || { id, name: 'NKDB' };
+  }
+  const current = () => list().find((p) => p.id === id) || { id, name: 'NKDB' } as Item;
   function meta(data:Partial<Project>&{updated:number,preview?:string[]}, pid = id) {
     const all = list(),
       i = all.findIndex((p) => p.id === pid);
-    if (i < 0) all.push({ id: pid,name:data.name||'NKDB', ...data });
+    if (i < 0) all.push({ id: pid,name:data.name||'NKDB',workspaceId:owner(current()), ...data });
     else Object.assign(all[i], data);
     set('projects', all);
   }
@@ -64,7 +75,7 @@ declare const window:Window & typeof globalThis & {
   ];
   const original = DDB.draft.key;
   DDB.draft.key = (k) => original(k) + (id === 'local' ? '' : ':' + id);
-  const {controller,purge,restore,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  const {controller,purge,restore,db,historyTx,compactHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
   const get = (k:string) => DDB.draft.load(k);
 
   // A tolerant editor load may show an empty view on a failed read. Never
@@ -72,18 +83,169 @@ declare const window:Window & typeof globalThis & {
   const checkedDraft = (k:string) => draftData(stored(k),t)
   const data = () => Object.fromEntries(kinds.map((k) => [k, checkedDraft(k)]).filter((x) => x[1]));
 
+  let dropping=false
+  const staged=new Map<string,{raw:string|null,base:string|null}>()
+  let committing:Promise<void>|undefined,dispatching:Promise<boolean>|undefined,leaving=false
+  const flushDisk=()=>disk?.flush()??Promise.resolve()
+  const registry=catalogue(localStorage,list,id,t,flushDisk)
+  const isTemporary=()=>!!current().temporary
+  const autoSaveEnabled=()=>!!registry.active()?.auto
+  const manualMode=()=>isTemporary()||!autoSaveEnabled()||staged.size>0
+  const hasUnsaved=()=>!!(isTemporary()||unconfirmed.size||staged.size||failed.size||pendingNames.size)
+  const pendingNames=new Map<string,{from:string,to:string}>()
+  const state=()=>dispatchEvent(new Event('nkdb:save-state'))
+  const conflictError=()=>Error(t('Changed in another window. Keep this page open and export your edits.',
+    'Modificato in un’altra finestra. Esporta le modifiche prima di chiudere.','其他窗口已修改数据，请保持页面打开并导出当前修改。'))
+  const stage=(kind:string,raw:string|null)=>{
+    const prior=staged.get(kind)
+    staged.set(kind,{raw,base:prior?prior.base:localStorage.getItem(DDB.draft.key(kind))})
+  }
+  async function saveLocal(label?:string){
+    flush()
+    if(committing)return committing
+    if(replacing||nativePending||failed.size||DDB.room?.guest)throw conflictError()
+    const save=async()=>{
+      const work=new Map(staged),names=new Map(pendingNames)
+      const rows=list(),originalCatalog=localStorage.getItem(key+'projects')
+      const project=rows.find(p=>p.id===id)
+      const space=registry.active()
+      if(!project||project.deleted||!space||space.archived||space.deleted||DDB.room?.guest)throw conflictError()
+      for(const [pid,{from,to}] of names){
+        const row=rows.find(p=>p.id===pid)
+        if(!row||row.name!==from||row.deleted||owner(row)!==registry.current())throw conflictError()
+        row.name=to;row.updated=Date.now()
+      }
+      const writes=new Map<string,{before:string|null,after:string|null}>()
+      for(const [kind,{base,raw}] of work){
+        const slot=DDB.draft.key(kind)
+        if(localStorage.getItem(slot)!==base)throw conflictError()
+        writes.set(slot,{before:base,after:raw})
+      }
+      if(work.size||project.temporary||names.size){
+        if(work.size||project.temporary){
+          project.updated=Date.now()
+          const model=checkedDraft('er')?.model
+          if(model?.entities)project.preview=model.entities.slice(0,8).map((e:Entity)=>e.name)
+        }
+        delete project.temporary
+        writes.set(key+'projects',{before:originalCatalog,after:JSON.stringify(rows)})
+      }
+      const replace=(k:string,v:string|null)=>v===null?localStorage.removeItem(k):localStorage.setItem(k,v)
+      const applied:string[]=[]
+      try{
+        for(const [k,{before,after}] of writes){
+          if(localStorage.getItem(k)!==before)throw conflictError()
+          replace(k,after);applied.push(k)
+          if(localStorage.getItem(k)!==after)throw conflictError()
+        }
+        await snapshot(label?.trim()||t('Manual save','Salvataggio manuale','手动保存'),true)
+        if(disk?.needsFlush)await flushDisk()
+        // An older tab can write outside Web Locks while IndexedDB commits.
+        for(const [kind,{raw}] of work)if(localStorage.getItem(DDB.draft.key(kind))!==raw)throw conflictError()
+        if(writes.size){
+          const latest=new Map(list().map(row=>[row.id,row]))
+          const saved=latest.get(id)
+          if(!saved||saved.temporary||saved.deleted||owner(saved)!==space.id)throw conflictError()
+          for(const [pid,{to}] of names)if(latest.get(pid)?.name!==to)throw conflictError()
+        }
+      }catch(error){
+        for(const k of applied.reverse()){
+          const {before,after}=writes.get(k)!
+          if(localStorage.getItem(k)===after)replace(k,before)
+        }
+        for(const [kind] of work){
+          const raw=staged.get(kind)?.raw
+          if(raw){unconfirmed.set(kind,Symbol());recovery.keep(kind,raw)}
+        }
+        unconfirmed.set('checkpoint',Symbol())
+        throw error
+      }
+      for(const [kind,entry] of work){
+        const next=staged.get(kind)
+        if(next===entry)staged.delete(kind)
+        else if(next)next.base=entry.raw
+      }
+      for(const [pid,entry] of names)if(pendingNames.get(pid)===entry)pendingNames.delete(pid)
+      header()
+      if(!DDB.room?.active&&!dispatching)dispatchEvent(new Event('nkdb:local-committed'))
+    }
+    committing=lockedCatalogue(save).finally(()=>{committing=undefined;state()})
+    state()
+    return committing
+  }
   async function manualSave(label?:string) {
-    try {
-      await snapshot(label?.trim() || t('Manual save','Salvataggio manuale','手动保存'), true)
+    try {await saveLocal(label);return true}
+    catch {
+      unconfirmed.set('checkpoint',Symbol())
+      DDB.ui.toast(t('Save failed. Export a copy before closing.','Salvataggio fallito. Esporta una copia prima di chiudere.','保存失败，请在关闭前导出副本。'),'err')
+      state()
+    }
+  }
+  const linked=()=>!!registry.active()?.cloud||!!window.NKStorage?.isLinked?.()&&window.NKStorage?.syncMode?.()!=='local'
+  function saveAll(label?:string){
+    if(dispatching)return dispatching
+    const run=async()=>{
+      const focus=document.activeElement
+      if(focus instanceof HTMLElement&&focus.matches('input,textarea,[contenteditable=true]'))focus.blur()
+      flush()
+      if(DDB.room?.active){const result=await DDB.room.saveTogether(label);return !!result&&result.saved===result.total}
+      if(!await manualSave(label))return false
+      if(hasUnsaved())return false
+      if(linked()){
+        try{
+          if(registry.active()?.cloud)await window.nkSpaces!.sync(registry.current(),'save')
+          else await window.NKStorage!.saveAndUpload()
+        }
+        catch{
+          DDB.ui.toast(t('Saved locally. Upload pending.','Salvato in locale. Caricamento in attesa.','已保存到本地，等待上传。'),'warn')
+          return false
+        }
+      }
+      DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
+      if(document.body.dataset.route==='projects')document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'))
       return true
     }
-    catch {
-      unconfirmed.set('checkpoint', Symbol());
-      DDB.ui.toast(t('Version not saved. Export a copy.', 'Versione non salvata. Esporta una copia.', '历史版本写入失败，请导出副本。'), 'err');
-    }
+    dispatching=run().catch(()=>{DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err');return false})
+      .finally(()=>{dispatching=undefined;state()})
+    state()
+    return dispatching
+  }
+  async function leave(){
+    if(leaving)return false
+    leaving=true
+    try{
+      flush()
+      if(dispatching)await dispatching
+      if(committing)await committing
+      if(!hasUnsaved())return true
+      if(DDB.room?.active){await DDB.room.checkpoint();return !failed.size}
+      if(!manualMode()&&!pendingNames.size){await saveLocal();return !hasUnsaved()}
+      const result=await question(t,t('Save changes before leaving?','Salvare le modifiche prima di uscire?','离开前保存当前更改？'))
+      if(result===0){
+        if(await saveAll())return !hasUnsaved()
+        return !hasUnsaved()&&confirm(t('Saved locally. Leave with upload pending?','Salvato in locale. Uscire senza caricare?','已在本地保存，上传尚未完成，仍要离开吗？'))
+      }
+      if(result!==1||failed.size)return false
+      if(isTemporary()){
+        const rows=list()
+        const index=rows.findIndex(row=>row.id===id&&row.temporary)
+        if(index<0)return false
+        rows.splice(index,1)
+        if(!rows.length)return false
+        set('projects',rows)
+        await flushDisk()
+      }
+      for(const k of staged.keys())recovery.clear(k)
+      dropping=true
+      staged.clear();pendingNames.clear();unconfirmed.clear();baseline.clear()
+      state()
+      return true
+    }catch{DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err');return false}
+    finally{leaving=false}
   }
   let lastSnapshot=0,replacing=false,autoWarning=false
   async function autoCheckpoint(){
+    if(manualMode()||committing||DDB.room?.guest||registry.plans().some(m=>m.id===id))return
     try{
       await snapshot()
     }catch{
@@ -141,26 +303,23 @@ declare const window:Window & typeof globalThis & {
   }
   function replaceVersion(pid:string,obj:Archive,expected?:Archive,valid:()=>boolean=()=>false,manual=false){
     return restore(pid,obj,expected,valid,{manual,retryNative,
-      busy:()=>!!(nativePending||saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
+      busy:()=>!!(staged.size||committing||nativePending||saving||DDB.room?.active||DDB.room?.guest),flush,failed:()=>!!failed.size,
       replacing:v=>{replacing=v},complete(){
         clearTimeout(timer);changed=false;unconfirmed.clear();baseline.clear();lastComparison=undefined
-        if(!expected||manual)dispatchEvent(new Event('nkdb:changed'))
+        staged.clear();state();if(!expected||manual)dispatchEvent(new Event('nkdb:changed'))
       }
     })
   }
   async function snapshot(label?:string, manual = !!label) {
     if(replacing||nativePending)throw Error('Project restore in progress')
-    if (label) flush();
-    const pending = label ? new Map(unconfirmed) : null;
+    if(!label&&manualMode())return
+    if(label&&!committing&&manualMode()&&!DDB.room?.guest){await saveLocal(label);return}
+    if (label&&!committing) flush();
+    const pending = new Map(unconfirmed);
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
     if (failed.size) return;
     const minutes = json('backupMinutes',1);
     const interval = ([1,5,15].includes(minutes) ? minutes : 1)*60000;
-    if (!label && Date.now() - (lastSnapshot || 0) < interval) {
-      clearTimeout(timer);
-      timer = setTimeout(autoCheckpoint,interval+20 - (Date.now() - lastSnapshot));
-      return;
-    }
     const verifyCapturedDrafts=()=>{
       for(const [k,revision] of pending??[]){
         if(kinds.includes(k)&&unconfirmed.get(k)===revision&&baseline.has(k)&&baseline.get(k)!==stored(k)){
@@ -168,9 +327,30 @@ declare const window:Window & typeof globalThis & {
         }
       }
     }
+    const acknowledge=()=>{
+      verifyCapturedDrafts()
+      if (pending) for (const [k, revision] of pending) {
+        if (unconfirmed.get(k) === revision) {unconfirmed.delete(k); recovery.clear(k)}
+      }
+      if(!label&&!DDB.room?.active)dispatchEvent(new Event('nkdb:local-committed'))
+    }
+    // A throttled automatic history entry must not hold back a durable
+    // browser save (and its cloud upload) for the entire history interval.
+    const confirmWebDraft=()=>{
+      if(!disk&&!window.nkStore&&pending.size&&!committing&&[...pending.keys()].every(k=>kinds.includes(k))){
+        acknowledge()
+        state()
+      }
+    }
+    if (!label && Date.now() - (lastSnapshot || 0) < interval) {
+      clearTimeout(timer);
+      timer = setTimeout(autoCheckpoint,interval+20 - (Date.now() - lastSnapshot));
+      confirmWebDraft()
+      return;
+    }
     verifyCapturedDrafts()
     const savedData = data();
-    const outgoing=(!label||manual) && window.NKStorage?.queueVersion();
+    const outgoing=(!label||manual) && window.NKStorage?.queueVersion(manual);
 
     const name=current().name
     saving++
@@ -180,16 +360,13 @@ declare const window:Window & typeof globalThis & {
       verifyCapturedDrafts()
       const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
       if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
-      if(delay!==0)return;
+      if(delay>0){confirmWebDraft();return}
       lastSnapshot = Date.now();
-      if(window.nkStore)await window.nkStore(id,obj);
+      if(delay===0&&window.nkStore)await window.nkStore(id,obj);
       autoWarning=false
-      if(outgoing)dispatchEvent(new Event('nkdb:version'));
-      verifyCapturedDrafts()
-      if (pending) for (const [k, revision] of pending) {
-        if (unconfirmed.get(k) === revision) {unconfirmed.delete(k); recovery.clear(k)}
-      }
-    }).finally(()=>{saving--})
+      if(delay===0&&outgoing)dispatchEvent(new Event('nkdb:version'));
+      acknowledge()
+    }).finally(()=>{saving--;state()})
     writes=task.catch(()=>{})
     return task
   }
@@ -198,7 +375,7 @@ declare const window:Window & typeof globalThis & {
   const baseline = new Map<string,string|null>();
   const readDraft = DDB.draft.load;
   function stored(k:string) {
-    return localStorage.getItem(DDB.draft.key(k));
+    return staged.has(k)?staged.get(k)!.raw:localStorage.getItem(DDB.draft.key(k));
   }
   DDB.draft.load = function(k) {
     // Capture the exact bytes that produced this editor's model. A second
@@ -214,11 +391,20 @@ declare const window:Window & typeof globalThis & {
     }
   };
 
-  const {open,create,conflict}=controller({snapshot,pending:()=>unconfirmed.size>0||failed.size>0,
+  const {open,create,conflict}=controller({leave,
     flush:()=>flush(),uid:DDB.util.uid,hasTabs:()=>!!json<string[]>('tabs',[]).length,set,tabs,
     toast:(...args)=>DDB.ui.toast(...args),stored,baseline})
 
-  const recovery=draftRecovery({id,db,kinds,t,current,readProject,create,notify:msg=>DDB.ui.toast(msg,'warn')})
+  const recovery=draftRecovery({id,db,kinds,t,current,readProject,create,
+    async recover(kind,raw){
+      if(DDB.room?.active||DDB.room?.guest||hasUnsaved()&&!isTemporary()||staged.size)throw conflictError()
+      const v=draftData(raw,t)
+      check(v)
+      if(!confirm(t('Restore and save this change?','Ripristinare e salvare la modifica?','恢复并保存这条更改？')))return false
+      stage(kind,raw);baseline.set(kind,raw);unconfirmed.set(kind,Symbol())
+      await saveLocal(t('Recovered changes','Modifiche recuperate','恢复的更改'))
+      return true
+    },notify:msg=>DDB.ui.toast(msg,'warn')})
   window.addEventListener('storage', e => {
     if (e.key === key + 'prefs') prefs();
     if (e.key === key + 'tabs') header();
@@ -254,7 +440,8 @@ declare const window:Window & typeof globalThis & {
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   window.addEventListener('beforeunload', e => {
     flush();
-    const unsaved=[...unconfirmed].some(([k,revision])=>browserCopies.get(k)!==revision)
+    if(dropping)return
+    const unsaved=staged.size||pendingNames.size||[...unconfirmed].some(([k,revision])=>browserCopies.get(k)!==revision)
     if (!unsaved && !(saving&&disk) && !failed.size && !DDB.room?.saveFailed) return;
     e.preventDefault();
     e.returnValue = true;
@@ -283,10 +470,10 @@ declare const window:Window & typeof globalThis & {
   };
   const clear = DDB.draft.clear;
   DDB.draft.clear = function(k) {
-    if(replacing||nativePending)return false
+    if(dropping||replacing||nativePending)return false
     try {
       if (conflict(k,null)) return false;
-      const ok = clear(k);
+      const ok = manualMode()?(stage(k,null),true):clear(k);
       record(k, null, ok);
       if (ok) { recovery.clear(k); baseline.set(k,null); dispatchEvent(new Event('nkdb:changed')); }
       return ok;
@@ -295,12 +482,16 @@ declare const window:Window & typeof globalThis & {
   let timer:number|undefined,
     changed = false;
   DDB.draft.save = function (k, v, initial = false) {
-    if(replacing||nativePending)return false;
+    if(dropping||replacing||nativePending)return false;
     let ok = false;
     try {
       const raw=draftRecord(k,v)
       if (conflict(k,v)) return false;
-      localStorage.setItem(DDB.draft.key(k),raw)
+      if(manualMode()){
+        if(initial)return true
+        if(content(v)===content(draftData(stored(k),t)))return true
+        stage(k,raw)
+      }else localStorage.setItem(DDB.draft.key(k),raw)
       record(k, v, true, initial,raw)
       // A read after setItem could misattribute another tab's edit to us.
       baseline.set(k,raw)
@@ -319,19 +510,20 @@ declare const window:Window & typeof globalThis & {
       );
       return false;
     }
-    alertStatus(t('Draft saved locally', 'Bozza salvata in locale', '草稿已保存在本机') + ' ' + new Date().toLocaleTimeString());
+    alertStatus(current().name);
     dispatchEvent(new Event('nkdb:changed'));
-    if(!initial&&unconfirmed.has(k)&&!DDB.room?.guest){
+    if(!initial&&(unconfirmed.has(k)||staged.has(k))&&!DDB.room?.guest){
       const raw=baseline.get(k)
       if(raw)recovery.keep(k,raw)
     }
+    if(manualMode()||initial&&!unconfirmed.size)return true
     changed = true;
     const nodes = v?.model?.entities;
     try {
       meta({ updated: Date.now(), ...(nodes ? { preview: nodes.slice(0, 8).map((n) => n.name) } : {}) });
     } catch {}
     clearTimeout(timer);
-    timer = setTimeout(autoCheckpoint, 2200);
+    timer = setTimeout(autoCheckpoint, 3200);
     return true;
   };
   setInterval(() => {
@@ -439,11 +631,10 @@ declare const window:Window & typeof globalThis & {
     flush();
     const model = DDB.room.active ? DDB.room.currentER() : get('er')?.model;
     const entries:[string,()=>unknown][] = Object.entries(all).map(([k,f])=>[f(),()=>{location.hash='#/tools/'+k;}]);
-    entries.push([t('Save version','Salva versione','保存版本'),async()=>{
-      if(DDB.room.active)await DDB.room.saveTogether();
-      else {await snapshot(new Date().toLocaleString()); DDB.ui.toast(t('Saved','Salvato','已保存'),'ok');}
+    entries.push([t('Save','Salva','保存'),async()=>{
+      await saveAll()
     }]);
-    for(const p of list()) if(!p.deleted) entries.push(['▦ '+p.name,()=>open(p.id)]);
+    for(const p of registry.projects()) if(!p.deleted) entries.push(['▦ '+p.name,()=>open(p.id)]);
     for(const kind of ['entity','relationship']) for(const node of model?.[kind==='entity'?'entities':'relationships'] || []){
       const add=(name:string,attr?:string)=>entries.push([(kind==='entity'?'▭ ':'◇ ')+name,()=>{
         WS.focusResult={kind,id:node.id,attr};
@@ -499,7 +690,7 @@ declare const window:Window & typeof globalThis & {
   );
   function tabs(){
     const saved=json<string[]>('tabs',[]);
-    return list().filter(p=>!p.deleted && (p.id===id || saved.includes(p.id)));
+    return registry.projects().filter(p=>!p.deleted && (p.id===id || saved.includes(p.id)));
   }
   function header() {
     const link = document.querySelector<HTMLElement>('#wsGo');
@@ -531,7 +722,17 @@ declare const window:Window & typeof globalThis & {
     beginModel(k:string, model:Model) { initialModels.set(k, content({model})); },
     t,
     id,
-    list, tabs, purge,
+    get dropped(){return dropping},list, tabs, purge, registry, saveLocal, saveAll,hasUnsaved,isTemporary,autoSaveEnabled,leave,
+    get workspaceId(){return registry.current()},
+    workspaceProjects:()=>registry.projects().map(p=>pendingNames.has(p.id)?{...p,name:pendingNames.get(p.id)!.to}:p),
+    renameProject(pid:string,to:string){
+      const p=registry.projects().find(p=>p.id===pid)
+      if(!p||p.deleted||!to.trim())throw conflictError()
+      if(autoSaveEnabled()&&!p.temporary){meta({name:to.trim(),updated:Date.now()},pid);dispatchEvent(new Event('nkdb:changed'))}
+      else if(to.trim()===p.name)pendingNames.delete(pid)
+      else pendingNames.set(pid,{from:p.name,to:to.trim()})
+      state()
+    },
     async editTemplates<T extends {id:string}>(entry:T|string){
       const database=await db()
       return new Promise<T[]>((resolve,reject)=>{
@@ -550,7 +751,18 @@ declare const window:Window & typeof globalThis & {
       })
     },
     kinds:Object.freeze([...kinds]),
-    readProject,
+    readProject,flushDisk,
+    mergeVersions:(pid:string,incoming:Parameters<typeof compactHistory>[0])=>historyTx(pid,rows=>{
+      const key=(v:typeof rows[number])=>JSON.stringify([v.at,v.obj])
+      const known=new Set(rows.map(key))
+      const fresh=incoming.filter(v=>!known.has(key(v)))
+      if(!fresh.length)return {}
+      rows.push(...fresh)
+      rows.sort((a,b)=>(b.at||0)-(a.at||0))
+      const retained=retain(rows)
+      if(retained!==rows)rows.splice(0,rows.length,...retained)
+      return {write:true}
+    }),
     meta,
     current,
     create,
@@ -601,7 +813,7 @@ declare const window:Window & typeof globalThis & {
       if (room.active) await room.checkpoint();
       // Guests must never replace their personal workspace with shared data.
       if (!room.guest) {
-        await snapshot(t('Before site update', 'Prima dell’aggiornamento', '网站更新前'), false);
+        if(!room.active&&hasUnsaved())await saveLocal(t('Before site update','Prima dell’aggiornamento','网站更新前'));
         if (unconfirmed.size || failed.size) throw Error('New edits while saving');
       } else if (!room.active) throw Error('Still joining');
     },
@@ -618,8 +830,7 @@ declare const window:Window & typeof globalThis & {
     try {
       if((e as CustomEvent).detail==='projects') location.hash='#/tools/projects';
       if((e as CustomEvent).detail==='save'){
-        if(DDB.room.active)await DDB.room.saveTogether();
-        else {await snapshot(new Date().toLocaleString()); DDB.ui.toast(t('Saved','Salvato','已保存'),'ok');}
+        await saveAll()
       }
       if((e as CustomEvent).detail==='export'){
         flush();
@@ -627,6 +838,12 @@ declare const window:Window & typeof globalThis & {
       }
     } catch(err){ DDB.ui.toast(String(err),'err'); }
   });
+  if(document.querySelector("#view"))window.nkSpaces=createSpaceCloud()
+  const startControls=()=>document.querySelector('#view')&&saveControls({t,save:saveAll,leave,dirty:hasUnsaved,room:()=>!!DDB.room?.active,
+    busy:()=>!!(committing||dispatching||saving),linked,failed:()=>!!(failed.size||disk?.failed||unconfirmed.has('checkpoint')),
+    name:()=>current().name})
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startControls,{once:true})
+  else startControls()
   const words = [
     ['Entity', 'Entità', '实体'],
     ['Relationship', 'Associazione', '联系'],

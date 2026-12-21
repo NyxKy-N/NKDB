@@ -3,11 +3,11 @@ import {checkSyncGraph} from './sync-graph'
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
-type Project={name:string,id:string,deleted?:boolean,deletedAt?:number}
-type Archive={data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
+type Project={name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
+type Archive={name?:string,data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
   retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
-type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
+type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string,workspaceId?:string,temporary?:boolean},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 // Old readers can attach version-specific metadata to database wrappers.
 // The public API still exposes a base64 string, but a read-modify-write
@@ -102,12 +102,12 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     if(disk?.failed)await disk.flush()
     return historyTx<number>(id,rows=>{
       const prev=rows[0],obj=row.obj!
-      if(automatic&&prev){
+      if(prev&&(automatic||row.manual&&prev.manual&&row.label===prev.label&&!row.outgoing&&!prev.outgoing)){
         const old=prev.obj
         if(old?.data&&old.name===obj.name&&(old.database||'')===obj.database&&
           kinds.every(k=>content(old.data![k])===content(obj.data![k])))return {result:-1}
         const wait=interval-(Date.now()-(prev.at||0))
-        if(wait>0&&wait<=interval)return {result:wait}
+        if(automatic&&wait>0&&wait<=interval)return {result:wait}
       }
       row.at=Date.now()
       rows.unshift(row)
@@ -200,7 +200,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
             database:database.result ? base64(database.result) : ''};
           previousProject=before
           if(expected && (!valid() || hooks.busy() || hooks.failed() ||
-            before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
+            (expected.name!==undefined&&expected.name!==before.name)||before.database!==expected.database || JSON.stringify(data)!==JSON.stringify(expected.data)))
             throw Object.assign(Error('Draft changed'),{status:412});
           // Never let an old editor's pagehide handler re-save its stale model.
           if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route||'')) hooks.replacing(true);
@@ -214,7 +214,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
             writes.push([k,old[i],next[i]]);
           });
           const previous = storage.getItem(key+'projects');
-          meta({updated:at, preview:obj.data.er?.model?.entities?.slice(0,8).map(e => e.name) || []},pid);
+          meta({updated:at,...(expected&&!hooks.manual&&typeof obj.name==='string'&&obj.name.trim()?{name:obj.name.trim()}:{}), preview:obj.data.er?.model?.entities?.slice(0,8).map(e => e.name) || []},pid);
           writes.push([key+'projects',previous,storage.getItem(key+'projects')]);
         } catch(e) { error=e; tx.abort(); }
       };
@@ -281,27 +281,24 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     }
   }
   type Draft={model?:unknown,tables?:unknown}
-  function controller({snapshot,pending,flush,uid,hasTabs,set,tabs,toast,stored,baseline}:{
-    snapshot:(label:string,manual:boolean)=>Promise<void>,pending:()=>boolean,flush:()=>void,uid:(type:string)=>string,
+  function controller({leave,flush,uid,hasTabs,set,tabs,toast,stored,baseline}:{
+    leave:()=>Promise<boolean>,flush:()=>void,uid:(type:string)=>string,
     hasTabs:()=>boolean,set:(key:string,data:unknown)=>void,tabs:()=>Project[],toast:(msg:string,kind:string)=>void,
     stored:(k:string)=>string|null,baseline:Map<string,string|null>}){
     const forks=new Map<string,{id:string,content:string,raw:string}>()
-    async function open(pid:string, route = 'er') {
+    async function canLeave() {
       if (
         document.querySelector('[data-act=live][data-host]') &&
         !confirm(t('Leave collaboration?', 'Uscire dalla collaborazione?', '离开协作房间？'))
       )
         return;
       flush();
-      if (pending()) {
-        try {
-          await snapshot(t('Before switching projects', 'Prima di cambiare progetto', '切换项目前'), false);
-          if (pending()) return;
-        } catch {
-          toast(t('Save failed. Export before switching.', 'Salvataggio fallito. Esporta prima di cambiare progetto.', '保存失败，请先导出再切换项目。'), 'err');
-          return;
-        }
-      }
+      return leave()
+    }
+    async function open(pid:string, route = 'er') {
+      if(await canLeave())await navigate(pid,route)
+    }
+    async function navigate(pid:string,route:string){
       if(!list().some(p=>p.id===pid&&!p.deleted))throw Error(t('Project unavailable','Progetto non disponibile','项目不可用'))
       sessionStorage.setItem(key + 'project', pid);
       set('current', pid);
@@ -313,9 +310,12 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       if (u.href === location.href) location.reload();
       else location.replace(u.href);
     }
-    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string) {
+    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string,opts:{workspaceId?:string,temporary?:boolean}={}) {
       if (!name?.trim()) return;
       check(obj);
+      // A cancelled switch must not leave an empty draft in the destination.
+      const firstOpen=!!route&&opts.temporary
+      if(firstOpen&&!await canLeave())return
       const pid=uid('project'),at=Date.now()
       const drafts=new Map<string,string>(),attachments=new Map<string,unknown>()
       for(const kind of kinds)if(obj.data?.[kind]){
@@ -337,7 +337,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
             storage.setItem(target,value)
             written.push(target)
           }
-          meta({name:name.trim(),updated:at,...(migration?{migration}:{}),
+          meta({name:name.trim(),updated:at,...opts,...(migration?{migration}:{}),
             preview:obj.data?.er?.model?.entities?.slice(0,8).map(e=>e.name)},pid)
         }catch(error){
           for(const target of written)if(storage.getItem(target)===drafts.get(target))storage.removeItem(target)
@@ -362,7 +362,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         }
       }else publish()
       if(disk)await disk.flush([...attachments.keys()])
-      if (route) await open(pid, route);
+      if (route) await (firstOpen?navigate:open)(pid, route);
       return pid;
     }
     function conflict(k:string,value:Draft|null) {

@@ -30,6 +30,13 @@ with sync_playwright() as pw:
         assert before==brand.evaluate('el=>getComputedStyle(el).color')
         assert brand.locator('em').evaluate('el=>getComputedStyle(el).color')!=before
         page.evaluate('window.projectsRef=document.querySelector(".ws-shell")')
+        # The portal uses the live, inert workspace, including its toolbar CSS.
+        dimensions="""()=>[...document.querySelectorAll('.nk-project-actions > button,.nk-export summary,.nk-project-actions [data-do=erReport]')]
+          .filter(b=>b.offsetWidth).map(b=>[b.textContent,b.offsetWidth,b.offsetHeight,getComputedStyle(b).font,getComputedStyle(b).padding])"""
+        assert page.evaluate("document.documentElement.hasAttribute('data-nk-motion')")
+        preview=page.evaluate(dimensions)
+        assert preview and len(set(b[2] for b in preview))==1,preview
+        assert len(set(tuple(b[3:]) for b in preview))==1,preview
         for d in [0,.45,.2,.9]:
             f.evaluate("d=>lenis.scrollTo(dock.offsetTop+d*(dock.offsetHeight-innerHeight),{immediate:true})",d)
             assert page.evaluate("document.querySelector('#view').inert")
@@ -37,6 +44,8 @@ with sync_playwright() as pw:
         page.wait_for_url('**/#/tools/projects')
         assert page.evaluate("window.projectsRef===document.querySelector('.ws-shell') && !document.querySelector('#view').inert")
         assert len(page.frames)==1
+        assert page.evaluate(dimensions)==preview
+        assert page.evaluate("!document.querySelector('#view').style.transform")
         page.go_back()
         landing.locator('#intro.active').wait_for()
         assert landing.locator('select').input_value()=='IT'
@@ -44,8 +53,10 @@ with sync_playwright() as pw:
         landing.locator('header .pill').click()
         page.locator('#sort').wait_for()
         page.goto(base+'#/classic')
-        page.locator('.ah-word').wait_for()
+        landing.locator('#intro.active').wait_for()
+        assert page.url.endswith('#/') and page.locator('.ah-word').count()==0
+        assert page.evaluate("!performance.getEntriesByType('resource').some(e=>e.name.includes('home-alt'))")
         assert not errors,errors
-        print('PASS',w,'language, footer, reversal, stable project identity, back, links and classic')
+        print('PASS',w,'language, footer, reversal, stable project identity, back, links and old bookmark redirect')
         page.close()
     browser.close()

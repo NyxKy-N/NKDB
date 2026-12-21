@@ -8,7 +8,7 @@ html[data-nk-motion] .dd-nav-pill .ddq-tool::after{content:none!important}
 html[data-nk-motion] .dd-nav-pill .ddq{gap:0}
 html[data-nk-motion] .tool-bar{gap:7px;align-items:center;padding:9px 16px}
 html[data-nk-motion] .tool-bar .sep{flex:0 0 1px;height:20px;margin-inline:5px;background:var(--line)}
-html[data-nk-motion] .tool-bar :is(.btn,.nk-layout-open){border-radius:9px;min-height:34px}
+html[data-nk-motion] .tool-bar :is(.btn,.nk-layout-open){border-radius:var(--nk-radius);min-height:var(--nk-compact)}
 html[data-nk-motion] .tool-title{margin-inline-end:6px;gap:8px}
 html[data-nk-motion] .tool-left .panel-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 html[data-nk-motion] .tool-left .panel-title .hint{margin:0;font:500 11px/1.45 var(--sans,system-ui)}
@@ -16,37 +16,37 @@ html[data-nk-motion] .tool-left .panel-body{padding:var(--nk-pad)}
 html[data-nk-motion] .tool-right .insp-section{padding:var(--nk-pad) 0}
 html[data-nk-motion] .tool-right .insp-section:last-child{border-bottom:0}
 html[data-nk-motion] .tool-right .insp-empty{padding:22px 10px 16px;line-height:1.55}
-html[data-nk-motion] .tool-right .tabbar{display:flex;gap:4px;padding:4px;border-radius:12px}
-html[data-nk-motion] .tool-right .tabbar .tab:not([hidden]){flex:1 1 auto;min-width:0;margin:0;padding:8px;border-radius:8px}
+html[data-nk-motion] .tool-right .tabbar{display:flex;gap:4px;padding:4px;border-radius:var(--nk-menu)}
+html[data-nk-motion] .tool-right .tabbar .tab:not([hidden]){flex:1 1 auto;min-width:0;margin:0;padding:8px;border-radius:var(--nk-radius)}
 .nk-tool-help{padding:var(--nk-pad);font-size:13px}
 .nk-tool-help summary{cursor:pointer;font-weight:600;color:var(--ink-2)}
 .nk-tool-help[open] summary{margin-bottom:10px}
 .nk-fit-frame{display:inline-block;width:13px;height:13px;vertical-align:middle;border:1.6px solid currentColor;border-radius:2px;box-sizing:border-box;mask:linear-gradient(to right,#000 4px,transparent 4px calc(100% - 4px),#000 0),linear-gradient(to bottom,#000 4px,transparent 4px calc(100% - 4px),#000 0);mask-composite:intersect}
-html[data-nk-motion] .tr-pane-head{padding:12px var(--nk-pad);gap:10px;align-items:center}
+html[data-nk-motion] .tr-pane-head{padding:12px var(--nk-pad);gap:var(--nk-control-gap);align-items:center}
 html[data-nk-motion] .tr-table-list{padding:var(--nk-pad)}
 html[data-nk-motion] .ws-shell>section>header{margin-bottom:var(--nk-gap)}
 html[data-nk-motion] .ws-shell>section>header h1{margin-top:5px}
 html[data-nk-motion] .ws-shell aside hr{margin-block:14px}
-html[data-nk-motion] .ws-shell main .ws-row{gap:8px;align-items:center}
+html[data-nk-motion] .ws-shell main .ws-row{gap:var(--nk-control-gap);align-items:center}
 html[data-nk-motion] .ws-shell main>.nk-project-actions{padding-bottom:var(--nk-gap);margin:0 0 var(--nk-gap);border-bottom:1px solid var(--line)}
 html[data-nk-motion] .nk-project-actions>.ws-er-import{display:contents}
 html[data-nk-motion] .nk-project-actions>.ws-fold{flex:0 0 auto}
-html[data-nk-motion] .nk-project-actions>.ws-fold summary{display:flex;justify-content:space-between;gap:10px}
-html[data-nk-motion] .ws-shell .ws-cards article{border-radius:16px;box-shadow:none;padding:16px}
+html[data-nk-motion] .nk-project-actions>.ws-fold summary{display:flex;justify-content:space-between;gap:var(--nk-control-gap)}
+html[data-nk-motion] .ws-shell .ws-cards article{border-radius:var(--nk-card);box-shadow:none;padding:16px}
 html[data-nk-motion] .ws-shell .ws-cards article .ws-row{flex-wrap:wrap}
 html[data-nk-motion] .ws-shell .ws-cards article h2{margin-block:6px 12px}
 html[data-nk-motion] .ws-shell .ws-cards article .ws-versions{padding-top:12px;margin-top:12px}
 html[data-nk-motion] .ws-shell main>.ws-er-import{margin-bottom:8px;padding:0;border:0;background:transparent;gap:12px}
-.nk-paper-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:var(--nk-pad) 0}
-.nk-paper-grid .ws-labeled{margin:0;display:grid;gap:7px;min-width:0}
+.nk-paper-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--nk-group-gap);padding:var(--nk-pad) 0}
+.nk-paper-grid .ws-labeled{margin:0;display:grid;gap:var(--nk-field-gap);min-width:0}
 html[data-nk-motion] .ws-shell .nk-paper-grid :is(input,select){width:100%;margin:0;min-width:0;max-width:none;box-sizing:border-box}
-html[data-nk-motion] .ws-shell .nk-paper-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 24px;justify-content:flex-end}
+html[data-nk-motion] .ws-shell .nk-paper-actions{display:flex;gap:var(--nk-control-gap);flex-wrap:wrap;margin:16px 0 24px;justify-content:flex-end}
 html[data-nk-motion] .workspace-prefs>details,html[data-nk-motion] .workspace-prefs>section{padding-block:14px}
-html[data-nk-motion] .workspace-prefs>.ws-row{align-items:center;gap:10px}
+html[data-nk-motion] .workspace-prefs>.ws-row{align-items:center;gap:var(--nk-control-gap)}
 html[data-nk-motion] .workspace-prefs .ws-toggle{min-width:0}
-html[data-nk-motion] .check-list .check-item{gap:9px;align-items:flex-start;padding:12px 10px;border-radius:10px}
+html[data-nk-motion] .check-list .check-item{gap:9px;align-items:flex-start;padding:12px 10px;border-radius:var(--nk-radius)}
 html[data-nk-motion] .check-list .cmsg{overflow-wrap:anywhere;line-height:1.55;flex:1;min-width:0}
-html[data-nk-motion] .check-list .cgo{cursor:pointer;flex:none;font:inherit;font-weight:600;font-size:12px;border:1px solid var(--line);border-radius:7px;padding:4px 7px;background:var(--panel);color:var(--ink)}
+html[data-nk-motion] .check-list .cgo{cursor:pointer;flex:none;font:inherit;font-weight:600;font-size:var(--nk-ui-small);min-height:var(--nk-compact);border:1px solid var(--line);border-radius:var(--nk-radius);padding:4px 7px;background:var(--panel);color:var(--ink)}
 html[data-nk-motion] .check-list .cgo:hover{color:var(--accent);border-color:currentColor}
 .nk-resolution{display:block;color:var(--ink-2);font-size:12px;margin-top:6px;line-height:1.5}
 @media(min-width:1050px){
@@ -90,10 +90,10 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
   html[data-nk-details] #cloud-state[aria-busy=true]::before{animation:nk-cloud-activity 950ms linear infinite}
 }
 @keyframes nk-cloud-activity{to{transform:rotate(360deg)}}
-.nk-perf{position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;contain:layout paint;border:1px solid var(--border-strong);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:14px;font:500 13px/1.5 var(--sans,system-ui)}
+.nk-perf{position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;contain:layout paint;border:1px solid var(--border-strong);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:var(--nk-group-gap);font:500 var(--nk-ui-small)/1.5 var(--sans,system-ui)}
 .nk-perf-left{right:auto;left:16px}
-.nk-perf header{display:flex;align-items:center;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.nk-perf header strong{margin-right:auto;font-size:15px}
+.nk-perf header{display:flex;flex-wrap:wrap;align-items:center;gap:var(--nk-control-gap);padding-bottom:10px;border-bottom:1px solid var(--line)}
+.nk-perf header strong{margin-right:auto;font-size:var(--nk-ui-heading)}
 .nk-perf dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:12px 0 0}
 .nk-perf dt{color:var(--ink-2)}
 .nk-perf dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
@@ -115,5 +115,85 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
 @media (forced-colors:active) {
   html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :focus-visible {
     outline: 2px solid Highlight !important;
+  }
+}
+
+/* Keep the icon on the physical panel edge even when the docks trade sides. */
+@media screen {
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle[data-side] {
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    width:36px!important;height:36px!important;min-width:36px!important;padding:0!important;
+    border-radius:12px!important;color:var(--ink-2)!important;cursor:pointer;
+    touch-action:manipulation;user-select:none;
+  }
+  .side-toggle .side-caption {display:none}
+  .side-toggle .side-glyph {
+    position:relative;display:block;flex:none;width:20px;height:16px;
+    border:1.6px solid currentColor;border-radius:4px;box-sizing:border-box;
+  }
+  .side-toggle > span {pointer-events:none}
+  .side-glyph::before,.side-glyph::after {content:"";position:absolute}
+  .side-glyph::before {
+    inset:0 auto 0 0;width:5px;border-right:1.5px solid currentColor;
+    border-radius:2px 0 0 2px;background:color-mix(in srgb,currentColor 18%,transparent);
+  }
+  .side-glyph::after {
+    width:5px;height:5px;left:calc(50% + 1px);top:50%;
+    border:solid currentColor;border-width:0 0 1.6px 1.6px;
+    transform:translateY(-50%) rotate(45deg);
+  }
+  .side-toggle[aria-expanded=false] .side-glyph::after {transform:translate(-3px,-50%) scaleX(-1) rotate(45deg)}
+  .side-toggle[aria-expanded=false] .side-glyph::before {width:2px;background:currentColor}
+  .nk-dock:not(.nk-swapped) .st-right .side-glyph,.nk-swapped .st-left .side-glyph {transform:scaleX(-1)}
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle:is([aria-expanded=false],:focus-visible,:active) {
+    color:var(--accent)!important;
+  }
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle:focus-visible {
+    outline:2px solid currentColor!important;outline-offset:2px;
+  }
+}
+@media screen and (hover:hover) {
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle[data-side]:hover {
+    color:var(--accent)!important;
+    background:color-mix(in srgb,var(--accent) 10%,var(--panel))!important;
+    border-color:color-mix(in srgb,var(--accent) 40%,var(--border))!important;
+  }
+}
+@media screen and (max-width:1024px),screen and (pointer:coarse) {
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle[data-side] {
+    width:44px!important;height:44px!important;min-width:44px!important;border-radius:14px!important;
+  }
+}
+@media screen and (min-width:641px) and (max-width:1024px) {
+  /* Follow the open drawer outside its scrollable header. */
+  @media (prefers-reduced-motion:no-preference) {
+    html:is([data-nk-motion=full],[data-nk-motion=balanced]):not([data-room-static="1"]) .nk-dock .side-toggles .side-toggle {
+      transition:translate var(--nk-normal) var(--nk-ease),color var(--nk-quick),border-color var(--nk-quick);
+    }
+  }
+  .nk-dock.tool-body {--drawer-w:min(78vw,340px)}
+  .nk-dock.tool-body > :is(.tool-left,.tool-right) {width:var(--drawer-w)}
+  .nk-dock .side-toggles .st-left[aria-expanded=true] {translate:calc(var(--drawer-w) - 10px) 0}
+  .nk-dock .side-toggles .st-right[aria-expanded=true] {translate:calc(10px - var(--drawer-w)) 0}
+}
+@media screen and (max-width:640px) {
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle[data-side] {
+    width:auto!important;padding:0 12px!important;height:46px!important;
+  }
+  .side-toggle .side-caption {display:inline}
+  .side-toggle.st-right {flex-direction:row-reverse}
+  html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle[aria-expanded=true] {
+    color:var(--accent)!important;background:color-mix(in srgb,var(--accent) 12%,var(--panel))!important;
+    border-color:currentColor!important;
+  }
+  /* The operator strip needs to scroll between the two controls in all locales. */
+  html body .tool .tool-canvas:has(.m-quick) .side-caption {display:none}
+  html[data-theme] body .tool .tool-canvas .m-quick {
+    left:62px!important;right:62px!important;max-width:none!important;
+  }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  html:is([data-nk-motion=full],[data-nk-motion=balanced]):not([data-room-static="1"]) .side-glyph::before {
+    transition:width var(--nk-normal) var(--nk-ease),background-color var(--nk-quick);
   }
 }

@@ -3,7 +3,7 @@ import type {Translate} from './projects'
 type Bindings=Record<string,string>
 declare const WS:{
   t:Translate,json<T>(key:string,fallback:T):T,set(key:string,value:unknown):void,
-  modules:Record<string,()=>string>,syncSnapshot():Promise<{name:string}>,manualSave():Promise<boolean|undefined>
+  modules:Record<string,()=>string>,syncSnapshot():Promise<{name:string}>,saveAll():Promise<boolean>
 }
 const editors={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
 declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<void>},ui:{toast(s:string,k?:string):void},io:{download(n:string,s:string,m:string):void}}
@@ -92,8 +92,7 @@ async function project(action:string){
   const t=WS.t
   try{
     if(action==='save'){
-      if(DDB.room.active)await DDB.room.saveTogether()
-      else if(await WS.manualSave())DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
+      await WS.saveAll()
       return
     }
     // A guest's draft store belongs to their private workspace, never to this room.
@@ -104,7 +103,7 @@ async function project(action:string){
 }
 function execute(root:HTMLElement,tool:string,action:string){
   if(action==='present'){document.documentElement.classList.toggle('ws-focus');return}
-  if(action==='save-as'||tool==='translater'&&action==='save'){void project(action);return}
+  if(action==='save-as'||action==='save'){void project(action);return}
   const run=bound.get(root)?.[action]
   if(run){run();return}
   const selector=action==='left'||action==='right'?'.side-toggle[data-side="'+action+'"]':

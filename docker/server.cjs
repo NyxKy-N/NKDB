@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const { join, resolve, extname } = require('node:path');
 const { timingSafeEqual, randomUUID, createHash, createHmac } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
+const workspace = require('./workspace.cjs');
 const root = resolve(process.env.WEB_ROOT || '/srv/deepdb'),
   data = resolve(process.env.NKDB_DATA_ROOT || process.env.DATA_ROOT || '/data');
 if (process.env.NKDB_DATA_ROOT && process.env.DATA_ROOT && data !== resolve(process.env.DATA_ROOT))
@@ -68,6 +69,13 @@ async function api(req, res, id) {
     );
   }
   res.setHeader('X-NKDB-Sync','1');
+  const space = req.headers['x-nkdb-space'] === '1' ? workspace(id) : null;
+  if (req.headers['x-nkdb-space'] !== undefined && !space) return res.writeHead(400).end();
+  if (space) {
+    res.setHeader('X-NKDB-Space', '1');
+    if (['PUT', 'POST'].includes(req.method) && !space.accepts(req.headers))
+      return res.writeHead(428).end();
+  }
   if(req.method==='DELETE'){
     // Only checkpoints are removable. Never allow deletion of a workspace
     // or an index, even if an old project happens to use this name.
@@ -86,8 +94,8 @@ async function api(req, res, id) {
     return res.writeHead(204).end();
   }
   if (dav && !id && req.method !== 'GET') return res.writeHead(405).end();
-  if (dav && req.method === 'GET') return dav(req, res, id);
-  const dir = join(data, id);
+  if (dav && req.method === 'GET') return dav(req, res, id, undefined, space);
+  const dir = space ? join(data, '.workspaces', id) : join(data, id);
   if (req.method === 'GET') {
     const files = (await fs.readdir(dir))
       .filter((n) => n.endsWith('.json'))
@@ -101,7 +109,12 @@ async function api(req, res, id) {
     res.setHeader('ETag', '"' + files[0] + '"');
     if (req.headers['if-none-match'] === res.getHeader('ETag')) return res.writeHead(304).end();
     if (req.headers['if-match'] && req.headers['if-match'] !== res.getHeader('ETag')) return res.writeHead(412).end();
-    res.end(await fs.readFile(join(dir, files[0])));
+    const bytes = await fs.readFile(join(dir, files[0]));
+    if (space) {
+      if (bytes.length > space.limit) return res.writeHead(413).end();
+      space.parse(bytes);
+    }
+    res.end(bytes);
     return;
   }
   if (req.method !== 'POST' && !(dav && req.method === 'PUT')) {
@@ -116,22 +129,26 @@ async function api(req, res, id) {
   let size = 0;
   for await (const buf of req) {
     size += buf.length;
-    if (size > 32 * 1024 * 1024) {
+    if (size > (space?.limit ?? 32 * 1024 * 1024)) {
       res.writeHead(413).end();
       return;
     }
     chunks.push(buf);
   }
   const body = Buffer.concat(chunks);
+  let next;
   try {
-    const o = JSON.parse(body);
-    const plain = o.format === 'deepDB/2' && typeof o.data === 'object' && !Array.isArray(o.data);
-    if (!o.data || (!plain && !Array.isArray(o.iv))) throw Error();
+    if (space) next = space.parse(body);
+    else {
+      const o = JSON.parse(body);
+      const plain = o.format === 'deepDB/2' && typeof o.data === 'object' && !Array.isArray(o.data);
+      if (!o.data || (!plain && !Array.isArray(o.iv))) throw Error();
+    }
   } catch {
     res.writeHead(400).end();
     return;
   }
-  if (dav) return dav(req, res, id, body);
+  if (dav) return dav(req, res, id, body, space, next);
   await fs.mkdir(dir, { recursive: true });
   const existing = (await fs.readdir(dir)).filter(n => n.endsWith('.json')).sort();
   const current = existing.at(-1);
@@ -140,6 +157,8 @@ async function api(req, res, id) {
       (req.headers['if-match'] && (!current || req.headers['if-match'] !== '"' + current + '"')))
   )
     return res.writeHead(412).end();
+  if (space && current && !space.follows(space.parse(await fs.readFile(join(dir, current))), next))
+    return res.writeHead(409).end();
   const ts = Math.max(Date.now(), (parseInt(current, 10) || 0) + 1);
   const name = ts + '-' + randomUUID();
   const path = join(dir, name);

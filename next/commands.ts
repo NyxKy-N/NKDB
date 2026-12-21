@@ -12,7 +12,7 @@ type Item={id:string,name:string}
 type Services<K extends string>={[key in K]:Action}
 type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'delNode'|'addAttribute'|'addAttributeFromSelection'|'delAttribute'|'addChild'|'delChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
   state:ERState,drawEdges:()=>void
-  live:{toggle:()=>void,stop:()=>void},resetLayout:()=>void
+  live:{toggle:()=>void,active:boolean},applySample?:(model:ERModel)=>void,resetLayout:()=>void
   sampleModel?:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
   schemaTextOf?:(schema:Schema)=>string,schemaSqlOf?:(schema:Schema)=>string,fileBaseName:()=>string
   addEntity:(options:{focusName:boolean})=>void,getEntity:(id:string)=>Entity|undefined
@@ -48,8 +48,10 @@ function er(act:string,btn:HTMLElement,services:Er){
     const {fileBaseName, sampleModel, schemaSqlOf, schemaTextOf}=services
     switch(act){
       case 'sample':
-        live.stop(); resetLayout();
-        if(!sampleModel)break;state.model = sampleModel();
+        if(!sampleModel)break;
+        if(live.active)return services.applySample?.(sampleModel())
+        resetLayout();
+        state.model = sampleModel();
         state.selected = null; state.selectedAttr = null;
         autoLayout();
         history.reset();
@@ -121,14 +123,14 @@ function er(act:string,btn:HTMLElement,services:Er){
     case 'set-min':
     case 'set-max': {
       const rel = getRel(d.relId);
-      if (!rel) break;
-      const part = rel.participants.find(function (x) { return x.id === d.pid; });
-      if (!part) break;
-      if (act === 'set-min') part.min = d.v === '1' ? 1 : 0;
+      const part = rel?.participants.find(x=>x.id===d.pid);
+      if (!part) { hideEdgeMenu(false); break; }
+      const field = act === 'set-min' ? 'min' : 'max';
+      if (String(part[field]) === d.v) break;
+      if (field === 'min') part.min = d.v === '1' ? 1 : 0;
       else part.max = d.v === 'N' ? 'N' : '1';
       commitChange();
-      refresh({ keepInspector: true });
-      hideEdgeMenu(true);
+      refresh();
       break;
     }
     case 'set-isa': {

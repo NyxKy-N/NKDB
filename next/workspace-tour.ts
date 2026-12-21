@@ -18,12 +18,12 @@ export function workspaceTour(t:Translate,replay=false){
   const steps=[
     ['[data-do=new]',t('Your first project','Il tuo primo progetto','创建第一个项目'),
       t('Name a new project here, or choose Import to open a saved file.','Dai un nome al progetto oppure scegli Importa per aprire un file esistente.','点击「新建项目」并命名。已有项目文件时，选择旁边的「导入」。')],
-    ['[data-do=resume]',t('Start with designER','Inizia con designER','从 designER 开始'),
-      t('Continue opens the editor. Add an entity, double-click its name, then select it to add attributes.','Continua apre l’editor. Aggiungi un’entità, fai doppio clic sul nome e selezionala per aggiungere attributi.','点击「继续编辑」打开编辑器。添加实体，双击改名，选中实体后就可以添加属性。')],
+    ['.nk-workspace-bar button',t('Workspaces','Workspace','工作区'),
+      t('Group projects here. Each workspace has its own auto-save setting.','Raggruppa i progetti. Ogni workspace ha il proprio salvataggio automatico.','在这里分组管理项目，每个工作区单独设置自动保存。')],
     ['.ws-shell aside a[href="#/tools/er"]',t('Four tools, one project','Quattro strumenti, un progetto','在同一项目中切换工具'),
       t('Model in designER, build tables in translatER, design documents in noER and draw query trees in designQT.','Disegna in designER, crea tabelle in translatER, documenti in noER e alberi di interrogazione in designQT.','designER 绘制 ER 图，translatER 建关系表，noER 设计文档，designQT 绘制查询树。')],
-    ['[data-do=snap]',t('Keep a version','Salva una versione','保存与恢复'),
-      t('Save a version before a big change. Open Save history on the project card to compare or restore it.','Salva una versione prima di una modifica. Nella scheda apri Cronologia salvataggi per confrontarla o ripristinarla.','大改之前先点「保存版本」。展开项目卡片上的「保存历史」，可以比对或恢复。')],
+    ['#nk-save',t('Keep a version','Salva una versione','保存与恢复'),
+      t('Save a new project once to enable auto-save. Open Save history on the project card to compare or restore it.','Salva un nuovo progetto prima di usare il salvataggio automatico. Nella scheda apri Cronologia salvataggi per confrontarla o ripristinarla.','首次保存后，项目才会跟随工作区自动保存。展开项目卡片上的「保存历史」，可以比对或恢复。')],
     ['.nk-project-actions .ws-fold summary',t('Take a copy with you','Porta con te una copia','导出一份备份'),
       t('Export project downloads a file you can import on another device. Replay this tour in Settings under How to use.','Esporta progetto salva un file da importare su un altro dispositivo. Ritrovi il percorso in Impostazioni, Guida all’uso.','选择「导出项目」，把文件带到其他设备上导入。设置中的「使用指南」可以重新播放本教学。')]
   ]
@@ -76,7 +76,7 @@ export function workspaceTour(t:Translate,replay=false){
     const x=fit(r.left+r.width/2-w/2,innerWidth-w)
     let y=fit(r.bottom+pad+h<=innerHeight-pad?r.bottom+pad:r.top-h-pad,innerHeight-h)
     if(y<r.bottom&&y+h>r.top&&r.top+r.height/2<innerHeight/2)y=fit(r.bottom+pad,innerHeight-h)
-    const dest={x,y,w,h,r:16+(w-290)*.05,depth:10+h*.022}
+    const dest={x,y,w,h,r:22+(w-290)*.035,depth:10+h*.022}
     const focus={x:r.left-4,y:r.top-4,w:r.width+8,h:r.height+8,r:(parseFloat(getComputedStyle(target).borderRadius)||6)+4,depth:0}
     goal=focus
     destination=dest

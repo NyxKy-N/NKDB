@@ -5,13 +5,18 @@ from playwright.sync_api import sync_playwright
 base = os.environ["TEST_URL"]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome")
-    for start, button in (("#/classic", "[data-alt-settings]"), ("#/about", "[data-hdr-settings]")):
+    for start in ("#/classic", "#/about"):
         page = browser.new_page(service_workers="block")
         page.set_default_timeout(12000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(base+start)
-        page.locator(button).first.evaluate("b=>b.click()")
+        if start=="#/classic":
+            page.frame_locator('#nk-landing').locator('#intro.active').wait_for()
+            page.locator('#nk-welcome footer button:last-child').click()
+            page.frame_locator('#nk-landing').locator('footer [href$="#/tools/settings"]').evaluate("a=>a.click()")
+        else:
+            page.locator("[data-hdr-settings]").first.evaluate("b=>b.click()")
         page.locator(".workspace-prefs [data-pref=contrast]").wait_for(state="attached")
         page.keyboard.press("Escape")
         page.locator(".workspace-prefs").wait_for(state="hidden")

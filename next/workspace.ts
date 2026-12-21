@@ -10,7 +10,7 @@ function workspace(root:HTMLElement,key:string,menu:Module[],name:string,version
   // the old main element and its listeners on project or language changes.
   render(h('div',{class:'ws-shell'},[
     h('aside',[
-      h('a',{class:'ws-logo',href:href('projects')},['NKDB ',h('small',version)]),
+      h('div',{class:'ws-logo'},['NKDB ',h('small',version)]),
       ...menu.map(([m,label],i)=>h('a',{key:m,href:href(m),class:m===key?'current':undefined,
         'aria-current':m===key?'page':undefined},[h('small',String(i+1).padStart(2,'0')),' '+label])),
       h('hr'),...tools.map(([m,label])=>h('a',{key:m,href:href(m)},label))
@@ -36,11 +36,12 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
   const fold=(title:string,content:VNodeChild[])=>h('details',{class:'ws-fold'},[h('summary',title),...content])
   const trash=t('Trash','Cestino','回收站')
   render(h(Fragment,null,[
-    h('div',{class:'ws-row nk-project-actions'},[button('resume',t('Continue','Continua','继续编辑'),true),
+    h('div',{class:'nk-workspace-bar'}),
+    h('div',{class:'ws-row nk-project-actions'},[
       button('new','＋ '+t('New project','Nuovo progetto','新建项目')),
       __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
-      h('span',{class:'ws-er-import'},[button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告'))]),
+      button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告')),
       h('details',{class:'ws-fold nk-export',
         onToggle:(e:Event)=>{
           const menu=e.currentTarget as HTMLDetailsElement
@@ -65,7 +66,6 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
         h('div',{class:'nk-export-options',onClick:(e:MouseEvent)=>{
           if((e.target as HTMLElement).closest('button'))((e.currentTarget as HTMLElement).parentElement as HTMLDetailsElement).open=false
         }},[button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出'))])]),
-      button('snap',t('Save version','Salva versione','保存版本')),
       desktop?null:button('install',t('Install / Offline','Installa / Offline','安装与离线'))]),
     h('div',{class:'ws-tabs'}),
     row(h('input',{id:'query',placeholder:t('Search name or folder','Cerca nome o cartella','搜索名称或文件夹')}),
@@ -74,13 +74,13 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
       ]),
       h('select',{id:'sort','aria-label':t('Sort','Ordina','排序')},[
         h('option',{value:'recent'},t('Recent','Recenti','最近')),h('option','A–Z'),h('option','★'),
-        h('option',{value:'manual'},t('Custom order','Ordine personalizzato','自定义排序')),h('option',{value:'trash'},trash)
+        h('option',{value:'manual'},t('Custom order','Ordine personalizzato','自定义排序')),h('option',{value:'trash',hidden:true},trash)
       ]),button('showtrash',trash)),
-    h('div',{id:'trash-info'}),h('small',{'data-order-status':'',role:'status',hidden:true}),h('div',{class:'ws-cards'}),
+    h('div',{class:'nk-bulk'}),h('div',{id:'trash-info'}),h('small',{'data-order-status':'',role:'status',hidden:true}),h('div',{class:'ws-cards'}),
     fold(t('Private server','Server privato','私人服务器'),[
-      h('p',t('One workspace contains ER, relational, NoSQL and algebra data. Connect opens a separate local workspace. Only this workspace syncs.',
-        'Un workspace contiene ER, schema relazionale, NoSQL e algebra. Collega apre uno spazio locale separato. Si sincronizza solo questo workspace, non l’intero sito.',
-        '每个工作区包含 ER、关系模式、NoSQL 和代数。连接会打开独立的本地工作区。仅同步当前工作区，不会同步整个站点。')),
+      h('p',t('Connect opens a local copy. Only the linked project and its four tools are shared.',
+        'Collega apre una copia locale. Solo il progetto collegato e i quattro strumenti vengono condivisi.',
+        '连接后打开本地副本，仅共享所连接的项目及其四个工具。')),
       h('div',{class:'ws-private'},[
         h('label',[t('Endpoint','Indirizzo','服务器地址'),h('input',{id:'server',value:endpoint})]),
         h('label',[t('Token','Token','令牌'),h('input',{id:'token',type:'password',autocomplete:'off',spellcheck:false})]),

@@ -81,7 +81,7 @@ choose(0);selectStep(0)
 // The gallery is hosted in an iframe. GitHub only allows top-level navigation.
 // Windows has two installers, so leave the edition choice on the release page.
 const releases='https://github.com/NyxKy-N/NKDB/releases/'
-const version=document.documentElement.dataset.version||'4.0.1'
+const version=document.documentElement.dataset.version||'4.0.2'
 for(const [platform,artifact] of [['Windows',''],['macOS','macOS-Universal.zip'],['Docker','docker-linux-amd64.tar.gz']]){
  const a=make('a',$('#downloads'))
  a.href=releases+(artifact?'download/v'+version+'/NKDB-'+version+'-'+artifact:'tag/v'+version)

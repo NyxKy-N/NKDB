@@ -1,0 +1,271 @@
+import {h,render,ref,type VNodeChild} from 'vue'
+import {syncError} from './recovery-policy'
+import type {Input} from './space-transport'
+import {owner,type Catalogue} from './workspace-state'
+import type {Translate,Project} from './projects'
+type Pack={name:string,history?:unknown[],data:Record<string,unknown>,database?:string}
+declare const WS:{
+  list:()=>Project[],id:string,t:Translate,registry:Catalogue,workspaceProjects:()=>Project[],autoSaveEnabled:()=>boolean,
+  saveLocal:()=>Promise<void>,ask:(prompt:string,init?:string)=>Promise<string|null>,hasUnsaved:()=>boolean,saveAll:()=>Promise<boolean>,leave:()=>Promise<boolean>,
+  open:(pid:string,route:string)=>Promise<void>,renameProject:(pid:string,value:string)=>void,
+  readProject:(pid:string)=>Promise<Pack>,create:(name:string,archive:Partial<Pack>,route:false|string,migration:undefined,opts:{workspaceId:string,temporary?:boolean})=>Promise<string>,
+  set:(k:string,v:unknown)=>void
+}
+type Opts={draw:()=>void,refresh:()=>void,fail:(e:unknown)=>void,dl:(name:string,d:unknown)=>void}
+function modal(title:string,body:(close:()=>void)=>VNodeChild){
+  const el=document.createElement('dialog')
+  el.className='ws-dialog nk-spaces-dialog'
+  el.dataset.i18nSkip=''
+  el.setAttribute('aria-label',title)
+  const close=()=>el.close()
+  el.onclose=()=>{render(null,el);el.remove()}
+  document.body.append(el)
+  render(h({setup:()=>()=>h('div',[
+    h('header',[h('h2',title),h('button',{'aria-label':WS.t('Close','Chiudi','关闭'),onClick:close},'×')]),
+    body(close)
+  ])}),el)
+  el.showModal()
+}
+export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
+  const {t,registry:r,id}=WS
+  const picked=new Set<string>()
+  let last=''
+  const safe=(action:()=>unknown)=>async(e:MouseEvent)=>{
+    const target=e.currentTarget as HTMLButtonElement
+    if(target.disabled)return
+    target.disabled=true
+    try{await action()}catch(error){fail(error)}
+    finally{target.disabled=false}
+  }
+  const btn=(label:string,action:()=>unknown,primary=false)=>h('button',{type:'button',class:primary?'primary':'',onClick:safe(action)},label)
+  const nameLabel=t('Workspace name','Nome workspace','工作区名称')
+  const createLabel=t('New workspace','Nuovo workspace','新建工作区')
+  const usable=()=>r.spaces().filter(s=>!s.archived&&!s.deleted)
+  const update=()=>{draw();dispatchEvent(new Event('nkdb:save-state'))}
+  const createProject=async(sid:string,name:string)=>{
+    await WS.create(name,{},'er',undefined,{workspaceId:sid,temporary:true})
+  }
+  const enter=async(sid:string)=>{
+    if(sid===r.current())return
+    const target=r.projects(sid).find(p=>!p.deleted)
+    if(target)await WS.open(target.id,'projects')
+    else{
+      const name=await WS.ask(t('Name the first project','Nome del primo progetto','为首个项目命名'))
+      if(name?.trim())await createProject(sid,name)
+    }
+  }
+  const destination=(selected:ReturnType<typeof ref<string>>,exclude?:string)=>
+    h('select',{'aria-label':t('Destination','Destinazione','目标工作区'),value:selected.value,
+      onChange:(e:Event)=>selected.value=(e.target as HTMLSelectElement).value},
+      usable().filter(s=>s.id!==exclude).map(s=>h('option',{value:s.id},s.name)))
+  const cloudTitle=t('Workspace cloud','Cloud del workspace','工作区云同步')
+  function cloudPanel(sid:string){
+    const cloud=window.nkSpaces!
+    const linked=r.spaces().find(s=>s.id===sid)?.cloud
+    const form=ref<Input>({provider:linked?.provider||'dav',url:'',user:'',password:'',name:linked?.name||'',
+      policy:linked?.policy||'manual',history:linked?.history||'manual',temporary:linked?.temporary??true})
+    const connecting=ref(!linked),waiting=ref(false),error=ref('')
+    const field=(key:'url'|'user'|'name'|'password',label:string,placeholder='')=>h('label',[label,
+      h('input',{type:key==='password'?'password':'text',autocomplete:'off',spellcheck:false,
+        value:form.value[key],placeholder,onInput:(e:Event)=>form.value[key]=(e.target as HTMLInputElement).value})])
+    const select=(label:string,value:string,pairs:string[][],apply:(v:string)=>void)=>h('label',[label,
+      h('select',{value,onChange:(e:Event)=>apply((e.target as HTMLSelectElement).value)},
+        pairs.map(([v,text])=>h('option',{value:v},text)))])
+    const bind=async(create:boolean)=>{
+      if(linked&&(linked.name!==form.value.name||linked.provider!==form.value.provider))throw {status:400}
+      const target=await cloud.connect(sid,{...form.value,name:form.value.name.trim()},create)
+      if(target!==r.current()&&r.projects(target).length)await enter(target)
+    }
+    modal(cloudTitle+' · '+r.spaces().find(s=>s.id===sid)?.name,close=>{
+      const task=(label:string,fn:()=>Promise<void>,primary=false)=>btn(label,async()=>{
+        if(waiting.value)return
+        waiting.value=true;error.value=''
+        try{await fn();close();update()}
+        catch(e){
+          error.value=syncError((e as {status:number})?.status||0,t)
+          update()
+        }finally{waiting.value=false}
+      },primary)
+      const f=form.value,priv=f.provider==='private'
+      return [
+        h('small',{'data-space-status':sid,role:'status'},cloud.message(sid)),
+        connecting.value?h('div',{class:'ws-private'},[
+          select(t('Provider','Servizio','服务'),f.provider,[['dav','WebDAV'],['private',t('Private server','Server privato','私有服务器')]],v=>{
+            f.provider=v as Input['provider'];f.url=v==='private'?'/api/projects/':'';f.user='';f.password=''
+          }),
+          field('url',priv?'API':t('Cloud folder URL','URL cartella cloud','云端文件夹地址'),priv?'/api/projects/':'https://…/NKDB/'),
+          field('name',t('Remote ID','ID remoto','云端工作区标识'),'class_01'),
+          priv?null:field('user',t('Username','Utente','用户名')),
+          field('password',priv?'Token':t('App password','Password app','应用专用密码')),
+          select(t('Sync mode','Sincronizzazione','同步模式'),f.policy,[
+            ['manual',t('Manual','Manuale','手动同步')],['smart',t('Smart · two-way','Automatica bidirezionale','智能双向同步')]],v=>f.policy=v as Input['policy']),
+          select(t('History','Cronologia','历史版本'),f.history,[['local',t('Local only','Solo locale','仅本地')],
+            ['manual',t('Manual saves','Salvataggi manuali','手动版本')],['all',t('All saves','Tutti i salvataggi','全部版本')]],v=>f.history=v as Input['history']),
+          crypto.subtle?select(t('Access','Accesso','授权'),f.temporary?'session':'device',[
+            ['session',t('This session','Solo sessione','仅本次会话')],['device',t('Remember on device','Ricorda sul dispositivo','在此设备加密保存')]],v=>f.temporary=v==='session'):null
+        ]):h('p',[linked?.provider==='dav'?'WebDAV':t('Private server','Server privato','私有服务器'), ' · ',linked?.name,' · ',
+          linked?.policy==='smart'?t('Two-way','Bidirezionale','智能双向'):t('Manual','Manuale','手动')]),
+        error.value?h('p',{role:'alert'},error.value):null,
+        h('div',{class:'ws-row'},connecting.value?[
+          !linked?task(t('Upload workspace','Carica workspace','上传此工作区'),()=>bind(true),true):null,
+          task(linked?t('Reconnect','Ricollega','重新授权'):t('Open as separate workspace','Apri in un workspace separato','下载到独立工作区'),()=>bind(false),!!linked)
+        ]:[
+          task(t('Sync now','Sincronizza','立即同步'),()=>cloud.sync(sid,'review'),true),
+          task(t('Download changes','Scarica modifiche','下载更改'),()=>cloud.sync(sid,'download')),
+          btn(t('Reconnect','Ricollega','重新授权'),()=>{connecting.value=true}),
+          task(t('Disconnect','Scollega','断开连接'),()=>cloud.disconnect(sid))
+        ])
+      ]
+    })
+  }
+  function browse(){
+    const filter=ref(''),stamp=ref(0)
+    const reload=()=>{stamp.value++;update()}
+    const run=async(name:string,source?:string)=>{
+      const sid=r.add(name)
+      reload()
+      if(source){
+        for(const p of r.projects(source).filter(p=>!p.deleted&&!p.temporary)){
+          await WS.create(p.name,await WS.readProject(p.id),false,undefined,{workspaceId:sid})
+        }
+        reload()
+      }
+    }
+    modal(t('Workspaces','Workspace','工作区'),close=>{
+      void stamp.value
+      const rows=r.spaces()
+      const counts=new Map<string,number>()
+      const order=new Map(rows.map((s,i)=>[s.id,i]))
+      for(const p of WS.list())if(!p.deleted&&!p.temporary)counts.set(owner(p),(counts.get(owner(p))||0)+1)
+      return [
+        h('div',{class:'ws-row'},[h('input',{type:'search',placeholder:t('Find a workspace','Cerca workspace','搜索工作区'),
+          onInput:(e:Event)=>filter.value=(e.target as HTMLInputElement).value}),
+          btn('+ '+createLabel,async()=>{const name=await WS.ask(nameLabel);if(name?.trim())await run(name)},true)]),
+        ...rows.filter(s=>s.name.toLowerCase().includes(filter.value.trim().toLowerCase()))
+          .sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite)).map(s=>{
+            const sid=s.id,active=sid===r.current(),locked=sid==='local'||active
+            const toggle=(v:Parameters<Catalogue['change']>[1],delta=0)=>{r.change(sid,v,delta);reload()}
+            const index=order.get(sid)!
+            const status=s.deleted?t('Trash','Cestino','回收站'):s.archived?t('Archived','Archiviato','已归档'):
+              (s.auto?t('Auto-save','Salvataggio automatico','自动保存'):t('Manual','Manuale','手动保存'))
+            return h('section',{key:sid},[
+              h('div',{class:'ws-row'},[
+                h('strong',(s.favorite?'★ ':'')+s.name),h('small',(counts.get(s.id)||0)+' · '+status),
+                active?h('small',t('Current','Attuale','当前')):s.deleted||s.archived?
+                  btn(t('Restore','Ripristina','恢复'),()=>toggle({deleted:false,archived:false})):
+                  btn(t('Open','Apri','打开'),()=>{close();return enter(sid)})]),
+              !s.deleted?h('details',[h('summary',t('Manage','Gestisci','管理')),h('div',{class:'ws-row'},[
+                !active&&!s.archived?btn(cloudTitle,()=>{close();cloudPanel(sid)}):null,
+                btn(t('Rename','Rinomina','重命名'),async()=>{const name=await WS.ask(nameLabel,s.name);if(name?.trim())toggle({name})}),
+                btn(s.favorite?t('Unstar','Rimuovi preferito','取消收藏'):t('Star','Preferiti','收藏'),()=>toggle({favorite:!s.favorite})),
+                index?btn(t('Move up','Sposta su','上移'),()=>toggle({},-1)):null,
+                index<rows.length-1?btn(t('Move down','Sposta giù','下移'),()=>toggle({},1)):null,
+                btn(t('Duplicate','Duplica','复制'),async()=>{const name=await WS.ask(nameLabel,s.name+' (2)');if(name?.trim())await run(name,sid)}),
+                btn(t('Export','Esporta','导出'),()=>batch(r.projects(sid).filter(p=>!p.deleted).map(p=>p.id),s.name)),
+                locked||s.archived?null:btn(t('Archive','Archivia','归档'),()=>toggle({archived:true})),
+                locked?null:btn(t('Move to trash','Sposta nel cestino','移入回收站'),()=>toggle({deleted:true}))
+              ])]):null
+            ])
+          })
+      ]
+    })
+  }
+  async function batch(ids:string[],name='projects'){
+    const projects=[]
+    for(const pid of ids)projects.push(await WS.readProject(pid))
+    dl(name+'.nkdb',{format:'deepDB/batch',projects})
+  }
+  function clone(pid:string){
+    const p=r.projects().find(p=>p.id===pid)!
+    const sid=ref(r.current()),name=ref(p.name+' (2)')
+    const flags=[ref(true),ref(true),ref(true)]
+    const labels=[t('History','Cronologia','历史版本'),t('Report','Relazione','报告'),t('Database','Database','数据库')]
+    const title=t('Duplicate project','Duplica progetto','复制项目')
+    modal(title,close=>[
+      h('input',{autofocus:true,value:name.value,'aria-label':title,onInput:(e:Event)=>name.value=(e.target as HTMLInputElement).value}),
+      destination(sid),
+      ...flags.map((f,i)=>h('label',[h('input',{type:'checkbox',checked:f.value,onChange:()=>f.value=!f.value}),labels[i]])),
+      btn(title,async()=>{
+        if(!name.value.trim())throw Error(t('Enter a name','Inserisci un nome','请输入名称'))
+        const data=await WS.readProject(pid)
+        if(!flags[0].value)delete data.history
+        for(const entry of [data,...(data.history||[]).map(x=>(x as {obj:Pack}).obj)]){
+          if(!flags[1].value)delete entry.data.report
+          if(!flags[2].value)delete entry.database
+        }
+        await WS.create(name.value.trim(),data,false,undefined,{workspaceId:sid.value})
+        close();update()
+      },true)
+    ])
+  }
+  const moveLabel=t('Move','Sposta','移动')
+  function move(ids:string[]){
+    const sid=ref(usable().find(s=>s.id!==r.current())?.id||'')
+    if(!sid.value){browse();return}
+    modal(moveLabel,close=>[destination(sid,r.current()),btn(moveLabel,()=>{
+      r.plan(ids,sid.value);picked.clear();close();update()
+    },true)])
+  }
+  const controls=main.querySelector<HTMLElement>('.nk-workspace-bar')!
+  const actions=main.querySelector<HTMLElement>('.nk-bulk')!
+  function toolbar(){
+    const current=r.active()
+    const plans=r.plans()
+    const names=new Map(r.spaces().map(s=>[s.id,s.name]))
+    const visible=Array.from(main.querySelectorAll<HTMLInputElement>('[data-pick]'))
+    for(const input of visible)input.checked=picked.has(input.value)
+    const ids=[...picked]
+    const rows=WS.workspaceProjects()
+    const matches=rows.filter(p=>picked.has(p.id)&&!p.deleted)
+    render(h('div',{class:'ws-row'},[
+      btn((current?.name||'—')+' ▾',browse),
+      h('label',[h('input',{type:'checkbox',checked:WS.autoSaveEnabled(),onChange:async(e:Event)=>{
+        const el=e.target as HTMLInputElement
+        try{
+          if(el.checked&&WS.hasUnsaved()&&!(await WS.saveAll())){el.checked=false;return}
+          r.change(r.current(),{auto:el.checked})
+          dispatchEvent(new Event('nkdb:save-state'))
+        }catch(error){el.checked=!el.checked;fail(error)}
+      }}),t('Auto-save','Salvataggio automatico','自动保存')]),
+      h('button',{'data-space-cloud':'',type:'button',onClick:()=>cloudPanel(r.current())},cloudTitle),
+      current?.cloud?h('small',{'data-space-status':r.current(),role:'status'},window.nkSpaces?.message(r.current())||current.cloud.name):null,
+      h('span',{'data-save-slot':''})
+    ]),controls)
+    render(h('div',[
+      ids.length?h('div',{class:'ws-row'},[
+        h('strong',String(ids.length)),
+        btn(t('Select visible','Seleziona visibili','选择可见项目'),()=>{visible.forEach(i=>picked.add(i.value));toolbar()}),
+        btn(moveLabel,()=>move(ids)),btn(t('Export','Esporta','导出'),()=>batch(ids)),
+        !picked.has(id)?btn(t('Trash','Cestino','移入回收站'),()=>{
+          if(ids.some(pid=>(window as Window&{NKStorage?:{boundProject:(id:string)=>boolean}}).NKStorage?.boundProject(pid)))throw Error(t('Disconnect before deleting','Scollega prima di eliminare','删除前需断开同步'))
+          if(matches.length!==ids.length||!confirm(t('Move selected projects to trash?','Spostare i progetti nel cestino?','将所选项目移入回收站？')))return
+          const at=Date.now()
+          const all=WS.list()
+          WS.set('projects',all.map(p=>picked.has(p.id)&&owner(p)===r.current()?{...p,deleted:true,deletedAt:at}:p))
+          picked.clear();refresh()
+        }):null,
+        btn(t('Clear','Annulla','取消选择'),()=>{picked.clear();toolbar()})
+      ]):null,
+      plans.length?h('div',{class:'ws-row'},[
+        ...plans.map(m=>h('small',(WS.list().find(p=>p.id===m.id)?.name||'—')+' → '+names.get(m.to))),
+        btn(t('Confirm and save changes','Conferma e salva modifiche','确认并保存更改'),async()=>{
+          if(WS.hasUnsaved())await WS.saveLocal()
+          await r.commitMoves();update()
+        },true),btn(t('Undo changes','Annulla modifiche','撤销更改'),()=>{r.undo();update()})
+      ]):null
+    ]),actions)
+    dispatchEvent(new Event('nkdb:save-state'))
+  }
+  main.addEventListener('change',e=>{
+    const input=e.target
+    if(!(input instanceof HTMLInputElement)||!input.hasAttribute('data-pick'))return
+    const ids=Array.from(main.querySelectorAll<HTMLInputElement>('[data-pick]'),i=>i.value)
+    const left=ids.indexOf(last),right=ids.indexOf(input.value)
+    if(shift&&left>=0)ids.slice(Math.min(left,right),Math.max(left,right)+1).forEach(pid=>picked.add(pid))
+    if(input.checked)picked.add(input.value);else picked.delete(input.value)
+    last=input.value;toolbar()
+  })
+  let shift=false
+  main.addEventListener('click',e=>{shift=e.shiftKey},true)
+  return {toolbar,move,clone,createProject}
+}

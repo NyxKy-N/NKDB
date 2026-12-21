@@ -60,16 +60,23 @@ function edge(c:Context,kind:'card'|'isa',key:Record<string,string>,items:VNode[
   Object.assign(menu.dataset,{kind,...key})
   open(menu,items,rect,c.ui,c.EDGE_POP,c.canvasEl)
 }
-function card(c:Context,relId:string,pid:string,rect:DOMRect,p?:{min:number,max:string}){
-  if(!p)return
+type Bounds={min:number,max:string}
+function cardItems(relId:string,pid:string,p:Bounds){
   const data={'data-rel-id':relId,'data-pid':pid}
   const row=(field:'min'|'max',label:string,values:string[])=>h('div',{class:'edge-menu-row'},[
-    h('span',label),...values.map(v=>button('set-'+field,v,{...data,'data-v':v},'edge-menu-opt'+(String(p[field])===v?' on':'')))])
-  edge(c,'card',{relId,pid},[
+    h('span',label),...values.map(v=>button('set-'+field,v,{...data,'data-v':v,'aria-pressed':String(String(p[field])===v)},'edge-menu-opt'+(String(p[field])===v?' on':'')))])
+  return [
     h('div',{class:'edge-menu-head'},['基数 ',h('b','('+p.min+','+p.max+')')]),
     row('min','最少',['0','1']),row('max','最多',['1','N']),
     h('div',{class:'edge-menu-foot'},[button('del-part','删除该参与端',data,'node-menu-item danger')])
-  ],rect)
+  ]
+}
+function card(c:Context,relId:string,pid:string,rect:DOMRect,p?:Bounds){
+  if(p)edge(c,'card',{relId,pid},cardItems(relId,pid,p),rect)
+}
+// Patch the open menu without restarting its transition or moving keyboard focus.
+function syncCard(menu:Menu,relId:string,pid:string,p:Bounds){
+  render(h(Fragment,null,cardItems(relId,pid,p)),menu)
 }
 function isa(c:Context,id:string,rect:DOMRect,current:string){
   const options=[['t,e','全参与 · 排他（t, e）'],['t,o','全参与 · 重叠（t, o）'],['p,e','部分参与 · 排他（p, e）'],['p,o','部分参与 · 重叠（p, o）']]
@@ -108,6 +115,6 @@ function keys(anchor:HTMLElement|import('./hits').LocatedKey,describe:(multi:boo
     h('ul',{class:'cpk-pop-list'},names.map((name,i)=>h('li',[h('span',{class:'cpk-pop-idx'},String(i+1)),h('span',{class:'cpk-pop-name'},String(name))])))],anchor instanceof HTMLElement?anchor:anchor.rect,ui,options)
   return {chip,pop}
 }
-const nkMenus={hide,place,node,card,isa,chip,keys}
+const nkMenus={hide,place,node,card,syncCard,isa,chip,keys}
 export type { nkMenus }
 Object.assign(window,{nkMenus})

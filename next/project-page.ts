@@ -1,3 +1,7 @@
+import {connectionOptions,syncError} from './recovery-policy'
+import {boundedBody} from './response-body'
+import {problem} from './recovery-merge'
+import {manager} from './space-manager'
 import {readJson} from './json-reader'
 import {reviewProjects} from './compatibility'
 import {templates} from './templates'
@@ -18,17 +22,17 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
-declare const WS:{focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
+declare const WS:{workspaceProjects:()=>Project[],workspaceId:string,renameProject:(pid:string,name:string)=>void,saveAll:(label?:string)=>Promise<boolean>,focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
  cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string)=>Promise<string|null>,
  purge:(id:string)=>Promise<void>,syncSnapshot:()=>Promise<Archive>,header:()=>void,install:Task,kinds:string[],
  replaceVersion:(pid:string,o:Archive,expected:Archive,valid:()=>boolean,manual:true)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
-declare const NKStorage:{restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>Promise<unknown>,
+declare const NKStorage:{boundProject:(pid:string)=>boolean,restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>Promise<unknown>,
  migrate:(o:Archive,i:number)=>Promise<string>,remoteHistory:(el:HTMLElement,rows:Version[])=>void,cloud:(el:HTMLElement)=>void,
- privateMessage:()=>string,disconnectPrivate:()=>Promise<void>,syncPrivate:()=>Promise<void>,canPublish:()=>boolean,
+ download:()=>Promise<void>,privateMessage:()=>string,disconnectPrivate:()=>Promise<void>,syncPrivate:()=>Promise<void>,canPublish:()=>boolean,
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
 async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
- {id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
+ {id,t,list,current,modules,file,meta,open,create,set,json,pack,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
@@ -74,13 +78,16 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       const pid=await NKStorage.migrate(o,0);
       open(pid);
     };
+    Object.assign(window,{compareView})
     projects(main,t,endpoint,dockerDAV,!!desktop);
     const grid=$('.ws-cards'),sort=$('#sort'),view=$('#card-view'),orderStatus=$('[data-order-status]')
-    const order=():unknown=>json('projectOrder','')
+    const orderKey=WS.workspaceId==='local'?'projectOrder':'projectOrder:'+WS.workspaceId
+    const order=():unknown=>json(orderKey,'')
     const applyView=()=>grid.classList.toggle('ws-list',view.value==='list')
+    const management=manager(main,{draw,fail,dl,refresh:()=>render()})
     const render = () => {
       if(!main.isConnected)return
-      const mode=v('sort'),query=v('query').trim().toLowerCase(),all=list()
+      const mode=v('sort'),query=v('query').trim().toLowerCase(),all=WS.workspaceProjects()
       $('#trash-info').textContent=mode==='trash'?t('Restore any time. Permanent deletion is available after 30 days. Cloud files are kept.','Ripristino sempre disponibile. Eliminazione definitiva dopo 30 giorni. I file cloud restano intatti.','随时可恢复，满 30 天后可手动彻底删除。云端文件不会删除。'):'';
       $('#sort option[value="trash"]').textContent=t('Trash','Cestino','回收站')+' ('+all.filter(p=>p.deleted).length+')';
       const manual=mode==='manual'
@@ -94,11 +101,13 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
             (mode !== '★' || p.star) &&
             [p.name, p.folder,p.tags,p.description].join(' ').toLowerCase().includes(query),
         )
-      projectTabs($('.ws-tabs'),tabs(),id)
+      const count=items.length
+      projectTabs($('.ws-tabs'),tabs(),id,t(count+' project'+(count===1?'':'s'),count+(count===1?' progetto':' progetti'),count+' 个项目'))
       const visible=new Set(items.map(item=>item.id))
       const patch=()=>{
         applyView()
         cards(grid,items,id,t,modules.report(),manual)
+        management.toolbar()
       }
       if(grid.firstElementChild)rearrange(grid,visible,patch)
       else patch()
@@ -143,12 +152,12 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     $('#query').oninput=render
     manualOrder(grid,t,ids=>{
       if(!main.isConnected||sort.value!=='manual')return
-      const all=projectOrder(list(),order(),'manual')
+      const all=projectOrder(WS.workspaceProjects(),order(),'manual')
       const subset=new Set(ids)
       const slots=all.filter(p=>subset.has(p.id)&&!p.deleted)
       if(slots.length!==ids.length){render();return}
       let i=0
-      set('projectOrder',all.map(p=>subset.has(p.id)?ids[i++]:p.id))
+      set(orderKey,all.map(p=>subset.has(p.id)?ids[i++]:p.id))
       render()
     },fail)
     render();
@@ -158,13 +167,19 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       if (e.dataTransfer?.files[0]) importOne(e.dataTransfer.files[0]).catch(fail);
     };
     const find=(pid:string)=>{
-      const item=list().find(p=>p.id===pid)
+      const item=WS.workspaceProjects().find(p=>p.id===pid)
       if(!item)throw Error(t('Project unavailable','Progetto non disponibile','项目不可用'))
       return item
     }
+    const cloudWS=WS as typeof WS & {saveLocal():Promise<void>,check:(o:unknown)=>void,
+      registry:import('./workspace-state').Catalogue,
+      create:(name:string,data:Archive,route:null,marker:string,opts:{workspaceId:string})=>Promise<string>}
     const panel=$('#token').closest('details')!;
     const fields=['server','token','room'];
     const status=$('#server-status');
+    const privatePrefs=document.createElement('div')
+    panel.querySelector('.ws-private')!.after(privatePrefs)
+    const options=connectionOptions(privatePrefs,t)
     let linked=!!draft?.uid;let request:AbortController|null=null;
     function remember(){
       if(linked)return;
@@ -172,17 +187,32 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         server:v('server'),token:v('token'),room:v('room'),linked
       }));
     }
+    status.addEventListener('nkdb:sync-status',()=>{
+      if(request)return
+      const linkedSession=sessionStorage.getItem(sessionKey(id))
+      if(!linkedSession&&linked){linked=false;$('#token').value='';controls();return}
+      if(!linkedSession||linked)return
+      const row=JSON.parse(linkedSession)
+      if(!row?.uid||!row.linked)return
+      linked=true
+      for(const field of fields)$('#'+field).value=row[field]??''
+      controls()
+    })
     function controls(){
+      const unlink=panel.querySelector<HTMLButtonElement>('[data-do="unlink"]')
+      if(unlink)unlink.hidden=linked
+      privatePrefs.hidden=linked
+      for(const field of privatePrefs.querySelectorAll('select'))field.disabled=!!request||(!crypto.subtle&&field===options.remember)
       for(const field of fields)$('#'+field).readOnly=linked||!!request;
       for(const key of ['push','pull','davList']){
         const btn=panel.querySelector<HTMLButtonElement>('[data-do="'+key+'"]');
-        if(btn)btn.disabled=!!request||(linked&&key!=='push');
+        if(btn){btn.disabled=!!request;btn.hidden=linked}
       }
       if($('#davFiles'))$('#davFiles').disabled=linked||!!request;
-      panel.querySelector<HTMLButtonElement>('[data-do="push"]')!.textContent=linked?t('Sync now','Sincronizza ora','立即同步'):t('Create on server','Crea sul server','在服务器创建');
-      status.textContent=linked
-        ?NKStorage.privateMessage()||t('Checking server…','Verifica del server…','正在检查服务器…')
-        :t('Connect to an existing workspace or create a new one. Changes sync automatically in this tab.','Collega un workspace esistente o creane uno sul server. Le modifiche si sincronizzano in questa scheda.','连接已有工作区或在服务器创建新工作区。当前标签页会自动双向同步。');
+      panel.querySelector<HTMLButtonElement>('[data-do="push"]')!.textContent=t('Create on server','Crea sul server','在服务器创建');
+      if($('#davFiles')&&linked)$('#davFiles').hidden=true
+      if(linked)$('#token').value=''
+      status.textContent=linked?NKStorage.privateMessage()||t('Checking server…','Verifica del server…','正在检查服务器…'):''
     }
     for(const field of fields){
       const el=$('#'+field);
@@ -197,7 +227,11 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     if($('#davFiles'))$('#davFiles').onchange=()=>{
       if(v('davFiles')){$('#room').value=v('davFiles');remember();}
     };
-    function unlink(){
+    async function unlink(){
+      if(linked){
+        if(!confirm(t('Save locally and disconnect? Cloud files and your local copy will be kept.','Salvare in locale e disconnettere? I file cloud e la copia locale verranno conservati.','保存到本地并断开？本地副本及服务器文件均会保留。')))return
+        await cloudWS.saveLocal()
+      }
       request?.abort();
       const stopped=NKStorage.disconnectPrivate();
       linked=false;
@@ -220,7 +254,8 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       const internal=url.origin===location.origin&&url.pathname===endpoint;
       if(listing&&!internal)throw Error('Use /api/projects/');
       if(!internal&&url.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(url.hostname))
-        throw Error(t('Use HTTPS for remote servers.', 'Usa HTTPS per i server remoti.', '远程服务器必须使用 HTTPS。'));
+        {if(location.protocol==='https:')throw Error(t('HTTPS pages need an HTTPS endpoint.','Da una pagina HTTPS serve un indirizzo HTTPS.','HTTPS 页面需使用 HTTPS 服务器。'))
+         if(!confirm(t('HTTP exposes your token and project. Only continue on a trusted network.','HTTP espone token e progetto. Continua solo su una rete fidata.','HTTP 将明文传输令牌和项目，仅在可信网络继续。')+'\n'+url.origin))return}
       if(!v('token').trim())throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
       if(!listing){
         if(!/^[\w-]{1,120}$/.test(name))throw Error(t('Workspace · Use 1–120 letters A–Z, digits, _ or -.', 'Workspace · Usa da 1 a 120 lettere A–Z, numeri, _ o -.', '工作区名称限 1–120 个英文字母、数字、下划线或连字符。'));
@@ -234,7 +269,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       status.textContent=t('Connecting…','Connessione…','正在连接…');
       try{
         const auth='Bearer '+v('token').trim();
-        const form={server:v('server'),token:v('token'),room:name};
+        const form={server:v('server'),token:v('token'),room:name,...options.read()};
         const unsupported=t('Update the private server to enable safe sync.','Aggiorna il server privato per la sincronizzazione sicura.','请升级私人服务器以启用安全同步。');
         const exists=t('Workspace exists. Use Connect.','Workspace già presente. Usa Collega.','工作区已存在，请使用连接。');
         let snapshot;
@@ -242,9 +277,10 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
           const check=await fetch(url,{headers:{Authorization:auth},redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal});
           await check.body?.cancel();
           if(check.ok)throw Error(exists);
-          if(check.status!==404)throw Error('HTTP '+check.status);
+          if(check.status!==404)throw Error(syncError(check.status,t));
           if(check.headers.get('X-NKDB-Sync')!=='1')throw Error(unsupported);
           dispatchEvent(new Event('nkdb:flush'));
+          await cloudWS.saveLocal()
           snapshot=await WS.syncSnapshot();
         }
         const res=await fetch(url,{
@@ -255,7 +291,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         if(push&&res.status===412)throw Error(exists);
         if(res.status===401||res.status===403)throw Error(t('Access denied. Check the token.','Accesso negato. Verifica il token.','访问被拒绝，请检查令牌。'));
         if(!push&&res.status===404)throw Error(t('Workspace not found. Check the name and endpoint.','Workspace non trovato. Controlla nome e indirizzo.','找不到工作区，请检查名称和地址。'));
-        if(!res.ok)throw Error('HTTP '+res.status);
+        if(!res.ok)throw Error(syncError(res.status,t));
         if(!panel.isConnected||ctl.signal.aborted)return;
         const tag=res.headers.get('etag');
         if(!listing&&(res.headers.get('X-NKDB-Sync')!=='1'||!/^"[^"]+"$/.test(tag||'')))throw Error(unsupported);
@@ -265,12 +301,13 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
           toast(t('Workspace uploaded.','Workspace caricato.','工作区已上传。'));return;
         }
         if(Number(res.headers.get('content-length'))>33554432)throw Error(invalidProject());
-        const o=await res.json();
+        const o=await readJson(await boundedBody(res,33554432,problem),0);
         if(!main.isConnected||!panel.isConnected||ctl.signal.aborted)return;
         if(listing){
           const select=$('#davFiles') as unknown as HTMLSelectElement;
           select.replaceChildren(new Option(t('Choose a workspace','Scegli un workspace','选择工作区'),''));
-          for(const filename of o)if(/^[\w-]{1,120}\.json$/.test(filename))select.add(new Option(filename,filename.slice(0,-5)));
+          if(!Array.isArray(o))throw Error(invalidProject())
+          for(const filename of o)if(!/^nkdb[iv]_/.test(filename)&&/^[\w-]{1,120}\.json$/.test(filename))select.add(new Option(filename,filename.slice(0,-5)));
           select.hidden=select.length===1;
           if(select.hidden)toast(t('No workspaces','Nessun workspace','没有工作区'));
           return;
@@ -280,16 +317,35 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         if(Object.entries(o.data).some(([k,x])=>!WS.kinds.includes(k)||!x||typeof x!=='object'))throw Error(invalidProject());
         if(o.data.er && (!Array.isArray(o.data.er.model?.entities)||!Array.isArray(o.data.er.model?.relationships)))
           throw Error(invalidProject());
-        const pid=await create(name,o,null);
-        if(ctl.signal.aborted||!panel.isConnected)return;
-        await NKStorage.connectPrivate(pid,form,url.href,tag,o,ctl.signal);
+        cloudWS.check(o)
+        const marker='private:'+url.href
+        const acquire=async()=>{
+          if(ctl.signal.aborted||!panel.isConnected)return
+          const existing=list().find(p=>!p.deleted&&(p as Project&{migration?:string}).migration===marker)
+          let pid=existing?.id
+          if(!pid){
+            const names=new Set(cloudWS.registry.spaces().map(s=>s.name.toLowerCase()))
+            let label=name
+            for(let i=2;names.has(label.toLowerCase());i++)label=name+' ('+i+')'
+            const workspaceId=cloudWS.registry.add(label)
+            pid=await cloudWS.create(name,o,null,marker,{workspaceId})
+          }
+          if(!pid||ctl.signal.aborted||!panel.isConnected)return
+          await NKStorage.connectPrivate(pid,{...form,reconnect:!!existing},url.href,tag,o,ctl.signal)
+          return pid
+        }
+        const pid=await (navigator.locks?navigator.locks.request('nkdb:remote:'+marker,acquire):acquire())
+        if(!pid)return
         if(ctl.signal.aborted||!panel.isConnected)return;
         clearTimeout(timeout);
-        await NKStorage.disconnectPrivate();
+        if(pid!==id)await NKStorage.disconnectPrivate();
         if(ctl.signal.aborted||!panel.isConnected)return;
         await open(pid);
       }catch(error){
-        if(!ctl.signal.aborted)throw error;
+        if(!ctl.signal.aborted){
+          if(error instanceof TypeError)throw Error(syncError(0,t))
+          throw error
+        }
         if(timedOut)throw Error(t('Server timeout','Tempo di connessione scaduto','连接超时'));
       }finally{clearTimeout(timeout);request=null;controls();}
     };
@@ -302,9 +358,14 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       pull:()=>server('pull'),
       davList:()=>server('list'),
       unlink,
-      resume: () => go('er'),
+
       ...(__EXAM__?{}:{templates:()=>templates({t,create,dl,fail,pick})}),
-      new: async () => create(await WS.ask(t('Project name', 'Nome progetto', '项目名'))),
+      new: async () => {
+        const name=await WS.ask(t('Project name','Nome progetto','项目名'))
+        if(name?.trim())await management.createProject(WS.workspaceId,name.trim())
+      },
+      move:(pid:string)=>management.move([pid]),
+      single:async(pid:string)=>dl(find(pid).name+'.nkdb',await WS.readProject(pid)),
       open: (pid:string) => (pid === id ? go('er') : open(pid)),
       pin:(pid:string)=>{meta({pinned:!find(pid).pinned},pid);render()},
       details:async (pid:string)=>{
@@ -326,6 +387,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       trash: async (pid:string) => {
         const deleted=!find(pid).deleted;
         if(deleted){
+          if(NKStorage.boundProject(pid))throw Error(t('Disconnect before deleting','Scollega prima di eliminare','删除前需断开同步'))
           set('dav-active-'+pid,false);
           sessionStorage.removeItem(sessionKey(pid));
           await WS.file(pid+'/private-base',null);
@@ -339,25 +401,44 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         render()
         toast(deleted?t('Moved to Trash','Spostato nel cestino','已移到回收站'):t('Project restored','Progetto ripristinato','项目已恢复'))
       },
-      rename: async (pid:string) => {
-        const p = find(pid),
-          name = await WS.ask(t('Name', 'Nome', '名称'), p.name);
-        if (!name?.trim()) return;
-        const folder=await WS.ask(t('Folder', 'Cartella', '文件夹'), p.folder || '')
-        const latest=find(pid)
-        if(latest.deleted||latest.name!==p.name||latest.folder!==p.folder)
-          throw Error(t('Project changed. Please retry.','Progetto modificato. Riprova.','项目已改变，请重试。'))
-        meta({name:name.trim(),folder:folder??p.folder},pid)
-        WS.header()
-        if(pid===id)draw()
-        else render()
+      rename: (pid:string) => {
+        const title=Array.from(grid.querySelectorAll<HTMLElement>('[data-card]')).find(el=>el.dataset.card===pid)?.querySelector('h2')
+        if(!title||title.querySelector('input'))return
+        const original=WS.workspaceProjects().find(p=>p.id===pid)!
+        const input=document.createElement('input')
+        input.value=original.name
+        input.setAttribute('aria-label',t('Project name','Nome progetto','项目名'))
+        const finish=(commit:boolean)=>{
+          input.onblur=null
+          const name=input.value.trim()
+          try{
+            if(commit&&name&&name!==original.name){
+              if(WS.workspaceProjects().some(p=>!p.deleted&&p.id!==pid&&p.name.toLowerCase()===name.toLowerCase()))
+                throw Error(t('Name already used','Nome già in uso','名称已使用'))
+              WS.renameProject(pid,name)
+              WS.header()
+            }
+          }catch(error){fail(error)}
+          title.textContent=(original.pinned?'● ':'')+(WS.workspaceProjects().find(p=>p.id===pid)?.name||original.name)
+          render()
+        }
+        input.onkeydown=e=>{
+          if(e.isComposing)return
+          if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();e.stopPropagation();finish(e.key==='Enter')}
+        }
+        input.onblur=()=>finish(true)
+        title.replaceChildren(input);input.focus();input.select()
+      },
+      folder:async(pid:string)=>{
+        const row=find(pid),folder=await WS.ask(t('Folder','Cartella','文件夹'),row.folder||'')
+        if(folder!==null&&find(pid).folder===row.folder){meta({folder},pid);render()}
       },
       install: WS.install,
       untab:(pid:string)=>{set('tabs',tabs().map(p=>p.id).filter(k=>k!==pid)); WS.header();draw();},
       tab: (pid:string) => {
         set('tabs',[...new Set([...tabs().map(p=>p.id),pid])]);
         WS.header();
-        projectTabs($('.ws-tabs'),tabs(),id);
+        render()
         if(desktop) return open(pid);
         const url = new URL(location.href);
         url.searchParams.set('project', pid);
@@ -368,12 +449,12 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         dl('workspace.nkdb', {
           format: 'deepDB/batch',
           projects: await Promise.all(
-            list()
+            WS.workspaceProjects()
               .filter((p) => !p.deleted)
               .map((p) => WS.readProject(p.id)),
           ),
         }),
-      duplicate: async (pid:string) => create(find(pid).name + ' (2)', await WS.readProject(pid)),
+      duplicate:(pid:string)=>management.clone(pid),
       erReport: pickER,
       report: (pid:string) => pid === id ? go('report') : open(pid, 'report'),
       import: () => pick('.er,.nkdb,.deepdb,.json', importOne),
@@ -382,12 +463,7 @@ async function mount({main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         const label = t('Version name', 'Nome versione', '版本名');
         const name = desktop ? await DDB.ui.prompt({ title:label, label, value:new Date().toLocaleString() }) : prompt(label);
         if (name) {
-          if (DDB.room.active) await DDB.room.saveTogether(name);
-          else {
-            await snapshot(name);
-            toast(t('Version saved','Versione salvata','已保存版本'));
-          }
-          await draw();
+          await WS.saveAll(name)
         }
       },
       removeVersion: (i:number,pid:string)=>clean(pid,[versions.get(pid)!.history[i]]),

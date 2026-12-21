@@ -41,19 +41,18 @@ const cache:Record<string,HTMLElement>={}
       const button=body.querySelector<HTMLElement>('.side-toggle[data-side="'+side+'"]');
       if(!button)continue;
       const label=left
-        ? (hidden?WS.t('Show tools','Mostra strumenti','展开左栏'):WS.t('Hide tools','Nascondi strumenti','隐藏左栏'))
-        : (hidden?WS.t('Show details','Mostra dettagli','展开右栏'):WS.t('Hide details','Nascondi dettagli','隐藏右栏'));
+        ? (hidden?WS.t('Show tools','Mostra strumenti','展开工具栏'):WS.t('Close tools','Chiudi strumenti','关闭工具栏'))
+        : (hidden?WS.t('Show details','Mostra dettagli','展开详情栏'):WS.t('Close details','Chiudi dettagli','关闭详情栏'));
       const short=left?WS.t('Tools','Strumenti','工具'):WS.t('Details','Dettagli','详情');
-      button.textContent=window.innerWidth<=640?(hidden?short:WS.t('Close','Chiudi','关闭')):left===hidden?'›':'‹';
+      const caption=button.querySelector<HTMLElement>('.side-caption')!;
+      const text=hidden?short:WS.t('Close','Chiudi','关闭');
+      if(caption.textContent!==text)caption.textContent=text;
       button.setAttribute('aria-expanded',String(!hidden));
-      button.setAttribute('aria-pressed',String(hidden));
       button.setAttribute('aria-label',label);
       button.title=label;
     }
     for(const update of panelState.get(body)!.handles)update();
   }
-  const QUICK_ACTS = ['add-entity', 'add-rel', 'add-attr-sel', 'add-col', 'add-field', 'ref-mode', 'add-op'];
-
   function wrapAccordions(box:HTMLElement) {
     const left = box.querySelector<HTMLElement>('.tool-left');
     if (!left || left.dataset.accordion === '1') return;
@@ -96,20 +95,10 @@ const cache:Record<string,HTMLElement>={}
     });
   }
 
-  function buildQuickBar(box:HTMLElement) {
-    const canvas = box.querySelector<HTMLElement>('.tool-canvas');
-    const bar = box.querySelector<HTMLElement>('.tool-bar');
-    if (!canvas || !bar || canvas.querySelector('.m-quick')) return;
-    const picks:HTMLElement[] = [];
-    QUICK_ACTS.forEach(function (act) {
-      const src = bar.querySelector<HTMLElement>('[data-act="' + act + '"]');
-      if (src) picks.push(src);
-    });
-    if (!picks.length) {
-      // 关系代数：RA 的操作按钮都在左栏 .ra-ops 中，取前四个
-      const ops = box.querySelectorAll<HTMLElement>('.ra-ops [data-act="add-op"]');
-      Array.from(ops).slice(0,4).forEach(function (b) { picks.push(b); });
-    }
+  // The ER and document actions are already on a scrollable toolbar.
+  // Only algebra needs shortcuts while its operator drawer is closed.
+  function buildQuickBar(body:HTMLElement,canvas:HTMLElement) {
+    const picks=Array.from(body.querySelectorAll<HTMLElement>('.ra-ops [data-act="add-op"]')).slice(0,4)
     if (!picks.length) return;
     const quick = document.createElement('div');
     quick.className = 'm-quick';
@@ -124,6 +113,10 @@ const cache:Record<string,HTMLElement>={}
       quick.appendChild(btn);
     });
     canvas.appendChild(quick);
+    panelState.get(body)!.handles.push(()=>{
+      if(readPanels(body).left)quick.style.removeProperty('display')
+      else quick.style.setProperty('display','none','important')
+    })
   }
 
   function setupSideResize(body:HTMLElement,side:Side,split=false){
@@ -294,12 +287,22 @@ const cache:Record<string,HTMLElement>={}
       button.type='button'
       button.className='side-toggle st-'+side
       button.dataset.side=side
+      const panel=body.querySelector<HTMLElement>('.tool-'+side)
+      if(!panel)continue
+      if(!panel.id)panel.id='nk-panel-'+key+'-'+side
+      button.setAttribute('aria-controls',panel.id)
+      const icon=document.createElement('span')
+      icon.className='side-glyph'
+      icon.setAttribute('aria-hidden','true')
+      const caption=document.createElement('span')
+      caption.className='side-caption'
+      button.append(icon,caption)
       wrap.append(button)
     }
     canvas.appendChild(wrap);
     initPanels(body,key);
     wrapAccordions(box);
-    buildQuickBar(box);
+    if(key==='ra')buildQuickBar(body,canvas);
     setupSideResize(body,'left');
     setupSideResize(body,'right');
     const state=panelState.get(body)!;

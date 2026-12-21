@@ -9,6 +9,7 @@
 !sw.js
 !docker/server.cjs
 !docker/webdav.cjs
+!docker/workspace.cjs
 !docker/private-server.cjs
 !docker/package.json
 !docker/package-lock.json

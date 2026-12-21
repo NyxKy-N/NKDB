@@ -218,9 +218,10 @@ window.startCollab = async function (ui, invite) {
       scheduleTool(k);
     });
   }
-  let erChanged = false;
+  let erChanged = false, erRevision = 0;
   model.observeDeep(() => {
     erChanged = true;
+    ++erRevision;
   });
   const undo = new Y.UndoManager(model, { trackedOrigins: new Set(['local']) });
   const peers = new Map<string,number>(),
@@ -412,6 +413,67 @@ window.startCollab = async function (ui, invite) {
        !Array.isArray(data.translater?.tables) || !Array.isArray(data.noer?.collections) ||
        !Array.isArray(data.ra?.nodes)) throw Error('Invalid version');
     return data;
+  }
+  // Import is an editor operation, never a room restart. A viewer has no
+  // editing session. Bind the confirmation to the visible ER revision, and
+  // reject stale confirmations instead of erasing edits made during the picker.
+  function replaceER(target:Model, expected:number, label:string) {
+    return life.run('import:'+random(), async()=>{
+      if(outgoingSave)await outgoingSave.promise;
+      function guard(){
+        life.assertActive();
+        if(stopped || viewsPending() || ui.busy())throw Error('Room unavailable');
+        update();
+        if(erRevision!==expected)throw Error('ER changed');
+      }
+      guard();
+      window.WS.check(target);
+      if(!Array.isArray(target.entities)||!Array.isArray(target.relationships)||!Array.isArray(target.isas))
+        throw Error('Invalid ER');
+      const incoming=target as ER;
+      const fields=new Map<string,Set<string>>();
+      for(const row of incoming.entities){
+        const ids=new Set<string>();
+        const stack=[...(row.attributes||[])];
+        while(stack.length){
+          const field=stack.pop()!;
+          ids.add(field.id);
+          if(field.children)stack.push(...field.children);
+        }
+        fields.set(row.id,ids);
+      }
+      const invalid=incoming.relationships.some(r=>!Array.isArray(r.participants)||r.participants.some(p=>p.entityId&&!fields.has(p.entityId))) ||
+        incoming.entities.some(e=>e.fks?.some(f=>f.refEntityId&&(!fields.has(f.refEntityId)||
+          f.refAttrId&&!fields.get(f.refEntityId)!.has(f.refAttrId)))) ||
+        incoming.isas.some(i=>i.parentId&&!fields.has(i.parentId)||i.childIds.some(id=>!fields.has(id)));
+      if(invalid)throw Error('Invalid ER references');
+      const before=read<ER>(model,0,true);
+      if(sameSnapshot(before,target))return true;
+      // Try the exact patch (including reused IDs and Y.Text values) on a
+      // private replica. A thrown exception inside a Yjs transaction alone
+      // would NOT roll back partial writes.
+      const scratch=new Y.Doc();
+      try {
+        const test=scratch.getMap('er');
+        Y.applyUpdate(scratch,Y.encodeStateAsUpdate(doc));
+        scratch.transact(()=>patch(test,before,target,true));
+        if(!sameSnapshot(read(test,0,true),target))throw Error('Invalid ER roundtrip');
+        const size=enc.encode(JSON.stringify(currentModels())).length;
+        if(Y.encodeStateAsUpdate(scratch).length+size>7500000)throw Error('Room history full');
+      }finally{ scratch.destroy(); }
+      if(!capture(label))throw Error('Room history full');
+      if(!await save())throw Error('Recovery point unavailable');
+      guard();
+      regionReaders.clear();
+      undo.stopCapturing();
+      doc.transact(()=>patch(model,before,target,true),'local');
+      undo.stopCapturing();
+      render();
+      flush();
+      // This write is already visible to peers. Report a disk failure
+      // separately rather than retrying the import over their later changes.
+      return save();
+    });
   }
   function restoreVersion(id: string) {
     return life.run(id, async()=>{
@@ -1217,15 +1279,22 @@ window.startCollab = async function (ui, invite) {
     }
     entry.writing=true;
     dirty=true;
-    save().then(ok=>{
-      if(stopped||inboundSaves.get(id)!==requests||requests.get(nonce)!==entry)return;
-      const committed=ok&&!doc.store.pendingStructs&&!doc.store.pendingDs;
+    save().then(async ok=>{
+      const current=()=>!stopped&&inboundSaves.get(id)===requests&&requests.get(nonce)===entry;
+      if(!current())return;
+      let committed=ok&&!incomplete(doc);
+      const name=names.get(id)||id.slice(0,5);
+      if(committed&&ui.persistSharedSave){
+        try {committed=await ui.persistSharedSave(name);}
+        catch {committed=false;}
+        if(!current())return;
+      }
       entry.writing=false;
       if(committed){
         entry.committed=true;
         reply(16);
       }else requests.delete(nonce);
-      ui.saved?.(names.get(id) || id.slice(0, 5), committed);
+      ui.saved?.(name, committed);
     });
   }
   // Guests joining together ask for the same document. Reuse the
@@ -2096,7 +2165,8 @@ window.startCollab = async function (ui, invite) {
     lease,
     occupied,
     link: link.href,
-    saveTogether, versions, versionData, restoreVersion, grant,
+    saveTogether, versions, versionData, restoreVersion, grant, replaceER,
+    get erRevision(){return erRevision;},
     get acknowledgements(){
       const job = outgoingSave;
       if(job)return {total:job.total,saved:job.total-job.waiting.size-(job.local?0:1)};

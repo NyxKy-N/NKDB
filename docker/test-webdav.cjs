@@ -77,6 +77,53 @@ async function stop() {
     await once(child, 'exit');
   }
 }
+async function workspaceRoundTrip(request, dav) {
+  const headers = { 'X-NKDB-Space': '1' };
+  const workspace = 'nkdbw_school', uid = 'a'.repeat(32), id = 'b'.repeat(32), rev = 'c'.repeat(32);
+  const part = 'nkdbp_' + rev;
+  const data = { uid, id, rev, project: { ...JSON.parse(project), database: '', history: [], meta: {} } };
+  const payload = JSON.stringify({ format: 'NKDB/part1', data });
+  const index = (items, key = uid) => JSON.stringify({ format: 'NKDB/workspace1', data: { uid: key, items } });
+  const create = { 'If-None-Match': '*' };
+  const write = (target, body, conditions = create) =>
+    request(target, 'POST', body, { ...headers, ...conditions });
+  const read = (target, conditions) => request(target, 'GET', undefined, { ...headers, ...conditions });
+  const previous = dav && await (await request()).json();
+  assert.equal((await write('office', payload)).status, 400);
+  assert.equal((await write('nkdbp_' + uid, payload)).status, 400);
+  assert.equal((await write(part, project)).status, 400);
+  assert.equal((await write(part, payload, {})).status, 428);
+  const stored = await write(part, payload);
+  assert.equal(stored.status, 201);
+  const entry = { id, rev, tag: stored.headers.get('etag') };
+  const partTag = { 'If-Match': entry.tag };
+  assert.equal((await write(part, payload)).status, 412);
+  assert.equal((await write(part, payload, partTag)).status, 428);
+  assert.equal((await request(part, 'DELETE', undefined, { ...headers, ...partTag })).status, 405);
+  assert.equal(await (await read(part, partTag)).text(), payload);
+  assert.equal((await read(part, { 'If-Match': '"stale"' })).status, 412);
+  assert.equal((await write(workspace, index([entry, entry]))).status, 400);
+  assert.equal((await write(workspace, index([{ ...entry, tag: 'W/"weak"' }]))).status, 400);
+  assert.equal((await write(workspace, index([entry]), { 'If-Match': '*' })).status, 428);
+  const head = await write(workspace, index([entry]));
+  assert.equal(head.status, 201);
+  assert.equal(head.headers.get('X-NKDB-Space'), '1');
+  const match = { 'If-Match': head.headers.get('etag') };
+  assert.equal((await write(workspace, index([entry]))).status, 412);
+  assert.equal((await write(workspace, index([]), match)).status, 409);
+  assert.equal((await write(workspace, index([entry], rev), match)).status, 409);
+  assert.equal(await (await read(workspace, match)).text(), index([entry]));
+  const deleted = index([{ ...entry, deleted: true }]);
+  const pair = await Promise.all([write(workspace, deleted, match), write(workspace, deleted, match)]);
+  assert.deepEqual(pair.map(r => r.status).sort(), [201, 412]);
+  assert.equal(await (await read(workspace)).text(), deleted);
+  assert.equal((await read(workspace, match)).status, 412);
+  if (dav) assert.deepEqual(await (await request()).json(), previous);
+  // An old single project can have this exact name without occupying our key.
+  assert.equal((await request(workspace, 'POST', project, create)).status, 201);
+  assert.equal(await (await request(workspace)).text(), project);
+  assert.equal(await (await read(workspace)).text(), deleted);
+}
 async function run() {
   assert.throws(()=>storage({ WEBDAV_URL:'http://example.test' }));
   assert.throws(()=>storage({ NKDB_STORAGE_DRIVER:'typo' }));
@@ -129,6 +176,7 @@ async function run() {
     console.log(JSON.stringify({base,token}));
     await once(process.stdin,'data');
   }
+  await workspaceRoundTrip(request, true);
   dav.close();
   dav.closeAllConnections();
   assert.equal((await request('offline','POST',project)).status,502);
@@ -158,6 +206,7 @@ async function run() {
     console.log(JSON.stringify({base,token}));
     await once(process.stdin,'data');
   }
+  await workspaceRoundTrip(request, false);
   assert.equal(calls,before);
   console.log('PASS Docker WebDAV and local storage');
 }

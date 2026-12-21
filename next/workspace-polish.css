@@ -15,13 +15,13 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
   font-variant-numeric: tabular-nums;
 }
 .ws-shell .ws-cards > article > h2 {
-  font-size: 1.15rem;
+  font-size: var(--nk-ui-heading);
   line-height: 1.3;
   text-wrap: pretty;
 }
 .ws-shell .ws-cards:not(.ws-list) .ws-preview {
   margin-bottom: 14px;
-  border-radius: 10px;
+  border-radius: var(--nk-radius);
   background-color: color-mix(in srgb,var(--accent) 5%,var(--panel));
 }
 .ws-shell .ws-preview > span {
@@ -30,7 +30,7 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
 .ws-shell .ws-cards .ws-fold[open] {
   flex-basis: 100%;
   min-width: 0;
-  background: color-mix(in srgb,var(--ink) 3%,var(--panel));
+  background: transparent;
 }
 .ws-shell .ws-cards [data-do^="purge:"],
 .ws-shell .ws-cards [data-do^="delete:"] { color: var(--danger, var(--ink)); }

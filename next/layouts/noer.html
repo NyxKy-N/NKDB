@@ -5,8 +5,8 @@
       <div class="dd-file-pop">
         <button class="btn btn--sm" data-act="new" title="新建空白文档模型">新建</button>
         <button class="btn btn--sm" data-act="sample" title="载入示例：电商文档模型">示例</button>
-        <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>
-        <button class="btn btn--sm" data-act="open">打开</button>
+        <button class="btn btn--sm" data-act="save" data-i18n-skip>{{ t('Save to library','Salva in libreria','存入模型库') }}</button>
+        <button class="btn btn--sm" data-act="open" data-i18n-skip>{{ t('Open library','Apri libreria','打开模型库') }}</button>
         <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>
         <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
       </div>
@@ -37,7 +37,6 @@
         </div>
         <div class="canvas-hint" id="noerHint" :ref="el=>capture('noerHint',el)">
           <b>空白文档模型</b><span>点击左上角「＋ 集合」开始设计<br>或载入示例模型快速体验</span>
-          <div style="margin-top:14px;pointer-events:auto"><button class="btn btn--sm btn--primary" data-act="sample">载入示例模型</button></div>
         </div>
       </div>
       <div class="canvas-tools">

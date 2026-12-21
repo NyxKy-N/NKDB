@@ -21,13 +21,19 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
   let active=true,prepared=false,ready=false
   let loading:Promise<void>|undefined
   const preload=()=>loading??=actions.preload().catch(error=>{loading=undefined;throw error})
-  const fallback=()=>{if(active&&!ready)location.replace('#/classic')}
+  const fallback=()=>{
+    if(!active||ready)return
+    // Release the inert overlay before a route retry, even when offline.
+    dispose()
+    location.replace('#/tools/projects')
+  }
   const timeout=window.setTimeout(fallback,12000)
   const lock=()=>{for(const layer of layers)layer.inert=true}
   lock()
   let offset=0
   function measure(){offset=view.offsetTop}
-  window.addEventListener('resize',measure)
+  // Header height can also shift after fonts or localized labels load.
+  const metrics=new ResizeObserver(measure)
   const syncContrast=()=>frame.contentDocument?.documentElement?.classList.toggle('ws-contrast',root.classList.contains('ws-contrast'))
   const appearance=new MutationObserver(syncContrast)
   appearance.observe(root,{attributeFilter:['class']})
@@ -41,6 +47,7 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
       if(!active||prepared)return
       actions.prepare()
       prepared=true
+      metrics.observe(header)
       measure()
       lock()
     },
@@ -58,10 +65,11 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
   frame.src='assets/landing/index.html'
   frame.onerror=fallback
   document.body.append(frame)
-  return ()=>{
+  function dispose(){
+    if(!active)return
     active=false
     clearTimeout(timeout)
-    window.removeEventListener('resize',measure)
+    metrics.disconnect()
     appearance.disconnect()
     frame.remove()
     root.style.overflow=oldOverflow
@@ -74,4 +82,5 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
       }
     }
   }
+  return dispose
 }

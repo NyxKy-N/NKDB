@@ -2,6 +2,29 @@
 
 GitHub Releases · UTC
 
+## [v4.0.2](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.2) · 2026-12-21
+
+### EN · Workspace sync and continuous cardinality editing
+
+- Change both ends of a cardinality range without reopening the menu. Each change can be undone separately.
+- Sync multiple projects in a workspace, verify transfers between providers and recover local drafts.
+- Import an ER diagram without leaving a collaboration room. Desktop apps notify you when an update is available.
+- Larger sidebar controls, consistent spacing and corners, and staggered high-resolution image loading improve small screens and scrolling.
+
+### 中文 · 工作区同步与连续编辑基数
+
+- 在同一个菜单里连续调整基数上下限，每次更改都可单独撤销。
+- 支持工作区多项目同步、跨云传输校验和本地草稿恢复。
+- 协作中导入 ER 图可保持连接。桌面版可提示可用更新。
+- 增大侧栏按钮，统一控件间距和圆角，高分辨率图片分批加载，减少滚动干扰。
+
+### IT · Sincronizzazione e modifica delle cardinalità
+
+- Modifica minimo e massimo senza riaprire il menu. Puoi annullare ogni modifica separatamente.
+- Sincronizza più progetti nello stesso spazio, verifica i trasferimenti tra servizi e recupera le bozze locali.
+- Importa uno schema ER senza uscire dalla sessione condivisa. Le app desktop segnalano gli aggiornamenti disponibili.
+- Pulsanti laterali più grandi, spaziature e angoli uniformi e caricamento graduale delle immagini ad alta risoluzione.
+
 ## [v4.0.1](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.1) · 2026-12-21
 
 ### EN · Workspace controls and downloads

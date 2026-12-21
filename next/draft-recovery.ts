@@ -3,6 +3,7 @@ type Options={
   id:string,db:()=>Promise<IDBDatabase>,kinds:string[],current:()=>{name:string},
   t:(a:string,b:string,c:string)=>string,notify:(message:string)=>void,
   readProject:(id:string)=>Promise<{data:Record<string,unknown>,database:string}>,
+  recover:(kind:string,raw:string)=>Promise<boolean>,
   create:(name:string,archive:Partial<Archive>,route:false)=>Promise<string|undefined>
 }
 type Entry={raw:string,at:number,name:string,revision?:number}
@@ -80,7 +81,7 @@ function transact(db:IDBDatabase,key:string,value?:Entry|null,expected?:Entry){
     }
   })
 }
-export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:Options){
+export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,recover}:Options){
   // Separate keys prevent a new tab or a restarted WebView replacing an
   // interrupted editor's unsaved revision before it can be inspected.
   const prefix=id+'/unsaved/'
@@ -116,7 +117,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
     dialog.className='ws-dialog nk-drafts'
     dialog.dataset.i18nSkip=''
     const title=document.createElement('h2')
-    title.textContent=t('Unsaved drafts','Bozze non salvate','未保存的草稿')
+    title.textContent=t('Recovery','Recupero','恢复未保存内容')
     const help=document.createElement('p')
     help.textContent=t('Restore one tool into a separate copy of the current project. Other tools keep their current data.',
       'Ripristina uno strumento in una copia separata del progetto. Gli altri mantengono i dati attuali.',
@@ -164,7 +165,27 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       })
       restore.classList.add('nk-confirm')
       discard.classList.add('nk-discard')
-      row.append(restore,discard)
+      const apply=button(t('Restore','Ripristina','恢复'),async()=>{
+        apply.disabled=true
+        try{
+          if(await recover(k,entry.raw)){
+            await transact(await db(),key,null,entry)
+            dialog.close()
+            location.reload()
+          }
+        }catch{problem()}finally{apply.disabled=false}
+      })
+      const compare=button(t('Compare','Confronta','比对'),async()=>{
+        try{
+          const obj=await readProject(id)
+          const {compareView}=window as unknown as Window&{compareView:typeof import('./history-view').compareView}
+          const output=document.createElement('div')
+          list.after(output)
+          const draft=JSON.parse(entry.raw)
+          compareView(output,{[k]:obj.data[k]},{[k]:draft.data},false,t,tool)
+        }catch{problem()}
+      })
+      row.append(restore,apply,compare,discard)
       list.append(row)
     }
     dialog.append(button(t('Close','Chiudi','关闭'),()=>dialog.close()))
@@ -180,7 +201,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create}:
       if(!tabs.isConnected)return
       tabs.querySelector('[data-recover-drafts]')?.remove()
       if(!count)return
-      const open=button(t('Unsaved drafts','Bozze non salvate','未保存的草稿')+' ('+count+')',()=>void browse().catch(problem))
+      const open=button(t('Recovery','Recupero','恢复未保存内容')+' ('+count+')',()=>void browse().catch(problem))
       open.dataset.recoverDrafts=''
       tabs.append(open)
     }).catch(problem)

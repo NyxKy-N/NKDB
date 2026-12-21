@@ -74,16 +74,21 @@ export function welcome(language:()=>Language){
     }
     menu.onchange=()=>draw(menu.value as Language)
     draw(language())
-    const leave=()=>dialog.close('route')
-    done.onclick=()=>dialog.close('read')
-    dialog.onclose=()=>{
-      if(dialog.returnValue!=='route'){
+    // The browser queues the native close event. A fast navigation or locale
+    // change can otherwise leave the previous modal mounted for another frame.
+    const leave=()=>finish('route')
+    const finish=(reason:string)=>{
+      dialog.onclose=null
+      window.removeEventListener('hashchange',leave)
+      if(dialog.open)dialog.close(reason)
+      if(reason!=='route'){
         try{localStorage.setItem(key,'seen')}catch{}
       }else started=false
-      window.removeEventListener('hashchange',leave)
       dialog.remove()
-      document.getElementById('nk-landing')?.focus({preventScroll:true})
+      if(reason!=='route')document.getElementById('nk-landing')?.focus({preventScroll:true})
     }
+    done.onclick=()=>finish('read')
+    dialog.onclose=()=>finish(dialog.returnValue)
     window.addEventListener('hashchange',leave)
     document.body.append(dialog)
     dialog.showModal()

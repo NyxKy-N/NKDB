@@ -3,6 +3,8 @@ import {readJson} from './json-reader'
 // Immutable version payloads share one conditional index per workspace.
 // The getter keeps every asynchronous boundary tied to the live connection.
 export interface HistoryBinding {
+  history?:'local'|'manual'|'all'
+  policy?:'manual'|'smart'
   uid:string
   url:string
   auth:string
@@ -30,6 +32,7 @@ type Env={
     nextVersion:(uid:string)=>Promise<Pending|null|undefined>
     ackVersion:(id:string)=>Promise<unknown>
   }
+  held:()=>boolean
   readonly binding:HistoryBinding|null|undefined
   privateSession:()=>{uid?:string}|null|undefined
   privateSlot:(id:string)=>string
@@ -49,7 +52,7 @@ function statusOf(error:unknown) {
 export function createHistory(env:Env) {
   const {WS,privateSession,privateSlot,slot,problem,strong,bytes,b64,t,paintStatus,restore}=env
   function assertCurrent(job:HistoryBinding) {
-    if(env.binding!==job || (job.private && privateSession()?.uid!==job.uid))throw problem(409)
+    if(env.held()||env.binding!==job || (job.private && privateSession()?.uid!==job.uid))throw problem(409)
   }
   function limitFor(job:HistoryBinding,name:string){
     return name.startsWith('nkdbi_')?131072:job.private?33554432:67108864
@@ -109,10 +112,10 @@ export function createHistory(env:Env) {
     return indexName;
   }
   const newVersionId=()=> 'nkdbv_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-  const historyEnabled=()=>WS.json('sync-history-'+WS.id,true)!==false;
-  function queueVersion(){
+  const historyEnabled=()=>env.binding?.history!=='local'&&WS.json('sync-history-'+WS.id,true)!==false;
+  function queueVersion(manual=true){
     const job=env.binding
-    return job?.uid && historyEnabled() ? {id:newVersionId(),uid:job.uid} : null
+    return job?.uid && (job.history!=='manual'||manual) && historyEnabled() ? {id:newVersionId(),uid:job.uid} : null
   }
   function saveIndex(job:HistoryBinding,index:Index,rows:Row[]){
     return versionRequest(job,historyName(job),{format:'deepDB/2',workspace:new URL(job.url).pathname,data:{},versions:rows},index.tag);
@@ -151,15 +154,19 @@ export function createHistory(env:Env) {
     paintStatus();
   }
   async function drain(job:HistoryBinding){
-    if(job!==env.binding||job.historyBusy||job.blocked||job.mode!=='normal'||!historyEnabled()||!navigator.onLine)return;
+    if(env.held()||job!==env.binding||job.historyBusy||job.blocked||job.mode!=='normal'||!historyEnabled()||!navigator.onLine)return;
     job.historyBusy=true;
     try{
-      while(job===env.binding && historyEnabled() && !job.blocked){
+      while(!env.held()&&job===env.binding && historyEnabled() && !job.blocked){
         job.scan=false;
         const v=await WS.nextVersion(job.uid);
         if(!v){if(job.scan)continue;break;}
         const key=job.private?privateSlot(WS.id):slot;
-        if((job.private||crypto.subtle)&&(await WS.file(key))?.uid!==job.uid)throw problem(409);
+        if((await WS.file(key))?.uid!==job.uid)throw problem(409)
+        if(job.history==='manual'&&(v.manual===false||v.recovery)){
+          job.historyError=t('Automatic snapshots paused','Versioni automatiche in pausa','自动版本已暂停同步')
+          return
+        }
         await publishVersion(job,v,v.outgoing.id);
         assertCurrent(job)
         await WS.ackVersion(v.outgoing.id);
@@ -180,7 +187,7 @@ export function createHistory(env:Env) {
     const job=env.binding
     if(!job)return
     job.scan=true
-    if(!job.busy && (job.historyRetry??0)<=Date.now())void drain(job)
+    if(job.policy!=='manual'&&!job.busy && (job.historyRetry??0)<=Date.now())void drain(job)
   });
   async function erasePayload(job:HistoryBinding,id:string){
     let info;
@@ -281,6 +288,7 @@ export function createHistory(env:Env) {
       WS.set('sync-history-'+WS.id,toggle.checked);
       if(toggle.checked)drain(job);
     };
+    if(job.history)label.hidden=true
     host.append(head,label,status,space);
     const reload=action(host,t('Refresh list','Aggiorna elenco','刷新列表'),refresh);
     host.ontoggle=()=>{if(host.open)reload.click();};

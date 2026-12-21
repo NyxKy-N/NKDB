@@ -22,7 +22,6 @@ const stylesheet=`
  .nk-dock.nk-swapped>.divider-left{grid-column:3;left:-5px;right:auto}
  .nk-dock.nk-swapped>.divider-right{grid-column:1;right:-5px;left:auto}
  .nk-swapped .side-toggles{flex-direction:row-reverse}
- .nk-swapped .side-toggle{transform:rotate(180deg)}
  .nk-dock.nk-float-left>.divider-left,.nk-dock.nk-float-right>.divider-right{display:none}
  .nk-dock .nk-grab{display:block;position:sticky;top:0;z-index:5;flex:none;margin-inline:auto;min-width:76px;width:55%;height:20px;touch-action:none;cursor:grab;background:var(--panel);border:none;border-radius:10px;padding:0}
  .nk-grab:after{content:'';display:block;margin:auto;width:38px;height:4px;border-radius:4px;background:var(--border-strong)}

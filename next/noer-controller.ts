@@ -911,7 +911,6 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey?redo():undo(); }
       else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-      else if (ctrl && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.sel?.cid) { e.preventDefault(); removeSelection(); }
       } else if (!ctrl && e.key.toLowerCase() === 'l') { setRefMode(!state.refMode); }

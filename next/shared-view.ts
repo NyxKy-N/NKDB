@@ -106,8 +106,7 @@ export function installSharedView(){
     const card=action.closest('[data-card]')
     const key=card?'er':action.getAttribute('href')?.split('#/tools/')[1]?.split('?')[0]
     if(!key||!editors.includes(key))return
-    const preview=card?.querySelector<HTMLElement>('.ws-preview')??
-      action.closest('.ah-slide')?.querySelector<HTMLElement>('.ah-slide-window img')
+    const preview=card?.querySelector<HTMLElement>('.ws-preview')
     const source=preview||action
     const rect=source.getBoundingClientRect()
     if(!rect.width||!rect.height)return

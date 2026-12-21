@@ -75,6 +75,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     active?.stop();
     try { DDB.room.end(); } finally { roomMotion(false); }
     active = null;
+    window.dispatchEvent(new Event('nkdb:room'));
     button.textContent = 'P2P';
     delete button.dataset.host;
     delete button.dataset.vault;
@@ -574,19 +575,18 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             if(token!==generation)return;
             button.dataset.vault = ok ? 'Backup ✓' : 'Backup ×';
           },
+          async persistSharedSave(name) {
+            if(token!==generation||!active)return false;
+            // Guests only persist the encrypted room. Never write into a
+            // guest's personal project or trigger its cloud upload.
+            return guest || await DDB.room.localVersion(active,WS.t('Shared save','Salva per tutti','全员保存')+' · '+name);
+          },
           saved(name, ok) {
             if (token !== generation) return;
             DDB.ui.toast(name + ' · ' + (ok
               ? t('全员保存 · 本机已保存', 'Shared save · Saved locally', 'Salva per tutti · Salvato in locale')
               : t('本机保存未确认，请重试', 'Local save unconfirmed. Retry.', 'Salvataggio locale non confermato. Riprova.')),
               ok ? 'ok' : 'err', 5000);
-            if (ok && !guest && active) {
-              const room=active;
-              DDB.room.localVersion(room,WS.t('Shared save','Salva per tutti','全员保存')+' · '+name)
-                .catch(()=>{
-                  if(active===room)DDB.ui.toast(t('编辑器尚未就绪，请重试保存','Editor not ready. Retry save.','Editor non pronto. Riprova il salvataggio.'),'warn');
-                });
-            }
           },
           status(ready, count, direct, relay, isHost, turns, syncing) {
             if (token !== generation) return;
@@ -683,6 +683,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       DDB.room.begin(session, guest, session.sourceReader?.() || (()=>editor.get()),clearER);
       session.initTools();
       DDB.room.ready();
+      window.dispatchEvent(new Event('nkdb:room'));
       joining = false;
       editor.toolbar();
       if (!id) {
@@ -780,6 +781,20 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     stop,
     get active() {
       return !!active;
+    },
+    importTarget(){
+      const room=active, epoch=generation;
+      if(!joining)room?.update();
+      const revision=room?.erRevision;
+      return {
+        shared:!!room,
+        current:()=>!joining && epoch===generation && room===active,
+        async apply(model:Record<string,unknown>){
+          if(!room || joining || room!==active || epoch!==generation || revision===undefined)
+            throw Error('Room changed');
+          return room.replaceER(model,revision,t('导入 ER 前','Before ER import','Prima dell’importazione ER'));
+        }
+      };
     },
     lease: (id:string|string[]) => active?.lease(id) ?? true,
     cursor: (p:Omit<Cursor,'name'>) => active?.cursor(p),

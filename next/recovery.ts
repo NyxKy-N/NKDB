@@ -1,3 +1,4 @@
+import {syncError,type SyncPrefs} from './recovery-policy'
 import {boundedBody} from './response-body'
 import {readJson} from './json-reader'
 import {createBackup} from './recovery-backup'
@@ -9,7 +10,8 @@ import {checkSyncGraph} from './sync-graph'
 type Context<F extends (e:never)=>unknown>=Parameters<F>[0]
 type Services=Context<typeof createHistory>&Context<typeof createBackup>&Context<typeof createCloud>
 type Project={data:Record<string,unknown>,database?:string}
-type Job={
+type Job=SyncPrefs&{
+  review?:boolean,retries?:number,waiting?:boolean,request?:Promise<void>,
   name:string,url:string,auth:string,uid:string,private?:boolean,mode:"push"|"pull"|"normal",tag:string,base:string,
   ancestor?:Project,last?:number,message?:string,pending?:boolean,failures?:number,blocked?:boolean,
   flushing?:boolean,historyError?:string,historyBusy?:boolean,historyRetry?:number,scan?:boolean,
@@ -17,6 +19,7 @@ type Job={
 }
 type Stored=Job&{iv:Uint8Array<ArrayBuffer>,key:CryptoKey,cipher:ArrayBuffer}
 declare const WS:{
+  registry?:import('./workspace-state').Catalogue,workspaceId:string,autoSaveEnabled():boolean,isTemporary():boolean,hasUnsaved():boolean,saveLocal():Promise<void>,
   id:string,kinds:string[],writeFailed?:boolean,current():{name:string,deleted?:boolean},
   json(key:string,fallback:boolean):boolean,set(key:string,value:boolean):void,
   file(key:string):Promise<Stored|null>,file(key:string,value:unknown):Promise<unknown>,
@@ -33,13 +36,32 @@ function mount(){
   const slot = WS.id+'/dav-v2', enabled='dav-active-'+WS.id;
   const strong = (tag:unknown):tag is string => typeof tag==="string"&& /^"[^"]*"$/.test(tag || '');
   const lock=async <T>(fn:()=>Promise<T>)=>navigator.locks ? navigator.locks.request('nkdb-'+slot,fn) : fn();
-  const context=(url:string)=>bytes(JSON.stringify([slot,url]));
+  const context=(url:string,pid:string)=>bytes(JSON.stringify([pid+'/dav-v2',url]));
   const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+slot):null;
   let binding:Job|null=null, timer:number, refreshTimer:number, generation=0;
   const conflict=t('Cloud conflict. Changes paused. Compare both copies.', 'Conflitto cloud. Confronta le due copie.', '云端冲突，已暂停同步，请核对本机和云端副本。');
   const pendingText=()=>t('Local edits pending','Modifiche locali in attesa','有待上传的本地修改');
   const writeError=()=>t('Not synced · local write failed. Retry saving or export the model.','Non sincronizzato · salvataggio locale fallito. Riprova o esporta il modello.','未同步 · 本地写入失败，请重新保存或导出模型。');
   const reconnect=()=>t('Disconnect and reconnect this workspace.','Scollega e ricollega questo workspace.','请断开并重新连接此工作区。');
+  const privacyKey=(pid:string)=>'nkdb:private-access:'+pid
+  const davSessionKey='nkdb:dav-session:'+WS.id
+  const sessionAuth=(uid:string)=>{try{
+    const row=JSON.parse(sessionStorage.getItem(davSessionKey)||'null')
+    return row?.uid===uid?row.auth:undefined
+  }catch{return}}
+  const syncMode=()=>binding?(binding.policy||'smart'):'local'
+  const held=()=>!!(WS.hasUnsaved?.()||WS.isTemporary?.()||DDB.room?.guest||DDB.room?.saveFailed)
+  const saveFirst=()=>t('Save the project locally first.','Salva prima il progetto in locale.','请先将项目保存到本地。')
+  async function seal(auth:string,pid:string,url:string){
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+    const iv=crypto.getRandomValues(new Uint8Array(12))
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:context(url,pid)},key,bytes(auth))
+    return {key,iv,cipher}
+  }
+  async function unseal(row:Stored){
+    return new TextDecoder().decode(await crypto.subtle.decrypt(
+      {name:'AES-GCM',iv:row.iv,additionalData:context(row.url,WS.id)},row.key,row.cipher))
+  }
   let privateError='';
   function invalidatePrivate(){
     detach();
@@ -56,6 +78,8 @@ function mount(){
     }else if(status) status.textContent=message;
     if(binding)binding.message=message;
     paintStatus();
+    document.querySelector('#server-status')?.dispatchEvent(new Event('nkdb:sync-status'));
+    document.querySelector('[data-sync-state]')?.dispatchEvent(new Event('nkdb:sync-status'));
     const tools=document.querySelector<HTMLElement>('[data-conflict]');
     if(tools){
       if(binding?.private){
@@ -67,6 +91,7 @@ function mount(){
     if(warn)DDB.ui.toast(message,'warn',6500);
   }
   function paintStatus(){
+    window.dispatchEvent(new Event('nkdb:save-state'))
     let badge=document.getElementById('cloud-state');
     const link=document.querySelector('#wsGo');
     if(!binding||!link||!document.body.dataset.route||document.body.dataset.route==='home'){badge?.remove();return;}
@@ -85,7 +110,9 @@ function mount(){
           if(!binding)return dlg.close();
           const summary=[WS.current().name,binding.name,binding.message,
             t('Last success','Ultimo successo','上次成功同步')+' · '+(binding.last?new Date(binding.last).toLocaleString():'—'),
-            binding.pending?pendingText():'',binding.historyError,binding.http?'HTTP '+binding.http:'',
+            binding.pending?pendingText():'',binding.historyError,binding.private?'Private Server':'WebDAV',
+            binding.policy==='manual'?t('Manual','Manuale','手动同步'):t('Smart · two-way','Automatica bidirezionale','智能双向同步'),
+            binding.temporary?t('Session only','Solo sessione','本次会话'):t('Remembered','Memorizzato','已记住'),
             binding.failures?t('Retries','Tentativi','重试次数')+' · '+binding.failures:''].filter(Boolean).join('\n');
           if(info.textContent!==summary)info.textContent=summary;
         };
@@ -93,7 +120,7 @@ function mount(){
           const el=document.createElement('button');el.className='btn';el.textContent=title;
           el.onclick=fn;dlg.append(el);
         }
-        action(t('Sync now','Sincronizza ora','立即同步'),()=>{if(binding){binding.blocked=false;sync()}});
+        action(t('Download','Scarica','从云端下载'),()=>{void download().catch(()=>refresh())})
         action(t('Cloud settings','Impostazioni cloud','云端设置'),()=>{
           dlg.close();location.hash='#/tools/projects';
           let n=0;const timer=setInterval(()=>{
@@ -128,23 +155,39 @@ function mount(){
     try{return JSON.parse(sessionStorage.getItem(privateKey(WS.id))||'null');}
     catch{return null;}
   }
+  const whole=()=>!!WS.registry?.active()?.cloud
   const occupied=()=>t('Disconnect the other sync service first.','Scollega prima l’altro servizio di sincronizzazione.','请先断开另一项同步服务。');
   async function connectPrivate(pid:string,form:object,url:string,tag:string|null,source:Project,signal?:AbortSignal){
+    const cfg=form as SyncPrefs&{reconnect?:boolean,room:string,token:string,server:string}
+    if(pid===WS.id && held())throw Error(saveFirst());
+    if(whole())throw Error(occupied())
     if(pid===WS.id && (binding||WS.json(enabled,false)))throw Error(occupied());
     if(!strong(tag))throw problem(428);
     const uid=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
     const ancestor={data:source.data,database:source.database||''};
     const base=await fingerprint(source);
     signal?.throwIfAborted();
-    await WS.file(privateSlot(pid),{uid,ancestor,tag,last:Date.now(),mode:'normal',base});
+    const review=!!cfg.reconnect&&await fingerprint(await WS.readProject(pid))!==base
+    if(cfg.reconnect&&WS.json('dav-active-'+pid,false))throw Error(occupied())
+    const temporary=cfg.temporary!==false||!crypto.subtle
+    const credentials=temporary?{}:await seal('Bearer '+cfg.token.trim(),pid,url)
+    signal?.throwIfAborted()
+    await WS.file(privateSlot(pid),{uid,ancestor,tag,last:Date.now(),mode:'normal',base,url,name:cfg.room,
+      review,policy:cfg.policy||'manual',history:cfg.history||'manual',temporary,...credentials});
     signal?.throwIfAborted();
-    sessionStorage.setItem(privateKey(pid),JSON.stringify({...form,url,uid,linked:true}));
+    if(temporary){
+      sessionStorage.setItem(privateKey(pid),JSON.stringify({...form,url,uid,linked:true}));
+    }else{
+      sessionStorage.setItem(privateKey(pid),JSON.stringify({server:cfg.server,url,room:cfg.room,uid,linked:true}));
+    }
+    WS.set(privacyKey(pid),!temporary)
     if(pid===WS.id)await resume();
   }
   async function disconnectPrivate(){
-    const uid=privateSession()?.uid;
+    const uid=privateSession()?.uid|| (binding?.private?binding.uid:undefined);
+    WS.set(privacyKey(WS.id),false)
     sessionStorage.removeItem(privateKey(WS.id));
-    if(binding?.private)detach();
+    if(binding?.private){detach();channel?.postMessage('private-stop');showSync('')}
     const resolve=document.querySelector<HTMLElement>('#server-status + [data-conflict]');
     if(resolve){
       resolve.hidden=true;
@@ -159,6 +202,7 @@ function mount(){
   async function stopSync(){
     if(binding?.private)return disconnectPrivate();
     const uid=binding?.uid;
+    sessionStorage.removeItem(davSessionKey);
     detach();
     WS.set(enabled,false);
     await lock(()=>WS.file(slot,null));
@@ -167,12 +211,13 @@ function mount(){
     showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'));
   }
   async function bind(job:Job){
-    if(binding?.private||privateSession()?.uid)throw Error(occupied());
+    if(whole())throw Error(occupied())
+    if(binding?.private||privateSession()?.uid||WS.json(privacyKey(WS.id),false))throw Error(occupied());
+    if(held())throw Error(saveFirst())
     const previous=binding,token=generation
-    if(crypto.subtle){
-      const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-      const iv=crypto.getRandomValues(new Uint8Array(12));
-      const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:context(job.url)},key,bytes(job.auth));
+    {
+      const temporary=job.temporary!==false||!crypto.subtle
+      const credentials=temporary?{}:await seal(job.auth,WS.id,job.url)
       const {auth,...info}=job;
       await lock(async()=>{
         const row=await WS.file(slot)
@@ -181,29 +226,40 @@ function mount(){
         // same URL. Keep old versions local instead of forwarding their queue.
         if(row?.uid)await WS.releaseVersions(row.uid)
         if(token!==generation||binding!==previous)throw problem(412)
-        await WS.file(slot,{key,iv,cipher,...info})
+        if(temporary)sessionStorage.setItem(davSessionKey,JSON.stringify({uid:job.uid,auth}))
+        else sessionStorage.removeItem(davSessionKey)
+        await WS.file(slot,{...credentials,...info,temporary})
         WS.set(enabled,true)
         channel?.postMessage('reset')
       })
-    }else if(previous?.uid){
-      await WS.releaseVersions(previous.uid)
     }
     if(token!==generation||binding!==previous)throw problem(412)
     detach()
     binding=job;
     showSync(t('Syncing…','Sincronizzazione…','正在同步…'));
-    schedule(0);
+    await sync('connect');
   }
   async function resume(){
     detach();privateError='';
     const token=generation;
     try {
-      const session=privateSession();
+      let session=privateSession();
+      if(!session?.linked&&WS.json(privacyKey(WS.id),false)){
+        const row=await WS.file(privateSlot(WS.id))
+        if(token!==generation)return
+        if(!row||row.temporary||!row.key)return invalidatePrivate()
+        session={uid:row.uid,linked:true,url:row.url,room:row.name,token:''}
+        sessionStorage.setItem(privateKey(WS.id),JSON.stringify({...session,server:new URL('.',row.url).href}))
+      }
       if(session?.uid && session.linked){
         const row=await WS.file(privateSlot(WS.id));
         if(token!==generation)return;
         if(!row||row.uid!==session.uid||WS.json(enabled,false))return invalidatePrivate();
-        binding={...row,private:true,url:session.url,name:session.room,auth:'Bearer '+session.token.trim()};
+        const auth=row.key?await unseal(row):'Bearer '+session.token.trim()
+        if(token!==generation)return
+        if(row.url&&session.url!==row.url)return invalidatePrivate()
+        binding={...row,temporary:!row.key,private:true,url:session.url,name:session.room,auth};
+        if(row.review){binding.blocked=true;binding.http=412;showSync(conflict);return}
         showSync(t('Checking server…','Verifica del server…','正在检查服务器…'));
         schedule(250);
         return;
@@ -211,15 +267,17 @@ function mount(){
       if(!WS.json(enabled,false))return;
       const row=await WS.file(slot);
       if(!row||token!==generation)return;
-      const auth=new TextDecoder().decode(await crypto.subtle.decrypt(
-        {name:'AES-GCM',iv:row.iv,additionalData:context(row.url)},row.key,row.cipher));
-      if(token!==generation)return;
-      binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode};
+      const auth=row.temporary?sessionAuth(row.uid):await unseal(row)
+      if(!auth||token!==generation)return
+      binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode,
+        policy:row.policy,history:row.history,temporary:row.temporary};
+      showSync(t('Checking cloud…','Verifica cloud…','正在检查云端…'))
       schedule(300);
     } catch {if(token!==generation)return;if(privateSession()?.uid)return invalidatePrivate();showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
   }
   if(channel) channel.onmessage=e=>{
     if(e.data==='stop'&&!binding?.private)detach();
+    else if(e.data==='private-stop'&&binding?.private){sessionStorage.removeItem(privateKey(WS.id));detach()}
     else if(e.data==='reset')resume();
     else if(e.data==='changed')DDB.ui.toast(t('Updated in another tab. Reload before editing.','Aggiornato in un’altra scheda. Ricarica prima di modificare.','其他标签页已更新，请刷新后再编辑。'),'warn');
   };
@@ -233,10 +291,10 @@ function mount(){
     const ancestor={data:source.data,database:source.database||''};
     const last=Date.now();
     if(!strong(tag))throw problem(428);
-    if(job.private||crypto.subtle){
+    {
       const row=await WS.file(job.private?privateSlot(WS.id):slot);
       if(row?.uid!==job.uid || job!==binding)return;
-      await WS.file(job.private?privateSlot(WS.id):slot,{...row,tag,base,ancestor,last,mode:'normal'});
+      await WS.file(job.private?privateSlot(WS.id):slot,{...row,tag,base,ancestor,last,mode:'normal',review:false});
     }
     if(job!==binding)return
     Object.assign(job,{tag,base,ancestor,last,mode:'normal',failures:0});
@@ -244,6 +302,7 @@ function mount(){
   }
   async function call(job:Job,method:string,headers:Record<string,string>,body?:string){
     if(job.private&&(privateSession()?.uid!==job.uid||WS.json(enabled,false)))throw problem(409);
+    if(method==='PUT'&&(!strong(headers['If-Match'])||held()))throw problem(409)
     if(job.private&&method==='PUT')method='POST';
     const response=await fetch(job.url,{method,headers:{Authorization:job.auth,...headers},body,
       credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.ctl?.signal});
@@ -251,39 +310,84 @@ function mount(){
     if(!response.ok && response.status!==304)throw problem(response.status);
     return response;
   }
-  async function sync(){
+  type Direction='auto'|'upload'|'download'|'connect'
+  async function sync(direction:Direction='auto'){
+    const job=binding
+    if(!job)return
+    if(direction==='auto'&&job.request)return
+    if(job.request)await job.request
+    if(job!==binding||job.request)return
+    if(job.blocked&&direction!=='download'&&(direction==='auto'||job.http===412))return
+    if(held()){
+      job.waiting=true
+      showSync(WS.writeFailed?writeError():DDB.room?.guest?t('Guest · local only','Ospite · solo locale','访客仅本地保存'):saveFirst())
+      return
+    }
+    job.waiting=false
+    job.blocked=false
+    const request=job.request=execute(direction)
+    try{await request}finally{if(job.request===request)job.request=undefined}
+  }
+  async function explicit(direction:'upload'|'download'){
+    const job=binding
+    if(!job)return
+    if(job.busy&&job.request)await job.request
+    if(job!==binding)throw Error(reconnect())
+    await sync(direction)
+    if(job!==binding||!navigator.onLine||job.blocked||job.busy||job.failures||job.waiting||job.pending&&direction==='upload')
+      throw Object.assign(Error(job.message||reconnect()),{status:job.http})
+  }
+  const saveAndUpload=()=>explicit('upload')
+  const download=()=>explicit('download')
+  async function execute(direction:Direction){
     const job=binding;
     if(!job||job.busy||job.blocked)return;
-    if(!navigator.onLine){showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return;}
+    if(job.policy==='manual'&&direction==='auto'&&(!WS.autoSaveEnabled?.()||!job.pending||job.mode!=='normal')){
+      if(!job.pending&&job.mode==='normal')showSync(label())
+      return
+    }
+    if(!navigator.onLine){job.pending=true;showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return;}
     if(WS.current().deleted)return stopSync();
-    job.busy=true;job.http=0;paintStatus();
+    job.busy=true;job.http=0
+    showSync(direction==='upload'?t('Uploading…','Caricamento…','正在上传…'):t('Checking revisions…','Verifica delle versioni…','正在检查版本…'))
     const controller=job.ctl=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),45000);
     try {
       await lock(async()=>{
         if(job!==binding)return;
-        if(job.private||crypto.subtle){
+        {
           const row=await WS.file(job.private?privateSlot(WS.id):slot);
           if(row?.uid!==job.uid)return job.private?invalidatePrivate():detach();
-          Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode});
+          if(row.review&&row.mode==='normal')throw problem(412)
+          Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode,policy:row.policy,history:row.history});
+          if(!strong(job.tag))throw problem(428)
         }
         job.pending=false;job.flushing=true;
         let snapshot;
         try {snapshot=await WS.syncSnapshot();} finally {job.flushing=false;}
         const local=await fingerprint(snapshot);
         if(WS.writeFailed)throw Object.assign(Error(),{draftFailed:true});
-        if(job.private&&job.mode==='push'&&job.base!==local)throw problem(412);
+        if(held()){job.waiting=true;showSync(saveFirst());return}
+        if(job.mode!=='normal'&&job.base!==local)throw problem(412);
+        const changed=local!==job.base
+        if(job.policy==='manual'&&job.mode==='normal'&&direction!=='download'&&!changed){
+          showSync(label());return
+        }
         if(job!==binding)return;
-        let concurrent=false;
-        if(job.mode==='push'||(job.mode==='normal' && local!==job.base)){
+        let concurrent=direction==='download'&&changed
+        if(direction!=='download'&&(job.mode==='push'||(job.mode==='normal' && changed))){
           const body=JSON.stringify(snapshot);
           if(bytes(body).length>(job.private?33554432:67108864))throw problem(413);
           try {
           const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':job.tag},body);
-          if(job===binding)await saveTag(job,res.headers.get('etag'),local,snapshot);
+          if(job===binding){
+            await saveTag(job,res.headers.get('etag'),local,snapshot)
+            job.retries=0
+          }
           return;
           } catch(e){
             if((e as {status?:number})?.status!==412||job.mode!=='normal'||!job.ancestor)throw e;
+            if((job.retries=(job.retries||0)+1)>3)throw problem(412)
             concurrent=true;
           }
         }
@@ -307,28 +411,43 @@ function mount(){
         let remote=await readJson(await boundedBody(res,sizeLimit,problem),0);
         if(remote?.format!=='deepDB/2'||!remote.data||Array.isArray(remote.data)||typeof remote.data!=='object'||
           (remote.data.er && (!Array.isArray(remote.data.er.model?.entities)||!Array.isArray(remote.data.er.model?.relationships))))throw problem(422);
-        WS.check(remote.data);
+        if(typeof remote.name!=='string'||!remote.name.trim()||Object.keys(remote.data).some(k=>!WS.kinds.includes(k)||!remote.data[k]||typeof remote.data[k]!=='object')||
+          (!Object.keys(remote.data).length&&!remote.database&&(Object.keys(snapshot.data).length||snapshot.database))||
+          (remote.database!==undefined&&typeof remote.database!=='string'))throw problem(422)
+        try{WS.check(remote.data);if(remote.database)atob(remote.database)}catch{throw problem(422)}
         checkSyncGraph(remote.data.er);
         const incoming=remote;
         if(concurrent){
-          if(!job.ancestor)throw problem(412)
+          if(direction==='download'&&tag===job.tag){
+            job.pending=true;showSync(pendingText());return
+          }
+          if(!job.ancestor||job.policy==='manual'||direction==='download')throw problem(412)
           remote=mergeProject(job.ancestor,snapshot,remote)
         }
         const next=await fingerprint(remote);
         if(job!==binding)return;
         if(next!==local){
-          if(DDB.room.active || DDB.room.guest || document.querySelector('[contenteditable=true]:focus,textarea:focus,input:focus') || document.hidden){
-            showSync(t('Cloud update waiting for idle editor','Aggiornamento in attesa','等待结束编辑或协作后再更新'));return;
+          if(held() || DDB.room.active || DDB.room.guest || document.querySelector('[contenteditable=true]:focus,textarea:focus,input:focus') || document.hidden){
+            job.waiting=true;showSync(t('Cloud update waiting for idle editor','Aggiornamento in attesa','等待结束编辑或协作后再更新'));return;
           }
           if(!concurrent && local!==job.base)throw problem(412);
-          await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding);
+          await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding&&!held());
         }
         try {
           await saveTag(job,tag,await fingerprint(incoming),incoming);
           if(job===binding && concurrent && next!==job.base){
-            job.pending=true;
-            showSync(t('Merged · upload pending','Unito · invio in attesa','已合并 · 等待上传'));
+            job.pending=true
+            if(!held()&&!DDB.room?.active){
+              const body=JSON.stringify(remote)
+              if(bytes(body).length>sizeLimit)throw problem(413)
+              const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':tag},body)
+              if(job===binding){
+                job.pending=false
+                await saveTag(job,res.headers.get('etag'),next,remote)
+              }
+            }
           }
+          job.retries=0
         } finally {
           if(next!==local){
             channel?.postMessage('changed');
@@ -348,24 +467,24 @@ function mount(){
         job.pending=true;
         job.failures=(job.failures||0)+1;
         showSync(writeError());
-      }else if(err.status>=400 && err.status<500 && err.status!==429){
+      }else if(err.status>=400 && err.status<500 && err.status!==429 || err.status===507){
         job.blocked=true;
-        showSync(err.status===412 ? conflict : t('Sync paused. Check credentials, project format and ETag.','Sincronizzazione sospesa. Verifica credenziali, formato ed ETag.','同步暂停，请检查授权、项目格式和 ETag。'),true);
+        showSync(err.status===412 ? conflict : syncError(err.status,t),true);
       }else{
         job.failures=(job.failures||0)+1;
-        showSync(t('Retrying sync…','Nuovo tentativo…','同步失败，正在重试…'),job.failures===1);
+        job.pending=true;showSync(syncError(err.status,t),job.failures===1);
       }
     } finally {
       clearTimeout(timeout);
-      job.busy=false;paintStatus();
+      job.busy=false;paintStatus();document.querySelector('[data-sync-state]')?.dispatchEvent(new Event('nkdb:sync-status'));
       if(job===binding&&!job.blocked){
         if(job.pending&&!job.failures)schedule(250);
-        if(!job.failures){
+        if(!job.failures&&!job.waiting&&!held()&&!job.pending){
           if(job.scan!==false && !((job.historyRetry??0)>Date.now()))drain(job);
           else if(!job.historyBusy)historyNotice(job);
         }
         clearTimeout(refreshTimer);
-        refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):job.private?5000:20000);
+        if(job.policy!=='manual'||job.failures||job.mode!=='normal')refreshTimer=setTimeout(sync,job.failures?Math.min(60000,1500*2**job.failures):job.private?5000:20000);
       }
     }
   }
@@ -375,23 +494,49 @@ function mount(){
   window.addEventListener('nkdb:write-failed',()=>{
     if(binding){binding.pending=true;showSync(writeError());}
   });
+  window.addEventListener('nkdb:local-committed',()=>{
+    if(binding&&!binding.flushing&&!binding.blocked){
+      binding.pending=true
+      schedule(800)
+    }
+  })
   window.addEventListener('nkdb:changed',()=>{
     if(binding&&!binding.flushing){
       binding.pending=true;
       if(!binding.blocked)showSync(WS.writeFailed?writeError():pendingText());
-      schedule();
+      if(binding.policy!=='manual')schedule();
     }
   });
+  async function configure({policy,history}:SyncPrefs){
+    const job=binding
+    if(!job||!policy||!history||job.busy||job.historyBusy)throw problem(409)
+    await lock(async()=>{
+      const key=job.private?privateSlot(WS.id):slot
+      const row=await WS.file(key)
+      if(!row||row.uid!==job.uid||job!==binding||job.busy)throw problem(409)
+      await WS.file(key,{...row,policy,history})
+      if(job!==binding)return
+      Object.assign(job,{policy,history,scan:true})
+      WS.set('sync-history-'+WS.id,history!=='local')
+      channel?.postMessage('reset')
+      if(policy==='smart')schedule(50)
+      if(history!=='local')historyNotice(job)
+    })
+  }
   const {queueVersion,remoteHistory,drain,historyNotice}=createHistory({
-    WS,get binding(){return binding},privateSession,privateSlot,slot,problem,strong,bytes,b64,t,paintStatus,restore
+    WS,held,get binding(){return binding},privateSession,privateSlot,slot,problem,strong,bytes,b64,t,paintStatus,restore
   })
   const cloud=createCloud({WS,DDB,get binding(){return binding},t,section,bytes,b64,restore,
     fingerprint,bind,stopSync,strong,mergeProject,lock,privateSlot,slot,saveTag,showSync,pendingText,channel,
-    schedule,sync,occupied,list})
+    held,sync,saveAndUpload,download,configure,occupied,list})
   void resume()
-  const storage={queueVersion,remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
-    canPublish:()=>!binding&&!WS.json(enabled,false),
-    syncPrivate:async()=>{if(binding?.private){binding.blocked=false;await sync();}else await resume();},cloud,settings,encode,unpack,restore,migrate};
+  function boundProject(pid:string){
+    if(pid===WS.id&&binding||WS.json('dav-active-'+pid,false)||WS.json(privacyKey(pid),false))return true
+    try{return !!JSON.parse(sessionStorage.getItem(privateKey(pid))||'null')?.uid}catch{return true}
+  }
+  const storage={boundProject,saveAndUpload,download,syncMode,isLinked:()=>!!binding,queueVersion,remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
+    canPublish:()=>!whole()&&!binding&&!WS.json(enabled,false),
+    syncPrivate:async()=>{if(binding?.private){await WS.saveLocal();await saveAndUpload()}else await resume();},cloud,settings,encode,unpack,restore,migrate};
   Object.assign(window,{NKStorage:storage})
 }
 mount()

@@ -48,10 +48,10 @@ html[data-nk-motion] .workspace-prefs .nk-motion-options p{font-size:.92em;line-
 html[data-nk-motion] .workspace-prefs .nk-motion-options .ws-row{flex-wrap:wrap}
 html[data-nk-motion] .workspace-prefs .nk-motion-options .nk-option-grid{padding-top:0}
 
-.nk-tour:not([hidden]){position:fixed;bottom:calc(40px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;z-index:42;width:max-content;max-width:92vw}
-.nk-tour output{display:block;font:600 14px/1.5 monospace;overflow-wrap:anywhere;max-width:55ch;margin-bottom:8px}
-.nk-tour>div{display:flex;flex-wrap:wrap;gap:6px}
-.nk-tour-marker{z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.nk-tour:not([hidden]){position:fixed;bottom:calc(40px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:12px 16px;border:1px solid var(--line);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;z-index:42;width:max-content;max-width:92vw}
+.nk-tour output{display:block;font:600 var(--nk-ui-size)/1.5 monospace;overflow-wrap:anywhere;max-width:55ch;margin-bottom:8px}
+.nk-tour>div{display:flex;flex-wrap:wrap;gap:var(--nk-control-gap)}
+.nk-tour-marker{z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:var(--nk-menu);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media print{.nk-tour,.nk-tour-marker{display:none!important}}
 
 /* Keep hover-paused notices clear of the shared editor switcher. */
@@ -85,7 +85,7 @@ html body #toastHost.toast-host .toast {
   overflow-wrap: anywhere;
   line-height: 1.45;
   padding: 10px 16px !important;
-  border-radius: 12px !important;
+  border-radius: var(--nk-menu) !important;
   gap: 8px;
   box-shadow: 0 4px 16px rgb(20 20 32 / 15%);
   pointer-events: auto;

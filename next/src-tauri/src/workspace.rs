@@ -278,7 +278,7 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
     {
         if key.len() > 1024
             || !(key.starts_with("designerdb:v1:")
-                || key == "deepdb:2:projects"
+                || matches!(key.as_str(), "deepdb:2:projects" | "deepdb:2:spaces" | "deepdb:2:moves")
                 || key == "deepdb:2:electron-import-v1"
                 || (key.starts_with("file:")
                     && (key.ends_with("/history") || key.ends_with("/db"))))

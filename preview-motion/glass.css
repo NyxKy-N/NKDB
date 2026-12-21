@@ -92,12 +92,20 @@ html body :is(.tool-body,.tool-canvas):is(.lb-resizing,.sheet-dragging,.dragging
     .ws-shell select:not([multiple],[size]),.ws-shell select:not([multiple],[size])::picker(select){
       appearance:base-select
     }
-    .ws-shell select:not([multiple],[size])::picker-icon{display:none}
+    .ws-shell select:not([multiple],[size]){
+      display:inline-flex;align-items:center;justify-content:space-between;gap:10px;background-image:none
+    }
+    .ws-shell select:not([multiple],[size])::picker-icon{
+      content:'';width:6px;height:6px;flex:none;margin-inline:2px;
+      border:solid currentColor;border-width:0 1.5px 1.5px 0;opacity:.72;
+      transform:translateY(-2px) rotate(45deg)
+    }
+    .ws-shell select:not([multiple],[size]):open::picker-icon{transform:translateY(2px) rotate(225deg)}
     .ws-shell select:not([multiple],[size])::picker(select){
-      padding:5px;margin-block:5px;border:1px solid var(--glass-edge);border-radius:14px;color:var(--ink)
+      padding:5px;margin-block:5px;border:1px solid var(--glass-edge);border-radius:var(--nk-menu,18px);color:var(--ink)
     }
     .ws-shell select:not([multiple],[size]) option{
-      min-height:34px;padding:7px 10px;border-radius:9px;gap:8px
+      min-height:34px;padding:7px 10px;border-radius:var(--nk-radius,14px);gap:8px
     }
     .ws-shell select:not([multiple],[size]) option:checked{background:var(--accent-soft);color:var(--accent)}
     .ws-shell select:not([multiple],[size]) option:hover{background:var(--surface-2)}

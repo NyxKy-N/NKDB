@@ -1,3 +1,4 @@
+import {syncError} from './recovery-policy'
 import {readJson} from './json-reader'
 /** Recovery copies never overwrite an open project. */
 type Fields = Record<string, unknown>
@@ -107,7 +108,7 @@ export function createBackup({WS,DDB}:Services){
         catch(error){
           const err=record(error)?error:{};
           status.textContent=err.cancelled?t('Cancelled','Annullato','已取消'):
-            err.status===412?t('HTTP 412 · File changed. Reload the list.', 'HTTP 412 · File modificato. Ricarica la lista.', 'HTTP 412 · 文件已变更，请刷新列表。'):
+            typeof err.status==='number'?syncError(err.status,t):
             err.name==='QuotaExceededError'?t('Storage full. Export a copy.','Spazio esaurito. Esporta una copia.','存储空间不足，请导出副本。'):
             t('Operation failed. Check the file, password and permissions.','Operazione non riuscita. Controlla file, password e permessi.','操作失败，请检查文件、密码和访问权限。')+(err.status?' HTTP '+err.status:'');
         }finally{btn.disabled=false}

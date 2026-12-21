@@ -1,8 +1,9 @@
 import {draftPort} from './draft-port'
+import {protectDesktopClose} from './desktop-close'
 import {imported,mergeWorkspaces} from './import-workspaces'
 import {nativeStorage,type Entry} from './platform-storage'
 const raw=window.localStorage
-const isProject=(k:string)=>k==='deepdb:2:projects'||/^designerdb:v1:(draft|index|er|noer|ra|translater|sql|nf|documents|study|notes|layout|report):/.test(k)
+const isProject=(k:string)=>['deepdb:2:projects','deepdb:2:spaces','deepdb:2:moves'].includes(k)||/^designerdb:v1:(draft|index|er|noer|ra|translater|sql|nf|documents|study|notes|layout|report):/.test(k)
 const isFile=(k:IDBValidKey):k is string=>typeof k==='string'&&/^[^/]+\/(history|db)$/.test(k)
 function openDB(name:string){
   return new Promise<IDBDatabase>((resolve,reject)=>{
@@ -169,11 +170,12 @@ async function init(backend:NonNullable<typeof nativeStorage>){
     const v=Reflect.get(target,key,target)
     return typeof v==='function'?v.bind(target):v
   }})
-  Object.assign(window,{nkDisk:{
+  const nkDisk={
     storage,db:nativeDB,flush,
     get failed(){return failed},
     get needsFlush(){return !!(dirty.size||pending||retryFiles.size)}
-  }})
+  }
+  Object.assign(window,{nkDisk})
   // Let capture listeners finish committing debounced drafts before draining IPC.
   function checkpoint(){
     queueMicrotask(()=>{
@@ -189,5 +191,6 @@ async function init(backend:NonNullable<typeof nativeStorage>){
     event.returnValue=true
     void flush().catch(()=>alert(warn()))
   })
+  await protectDesktopClose(nkDisk,warn)
 }
 if(nativeStorage)Object.assign(window,{nkReady:init(nativeStorage)})

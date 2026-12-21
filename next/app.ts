@@ -5,6 +5,7 @@ import {bindFileMenus} from './file-menus'
 import {workspaceTour,replayTour} from './workspace-tour'
 import {welcome} from './welcome'
 import {mountLanding} from './landing'
+import {desktopUpdates} from './desktop-update'
 type Route=ReturnType<ReturnType<typeof createRouter>['parseRoute']>
 type UpdateResult={ok:boolean,message?:string}
 type Updater={
@@ -23,7 +24,6 @@ type Shell=Window & typeof globalThis & {
     sqlUnlocked():boolean,setSqlUnlocked(v:boolean):void
   }
   DDB_BOOT:{ACCENTS:{id:string,hex:string}[],readAccent():string,applyAccent(id:string,e?:Event):void}
-  DDB_HOMEALT?:{html():string,mount(el:HTMLElement):()=>void}
   DDB_I18N?:{lang:'en'|'zh'|'it',setLang(v:string):void,retranslate(el:Element):void}
   deepdbDesktop?:{update?:Updater}
   NKDB_EDITION?:string
@@ -50,6 +50,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const {ACCENTS,readAccent,applyAccent}=window.DDB_BOOT
 
   /* ---------------- 桌面版：检查更新 ---------------- */
+  const nativeUpdates=desktopUpdates(WS.t)
   function desktopUpdateLabels() {
     var lang = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
     var table = {
@@ -83,6 +84,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   }
 
   function desktopUpdateMarkup() {
+    if(nativeUpdates)return '<div class="set-block set-update" data-native-updates data-i18n-skip></div>'
     const desk = window.deepdbDesktop;
     if (!desk || !desk.update) return '';
     var L = desktopUpdateLabels();
@@ -99,6 +101,10 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   }
 
   function wireDesktopUpdate(m:HTMLElement) {
+    if(nativeUpdates){
+      nativeUpdates(m.querySelector<HTMLElement>('[data-native-updates]')!)
+      return
+    }
     const desk = window.deepdbDesktop;
     if (!desk?.update)return;
     const updater=desk.update;
@@ -254,49 +260,42 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     });
     syncPillActive(route);
   }
-  let altUnmount:(()=>void)|null = null;
+  let unmountLanding:(()=>void)|null = null;
 
   /* ---------------- 按路由懒加载工具脚本 ---------------- */
   if (WS.json('dav-active-'+WS.id,false)||sessionStorage.getItem('nkdb:private:'+WS.id)) loadRecovery().catch(()=>{});
 
   function showHome() {
-    if(location.hash!=='#/classic'){
-      const projects=parseRoute('#/tools/projects')
-      welcome(()=>window.DDB_I18N?.lang??'en')
-      altUnmount=mountLanding(view,{
-        language:()=>window.DDB_I18N?.lang??'en',
-        change:lang=>window.DDB_I18N?.setLang(lang),
-        preload:()=>ensureRoute(projects),
-        prepare(){
-          // Retain the landing overlay while the actual project page mounts.
-          const leave=altUnmount
-          altUnmount=null
-          try{applyRouteDom(projects)}
-          finally{altUnmount=leave}
-        },
-        enter(){
-          altUnmount?.()
-          altUnmount=null
-          history.pushState(null,'','#/tools/projects')
-          prevRouteKey=projects.key
-          window.nkMotion?.route(projects.key)
-          view.focus({preventScroll:true})
-          workspaceTour(WS.t)
+    if(location.hash==='#/classic')history.replaceState(history.state,'','#/')
+    const projects=parseRoute('#/tools/projects')
+    welcome(()=>window.DDB_I18N?.lang??'en')
+    unmountLanding=mountLanding(view,{
+      language:()=>window.DDB_I18N?.lang??'en',
+      change:lang=>window.DDB_I18N?.setLang(lang),
+      preload:()=>ensureRoute(projects),
+      prepare(){
+        // Retain the landing overlay while the actual project page mounts.
+        const leave=unmountLanding
+        unmountLanding=null
+        try{
+          // Use the final workspace styles even while inert. Only the landing
+          // portal should animate the already visible workspace into place.
+          window.nkMotion?.prepare(projects.key)
+          applyRouteDom(projects)
         }
-      })
-      return
-    }
-    if (!window.DDB_HOMEALT) {
-      view.innerHTML = '<div class="home"><div class="err-note">Home page failed to load.</div></div>';
-      return;
-    }
-    view.innerHTML = window.DDB_HOMEALT.html();
-    view.classList.remove('view--tool');
-    view.classList.add('view--althome');
-    if (altUnmount) { try { altUnmount(); } catch (e) {} altUnmount = null; }
-    altUnmount = window.DDB_HOMEALT.mount(view);
+        finally{unmountLanding=leave}
+      },
+      enter(){
+        unmountLanding?.()
+        unmountLanding=null
+        history.pushState(null,'','#/tools/projects')
+        prevRouteKey=projects.key
+        window.nkMotion?.route(projects.key,{entered:true})
+        view.focus({preventScroll:true})
+        workspaceTour(WS.t)
+      }
+    })
   }
-
 
   /* ---------------- About page ---------------- */
   function showAbout() {
@@ -609,8 +608,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   }
 
   function applyRouteDom(route:Route) {
-    if (altUnmount) { try { altUnmount(); } catch (e) {} altUnmount = null; }
-    view.classList.remove('view--althome');
+    if (unmountLanding) { try { unmountLanding(); } catch (e) {} unmountLanding = null; }
     document.body.setAttribute('data-route', route.key);
     document.body.classList.add('dd-ed');
     if (menuDrawer) closeMenuDrawer(true);
@@ -676,13 +674,6 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   const settingsBtn = document.getElementById('settingsBtn');
   if (settingsBtn) settingsBtn.addEventListener('click', function () { openSettings(settingsBtn); });
-  document.addEventListener('click', function (e) {
-    const t = e.target instanceof Element ? (e.target as Element).closest('[data-alt-settings]') : null;
-    if (!t) return;
-    e.preventDefault();
-    openSettings(t);
-  });
-
   document.addEventListener('pointerdown',e=>{
     if(document.body.dataset.route!=='projects')return
     const menu=document.querySelector<HTMLDetailsElement>('.nk-export[open]')

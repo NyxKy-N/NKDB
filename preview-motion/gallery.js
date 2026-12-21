@@ -451,17 +451,75 @@ function revealLibrary(still){
   }
  }
 }
+// Avoid rasterising thousands of CSS gradients when the ER demo first
+// appears. Keep a single transparent dot plane only around this scene.
+function diagramGrid(){
+ const layer=document.createElement('canvas')
+ const tile=document.createElement('canvas')
+ let needed=false,dpr=0,lastWidth=0,lastHeight=0
+ layer.setAttribute('aria-hidden','true')
+ layer.style.cssText='pointer-events:none;z-index:-1'
+ const paint=()=>{
+  if(!needed)return
+  const w=diagram.clientWidth,h=diagram.clientHeight
+  if(!w||!h)return
+  const d=Math.min(dpr,2,4096/Math.max(w,h),Math.sqrt(4.2e6/(w*h)))
+  const width=Math.max(1,Math.round(w*d)),height=Math.max(1,Math.round(h*d))
+  if(layer.isConnected&&layer.width===width&&layer.height===height&&lastWidth===w&&lastHeight===h)return
+  // Rasterise one cell at display density instead of tessellating thousands
+  // of separate circles during the first frame of the demo.
+  const pitch=19,step=Math.ceil(pitch*d)
+  tile.width=tile.height=step
+  const dot=tile.getContext('2d')
+  if(!dot||dot.isContextLost?.())return release()
+  dot.fillStyle='#cbc4d7'
+  dot.beginPath()
+  dot.arc(step/2,step/2,step/pitch,0,Math.PI*2)
+  dot.fill()
+  const c=layer.getContext('2d')
+  if(!c||c.isContextLost?.())return release()
+  const dots=c.createPattern(tile,'repeat')
+  if(!dots)return release()
+  layer.width=width;layer.height=height
+  lastWidth=w;lastHeight=h
+  c.scale(width/w*pitch/step,height/h*pitch/step)
+  c.fillStyle=dots
+  c.fillRect(0,0,w*step/pitch,h*step/pitch)
+  diagram.style.backgroundImage='none'
+  diagram.style.isolation='isolate'
+  if(!layer.isConnected)diagram.prepend(layer)
+ }
+ const release=()=>{
+  layer.remove()
+  layer.width=layer.height=1
+  diagram.style.removeProperty('isolation')
+  diagram.style.removeProperty('background-image')
+ }
+ layer.addEventListener('contextlost',release)
+ layer.addEventListener('contextrestored',paint)
+ const resize=new ResizeObserver(paint)
+ return scene=>{
+  const near=scene>=4&&scene<=6&&!economy
+  if(near===needed&&(!near||dpr===devicePixelRatio))return
+  needed=near
+  resize.disconnect()
+  if(near){dpr=devicePixelRatio;resize.observe(diagram)}
+  else release()
+ }
+}
+const prepareGrid=diagramGrid()
 function render(t,delta){
  const small=mobile.matches,still=reduce.matches
  // Chrome quantizes scrollY to physical pixels. Use the continuous Lenis
  // position for the stage, preserving native keyboard/touch and exact seeks.
  const y=lenis.isScrolling==='smooth'?lenis.animatedScroll:scrollY
  stage.classList.toggle("released",y>=trackHeight-H)
- if(y>=trackHeight){endStart();return}
+ if(y>=trackHeight){prepareGrid(-1);endStart();return}
  const prev=sec
  sec=secondsAt(clamp(y/(trackHeight-H)))
  velocity=mix(velocity,Math.min(1,Math.abs(sec-prev)*110/Math.max(1,delta)),1-Math.exp(-delta*.012))
  const n=[0,heroSceneEnd,14.7,25.6,28.3,35,42,49,52.4].findLastIndex(s=>sec>=s)
+ prepareGrid(n)
  if(n!==current){
   if(current===6){clearTimeout(timer);timer=0;phase=0;gsap.killTweensOf(cursors)}
   scenes.forEach((el,i)=>{el.classList.toggle('active',i===n);el.inert=i!==n})
@@ -557,7 +615,13 @@ function render(t,delta){
   monitor.style.setProperty('--glint', (turn*164-113+px*14)+'%')
   tablet.style.setProperty('--glint', (turn*162-115-px*23)+'%')
  }
- if(sec>44&&!reel)prepareReel()
+ if(sec>44)prepareReel()
+ else if(reel&&sec<40){
+  reel.remove()
+  reel.width=reel.height=1
+  reel=null
+  thumbnails.length=0
+ }
  if(reel)reel.hidden=sec<52
  if(sec>=52){
   const f=ramp(52,53.5)
@@ -570,7 +634,7 @@ function render(t,delta){
   for(let i=0;i<24;i++){
    const a=time*.42+i*tau/24+sec*.65
    const span=100*Math.max(.08,Math.abs(Math.cos(a)))
-   c.drawImage(thumbnails[i%16],304*Math.sin(a)-span/2,96*Math.cos(a)-61,span,122)
+   c.drawImage(thumbnails[i%16]||cards[i%16],304*Math.sin(a)-span/2,96*Math.cos(a)-61,span,122)
   }
   c.restore()
  }
@@ -580,17 +644,25 @@ function render(t,delta){
 let reel
 const thumbnails=[]
 function prepareReel(){
- reel=document.createElement('canvas')
  const ratio=economy?1:Math.min(2,Math.max(1,Math.ceil(W*devicePixelRatio/1200)))
- reel.width=800*ratio;reel.height=440*ratio;reel.hidden=true
- reel.setAttribute('aria-hidden','true')
- reel.style.cssText='width:800px;height:440px;border-radius:26px;pointer-events:none'
- canvas.after(reel)
- reel.getContext('2d',{alpha:false}).scale(ratio,ratio)
- for(const card of cards){
+ if(!reel){
+  reel=document.createElement('canvas')
+  reel.hidden=true
+  reel.setAttribute('aria-hidden','true')
+  reel.style.cssText='width:800px;height:440px;border-radius:26px;pointer-events:none'
+  canvas.after(reel)
+ }
+ if(reel.width!==800*ratio){
+  reel.width=800*ratio;reel.height=440*ratio
+  reel.getContext('2d',{alpha:false}).scale(ratio,ratio)
+  thumbnails.length=0
+ }
+ // No CPU readback or burst of sixteen canvas allocations in a scroll tick.
+ // Direct seeks can use the existing full cover until its tile is ready.
+ if(thumbnails.length<cards.length){
   const tile=document.createElement('canvas')
   tile.width=100*ratio;tile.height=122*ratio
-  tile.getContext('2d',{alpha:false,willReadFrequently:true}).drawImage(card,0,0,tile.width,tile.height)
+  tile.getContext('2d',{alpha:false}).drawImage(cards[thumbnails.length],0,0,tile.width,tile.height)
   thumbnails.push(tile)
  }
 }

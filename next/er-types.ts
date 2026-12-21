@@ -18,7 +18,7 @@ export type Refresh={keepView?:boolean,keepInspector?:boolean}
 export type Geometry=Record<string,Point&{w:number,h:number,ntype?:string}>
 export type Draft=Pick<State,'model'|'view'>
 type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
-type Live={toggle:()=>void,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void,active:boolean,guest:boolean,undo?:History,join:()=>void,stop:()=>void,update:(force?:boolean)=>void,suffix:string}
+type Live={importTarget():{shared:boolean,current():boolean,apply(m:Model):Promise<boolean>},toggle:()=>void,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void,active:boolean,guest:boolean,undo?:History,join:()=>void,stop:()=>void,update:(force?:boolean)=>void,suffix:string}
 export type Translate=(en:string,it:string,zh:string)=>string
 export interface Runtime {
   util:{uid:(p:string)=>string,clone:<T>(v:T)=>T,esc:(v:string)=>string,uniqueName:(base:string,list:string[])=>string,fmtAgo:(t:number)=>string,clamp:(n:number,a:number,b:number)=>number,inField:(e:KeyboardEvent)=>boolean}

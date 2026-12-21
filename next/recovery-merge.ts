@@ -1,6 +1,6 @@
 /** Three-way project merge shared by private-server and WebDAV recovery. */
 type Fields = Record<string, unknown>
-type Snapshot = {data: Fields, database?: string}
+type Snapshot = {name?:string,data: Fields, database?: string}
 type Scalar = null | boolean | number | string
 type Choose = (path: string[], local: Scalar, remote: Scalar) => Scalar
 type Services = {
@@ -117,6 +117,13 @@ export function createRecoveryMerge({kinds, check, digest}: Services) {
     if (!object(data) || typeof database !== 'string') throw problem(412)
     validateLinks(data)
     check(data)
+    // Older common ancestors did not store the display name. Preserve the
+    // local label until a successful round trip establishes a named ancestor.
+    if(base.name!==undefined&&local.name!==undefined&&remote.name!==undefined){
+      const name=merge(base.name,local.name,remote.name,choose,['name'])
+      if(typeof name!=='string'||!name.trim())throw problem(412)
+      return {...local,data,database,name}
+    }
     return {...local, data, database}
   }
 

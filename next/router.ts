@@ -16,7 +16,7 @@ export function createRouter(modules:Record<string,()=>string>){
       key,title,nav:tool||key==='home'?key:'',scripts:exam?scripts.filter(s=>s!=='er-schema'):scripts
     })
   }
-  register('home','NKDB · Database design teaching tools',['home-alt'])
+  register('home','NKDB · Database design teaching tools',__NEXT__?[]:['home-alt'])
   register('about','About · NKDB',[])
   register('changelog','Changelog · NKDB',['changelog'])
   register('er','designER · Relational design',__NEXT__?['minimap','er-schema','er']:['minimap','board','er-schema','er'],true)
@@ -35,7 +35,7 @@ export function createRouter(modules:Record<string,()=>string>){
     return routes.get(path)??routes.get('')!
   }
   function routeReady({key}:Route){
-    if(key==='home')return (__NEXT__&&location.hash!=='#/classic')||!!runtime.DDB_HOMEALT
+    if(key==='home')return __NEXT__||!!runtime.DDB_HOMEALT
     if(key==='about')return true
     if(key==='changelog')return !!runtime.mountChangelog
     if(key==='er'&&(!runtime.boardTools||!runtime.nkMap))return false

@@ -1,5 +1,5 @@
 importScripts('./assets/js/version.js');
-const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v21-':'-v14-') + (self.NKDB_EDITION || 'standard');
+const NAME = 'nkdb-' + self.DEEPDB_VERSION + (self.NKDB_NEXT?'-v22-':'-v14-') + (self.NKDB_EDITION || 'standard');
 const shell = [
   ...(self.NKDB_NEXT ? [
     'hd/designer.png','hd/translater.png','hd/noer.png','hd/designqt.png',
@@ -15,8 +15,8 @@ const shell = [
   './assets/data/changelog.json',
   './assets/css/info.css',
   ...['avatar.jpg','chatgpt.svg','deepseek-icon.png','gemini.png'].map(s=>'./assets/img/'+s),
-  ...['designer','translater','designqt','noer'].map(s=>'./assets/img/shots/'+s+'.png'),
-  ...['theme', 'studio', 'style', 'editorial-ui', 'home-alt'].map((s) => './assets/css/' + s + '.css'),
+  ...(self.NKDB_NEXT?[]:['designer','translater','designqt','noer'].map(s=>'./assets/img/shots/'+s+'.png')),
+  ...['theme', 'studio', 'style', 'editorial-ui', self.NKDB_NEXT?'fonts':'home-alt'].map((s) => './assets/css/' + s + '.css'),
   ...[
     'version', 'changelog', 'workspace',
     'studio','recovery',
@@ -34,7 +34,7 @@ const shell = [
     'ra',
     'noer',
     'translater',
-    'home-alt',
+    ...(self.NKDB_NEXT?[]:['home-alt']),
     'i18n',
     'i18n-dict',
   ].map((s) => './assets/js/' + s + '.js'),

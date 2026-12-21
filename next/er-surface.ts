@@ -1,4 +1,5 @@
 import {dialogOpen} from './dialog-open'
+import {importModel} from './er-import'
 import {savedModels} from './saved-models'
 import {captureSelection} from './er-input-selection'
 import {sameSnapshot} from '../tools/collab/snapshot'
@@ -17,7 +18,7 @@ import {attributeLayer} from './attribute-layer'
 import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
 import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
 declare const DDB:Runtime
-declare const WS:{t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
+declare const WS:{check(o:unknown):void,t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
 declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model)=>Schema}
 declare const __EXAM__:boolean
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
@@ -1008,6 +1009,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       // of editable targets. Fit once after geometry, before the first cull.
       const viewport=opts.fit?board.viewport():undefined
       normalizeSelection();
+      if(!edgeMenuEl.hidden && edgeMenuEl.dataset.kind==='card'){
+        const {relId,pid}=edgeMenuEl.dataset
+        const part=relId && getRel(relId)?.participants.find(p=>p.id===pid)
+        if(part && pid)nkMenus.syncCard(edgeMenuEl,relId,pid,part)
+        else hideEdgeMenu(false)
+      }
       const pruned=pruneFks();
       const geometry:Geometry|undefined=opts.isolated&&!pruned?undefined:Object.create(null)
       renderNodes(geometry,!geometry);
@@ -1254,7 +1261,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     function saveModel() {
-      ui.prompt({ title: '保存模型', label: '模型名称', value: state.model.name, hint: '保存在浏览器中，可随时从「打开」加载。' }).then(function (name) {
+      ui.prompt({ title: WS.t('Save to library','Salva in libreria','存入模型库'), label: '模型名称', value: state.model.name }).then(function (name) {
         if (!name) return;
         state.model.name = name;
         const ok = store.save(STORE_KIND, name, state.model);
@@ -1272,7 +1279,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           open(name,close){
             const rec=store.load(STORE_KIND,name)
             if(!rec){ui.toast('读取失败','err');return}
-            live.stop()
+            if(live.active){
+              close()
+              void applyImportedER(live.importTarget(),normalize(rec.model),rec.name)
+              return
+            }
             attrLayoutCache=Object.create(null)
             state.model=normalize(rec.model)
             history.reset()
@@ -1310,48 +1321,89 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function buildStandaloneSvg() {return nkExport.build({state,board:{config:{transparent:!!board.config.transparent}},trace:(geo,pos,target)=>indexedPaint(()=>paintEdges(geo,target,pos)),computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})}
     function exportSvg() {return nkExport.image('svg',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
     function exportPng() {return nkExport.image('png',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
-    function importJson() {
-      io.pickFile('.json,.er,application/json').then(function (f) {
-        if (!f) return;
-        let adapted;
+    async function importJson() {
+      const target=live.importTarget()
+      const expired=()=>signal.aborted||!target.current()
+      let file
+      try {
+        file=await io.pickFile('.json,.er,.nkdb,.deepdb,application/json')
+      }catch{
+        if(!signal.aborted)ui.toast(WS.t('Could not read the file','Impossibile leggere il file','无法读取文件'),'err')
+        return
+      }
+      if(!file||expired())return
+      let imported:Model
+      try {
+        const raw=JSON.parse(file.text)
+        if(target.shared){
+          // Project archives may contain other tools. Only a normalized ER
+          // model, never the archive or local workspace metadata, may be shared.
+          imported=importModel(raw,normalize,WS.check)
+        }else{
+          const source=adaptModel(isRecord(raw)&&isRecord(raw.data)?raw.data.er??raw:raw)
+          if(!isRecord(source)||Array.isArray(source.collections)||source.root||
+            !(Array.isArray(source.entities)||Array.isArray(source.relationships)))throw Error('ER')
+          WS.check(source)
+          imported=normalize(source)
+        }
+        if(/^Imported/.test(String(imported.name)))imported.name=file.name.replace(/\.(json|er|nkdb|deepdb)$/i,'')
+      }catch{
+        ui.toast(WS.t('Select a valid ER model','Seleziona un modello ER valido','请选择有效的 ER 模型'),'err')
+        return
+      }
+      await applyImportedER(target, imported, file.name)
+    }
+    async function applyImportedER(target:ReturnType<typeof live.importTarget>,imported:Model,name:string) {
+      const expired=()=>signal.aborted||!target.current()
+      if(expired())return
+      if(target.shared || allNodes().length){
+        const message=target.shared?WS.t(
+          'Replace the shared ER diagram for everyone? A recovery point will be saved first. The other tools stay unchanged.',
+          'Sostituire il diagramma ER per tutti? Prima verrà salvato un punto di ripristino. Gli altri strumenti restano invariati.',
+          '替换所有成员的共享 ER 图？将先保存恢复点，其他三个工具的内容保持不变。'
+        ):'导入新模型会替换当前画布内容。确定继续？'
+        if(!await ui.confirm({title:'导入模型',message,okLabel:'导入',danger:true})||expired())return
+      }
+      if(target.shared){
         try {
-          const raw = JSON.parse(f.text);
-          adapted = adaptModel(raw);
-        } catch (e) {
-          ui.toast('导入失败：不是有效的 JSON', 'err');
-          return;
-        }
-        const looksEr = adapted && isRecord(adapted) &&
-          !Array.isArray(adapted.collections) && !adapted.root &&
-          (Array.isArray(adapted.entities) || Array.isArray(adapted.relationships));
-        if (!looksEr) {
-          ui.toast('导入失败：这不是有效的 ER 模型文件', 'err');
-          return;
-        }
-        const applyImport = function () {
-          live.stop(); attrLayoutCache = Object.create(null);
-          state.model = normalize(adapted);
-          if (/^Imported/.test(String(state.model.name))) {
-            state.model.name = f.name.replace(/\.(json|er)$/i, '');
+          const saved=await target.apply(imported)
+          if(expired())return
+          state.selected=state.selectedAttr=null
+          state.linkFrom=state.linking=null
+          attrLayoutCache=Object.create(null)
+          refresh({synced:true})
+          fitView()
+          if(!saved){
+            ui.toast(WS.t('Imported. Local checkpoint failed, retry Save.','Importato. Salvataggio locale non riuscito, riprova.','已导入，本地检查点保存失败，请重试保存。'),'warn')
+            return
           }
-          history.reset();
-          state.selected = null; state.selectedAttr = null;
-          refresh();
-          later(fitView, 30);
-          ui.toast('已导入：' + f.name, 'ok');
-        };
-        if (allNodes().length) {
-          ui.confirm({ title: '导入模型', message: '导入新模型会替换当前画布内容。确定继续？', okLabel: '导入', danger: true }).then(function (ok) {
-            if (ok) applyImport();
-          });
-        } else {
-          applyImport();
+        }catch(error){
+          if(expired())return
+          const reason=error instanceof Error?error.message:''
+          ui.toast(reason==='Room history full'||reason==='Recovery point unavailable'
+            ?WS.t('Import cancelled. Cannot save a recovery point.','Importazione annullata. Impossibile salvare un punto di ripristino.','无法保存恢复点，已取消导入。')
+            :reason==='ER changed'||reason==='Room unavailable'
+              ?WS.t('The shared diagram changed or is syncing. Review it and retry.','Diagramma modificato o in sincronizzazione. Verifica e riprova.','共享图已变化或正在同步，请核对后重试。')
+              :WS.t('Check the ER file and room connection','Verifica il file ER e la connessione alla stanza','请检查 ER 文件和房间连接'),'err')
+          return
         }
-      });
+      }else{
+        attrLayoutCache=Object.create(null)
+        state.model=imported
+        history.reset()
+        state.selected=state.selectedAttr=null
+        state.linkFrom=state.linking=null
+        refresh()
+        later(fitView,30)
+      }
+      ui.toast('已导入：'+name,'ok')
     }
     function newModel() {
+      const target=live.importTarget()
+      if(target.shared)return applyImportedER(target,normalize(emptyModel()),WS.t('Blank ER','ER vuoto','空白 ER 图'))
       const go = function () {
-        live.stop(); attrLayoutCache = Object.create(null);
+        if(signal.aborted||!target.current())return
+        attrLayoutCache = Object.create(null);
           state.model = emptyModel();
         history.reset();
         state.selected = null; state.selectedAttr = null;
@@ -1508,7 +1560,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
 
-    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,schemaSqlOf,schemaTextOf})})}
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
 
@@ -1554,7 +1606,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     function onClick(e:MouseEvent) {
       if(!(e.target instanceof Element))return;
-        if(!state.linking&&canvasEl.contains(e.target)){
+        if(!state.linking&&canvasEl.contains(e.target)&&!edgeMenuEl.contains(e.target)){
           const hit=nkHits.resolve(canvasEl,e)
           if(hit?.kind==='isa'&&hit.isaId){
             select('isa',hit.isaId,null)
@@ -1592,14 +1644,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function onKeyDown(e:KeyboardEvent) {
       if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
       if (!root.isConnected || !root.offsetParent) return;
-      if (util.inField(e)) {
-        if (e.key === 'Escape' && e.target instanceof HTMLElement && e.target.isContentEditable) return;
-        if (!((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 's'))) return;
-      }
+      if (util.inField(e)) return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
-      if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveModel(); return; }
       if (k === 'delete' || k === 'backspace') { if (state.selected) { e.preventDefault(); deleteSelected(); } return; }
       if (k === 'escape') {
         if (edgeMenuEl && !edgeMenuEl.hidden) { hideEdgeMenu(true); return; }

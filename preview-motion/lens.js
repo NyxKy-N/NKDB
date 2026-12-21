@@ -202,7 +202,8 @@ function makeRenderer(cards,surface,screen){
    surface.width=Math.round(w*scale);surface.height=Math.round(h*scale)
    gl.viewport(0,0,surface.width,surface.height)
   }
-  gl.clear(gl.COLOR_BUFFER_BIT)
+  // A full-screen, unblended wall overwrites every pixel.
+  if(!isWall)gl.clear(gl.COLOR_BUFFER_BIT)
   return true
  }
  function draw(count,isWall){
@@ -303,7 +304,9 @@ async function startRenderer(cards,anchor,images,activate){
   local()
  }
  function send(kind,args){
-  if(kind!==mode){canvas.hidden=true;mode=kind;epoch++}
+  // During a direct seek keep the current surface composited until the
+  // next worker frame. Recreating the full-DPI layer can miss a v-sync.
+  if(kind!==mode){mode=kind;epoch++}
   if(busy)pending={kind,args}
   else{
    busy=true
@@ -322,16 +325,26 @@ async function startRenderer(cards,anchor,images,activate){
    if(data==='refined'){lastStage=lastWarp='';return}
    if(data==='upgrade'){
     // Transfer only the centre crop used on the print, never full 2x screens.
-    const crops=images.map(img=>{
-     const h=img.naturalHeight,w=Math.round(h*.91)
-     return createImageBitmap(img,Math.round((img.naturalWidth-w)/2),0,w,h,
-      {resizeWidth:932,resizeHeight:1024,resizeQuality:'high'})
-    })
-    Promise.allSettled(crops).then(results=>{
-     const shots=results.filter(item=>item.status==='fulfilled').map(item=>item.value)
-     if(!failed&&shots.length===images.length)worker.postMessage({kind:'hd',shots,labels:names},shots)
-     else shots.forEach(s=>s.close())
-    })
+    // Yield between decodes so a high-DPI upgrade never starts all four
+    // resizes on the first input frame. Keep drawing from the current atlas.
+    const shots=[]
+    const next=async()=>{
+     if(failed){shots.forEach(s=>s.close());return}
+     const img=images[shots.length]
+     try{
+      const h=img.naturalHeight,w=Math.round(h*.91)
+      shots.push(await createImageBitmap(img,Math.round((img.naturalWidth-w)/2),0,w,h,
+       {resizeWidth:932,resizeHeight:1024,resizeQuality:'high'}))
+      if(failed)shots.forEach(s=>s.close())
+      else if(shots.length===images.length)worker.postMessage({kind:'hd',shots,labels:names},shots)
+      else queueCrop()
+     }catch{shots.forEach(s=>s.close())}
+    }
+    function queueCrop(){
+     if(window.requestIdleCallback)requestIdleCallback(next,{timeout:100})
+     else setTimeout(next,16)
+    }
+    if(images.length)queueCrop()
     return
    }
    if(data==='ready'){

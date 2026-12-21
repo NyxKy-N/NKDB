@@ -75,7 +75,7 @@ module.exports = function storage(env) {
     folders.push(folder);
   }
   const authorization = 'Basic ' + Buffer.from(user + ':' + password).toString('base64');
-  return async function webdav(req, res, id, body) {
+  return async function webdav(req, res, id, body, space, next) {
     const signal = AbortSignal.timeout(30000);
     const send = (target, method, headers, payload) => fetch(target, {
       method, headers: { authorization, ...headers }, body: payload, signal, redirect: 'manual',
@@ -99,11 +99,31 @@ module.exports = function storage(env) {
         return res.writeHead([200,204].includes(deleted.status)?204:
           [404,412,423].includes(deleted.status)?deleted.status:502).end();
       }
+      const file = new URL(space?.file ?? id + '.json', folder);
+      if (space?.manifest && body) {
+        // Keep the validator on PUT even after this read. Another instance
+        // might have published between reading the index and writing it.
+        const tag = headers['if-match'];
+        const prior = await send(file, 'GET', tag ? { 'If-Match': tag } : {});
+        if (prior.status === 200) {
+          if (!tag || prior.headers.get('etag') !== tag) {
+            await prior.body?.cancel();
+            return res.writeHead(412).end();
+          }
+          if (!space.follows(space.parse(await read(prior, space.limit)), next))
+            return res.writeHead(409).end();
+        } else {
+          await prior.body?.cancel();
+          if (![404, 409].includes(prior.status))
+            return res.writeHead([412, 423, 429].includes(prior.status) ? prior.status : 502).end();
+          if (tag) return res.writeHead(412).end();
+        }
+      }
       const request = () => !id
         ? send(folder, 'PROPFIND', { Depth: '1', 'Content-Type': 'application/xml' },
             '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>')
-        : body ? send(new URL(id + '.json', folder), 'PUT', { ...headers, 'Content-Type': 'application/json' }, body)
-          : send(new URL(id + '.json', folder), 'GET', headers);
+        : body ? send(file, 'PUT', { ...headers, 'Content-Type': 'application/json' }, body)
+          : send(file, 'GET', headers);
       let r = await request();
       if (folders.length && (body || !id) && [404, 409].includes(r.status)) {
         await r.body?.cancel();
@@ -130,25 +150,29 @@ module.exports = function storage(env) {
         let data;
         if (body) await r.body?.cancel();
         else {
-          data = await read(r, limit);
-          const project = JSON.parse(data);
-          if (!project?.data || (project.format !== 'deepDB/2' && !Array.isArray(project.iv)))
-            throw Error('Invalid project');
+          data = await read(r, space?.limit ?? limit);
+          if (space) space.parse(data);
+          else {
+            const project = JSON.parse(data);
+            if (!project?.data || (project.format !== 'deepDB/2' && !Array.isArray(project.iv)))
+              throw Error('Invalid project');
+          }
           res.setHeader('Content-Type', 'application/json');
         }
         let tag = r.headers.get('etag');
         // A server can omit the validator on PUT. Only adopt a subsequent
         // validator when the exact bytes we sent are still current.
         if (body && !tag && (headers['if-match'] || headers['if-none-match'])) {
-          const check = await send(new URL(id + '.json', folder), 'GET', {});
+          const check = await send(file, 'GET', {});
           if (check.status !== 200) {
             await check.body?.cancel();
             return res.writeHead(412).end();
           }
-          if (!(await read(check, limit)).equals(body))
+          if (!(await read(check, space?.limit ?? limit)).equals(body))
             return res.writeHead(412).end();
           tag = check.headers.get('etag');
         }
+        if (space && !/^"[\x21\x23-\x7e]{1,512}"$/.test(tag || '')) return res.writeHead(428).end();
         if (tag) res.setHeader('ETag', tag);
         return res.writeHead(body ? 201 : 200).end(data);
       }

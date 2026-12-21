@@ -171,7 +171,7 @@ body>header{
 }
 body>header.hide{opacity:0;transform:translateY(calc(-100% - 3vh - 16px));pointer-events:none}
 body>header:focus-within:not(.hide){pointer-events:auto}
-body>header nav a{padding:9px 3px;border-radius:7px;line-height:1.35}
+body>header nav a{padding:9px 3px;border-radius:12px;line-height:1.35}
 body>header select.nk-language{
   width:78px;border-radius:30px;background-color:#ffffff80;border-color:#31204e1c
 }
@@ -197,3 +197,24 @@ body>header .pill{white-space:nowrap;align-items:center}
 }
 @media(prefers-reduced-motion:reduce){body>header{transition:none}}
 @media(prefers-reduced-transparency:reduce){body>header{background:#fcfcfe;backdrop-filter:none}}
+
+/* Intrinsic width keeps the capsule centered without affecting the hide transform. */
+body>header{
+  inset-inline:0;margin-inline:auto;width:max-content;max-width:calc(100% - 32px);
+  padding-block:5px;gap:12px
+}
+body>header .logo{margin-right:clamp(8px,2.4vw,36px);flex:none}
+body>header nav{gap:clamp(9px,1.55vw,24px);margin-right:clamp(8px,2.4vw,36px)}
+body>header nav a{white-space:nowrap}
+@media(min-width:761px) and (max-width:940px){
+  body>header{gap:8px;font-size:13px}
+  body>header .logo,body>header nav{margin-right:6px}
+}
+@media(max-width:760px){
+  body>header{gap:6px;max-width:calc(100% - 16px);padding-block:4px}
+  body>header .logo{margin-right:6px}
+}
+@media(max-width:370px){
+  body>header{gap:3px}
+  body>header .logo{margin-right:0}
+}

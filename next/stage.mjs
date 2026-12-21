@@ -1,5 +1,5 @@
 import {packShell} from './shell-build.mjs'
-import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync} from 'node:fs'
+import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync, rmdirSync} from 'node:fs'
 import {build,transformWithEsbuild} from 'vite'
 import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
@@ -61,13 +61,28 @@ async function install(from,to){
   for(const name of existing){
     const stale=to+'/'+name
     if(lstatSync(stale).isFile())unlinkSync(stale)
+    else if(stale===destination+'/assets/img/shots'&&lstatSync(stale).isDirectory()){
+      // Upgrade existing development outputs without traversing arbitrary folders.
+      const shots=readdirSync(stale,{withFileTypes:true})
+      if(!shots.every(e=>e.isFile()&&/^(designer|translater|designqt|noer)\.png$/.test(e.name)))
+        throw Error('Unexpected files inside '+stale)
+      for(const entry of shots)unlinkSync(stale+'/'+entry.name)
+      rmdirSync(stale)
+    }
     else throw Error('Unexpected output directory or link '+stale)
   }
 }
 
 async function prepare(){
-  for (const name of ['assets','webmanifest.json','sw.js','README.md','index.html'])
-    cpSync('../'+name,out+'/'+name,{recursive:true})
+  // The legacy static distribution remains a 3.x fixture. The 4.x application
+  // needs its shared UI fonts, but not the old gallery, scripts or screenshots.
+  cpSync('../assets',out+'/assets',{recursive:true,filter:path=>
+    !/\/assets\/(?:js\/home-alt\.js|css\/home-alt\.css|img\/shots)$/.test(path.replaceAll('\\','/'))})
+  for (const name of ['webmanifest.json','sw.js','README.md'])cpSync('../'+name,out+'/'+name)
+  const fonts=readFileSync('../assets/css/home-alt.css','utf8').match(/@font-face\s*\{[^}]*\}/g)
+  if(!fonts?.length)throw Error('Missing shared UI fonts')
+  writeFileSync(out+'/assets/css/fonts.css',fonts.join('\n')+'\nbody[data-route="home"] .app-header{display:none!important}')
+  writeFileSync(out+'/index.html',readFileSync('../index.html','utf8').replace('assets/css/home-alt.css','assets/css/fonts.css'))
   const landing=out+'/assets/landing'
   for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css','language.css','glass.css'])
     cpSync('../preview-motion/'+name,landing+'/'+name)
@@ -131,7 +146,10 @@ async function prepare(){
   release.translations=Object.fromEntries(Object.entries(titles).map(([lang,title])=>[lang,{title,changes:text(lang)}]))
   const patch=JSON.parse(readFileSync('release-patch.json','utf8'))
   if(patch.version!==version)throw Error('Missing changelog for '+version)
-  catalog.releases=[patch,release,...catalog.releases.filter(r=>r.version!==release.version&&r.version!==patch.version)]
+  const archive=JSON.parse(readFileSync('release-archive.json','utf8'))
+  const current=[patch,...archive,release]
+  const versions=new Set(current.map(r=>r.version))
+  catalog.releases=[...current,...catalog.releases.filter(r=>!versions.has(r.version))]
   writeFileSync(history,JSON.stringify(catalog))
   writeFileSync(out+'/assets/data/offline-history.js','window.NKOfflineHistory = '+JSON.stringify(catalog)+';')
 }

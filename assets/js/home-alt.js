@@ -245,7 +245,11 @@
   }
 
   var STOPS = [
-    [248,248,253], [224,218,249], [211,209,250], [201,188,243], [186,168,237]
+    [233, 228, 216],
+    [243, 183, 160],
+    [238, 116, 142],
+    [204, 138, 233],
+    [151, 111, 226]
   ];
   function mix(a, b, t) {
     return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' + Math.round(a[1] + (b[1] - a[1]) * t) + ',' + Math.round(a[2] + (b[2] - a[2]) * t) + ')';
@@ -262,7 +266,6 @@
     return 'linear-gradient(178deg,' + c1 + ' 0%,' + c2 + ' 100%)';
   }
 
-  var introduced=false;
   function mount(root) {
 
     var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -298,8 +301,8 @@
       clearTimeout(introTimer);
       if(word.querySelector('.ah-glyph'))word.innerHTML=wordMarkup;
     }
-    var firstVisit=!introduced;
-    introduced=true;
+    var firstVisit=!mount.introduced;
+    mount.introduced=true;
     if(firstVisit && !still() && window.scrollY<2) {
       word.innerHTML='<span class="ah-glyph">N</span><span class="ah-glyph">K</span><span class="ah-glyph ah-word-dot">.</span><span class="ah-word-db"><span class="ah-glyph">D</span><span class="ah-glyph">B</span></span>';
       introTimer=setTimeout(finishIntro,860);
@@ -528,7 +531,6 @@
       if (yEl) yEl.textContent = pad(y);
       var nx = (x / window.innerWidth - 0.5);
       var ny = (y / window.innerHeight - 0.5);
-      if(lastHero<1) heroBg.style.setProperty('--halo-x', (nx*16).toFixed(1)+'px');
       if (reel) reel.style.setProperty('--mx', (nx * 10).toFixed(2) + 'px');
       if (reel) reel.style.setProperty('--my', (ny * 8).toFixed(2) + 'px');
     }

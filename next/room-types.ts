@@ -39,6 +39,8 @@ export type Room={
   versions():Version[]
   versionData(id:string):{er:Model}
   restoreVersion(id:string):Promise<boolean>
+  readonly erRevision:number
+  replaceER(target:Model,expected:number,label:string):Promise<boolean>
   shareView(all?:boolean):Promise<string>
   revoke():void
   lease(id:string|string[]):boolean
@@ -76,6 +78,7 @@ type Callbacks=HostEditor & {
   fail():void
   removed():void
   vault(ok:boolean):void
+  persistSharedSave?(name:string):Promise<boolean>
   saved(name:string,ok:boolean):void
 }
 export type App={

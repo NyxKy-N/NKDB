@@ -4,12 +4,12 @@
     <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>
       <div class="dd-file-pop">
     <button class="btn btn--sm" data-act="new" title="新建空白模型">新建</button>
-    <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>
-    <button class="btn btn--sm" data-act="open">打开</button>
+    <button class="btn btn--sm" data-act="save" data-i18n-skip>{{ t('Save to library','Salva in libreria','存入模型库') }}</button>
+    <button class="btn btn--sm" data-act="open" data-i18n-skip>{{ t('Open library','Apri libreria','打开模型库') }}</button>
     <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>
     <button class="btn btn--sm" data-act="export-svg" title="导出为 .svg 矢量图">导出 SVG</button>
     <button class="btn btn--sm" data-act="export-png" title="导出为 .png 图片">导出 PNG</button>
-    <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
+    <button class="btn btn--sm" data-act="import-json" data-i18n-skip>{{ t('Import ER','Importa ER','导入 ER') }}</button>
       </div>
     </details>
     <button class="btn btn--sm" data-act="live" :ref="el=>capture('live',el)">P2P</button>
