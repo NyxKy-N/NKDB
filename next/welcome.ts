@@ -10,6 +10,10 @@ const key='nkdb:welcome:4'
 let started=false
 export function welcome(language:()=>Language){
   if(started||window.top!==window)return
+  if(document.readyState==='loading'){
+    document.addEventListener('DOMContentLoaded',()=>welcome(language),{once:true})
+    return
+  }
   started=true
   function seen(){
     try{return localStorage.getItem(key)==='seen'}catch{return false}

@@ -1,5 +1,6 @@
 # From the repository root with Windows x64 PowerShell 7
 # npm ci --prefix desktop
+# npm ci --prefix tools/collab
 # npm ci --prefix next
 # pwsh -File next/package-windows.ps1
 # -PrebuiltWeb uses already tested next/dist and next/dist-exam.

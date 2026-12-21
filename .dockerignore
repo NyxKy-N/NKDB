@@ -25,6 +25,7 @@
 !preview-motion/*.js
 !preview-motion/index.html
 !tools/collab/*.ts
+!tools/collab/package*.json
 **/node_modules
 **/dist
 **/dist-exam

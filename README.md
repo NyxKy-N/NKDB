@@ -13,6 +13,7 @@ Open the [web app](https://deepdbweb.vercel.app/#/) or [download the 4.0.0 relea
 The web client uses Vue 3, TypeScript and Vite. Run the following in the repository root with Node 22.12+ and serve `next/dist`. The root HTML and assets are inputs for the build. The [3.x maintenance branch](https://github.com/NyxKy-N/NKDB/tree/backup/3.x) preserves the previous release.
 
 ```sh
+npm ci --prefix tools/collab --ignore-scripts
 npm ci --prefix desktop --ignore-scripts
 npm ci --prefix next
 npm --prefix next run build

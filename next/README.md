@@ -1,6 +1,6 @@
 # NKDB 4.0 build and development
 
-Run npm ci in next, then npm run dev for the standard preview or npm run dev:exam for Exam. Development servers serve snapshots. Rebuild after source edits. Use npm run tauri -- dev for the native shell. Use npm run tauri -- dev --config src-tauri/tauri.exam.conf.json for the isolated Exam shell.
+Install dependencies with npm ci in tools/collab, desktop and next, then npm run dev for the standard preview or npm run dev:exam for Exam. Development servers serve snapshots. Rebuild after source edits. Use npm run tauri -- dev for the native shell. Use npm run tauri -- dev --config src-tauri/tauri.exam.conf.json for the isolated Exam shell.
 
 ## Collaboration build
 

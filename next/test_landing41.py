@@ -21,7 +21,7 @@ with sync_playwright() as pw:
         f.evaluate('go("#get",true)')
         f.evaluate('lenis.scrollTo(portal,{immediate:true,offset:-innerHeight*.8})')
         page.locator('#sort').wait_for()
-        page.locator('#nk-welcome footer button:last-child').click()
+        assert not page.locator('#nk-welcome').count()
         assert len(page.frames)==2
         f.wait_for_function('loaded')
         brand=landing.locator('.end')

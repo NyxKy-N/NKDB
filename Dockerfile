@@ -2,7 +2,8 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /src
 COPY next/package*.json next/
 COPY desktop/package*.json desktop/
-RUN npm ci --prefix next --no-audit --no-fund && npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+COPY tools/collab/package*.json tools/collab/
+RUN npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund && npm ci --prefix next --no-audit --no-fund && npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
 COPY . .
 RUN npm --prefix next run build
 

@@ -1,5 +1,5 @@
 {
- "installCommand": "npm ci --prefix next --no-audit --no-fund && npm ci --prefix desktop --ignore-scripts --no-audit --no-fund",
+ "installCommand": "npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund && npm ci --prefix next --no-audit --no-fund && npm ci --prefix desktop --ignore-scripts --no-audit --no-fund",
  "buildCommand": "npm --prefix next run build",
  "outputDirectory": "next/dist"
 }
