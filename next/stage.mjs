@@ -78,7 +78,7 @@ async function prepare(){
   // needs its shared UI fonts, but not the old gallery, scripts or screenshots.
   cpSync('../assets',out+'/assets',{recursive:true,filter:path=>
     !/\/assets\/(?:js\/home-alt\.js|css\/home-alt\.css|img\/shots)$/.test(path.replaceAll('\\','/'))})
-  for (const name of ['webmanifest.json','sw.js','README.md','LICENSE','THIRD_PARTY_NOTICES.txt'])cpSync('../'+name,out+'/'+name)
+  for (const name of ['webmanifest.json','sw.js','README.md','LICENSE.md','THIRD_PARTY_NOTICES.txt'])cpSync('../'+name,out+'/'+name)
   const fonts=readFileSync('../assets/css/home-alt.css','utf8').match(/@font-face\s*\{[^}]*\}/g)
   if(!fonts?.length)throw Error('Missing shared UI fonts')
   writeFileSync(out+'/assets/css/fonts.css',fonts.join('\n')+'\nbody[data-route="home"] .app-header{display:none!important}')

@@ -1,3 +1,11 @@
+**NKDB — Database Design Toolkit**
+
+Copyright © 2026 NyxKy
+
+[Noncommercial purposes](#noncommercial-purposes) · [Distribution](#distribution-license) · [Notices](#notices) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+
+---
+
 # PolyForm Noncommercial License 1.0.0
 
 <https://polyformproject.org/licenses/noncommercial/1.0.0>

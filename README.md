@@ -8,7 +8,9 @@ The interface is available in **English, 中文 and Italiano**, with light, dark
 
 ## License
 
-NKDB's original code is available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+Copyright © 2026 NyxKy
+
+NKDB's original code is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
 You can study, modify and share it for permitted purposes, including personal study
 and classroom use. The license also covers the organizations listed in its
 “Noncommercial Organizations” section. For commercial use outside those grants,
