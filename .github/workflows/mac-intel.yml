@@ -12,6 +12,9 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify published digest and launch both editions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -25,22 +28,19 @@ jobs:
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$zip"
           echo "${digest#sha256:}  $zip" | shasum -a 256 -c -
           ditto -x -k "$zip" .
+      - name: Check both app bundles and run the Tauri migration smoke test
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          base="NKDB-${TAG#v}-macOS"
           for name in NKDB "NKDB Exam"; do
             app="$base/$name.app"
-            bin="$app/Contents/MacOS/$name"
             codesign --verify --deep --strict "$app"
-            lipo "$bin" -verify_arch x86_64 arm64
-            "$bin" >"$name.log" 2>&1 &
-            pid=$!
-            if [[ "$name" == NKDB ]]; then standard=$pid; port=17872; else exam=$pid; port=17972; fi
-            for i in {1..45}; do
-              kill -0 "$pid"
-              if curl -fs "http://127.0.0.1:$port/index.html" -o index.html; then break; fi
-              sleep 1
-            done
-            curl -fsS "http://127.0.0.1:$port/assets/js/version.js" | grep -F "${TAG#v}"
-            echo "$name listening on $port"
+            plist="$app/Contents/Info.plist"
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "${TAG#v}"
+            test -x "$app/Contents/MacOS/$exe"
+            lipo "$app/Contents/MacOS/$exe" -verify_arch x86_64 arm64
           done
-          sleep 5
-          kill -0 "$standard" "$exam"
-          kill "$standard" "$exam"
+          python3 desktop/build/check-mac4.py "$base"
