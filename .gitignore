@@ -19,3 +19,13 @@ tools/studio/node_modules/
 docker/node_modules/
 tools/word/node_modules/
 __pycache__/
+
+# Local agent guidance, design notes and handoffs
+/AGENTS.md
+/HANDOFF.md
+/PRODUCT.md
+/docs/handoffs/
+
+# Local test evidence and lint cache
+/test-results/
+/.ruff_cache/
