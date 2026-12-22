@@ -82,6 +82,7 @@ async function prepare(){
   const fonts=readFileSync('../assets/css/home-alt.css','utf8').match(/@font-face\s*\{[^}]*\}/g)
   if(!fonts?.length)throw Error('Missing shared UI fonts')
   writeFileSync(out+'/assets/css/fonts.css',fonts.join('\n')+'\nbody[data-route="home"] .app-header{display:none!important}')
+  writeFileSync(out+'/sw.js',readFileSync('../sw.js','utf8').replace("'./assets/css/info.css',","'./assets/css/info.css','./assets/css/bundle.css',"))
   writeFileSync(out+'/index.html',readFileSync('../index.html','utf8').replace('assets/css/home-alt.css','assets/css/fonts.css'))
   const landing=out+'/assets/landing'
   for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css','language.css','glass.css'])
@@ -99,7 +100,7 @@ async function prepare(){
   cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
   const editors=['er','translater','ra','noer']
   if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app','core']))
-  await Promise.all([...editors,"edge-worker","layout-worker","json-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
+  await Promise.all([...editors,"edge-worker","layout-worker",...(exam?[]:["fd-worker"]),"json-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
     const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
@@ -114,9 +115,11 @@ async function prepare(){
     writeFileSync(file,css.code)
   }
   const layouts=mountViews(out,exam)
-  const [result,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
+  const [result,studioBundle,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("studio.ts",[],true),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
   // One shared runtime for all tools. The landing page does not load it.
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
+  // Keep Projects/Report/Settings code out of next.js; preserve the Docker capability marker verbatim.
+  writeFileSync(out+'/assets/js/studio.js',studioBundle[0].output[0].code+'\n;(() => {\n  const dockerDAV = false; // Docker capability\n  WS.mountStudio(dockerDAV)\n})();\n')
   writeFileSync(out+'/assets/js/router.js',router[0].output[0].code)
   writeFileSync(out+'/assets/js/minimap.js',minimap[0].output[0].code)
   unlinkSync(out+'/assets/js/board.js')
@@ -131,12 +134,23 @@ async function prepare(){
   }
   const [preload]=await compile('room-preload.ts')
   const boot=out+'/assets/js/boot.js'
-  writeFileSync(boot,preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
+  writeFileSync(boot,readFileSync(out+'/assets/js/network.js','utf8')+';\n'+preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
   const theme=out+'/assets/css/theme.css'
-  writeFileSync(theme,[theme,landing+'/language.css','controls.css',landing+'/glass.css'].map(f=>readFileSync(f,'utf8')).join('\n'))
+  const mergedTheme=[theme,landing+'/language.css','controls.css',landing+'/glass.css'].map(f=>readFileSync(f,'utf8')).join('\n')
+  const minTheme=await transformWithEsbuild(mergedTheme,theme,{loader:'css',minifyWhitespace:true,legalComments:'inline'})
+  if(minTheme.warnings.length)throw Error('CSS transform failed: '+theme)
+  writeFileSync(theme,minTheme.code)
+  const bundleCss=['style','editorial-ui','studio','theme'].map(n=>readFileSync(out+'/assets/css/'+n+'.css','utf8')).join('\n')
+  writeFileSync(out+'/assets/css/bundle.css',bundleCss)
   await packShell(out)
   const index=out+'/index.html'
-  writeFileSync(index,readFileSync(index,'utf8').replace('<body>',()=>'<body>\n'+readFileSync('welcome.html','utf8')))
+  const indexHtml=readFileSync(index,'utf8')
+    .replace("['sync.min','er-schema','er','peerjs.min']","['next','minimap','er','sync.min','peerjs.min']")
+    .replace('<script src="assets/js/network.js"></script>\r\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
+    .replace('<script src="assets/js/network.js"></script>\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
+    .replace(/<link rel="stylesheet" href="assets\/css\/style\.css">[\s\S]*?<link rel="stylesheet" href="assets\/css\/theme\.css">/,'<link rel="stylesheet" href="assets/css/bundle.css"><link rel="stylesheet" href="assets/css/fonts.css">')
+    .replace('<body>',()=>'<body>\n'+readFileSync('welcome.html','utf8'))
+  writeFileSync(index,indexHtml)
   const history=out+'/assets/data/changelog.json'
   const catalog=JSON.parse(readFileSync(history,'utf8'))
   const entry=JSON.parse(readFileSync('release-4.json','utf8'))

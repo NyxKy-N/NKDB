@@ -26,6 +26,10 @@ export function showDialog(el:HTMLDialogElement,source?:DOMRect,submit?:(value:s
   const fallbackTrigger=trigger?.closest('details')?.querySelector<HTMLElement>('summary')||null
   const origin=source?{rect:source,radius:trigger?capture(trigger).radius:'12px',label:'',bg:'',edge:''}:trigger?capture(trigger):undefined
   let box:DOMRect
+  const pose=(box:DOMRect,anchor?:Parameters<typeof modalPose>[1])=>
+    el.classList.contains('nk-commands')&&innerWidth>640
+      ?{transform:'translateY(-18px) scale(.97)',opacity:0,clipPath:'inset(0px 4% '+Math.max(0,box.height-54)+'px 4% round 20px)'}
+      :modalPose(box,anchor)
   const events=new AbortController(),signal=events.signal
   const m=window.nkMotion
   let closing=false,anim:Animation|undefined,backdropAnim:Animation|undefined
@@ -71,7 +75,7 @@ export function showDialog(el:HTMLDialogElement,source?:DOMRect,submit?:(value:s
         summaryAnchor&&visibleBox(summaryAnchor.rect)?summaryAnchor:origin
       el.inert=true
       backdropFade(true)
-      anim=dialogFlight(el,start,modalPose(box,dest),true)
+      anim=dialogFlight(el,start,pose(box,dest),true)
       anim.finished.then(immediate,immediate)
     }else immediate()
     submit?.(value)
@@ -109,7 +113,7 @@ export function showDialog(el:HTMLDialogElement,source?:DOMRect,submit?:(value:s
   box=el.getBoundingClientRect()
   if(!playable())return
   backdropFade(false)
-  anim=dialogFlight(el,modalPose(box,origin),resting)
+  anim=dialogFlight(el,pose(box,origin),resting)
   if(source&&document.querySelector('.nk-templates[open]'))anim.id='nk-template'
   const settle=(e:Event)=>{
     if(closing||centered&&e.type==='keydown'||(e as KeyboardEvent).key==='Escape'||e.target instanceof Element&&e.target.closest('.nk-close,[data-close]'))return

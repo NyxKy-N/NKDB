@@ -61,7 +61,10 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
   }
 
   render(h(Fragment,[
-    h('small',[versions.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' ',h('span',{'data-bytes':''},'…')]),
+    h('small',{class:'nk-history-meta'},[
+      h('span',versions.length+' / 30'),
+      h('span',[t('Export size','In esportazione','导出大小')+' ',h('span',{'data-bytes':''},'…')])
+    ]),
     versions.length<2?null:h('details',{class:'ws-fold','data-version-pair':''},[
       h('summary',t('Compare two versions','Confronta due versioni','比较两个历史版本')),
       h('label',[t('Before','Prima','之前'),picker(true)]),
@@ -76,13 +79,13 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
     ...(manual.length?manual:[h('p',t('No saves yet','Nessun salvataggio','暂无手动版本'))]),
     ...(automatic.length?[
       h('details',{class:'ws-fold'},[h('summary',t('Automatic','Automatici','自动保存')),...automatic]),
-      button('trimVersions:'+pid,t('Clear local autosaves','Elimina salvataggi automatici locali','清理本地自动版本'))
+      button('trimVersions:'+pid,t('Clear local autosaves','Cancella autosalvataggi locali','清理本地自动版本'))
     ]:[])
   ]),body)
   measure(body.querySelector<HTMLElement>('[data-bytes]')!,versions)
 }
 
-export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate,heading?:string,jump?:(target:NonNullable<Change['target']>)=>void){
+export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate,heading?:string,jump?:(target:NonNullable<Change['target']>)=>void,restore?:(change:Change)=>void){
   const rows=differences(saved,now)
   const tools=new Map([['er','designER'],['translater','translatER'],['noer','noER'],['ra','designQT']])
   const toolName=(key:string)=>tools.get(key)??key
@@ -90,23 +93,27 @@ export function compareView(box:Element,saved:Record<string,unknown>,now:Record<
     add:t('Added','Aggiunto','新增'),remove:t('Removed','Rimosso','删除'),
     edit:t('Changed','Modificato','修改'),move:t('Reordered','Riordinato','顺序变化')
   }
-  let tool='',kind='',query='',page=0
+  const reversibleCount=rows.filter(r=>!!r.trail).length
+  let tool='',kind='',scope='',query='',page=0
   const pageSize=20
   const select=(title:string,value:string,values:string[],label:(s:string)=>string,set:(s:string)=>void)=>
     h('select',{'aria-label':title,value,onChange:(e:Event)=>{set((e.target as HTMLSelectElement).value);page=0;draw()}},[
       h('option',{value:''},title),...values.map(key=>h('option',{value:key},label(key)))
     ])
+  const category=(row:Change)=>/^(view|layout)$/.test(row.tool)||/^(\/view|\/viewport)(\/|$)|\/(x|y|ox|oy|bendX|bendY|labelX|labelY|labelDir)$/.test(row.path)?'layout':'model'
   const draw=()=>{
-    const filtered=rows.filter(row=>(!tool||row.tool===tool)&&(!kind||row.kind===kind)&&
+    const filtered=rows.filter(row=>(!scope||category(row)===scope)&&(!tool||row.tool===tool)&&(!kind||row.kind===kind)&&
       (!query||[row.path,row.before,row.after].some(v=>v?.toLowerCase().includes(query))))
     const start=page*pageSize
     const visible=filtered.slice(start,start+pageSize)
     const previous=t('Previous','Precedente','上一页'),next=t('Next','Avanti','下一页')
     render(h(Fragment,[
-      h('small',heading??t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目')),
+      h('small',(heading??t('− Saved / + Current','− Salvato / + Attuale','− 历史版本 / + 当前项目'))+
+        (restore&&reversibleCount?' · '+t('Selective restore available','Ripristino selettivo disponibile','可单项恢复')+': '+reversibleCount:'')),
       databaseChanged?h('strong',t('Database changed','Database modificato','数据库有变更')):null,
       rows.length?h('div',{class:'ws-row'},[
         select(t('All tools','Tutti gli strumenti','所有工具'),tool,[...new Set(rows.map(r=>r.tool))],toolName,v=>tool=v),
+        select(t('Model and layout','Modello e layout','模型与布局'),scope,['model','layout'],k=>k==='model'?t('Model','Modello','模型'):t('Layout','Layout','布局'),v=>scope=v),
         select(t('All changes','Tutte le modifiche','所有变更'),kind,Object.keys(names),k=>names[k as Change['kind']],v=>kind=v),
         h('input',{type:'search',placeholder:t('Field, ID or value','Campo, ID o valore','字段、ID 或值'),
           'aria-label':t('Filter changes','Filtra modifiche','筛选变更'),onInput:(e:Event)=>{
@@ -117,6 +124,11 @@ export function compareView(box:Element,saved:Record<string,unknown>,now:Record<
       ]):null,
       ...visible.map(row=>h('div',{'data-change':row.kind},[
         h('small',{style:{overflowWrap:'anywhere'}},toolName(row.tool)+' · '+names[row.kind]+' · '+row.path),
+        restore&&row.trail?h('button',{
+          type:'button','data-restore-value':'',
+          title:t('Validates integrity and keeps a recovery snapshot before applying','Verifica integrità e salva punto di ripristino prima di applicare','恢复前自动校验引用完整性并保留恢复点'),
+          onClick:()=>restore(row)
+        },t('Restore this change','Ripristina modifica','恢复此项')):null,
         jump&&row.target?h('button',{type:'button','data-jump':'',onClick:()=>jump(row.target!)},t('Locate in designER','Trova in designER','在 designER 定位')):null,
         h('pre',[
           row.before===undefined?null:h('span',{style:{display:'block',textDecoration:'line-through'}},'− '+row.before),

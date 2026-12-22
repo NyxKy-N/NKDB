@@ -1,5 +1,5 @@
 import {captionAnchor} from './dimensions'
-type Field={id:string,name:string,labelX?:number,labelY?:number,multi?:boolean,nocard?:boolean,min?:number,key?:boolean,children?:Field[]}
+type Field={id:string,name:string,labelX?:number,labelY?:number,multi?:boolean,nocard?:boolean,min?:number,max?:string,derived?:unknown,key?:boolean,children?:Field[]}
 import type {Entity,Relation} from './er-types'
 type Note={name:string,x:number,y:number,target:string,parentId?:string,resolved?:boolean}
 type Geo=Record<string,{x:number,y:number,w:number,h:number}>
@@ -181,9 +181,9 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
     const at=captionAnchor(dir,width,height,false,13,2)
     const tx=p.x+at.x+(a.labelX||0), ty=p.y+at.y+(a.labelY||0)
     parts.push('<text class="' + txtCls + '" x="' + tx.toFixed(1) + '" y="' + (ty+4).toFixed(1) + '" text-anchor="' + at.align + '"' +
-      (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + esc(a.name) + '</text>');
+      (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + esc((a.derived?'ƒ ':'')+a.name) + '</text>');
     if(!a.nocard){
-      const card='('+(a.multi?String(a.min||0)+',N':'0,1')+')'
+      const card='('+(a.max!==undefined?String(a.min||0)+','+a.max:a.multi?String(a.min||0)+',N':'0,1')+')'
       const badge=captionAnchor(dir,width,height,true,15.5,2)
       parts.push('<text class="attr-card" x="'+p.x+'" y="'+(p.y+badge.y+3)+'" text-anchor="middle">'+esc(card)+'</text>')
     }

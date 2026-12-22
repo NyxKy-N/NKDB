@@ -1001,7 +1001,7 @@ window.startCollab = async function (ui, invite) {
     dirty = false,
     writing:Promise<boolean>|null = null,
     savedAt = 0,
-    saveFailed = false;
+    saveFailed = false, saveReason = "";
   let lastPaint=-Infinity, saveDeadline=0;
   // Encoding a full checkpoint on a dense room can consume multiple
   // frames. Avoid running it between the last incoming delta and its paint.
@@ -1044,16 +1044,17 @@ window.startCollab = async function (ui, invite) {
           await checkpoint(room, key, bytes);
           savedAt = Date.now();
           saveFailed = false;
+          saveReason = "";
         } while (dirty);
         return true;
-      } catch {
+      } catch(error) {
         dirty = true;
         life.note('CHECKPOINT_FAILED');
         saveFailed = true;
-        ui.networkError?.();
+        saveReason=error instanceof DOMException?error.name:'Unavailable';
         return false;
       }
-    })().finally(() => { writing = null; });
+    })().finally(() => { writing = null; if(!stopped)ui.checkpointChanged?.(); });
     return writing;
   }
   function backgroundSave() {
@@ -2183,7 +2184,7 @@ window.startCollab = async function (ui, invite) {
     currentER:()=>{life.assertActive();return read(model,0,false)},
     events:()=>events.slice(),
     get admin(){return admins.has(me);},
-    get storage() { return { savedAt, pending: !!writing || dirty, failed: saveFailed }; },
+    get storage() { return { savedAt, pending: !!writing || dirty, failed: saveFailed, reason:saveReason }; },
     async checkpoint() {
       if (!ready || stopped) throw Error('Room unavailable');
       update();

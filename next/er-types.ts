@@ -1,12 +1,21 @@
 export type Point={x:number,y:number}
 export type View=Point&{s:number}
-export type Field={id:string,name:string,labelDir?:string,type:string,key?:boolean,partial?:boolean,multi:boolean,min?:number,nocard:boolean,composite?:boolean,x?:number|null,y?:number|null,ox?:number,oy?:number,children?:Field[]}
+export type Field={id:string,name:string,labelDir?:string,type:string,key?:boolean,partial?:boolean,multi:boolean,max?:string,derived?:{expression:string,sources:string[],stored:boolean},min?:number,nocard:boolean,composite?:boolean,x?:number|null,y?:number|null,ox?:number,oy?:number,children?:Field[]}
 export type FK={id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean|null}
 export type Owner=Point&{id:string,name:string,type:string,attributes:Field[]}
-export type Entity=Owner&{weak:boolean,fks:FK[]}
+export type Entity=Owner&{weak:boolean,candidateKeys?:{id:string,name:string,members:string[]}[],fks:FK[]}
 export type Relation=Owner&{participants:{id:string,entityId:string,labelX?:number,labelY?:number,min:number,max:string,role:string,bendX:number,bendY:number}[]}
-export type Isa=Point&{type:string,id:string,name:string,parentId:string|null,childIds:string[],totality:string,exclusivity:string}
-export type Model={locked:{id:string}[],version:number,name:string,entities:Entity[],relationships:Relation[],isas:Isa[]}
+export type IsaStrategy='parent-child'|'single-table'|'concrete-subtypes'
+export type ConstraintKind='inclusion'|'exclusion'|'equality'|'xor'|'total'|'identifying'
+export type SemanticConstraint={id:string,name:string,kind:ConstraintKind,targets:string[],note?:string,logical?:boolean}
+export type IsaStrategyAnalysis={
+  strategy:IsaStrategy,code:string,applicable:boolean,severity:'ok'|'warn'|'err',
+  summary:string,tableDelta:number,resultingTables:string[],removedTables:string[],
+  addedColumns:string[],pkFkChanges:string[],nullRisk:string,redundancyRisk:string,
+  unpreservedConstraints:string[],warnings:string[]
+}
+export type Isa=Point&{type:string,id:string,name:string,parentId:string|null,childIds:string[],totality:string,exclusivity:string,strategy?:IsaStrategy}
+export type Model={locked:{id:string}[],version:number,name:string,entities:Entity[],relationships:Relation[],isas:Isa[],constraints?:SemanticConstraint[]}
 export type Entry={fk:FK,target:Entity,ref:Field,rel?:Relation|null}
 export type External={relId:string,rel:Relation,labels:string[]}
 export type Target={id:string,ntype:string,attrOnly?:boolean,attrId?:string,participantId?:string}

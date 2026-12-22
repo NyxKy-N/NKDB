@@ -27,7 +27,7 @@ html body .dd-nav-pill .dd-menu-btn:hover .dd-dots b:last-child{translate:-1px 2
 html[data-nk-hover] .dd-dots b{transition:translate var(--nk-normal)}
 html body .nk-morph,html[data-theme] body .nk-morph{
   position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;pointer-events:none;overflow:hidden;
-  max-width:none;max-height:none;z-index:10020;color:var(--ink);border-radius:17px;
+  max-width:none;max-height:none;z-index:10020;color:var(--ink);border-radius:var(--nk-menu,18px);
   background:var(--nk-menu-glass);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);
   border:1px solid var(--glass-edge);box-shadow:var(--nk-menu-shadow)
 }
@@ -68,7 +68,7 @@ html body .nk-morph>.nk-morph-exit>.nk-project-langs{display:grid;grid-template-
 html body .nk-morph>.nk-morph-exit>.nk-project-langs>button{border:none!important;background:transparent!important;color:var(--ink);min-height:33px;font:550 14px/1.35 var(--sans,system-ui);border-radius:16px}
 html body .nk-morph>.nk-morph-exit>.nk-project-langs>button[aria-pressed=true]{background:var(--accent)!important;color:var(--accent-ink)!important}
 html body .nk-fly .ddq span{opacity:1;transform:none}
-.nk-glide{position:absolute;transform-origin:0 0;width:100px;height:36px;top:0;left:0;z-index:-1;pointer-events:none;background:var(--accent-soft,#eee9fc);border-radius:10px}
+.nk-glide{position:absolute;transform-origin:0 0;width:100px;height:36px;top:0;left:0;z-index:-1;pointer-events:none;background:var(--accent-soft,#eee9fc);border-radius:var(--nk-inner,11px)}
 .nk-glide.danger{background:color-mix(in srgb,var(--danger) 14%,transparent)}
 html[data-nk-hover] .nk-glide{transition:transform var(--nk-quick) var(--nk-ease),opacity var(--nk-fast)}
 html body .nk-fly :is(a,button):focus-visible{outline-offset:-2px}
@@ -104,11 +104,11 @@ html[data-nk-hover] body .nk-fly>.nk-drill::before{transition:translate var(--nk
 
 html body .nk-select-list[popover]{
   position:fixed;inset:auto;margin:0;padding:5px 7px;isolation:isolate;box-sizing:border-box;
-  background:var(--nk-menu-glass);color:var(--ink);border:1px solid var(--glass-edge);border-radius:17px;
+  background:var(--nk-menu-glass);color:var(--ink);border:1px solid var(--glass-edge);border-radius:var(--nk-menu,18px);
   box-shadow:var(--nk-menu-shadow);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);overflow:auto;overscroll-behavior:contain;
   max-width:calc(100vw - 16px);scrollbar-width:thin;transition:none;animation:none
 }
-.nk-select-list [role=option]{position:relative;display:flex;align-items:center;gap:8px;min-height:33px;padding:6px 11px;box-sizing:border-box;cursor:pointer;font:550 14px/1.35 var(--sans,system-ui);border-radius:10px;overflow-wrap:anywhere}
+.nk-select-list [role=option]{position:relative;display:flex;align-items:center;gap:8px;min-height:33px;padding:6px 11px;box-sizing:border-box;cursor:pointer;font:550 14px/1.35 var(--sans,system-ui);border-radius:var(--nk-inner,11px);overflow-wrap:anywhere}
 .nk-select-list small{display:block;color:var(--muted);padding:6px 11px}
 .nk-select-list [aria-disabled=true]{opacity:.5;cursor:default}
 html body .nk-select-list [aria-selected=true],

@@ -84,21 +84,21 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       document.title = label+' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
       root.innerHTML = `<div class="nk-info-bar">
           <div class="nk-info-nav">
-            <a class="nk-info-back" href="#/about">← ${t('About NKDB','Informazioni su NKDB','关于 NKDB')}</a>
-            <a class="nk-info-back" href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
+            <a class="nk-info-back" href="#/tools/projects"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>${t('Projects','Progetti','项目')}</a>
           </div>
+          <a class="log-brand" href="#/">NK.<span>DB</span></a>
           <details class="nk-project-menu">
             <summary>${t('Menu','Menu','菜单')}</summary>
             <div class="nk-project-options">
               <a href="#/">${t('Home','Home','首页')}</a>
-              <a href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
+              <a href="#/tools/projects"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7"/></svg>${t('Projects','Progetti','项目')}</a>
               <button type="button" data-project-settings>${t('Settings','Impostazioni','设置')}</button>
-              <a href="#/about">${t('About','Informazioni','关于')}</a>
               <div class="nk-project-langs" role="group" aria-label="${t('Language','Lingua','语言')}">${langs}</div>
             </div>
           </details>
         </div>
-        <h1>${label}</h1>
+        <header class="log-heading"><small>NK.DB　/　v${DEEPDB_VERSION}</small><h1>${label}</h1>
+          <a href="https://github.com/NyxKy-N/deepDB/releases/latest" target="_blank" rel="noopener noreferrer">${t('Download latest','Scarica l’ultima versione','下载最新版')} ↗</a></header>
         <div class="release-filters">
         <input type="search" aria-label="${searchLabel}" placeholder="${searchLabel}">
         <select aria-label="${t('Category','Categoria','类别')}"><option value="">${t('All categories','Tutte le categorie','全部类别')}</option>
@@ -106,7 +106,8 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
         <button type="button" class="to-latest">${t('Latest release','Ultima versione','回到最新')}</button></div>
         <div class="release-shortcuts">${['new','ui','fix','performance'].map(k=>'<button type="button" aria-pressed="false" data-filter="'+k+'">'+esc(t(...categories[k]))+'</button>').join('')}</div>
         <p role="status"></p><div class="release-list"></div>
-        <button type="button" class="more-releases">${t('Show older releases','Mostra versioni precedenti','查看更多历史版本')}</button>`;
+        <button type="button" class="more-releases">${t('Show older releases','Mostra versioni precedenti','查看更多历史版本')}</button>
+        <footer class="log-end"><span>© NyxKy</span><a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener noreferrer">GitHub</a></footer>`;
       const input = root.querySelector('input')!, select = root.querySelector('select')!;
       list = root.querySelector<HTMLElement>('.release-list')!;
       more = root.querySelector<HTMLButtonElement>('.more-releases')!;
@@ -114,9 +115,9 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       input.value = query;
       select.value = filter;
       const chips=root.querySelectorAll<HTMLButtonElement>('[data-filter]')
-      for(const chip of chips)chip.onclick=()=>{
+      for(const chip of chips){chip.ariaPressed=String(chip.dataset.filter===filter);chip.onclick=()=>{
         select.value=select.value===chip.dataset.filter?'':chip.dataset.filter!
-        select.dispatchEvent(new Event('change'))
+        select.dispatchEvent(new Event('change'))}
       }
       input.oninput = select.onchange = () => {
         for(const chip of chips)chip.ariaPressed=String(chip.dataset.filter===select.value)

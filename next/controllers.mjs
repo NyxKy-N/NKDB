@@ -10,11 +10,6 @@ export function mountViews(out,exam){
     const {code}=compile(html,{mode:'module',prefixIdentifiers:true,hoistStatic:true})
     modules.set('virtual:layout-'+name,code)
   }
-  // The Docker server toggles this capability on its own origin only.
-  writeFileSync(out+'/assets/js/studio.js',`(() => {
-    const dockerDAV = false; // Docker capability
-    WS.mountStudio(dockerDAV)
-  })();`)
   modules.set('virtual:layouts',names.map(n=>`import {render as ${n}} from 'virtual:layout-${n}'`).join('\n')+
     `\n export default {${names.join(',')}}`)
   return {

@@ -83,15 +83,16 @@ export function createRoom(){
   }
   function receive(k:string, value:Model|null) {
     WS.check(value);
-    buffers.set(k, clone(value));
+    const hadTranslater = k === 'translater' && buffers.has('translater');
+    buffers.set(k, value === null ? null : clone(value));
     if (session && !guest && !editors.has(k) && !same(initial(k), value)) {
       const old = DDB.draft.load(k) || {};
       if (k === 'translater') DDB.draft.save(k, { tables: value?.tables||[], model: materializeSource(), sql: '' });
       else if (value) DDB.draft.save(k, { ...old, model: value });
       else DDB.draft.clear(k);
     }
-    sync(k);
-    if (k === 'translater') for (const key of bars.keys()) refresh(key);
+    if (editors.has(k)) sync(k);
+    if (k === 'translater' && !hadTranslater) for (const key of bars.keys()) refresh(key);
   }
   function change(k:string) {
     const a = editors.get(k);
@@ -211,7 +212,7 @@ export function createRoom(){
       sync(k);
     }
     document.documentElement.classList.add('in-room');
-    for (const k of Object.keys(tools)) refresh(k);
+    for (const k of bars.keys()) refresh(k);
   }
   function end() {
     session = null;
@@ -237,18 +238,23 @@ export function createRoom(){
       source = null;
       readSource=undefined;
     }
-    for (const k of Object.keys(tools)) refresh(k);
+    for (const k of bars.keys()) refresh(k);
   }
   const bars = new Map<string,{nav:HTMLElement,btn:HTMLButtonElement}>();
   function refresh(k:string) {
     const bar = bars.get(k);
     if (!bar) return;
-    bar.nav.hidden = !session || !buffers.has('translater');
+    const hide = !session || !buffers.has('translater');
+    if (bar.nav.hidden !== hide) bar.nav.hidden = hide;
     if (k === 'er') return;
-    bar.btn.textContent = entry?.textContent || 'P2P';
-    bar.btn.title = entry?.title || 'P2P';
-    bar.btn.dataset.sync = entry?.dataset.sync || '';
-    bar.btn.disabled = !!session && !buffers.has('translater');
+    const text = entry?.textContent || 'P2P';
+    const title = entry?.title || 'P2P';
+    const syncState = entry?.dataset.sync || '';
+    const disabled = !!session && !buffers.has('translater');
+    if (bar.btn.textContent !== text) bar.btn.textContent = text;
+    if (bar.btn.title !== title) bar.btn.title = title;
+    if (bar.btn.dataset.sync !== syncState) bar.btn.dataset.sync = syncState;
+    if (bar.btn.disabled !== disabled) bar.btn.disabled = disabled;
   }
   function decorate(k:string, root:HTMLElement) {
     if (!tools[k]) return;
@@ -272,7 +278,8 @@ export function createRoom(){
     if (k === 'er') {
       entry = btn;
       new MutationObserver(() => {
-        for (const key of Object.keys(tools)) if (key !== 'er') refresh(key);
+        if (bars.size <= 1) return;
+        for (const key of bars.keys()) if (key !== 'er') refresh(key);
       }).observe(entry, { childList: true, attributes: true, attributeFilter: ['title'] });
       if (pending) {
         const previous = pending;
@@ -426,7 +433,7 @@ export function createRoom(){
       }
     },
     ready() {
-      for (const k of Object.keys(tools)) if (k !== 'er') refresh(k);
+      for (const k of bars.keys()) if (k !== 'er') refresh(k);
     },
   };
 }

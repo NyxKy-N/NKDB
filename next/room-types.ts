@@ -22,7 +22,7 @@ type History={undo():void,redo():void,canUndo():boolean,canRedo():boolean}
 export type Room={
   link:string,phase:string,host:boolean,admin:boolean,undo:History,viewsPending:boolean
   acknowledgements?:{saved:number,total:number}
-  storage:{pending:boolean,failed:boolean,savedAt?:number}
+  storage:{pending:boolean,failed:boolean,reason?:string,savedAt?:number}
   toolEdit(key:string,prev:Model|null|undefined,next:Model|null):Model|null|undefined
   applied(key:string):void
   history(key:string):History
@@ -74,6 +74,7 @@ type Callbacks=HostEditor & {
   initial(key:string):Model|null
   receive(key:string,value:Model|null):void
   status(ready:boolean,count:number,direct:number,relay:boolean,isHost:boolean,turns:number,syncing:boolean):void
+  checkpointChanged?():void
   networkError():void
   fail():void
   removed():void

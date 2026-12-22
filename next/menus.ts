@@ -1,3 +1,5 @@
+declare const __EXAM__:boolean
+import {rangeEditor} from './er-range'
 declare const WS:{t:Translate}
 const t:Translate=(...args)=>WS.t(...args)
 import {morphEditorMenu} from './editor-micro'
@@ -93,6 +95,7 @@ function cardItems(relId:string,pid:string,p:Bounds){
   return [
     h('div',{class:'edge-menu-head'},[t("Cardinality","Cardinalità","基数")+ ' ',h('b',['(',h('span',String(p.min)),',',h('span',String(p.max)),')'])]),
     row('min',t("Min","Min","最少"),['0','1']),row('max',t("Max","Max","最多"),['1','N']),
+    rangeEditor(t,p.min,p.max,data),
     h('div',{class:'edge-menu-foot'},[button('del-part',t("Remove participant","Rimuovi partecipante","删除该参与端"),data,'node-menu-item danger')])
   ]
 }
@@ -130,6 +133,9 @@ function chip(menu:Menu,table:{attrs:Field[]},a:Field,anchor:HTMLElement,ui:UI,o
   const items=[h('div',{class:'tr-chip-menu-head'},a.name),
     item('pk',a.pk?t('Unset PK','Rimuovi PK','取消主键'):t('Set PK','Imposta PK','设为主键'),a.pk),
     item('fk',a.fk?t('Unset FK','Rimuovi FK','取消外键'):t('Set FK','Imposta FK','设为外键'),a.fk)]
+  if(!__EXAM__)items.push(item('dependencies',t('Dependencies','Dipendenze','函数依赖')))
+  items.push(item('field-design',t('Column settings','Opzioni colonna','字段设置')))
+  if(a.fk)items.push(item('bind-fk',t('Edit reference','Modifica riferimento','编辑外键引用')))
   if(a.fk&&table.attrs.filter(x=>x.fk).length>1)
     items.push(item('fk-group',a._fkGroup?t('Ungroup FK','Separa FK','解除外键分组')+' ('+a._fkGroup+')':t('Group FK','Raggruppa FK','外键分组'),!!a._fkGroup))
   items.push(item('del',t('Delete attribute','Elimina attributo','删除属性')))

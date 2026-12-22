@@ -6,6 +6,24 @@ type NetworkConfig = {
   signal?:{host:string,port?:number,path?:string}, stun?:string|string[], credentials?:string, relay?:string
 }
 declare global { interface Window { deepDBNetwork?: NetworkConfig } }
+// A maintenance failure must never roll back a new checkpoint.
+let nextSweep=0
+function pruneExpired(db:IDBDatabase){
+  const now=Date.now()
+  if(now<nextSweep)return
+  nextSweep=now+86400000
+  try{
+    const tx=db.transaction('snapshots','readwrite')
+    const sweep=tx.objectStore('snapshots').openCursor()
+    sweep.onsuccess=()=>{
+      const cursor=sweep.result
+      if(!cursor)return
+      const time=cursor.value?.time
+      if(Number.isFinite(time)&&now-time>30*86400000)cursor.delete()
+      cursor.continue()
+    }
+  }catch{ /* Cleanup is optional when storage is closing. */ }
+}
 // Room keys are never stored. Each checkpoint is useful only with the invite.
 export async function checkpoint(room:string, key:CryptoKey, bytes?:Bytes) {
   if (!globalThis.indexedDB) throw Error('Room storage unavailable');
@@ -24,16 +42,10 @@ export async function checkpoint(room:string, key:CryptoKey, bytes?:Bytes) {
         const tx = db.transaction('snapshots', 'readwrite');
         const store = tx.objectStore('snapshots');
         store.put({ iv, data, time: Date.now() }, room);
-        const sweep = store.openCursor();
-        sweep.onsuccess = () => {
-          const cursor = sweep.result;
-          if (!cursor) return;
-          if (Date.now() - cursor.value.time > 30 * 86400000) cursor.delete();
-          cursor.continue();
-        };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);
       });
+      pruneExpired(db);
     } else {
       const item = await new Promise<Recovery | undefined>((resolve, reject) => {
         const req = db.transaction('snapshots').objectStore('snapshots').get(room);

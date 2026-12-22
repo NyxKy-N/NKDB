@@ -219,8 +219,11 @@ const ui = {
     host.appendChild(back);
     }
 
+    const roomStatic=document.documentElement.dataset.roomStatic==='1'
+    const playable=()=>!roomStatic&&window.nkMotion?.enabled('dialog')&&!document.documentElement.hasAttribute('data-nk-economy')&&
+      !matchMedia('(forced-colors:active),(prefers-reduced-motion:reduce)').matches
     /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
-    const origin=menuOrigin&&visibleBox(menuOrigin.rect)&&performance.now()-triggerTime<1200&&trigger?.matches('summary')
+    const origin=!playable()?undefined:menuOrigin&&visibleBox(menuOrigin.rect)&&performance.now()-triggerTime<1200&&trigger?.matches('summary')
       ?menuOrigin:trigger?capture(trigger):undefined
     menuOrigin=undefined
     const life=new AbortController()
@@ -235,9 +238,6 @@ const ui = {
       }
     }
     let closed = false;
-
-    const playable=()=>window.nkMotion?.enabled('dialog')&&!document.documentElement.hasAttribute('data-nk-economy')&&
-      !matchMedia('(forced-colors:active),(prefers-reduced-motion:reduce)').matches
     function close(){
       if(closed)return
       closed=true
@@ -304,7 +304,7 @@ const ui = {
         els[e.shiftKey?els.length-1:0].focus()
       }
     }
-    const restoreDepth=sheet(panel,life.signal,close)
+    const restoreDepth=roomStatic?()=>{}:sheet(panel,life.signal,close)
     document.addEventListener('keydown', onKey);
     back.addEventListener('mousedown', function (e) { if (e.target === back) close(); });
     const closeBtn = back.querySelector('[data-close]');
@@ -329,7 +329,7 @@ const ui = {
         window.addEventListener(name,stop,{signal:life.signal,capture:true})
       window.visualViewport?.addEventListener('resize',stop,{signal:life.signal})
     }
-    if(closeBtn instanceof HTMLElement)closeBtn.focus({preventScroll:true})
+    if(closeBtn instanceof HTMLElement&&!o.body?.includes('id="uiPromptInput"'))closeBtn.focus({preventScroll:true})
     if (o.onMount) o.onMount(panel, close);
     return panel;
   }

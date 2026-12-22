@@ -17,7 +17,7 @@ export function createRouter(modules:Record<string,()=>string>){
     })
   }
   register('home','NKDB · Database design teaching tools',__NEXT__?[]:['home-alt'])
-  register('about','About · NKDB',[])
+
   register('changelog','Changelog · NKDB',['changelog'])
   register('er','designER · Relational design',__NEXT__?['minimap','er-schema','er']:['minimap','board','er-schema','er'],true)
   register('noer','noER · Document database design',['minimap','noer'],true)
@@ -30,13 +30,13 @@ export function createRouter(modules:Record<string,()=>string>){
   function parseRoute(hash=location.hash){
     const raw=hash.split('?join=')[0].replace(/^#\/?/,'').replace(/\/+$/,'')
     if(__NEXT__&&raw==='tools/settings')return routes.get('tools/projects')!
-    const path=/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)?'tools/projects':
+    const path=raw==='about'?'changelog':/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)?'tools/projects':
       /^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)?'changelog':raw
     return routes.get(path)??routes.get('')!
   }
   function routeReady({key}:Route){
     if(key==='home')return __NEXT__||!!runtime.DDB_HOMEALT
-    if(key==='about')return true
+
     if(key==='changelog')return !!runtime.mountChangelog
     if(key==='er'&&(!runtime.boardTools||!runtime.nkMap))return false
     return !!runtime.DDB?.tools?.[key]
@@ -87,15 +87,66 @@ export function createRouter(modules:Record<string,()=>string>){
   }
   async function ensureRoute(route:Route){
     const dependencies:Promise<void>[]=[]
-    if(__NEXT__&&route.key!=='home')dependencies.push(loadMotion())
-    if(__NEXT__&&route.key!=='home'&&route.key!=='changelog'&&route.key!=='about')dependencies.push(load('next'))
+    const roomStatic=document.documentElement.dataset.roomStatic==='1'
+    if(__NEXT__&&route.key!=='home'&&!roomStatic)dependencies.push(loadMotion())
+    if(__NEXT__&&route.key!=='home'&&route.key!=='changelog')dependencies.push(load('next'))
     for(const name of route.scripts){
+      if(roomStatic&&name==='er-schema')continue
       if(['minimap','board','er-schema','recovery'].includes(name))dependencies.push(load(name))
     }
     await Promise.all(dependencies)
     for(const name of route.scripts){
+      if(roomStatic&&name==='er-schema')continue
       if(name==='er'&&runtime.DDB?.tools?.er)continue
       await load(name)
+    }
+    if(__NEXT__&&route.key==='er'&&roomStatic&&route.scripts.includes('er-schema')){
+      window.setTimeout(()=>void load('er-schema').catch(()=>undefined),800)
+    }
+    if(__NEXT__&&route.key!=='home'&&roomStatic&&!window.nkMotion){
+      document.documentElement.dataset.nkMotion='off'
+      document.documentElement.dataset.motion='off'
+      if(!document.getElementById('nk-room-static-css')){
+        const s=document.createElement('style')
+        s.id='nk-room-static-css'
+        s.textContent='html[data-room-static="1"],html[data-room-static="1"] *,html[data-room-static="1"] *::before,html[data-room-static="1"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}'
+        document.head.append(s)
+      }
+      const noop=()=>{}
+      const stub={
+        enabled:()=>false,ms:()=>0,count:()=>0,prepare:noop,route:noop,before:noop,enter:noop,exit:noop,
+        move:noop,cancel:noop,preview:noop,theme:(_:string,fn:()=>void)=>fn(),stop:noop,
+        track:<T>(a:T)=>a,tween:(_k:string,_t:number,paint:(t:number)=>void)=>{paint(1);return noop},
+        signal:()=>undefined,scene:noop,slow:noop,reset:noop,mount:noop,unmount:noop,
+        read:()=>({mode:'auto' as const,speed:1 as const,disabled:[]}),configure:noop
+      } as unknown as typeof window.nkMotion
+      window.nkMotion=stub
+      let loaded=false
+      const hydrate=()=>{
+        if(loaded)return
+        loaded=true
+        void loadMotion().then(()=>{
+          const m=window.nkMotion
+          if(m&&m!==stub){m.prepare(route.key);m.route(route.key)}
+        })
+      }
+      // Hydrate motion.js asynchronously after the initial join critical path
+      // so roomStatic stays at 0 animations while file menus, selects and
+      // tool-surface styles are always wired for invited guests.
+      window.setTimeout(hydrate,350)
+      const onRoomChange=()=>{
+        if(document.documentElement.dataset.roomStatic!=='1'){
+          window.removeEventListener('nk:room-motion',onRoomChange)
+          try{
+            const saved=JSON.parse(localStorage.getItem('nkdb.motion.v1')||'null')
+            const mode=saved&&['auto','full','balanced','reduced','off'].includes(saved.mode)?saved.mode:'auto'
+            document.documentElement.dataset.nkMotion=mode
+            document.documentElement.dataset.motion=mode
+          }catch{}
+          hydrate()
+        }
+      }
+      window.addEventListener('nk:room-motion',onRoomChange)
     }
     if(!routeReady(route)){
       const entry=route.scripts.at(-1)

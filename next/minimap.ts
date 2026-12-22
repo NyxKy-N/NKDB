@@ -8,7 +8,7 @@ import {translation} from './translation'
 type Rect={x:number,y:number,w:number,h:number}
 type Marker=Rect&{selected:boolean,minor:boolean,locked:boolean}
 type Camera={x:number,y:number,s:number}
-type Preferences={size:number,corner:number,collapsed:boolean,opacity:number}
+type Preferences={size:number,corner:number,collapsed:boolean,opacity:number,edge?:'left'|'right'|'top'|'bottom',fraction?:number}
 declare const WS:{
   t:(en:string,it:string,zh:string)=>string
   json:(key:string,base:object)=>Partial<Preferences>
@@ -79,6 +79,8 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     box.style.setProperty('--map-width',[144,212,296][prefs.size]+'px');
     box.style.setProperty('--map-opacity',String(prefs.opacity/100));
     map.hidden=prefs.collapsed;
+    box.classList.toggle('nk-map-ball',prefs.collapsed)
+    fold.textContent=prefs.collapsed?'':title
     fold.setAttribute('aria-expanded',String(!prefs.collapsed));
     for(const child of bar.children) if(child instanceof HTMLElement&&child!==fold) child.hidden=prefs.collapsed;
     schedule();
@@ -88,15 +90,68 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     b.type='button'; b.title=label;b.setAttribute('aria-label',label);b.textContent=text;
     b.onclick=()=>{
       const start=box.getBoundingClientRect()
-      fn();configure();WS.set(key,prefs)
+      fn();configure();dock();WS.set(key,prefs)
       shareFrame(box,start,'minimap')
     };
     bar.append(b);return b;
   }
   const fold=button(title,title,()=>prefs.collapsed=!prefs.collapsed);
   button(t('Size','Dimensione','大小'),'▣',()=>prefs.size=(prefs.size+1)%3);
-  button(t('Corner','Angolo','位置'),'◩',()=>prefs.corner=(prefs.corner+1)%4);
+  const collapse=button(t('Collapse','Riduci','收起'),'−',()=>prefs.collapsed=true)
   button(t('Opacity','Opacità','透明度'),'◐',()=>prefs.opacity=prefs.opacity===95?65:prefs.opacity===65?40:95);
+  bar.append(collapse)
+  type Edge=NonNullable<Preferences['edge']>
+  function dockBounds(){
+    const w=canvas.clientWidth,h=canvas.clientHeight
+    const l=10,t= Math.min(42,Math.max(0,h-box.offsetHeight))
+    return {l,t,r:Math.max(l,w-box.offsetWidth-10),b:Math.max(t,h-box.offsetHeight-54)}
+  }
+  const place=(x:number,y:number)=>{
+    box.style.inset=y+'px auto auto '+x+'px'
+  }
+  function dock(){
+    if(!prefs.edge||box.hidden||pull)return
+    const {l,t,r,b}=dockBounds(),f=prefs.fraction??0
+    const x=l+(r-l)*f,y=t+(b-t)*f
+    place(prefs.edge==='left'?l:prefs.edge==='right'?r:x,
+      prefs.edge==='top'?t:prefs.edge==='bottom'?b:y)
+  }
+  let pull:{id:number,x:number,y:number,left:number,top:number,moved:boolean}|undefined
+  let block=false
+  bar.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0||e.target!==fold&&e.target!==bar)return
+    block=false
+    pull={id:e.pointerId,x:e.clientX,y:e.clientY,left:box.offsetLeft,top:box.offsetTop,moved:false}
+    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  bar.onpointermove=e=>{
+    if(!pull||pull.id!==e.pointerId)return
+    const dx=e.clientX-pull.x,dy=e.clientY-pull.y
+    if(!pull.moved&&Math.hypot(dx,dy)<4)return
+    pull.moved=true
+    const {l,r,t,b}=dockBounds()
+    place(Math.max(l,Math.min(r,pull.left+dx)),Math.max(t,Math.min(b,pull.top+dy)))
+  }
+  bar.onpointerup=bar.onpointercancel=bar.onlostpointercapture=(e:PointerEvent)=>{
+    if(!pull||pull.id!==e.pointerId)return
+    block=pull.moved;pull=undefined
+    if(!block)return
+    const {l,r,t,b}=dockBounds(),x=box.offsetLeft,y=box.offsetTop
+    const distances={left:x-l,right:r-x,top:y-t,bottom:b-y}
+    const edge=(Object.keys(distances) as Edge[]).sort((a,b)=>distances[a]-distances[b])[0]
+    const vertical=edge==='left'||edge==='right'
+    const pos=vertical?y-t:x-l,len=vertical?b-t:r-l
+    prefs.edge=edge
+    prefs.fraction=pos<26?0:len-pos<26?1:pos/len
+    const start=box.getBoundingClientRect()
+    dock();WS.set(key,prefs);shareFrame(box,start,'minimap')
+  }
+  bar.addEventListener('click',e=>{if(block&&e.detail){e.stopImmediatePropagation();block=false}},true)
+  fold.onkeydown=e=>{
+    const edge=({ArrowUp:'top',ArrowDown:'bottom',ArrowLeft:'left',ArrowRight:'right'} as Record<string,Edge>)[e.key]
+    if(!edge)return
+    e.preventDefault();prefs.edge=edge;prefs.fraction=.5;dock();WS.set(key,prefs)
+  }
   for(const name of ['pointerdown','pointermove','pointerup','mousedown','touchstart','click','dblclick','keydown','wheel'])
     box.addEventListener(name,e=>e.stopPropagation());
   function scan(limit=Infinity){
@@ -389,14 +444,15 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     schedule()
   }
   window.addEventListener('nk:performance',refreshProfile)
-  const resize=new ResizeObserver(()=>{dirty=true;schedule()});
+  const resize=new ResizeObserver(()=>{dock();dirty=true;schedule()});
+  resize.observe(box);
   resize.observe(canvas);resize.observe(map);
   // The router caches editors, so a detached canvas can return on the next visit.
   const theme=new MutationObserver(()=>{dirty=true;schedule()});
   const lifecycle=new MutationObserver(()=>{
     if(canvas.isConnected){
       theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
-      resize.observe(canvas);resize.observe(map);collect(world);dirty=true;schedule();
+      resize.observe(canvas);resize.observe(map);resize.observe(box);collect(world);dirty=true;schedule();
     }else{
       release()
       gpu=undefined

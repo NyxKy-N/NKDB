@@ -113,6 +113,19 @@ Choose a theme and one of seven accent colours that retint buttons, links, canva
 
 ---
 
+### Design workflow in the development build
+
+- **designER** supports alternate keys, custom cardinalities, derived fields and a preview for extracting a multivalued attribute.
+- **translatER** offers classic and tabular views of the same fields. It can bind foreign keys to target columns and check their order and types. In Standard, use Dependencies on a field for functional dependencies (up to 16 attributes). DDL import previews a subset of SQL and never executes input. Review unsupported constraints before export.
+- **noER** supports nested fields. Standard can infer a collection from JSON samples and export JSON Schema or a MongoDB validator.
+- **designQT** can read available relational tables. The expression editor accepts a subset of relational algebra and exports ASCII, LaTeX and MathML.
+
+In Standard, open a project card’s management menu and select **Dictionary & checks**. Search and export the filtered list as CSV or Markdown. Review linked field names before applying a change. Domain bounds and example values are design metadata. They do not automatically become database constraints.
+
+**Italiano** · Progetti → Gestisci → Dizionario e controlli. Verifica i collegamenti prima di rinominare i campi. Le espressioni libere non vengono riscritte.
+
+**中文** · 项目 → 管理 → 数据字典与检查。改名前核对关联字段，自由表达式不会自动改写。先保留原始文件，再导入旧项目。
+
 ## Interface details
 
 - **Settings** (gear): language and accent colour; the panel grows out of the button and shrinks back into it;

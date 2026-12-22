@@ -1,5 +1,5 @@
 import {commands,type Command} from './command-palette'
-import {confirmAction,showDialog,noticeDialog} from './dialog-motion'
+import {confirmAction,showDialog,noticeDialog,closeDialog} from './dialog-motion'
 import {createSpaceCloud} from './space-cloud'
 import {catalogue,lockedCatalogue,owner} from './workspace-state'
 import {question,saveControls} from './save-controls'
@@ -394,7 +394,7 @@ declare const window:Window & typeof globalThis & {
     }
   };
 
-  const {open,create,conflict}=controller({leave,
+  const {open,create,conflict,canLeave,navigate}=controller({leave,
     flush:()=>flush(),uid:DDB.util.uid,hasTabs:()=>!!json<string[]>('tabs',[]).length,set,tabs,
     toast:(...args)=>DDB.ui.toast(...args),stored,baseline})
 
@@ -666,9 +666,14 @@ declare const window:Window & typeof globalThis & {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!e.defaultPrevented && !e.isComposing && e.keyCode!==229 && !e.altKey && !e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !DDB.util.inField(e) && !document.querySelector('dialog[open],#modalHost .modal-backdrop')) {
-        e.preventDefault();
-        palette();
+      if (!e.defaultPrevented && !e.isComposing && e.keyCode!==229 && !e.altKey && !e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        const open=document.querySelector<HTMLDialogElement>('dialog.nk-commands[open]')
+        if(!open&&(DDB.util.inField(e)||document.querySelector('dialog[open],#modalHost .modal-backdrop')))return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if(e.repeat)return
+        if(open)closeDialog(open)
+        else palette()
       }
       if (e.key === 'Escape') document.documentElement.classList.remove('ws-focus');
     },
@@ -681,7 +686,10 @@ declare const window:Window & typeof globalThis & {
   function header() {
     const link = document.querySelector<HTMLElement>('#wsGo');
     if (link) {
-      link.textContent = '▦ ' + modules.projects();
+      link.hidden=true;
+      link.textContent=modules.projects();
+      const projectLink=document.querySelector('.nk-navigation a[href="#/tools/projects"] span')
+      if(projectLink)projectLink.textContent=modules.projects()
       link.title = current().name + ' · Ctrl+K';
       let picker=document.querySelector<HTMLSelectElement>('#ws-tab-switch');
       if(!picker){
@@ -752,7 +760,7 @@ declare const window:Window & typeof globalThis & {
     meta,
     current,
     create,
-    open,
+    open,canLeave,navigate,
     file,
     pack, base64, cleanLocal,
     nextVersion:(uid:string)=>historyTx(id,rows=>({result:rows.slice().reverse().find(v=>v.outgoing?.uid===uid)})),

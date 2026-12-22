@@ -1,3 +1,4 @@
+import {bounds} from './er-range'
 import {confirmRemoval} from './removal'
 import {linkInk} from './link-ink'
 import {dialogOpen} from './dialog-open'
@@ -5,7 +6,7 @@ import {importModel} from './er-import'
 import {savedModels} from './saved-models'
 import {captureSelection} from './er-input-selection'
 import {sameSnapshot} from '../tools/collab/snapshot'
-import {fields} from './field-tree'
+import {fields,parentField} from './field-tree'
 import {impactPreview,removeFieldKeys} from './er-impact'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {camera} from './er-motion'
@@ -17,11 +18,11 @@ import {createConnections} from './er-connections'
 import {arrange} from './er-layout'
 import {preview} from './er-layout-preview'
 import {attributeLayer} from './attribute-layer'
-import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
+import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,IsaStrategy,IsaStrategyAnalysis,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
 import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
 declare const DDB:Runtime
 declare const WS:{check(o:unknown):void,t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
-declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model)=>Schema}
+declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model,linked?:boolean)=>Schema,analyzeIsaStrategy?:(m:Model,isa:Isa,strategy:IsaStrategy,t?:Translate)=>IsaStrategyAnalysis}
 declare const __EXAM__:boolean
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
 declare const nkLayout:(root:HTMLElement,kind:string,full:boolean)=>Record<'erCanvas'|'erWorld'|'erNodes'|'erAttrNodes'|'erOverlay'|'erHint'|'erMenu'|'erEdgeMenu'|'erZoom'|'erCount'|'erOutline'|'erCheckCnt'|'erTabInsp'|'erTabChecks'|'erTabSchema'|'tab_insp'|'tab_checks'|'tab_schema',HTMLElement>&{erEdges:SVGSVGElement;live:HTMLButtonElement;undo:HTMLButtonElement;redo:HTMLButtonElement}
@@ -336,11 +337,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     });
     const nodeById = new Map<string,HTMLElement>();
+    const isaDrafts = new Map<string,IsaStrategy>();
+    let lastCountSig = '';
+    const countSig = () => state.model.entities.length + ':' + state.model.relationships.length + ':' + state.model.isas.length;
     const heavyScene=()=>nodeById.size>160||attrElements.size>600
     const lens=camera(canvasEl,signal,()=>state.view,paintView,heavyScene)
+    const boardRefresh=(opts?:FrameOptions)=>refresh(opts||(state.selected&&countSig()===lastCountSig?{keepInspector:true}:undefined))
     board=boardTools({guest:()=>live.guest,nodeById,moveView:v=>lens.to(v),distribute:(ids,attr,mode)=>spreadAttributes(ids,attr,mode),geometry:computeGeo,siblings:id=>siblingPositions(id),occupied:()=>!!(drag||attrDrag||pan),resetCache:()=>{attrLayoutCache=Object.create(null)},root,canvas:canvasEl,world:worldEl,state,
       layers:refs,hasCanvas:()=>!!nodeSheet?.visible(),
-      all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
+      all:()=>[...state.model.entities.map(node=>({ntype:'entity',node})),...state.model.relationships.map(node=>({ntype:'relationship',node}))],select,refresh:boardRefresh,applyView,fitView,center:viewCenter,findAttr:findAttrModel,commit:commitChange,edges:drawEdges,live});
     function saveDraft(syncModel=true) {
       if(syncModel){
         live.update();
@@ -396,10 +401,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     function undo() {
       pushNow();
+      isaDrafts.clear();
       if (live.undo) { live.undo.undo(); return; }
       if (history.undo()) { normalizeSelection(); layoutFeedback(); refresh(); }
     }
     function redo() {
+      isaDrafts.clear();
       if (live.undo) { live.undo.redo(); return; }
       if (history.redo()) { normalizeSelection(); layoutFeedback(); refresh(); }
     }
@@ -537,8 +544,14 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function keyNamesOf(owner:Owner) {
       const names:string[] = [];
       (owner.attributes || []).forEach(function (a) {
-        if (a.key) names.push(a.name);
-        fields(a.children || []).forEach(function (c) { if (c.key) names.push(c.name); });
+        if (a.children?.length || a.composite) {
+          const kids = fields(a.children || []).filter(c => !c.children?.length && !c.composite);
+          const keyed = kids.filter(c => c.key);
+          if (keyed.length) keyed.forEach(c => names.push(c.name));
+          else if (a.key) kids.forEach(c => names.push(c.name));
+        } else if (a.key) {
+          names.push(a.name);
+        }
       });
       return names;
     }
@@ -557,8 +570,14 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function keyAttrList(entity:Entity) {
       const out:Field[] = [];
       (entity.attributes || []).forEach(function (a) {
-        if (a.key) out.push(a);
-        fields(a.children || []).forEach(function (c) { if (c.key) out.push(c); });
+        if (a.children?.length || a.composite) {
+          const kids = fields(a.children || []).filter(c => !c.children?.length && !c.composite && !c.multi);
+          const keyed = kids.filter(c => c.key);
+          if (keyed.length) out.push(...keyed);
+          else if (a.key) out.push(...kids.filter(c => !(c.derived && !c.derived.stored)));
+        } else if (a.key && !a.multi) {
+          out.push(a);
+        }
       });
       return out;
     }
@@ -750,8 +769,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(renderIndex?.keys.has(owner))return renderIndex.keys.get(owner)!;
       let top = 0, child = 0;
       owner.attributes.forEach(function (a) {
-        if (a.key) top++;
-        fields(a.children || []).forEach(function (c) { if (c.key) child++; });
+        if (a.children?.length) {
+          fields(a.children).forEach(function (c) { if (c.key && !c.children?.length) child++; });
+        } else if (a.key) {
+          top++;
+        }
       });
       const stats={top,child,total:top+child};
       renderIndex?.keys.set(owner,stats);
@@ -893,7 +915,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         // Vue patches the inspector children in place. Keep native scroll anchoring.
         panels.clearOverview(host);
         nkInspector.er(host,state.model,state.selected,state.selectedAttr??undefined,state.linking||"",TYPES,{
-          fkEntries,fkLabel,fkIsIdentifying,fkCandidates,...(__EXAM__ ? {} : {cardHint})
+          fkEntries,fkLabel,fkIsIdentifying,fkCandidates,
+          ...(__EXAM__ ? {} : {
+            cardHint,
+            analyzeIsaStrategy: (window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA?.analyzeIsaStrategy,
+            isaDraftStrategy: (id:string) => isaDrafts.get(id)
+          })
         },inputs);
     }
 
@@ -951,7 +978,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       let checks:Issue[] = [];
       let extra:ReturnType<typeof review>|undefined
       try {
-        checks = ERSCHEMA.checks(state.model)
+        const erSchema=(window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA
+        checks = erSchema ? erSchema.checks(state.model) : []
         const model=state.model
         const ignored=WS.json<string[]>('optionalChecksOff',[])
         extra=review(model,WS.t,{
@@ -1014,7 +1042,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     /* ---------- 刷新 ---------- */
     rebuildOutputs = function() {
       try {
-        state.schema = DDB.sqlUnlocked() ? ERSCHEMA.build(state.model) : null;
+        state.schema = DDB.sqlUnlocked() && (window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA ? ERSCHEMA.build(state.model,true) : null;
       } catch (e) {
         state.schema = null;
         console.error(e);
@@ -1079,6 +1107,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       renderSchema();
       }
       if (!opts.keepInspector) renderInspector();
+      lastCountSig = countSig();
       updateToolbar();
       updateLinkHint();
       hintEl.style.display = (state.model.entities.length||state.model.relationships.length||state.model.isas.length) ? 'none' : 'block';
@@ -1220,7 +1249,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function addAttribute(ownerKind:string,ownerId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,undefined,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
           focusInspectorName()
-          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+          if(change.first)ui.toast(WS.t('Subattribute added; "'+change.first+'" is now a composite attribute','Sottoattributo aggiunto; "'+change.first+'" è ora un attributo composto','已添加子属性，“'+change.first+'”现在是复合属性'))}
     /* 工具栏 / 左栏的「＋ 属性」：按当前选中推断归属 */
     function addAttributeFromSelection() {
       const sel = state.selected;
@@ -1315,6 +1344,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
               return
             }
             attrLayoutCache=Object.create(null)
+            isaDrafts.clear()
             state.model=normalize(rec.model)
             history.reset()
             state.selected=null
@@ -1401,6 +1431,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           state.selected=state.selectedAttr=null
           state.linkFrom=state.linking=null
           attrLayoutCache=Object.create(null)
+          isaDrafts.clear()
           refresh({synced:true})
           fitView()
           if(!saved){
@@ -1419,6 +1450,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         }
       }else{
         attrLayoutCache=Object.create(null)
+        isaDrafts.clear()
         state.model=imported
         history.reset()
         state.selected=state.selectedAttr=null
@@ -1434,6 +1466,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const go = function () {
         if(signal.aborted||!target.current())return
         attrLayoutCache = Object.create(null);
+        isaDrafts.clear();
           state.model = emptyModel();
         history.reset();
         state.selected = null; state.selectedAttr = null;
@@ -1526,7 +1559,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         const d=drag,a=attrDrag,p=pan;board.guides.clear();
         drag=attrDrag=pan=null;
         nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
-          select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView});}
+          select:(ntype,id,attrId)=>{
+            // Dragging an attribute only updates coordinates; never flash or switch the right inspector.
+            if(a?.moved)return
+            select(ntype,id,attrId)
+          },showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView});}
     function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh({synced:true})});}
     root.addEventListener('dblclick',e=>{
       if(!(e.target instanceof Element)||e.defaultPrevented||state.linking)return
@@ -1586,12 +1623,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         const a = findAttrById(owner,spec.attrId);
         if (!a) return;
         if (spec.f === 'key') {
-      if (!__EXAM__) {
           if (value && a.children && a.children.length) {
-            if (typeof ui !== 'undefined') ui.toast('有子属性的属性不能作为主键', 'warn');
+            if (typeof ui !== 'undefined') ui.toast(WS.t('Use leaf subattributes as key members','Usa i sottoattributi foglia come componenti chiave','有子属性的属性不能直接作为主键，请勾选子属性的 PK'), 'warn');
             return;
           }
-      }
           a.key = !!value;
 
         } else if (spec.f === 'multi' || spec.f === 'composite') a[spec.f] = !!value;
@@ -1605,13 +1640,31 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         const c = a.children?.find(function (x) { return x.id === spec.childId; });
         if (!c) return;
         if (spec.f === 'key') {
-      if (!__EXAM__) {
-          const other = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
-          if (value && !other) {
-            if (typeof ui !== 'undefined') ui.toast('先给这个实体设一个主键，再给子属性设主键', 'warn');
-            return;
+          if (value) {
+            let multiAncestor = !!a.multi;
+            let cur = parentField(owner.attributes, a.id);
+            let guard = 0;
+            while (!multiAncestor && cur && guard++ < 64) {
+              if (cur.multi) multiAncestor = true;
+              cur = parentField(owner.attributes, cur.id);
+            }
+            if (spec.owner !== 'entity') {
+              ui.toast(WS.t('Relationships do not have entity primary keys','Le relazioni non hanno chiavi primarie di entità','关系没有实体主键'), 'warn');
+              return;
+            }
+            if (c.children?.length || c.composite) {
+              ui.toast(WS.t('Use leaf subattributes as key members','Usa i sottoattributi foglia come componenti chiave','请使用叶子子属性作为主键成员'), 'warn');
+              return;
+            }
+            if (c.multi || multiAncestor) {
+              ui.toast(WS.t('Multivalued attributes cannot be part of the primary key','Gli attributi multivalore non possono far parte della chiave primaria','多值属性不能作为主键的一部分'), 'warn');
+              return;
+            }
+            if (c.derived) {
+              ui.toast(WS.t('Derived attributes cannot be part of the primary key','Gli attributi derivati non possono far parte della chiave primaria','派生属性不能作为主键的一部分'), 'warn');
+              return;
+            }
           }
-      }
           c.key = !!value;
 
         } else if (spec.f === 'type') c.type = String(value);
@@ -1621,8 +1674,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         if (!rel) return;
         const p = rel.participants.find(function (x) { return x.id === spec.pid; });
         if (!p) return;
-        if (spec.f === 'min') p.min = String(value) === '1' ? 1 : 0;
-        else if (spec.f === 'max') p.max = String(value) === 'N' ? 'N' : '1';
+        if(spec.f==='min'||spec.f==='max'){
+          const range=bounds(spec.f==='min'?String(value):String(p.min),spec.f==='max'?String(value):p.max)
+          if(!range){ui.toast('0 ≤ min ≤ max','warn');renderInspector();return}
+          Object.assign(p,range)
+        }
         else if (spec.f === 'entityId') p.entityId = String(value);
         else p.role = String(value);
       } else if (spec.t === 'isa') {
@@ -1653,15 +1709,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         }, 180);
       } else {
         clearTimeout(schemaTimer);
-        refresh({ keepInspector: true });
+        refresh({ keepInspector: spec.t !== 'isa' });
       }
     }
 
-    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt:factor=>zoomAt(factor,undefined,undefined,true),fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf})})}
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt:factor=>zoomAt(factor,undefined,undefined,true),fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf,analyzeIsaStrategy:(window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA?.analyzeIsaStrategy,previewIsaStrategy:(id:string,s:IsaStrategy)=>{isaDrafts.set(id,s)},clearIsaDraft:(id:string)=>{isaDrafts.delete(id)},isaDraftStrategy:(id:string)=>isaDrafts.get(id)})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
 
-          if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
+          if(change.first)ui.toast(WS.t('Subattribute added; "'+change.first+'" is now a composite attribute','Sottoattributo aggiunto; "'+change.first+'" è ora un attributo composto','已添加子属性，“'+change.first+'”现在是复合属性'))}
     function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string,source?:HTMLElement) {
       delAttribute(ownerKind,ownerId,attrId,childId,source)
     }

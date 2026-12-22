@@ -29,7 +29,7 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
   frame.title='NK.DB'
   frame.style.cssText='position:fixed;inset:0;width:100%;height:100%;z-index:1100;border:0;background:transparent'
   const home='#/tools/projects'
-  const routes=new Set([home,'#/about','#/tools/settings','#/tools/er','#/tools/translater','#/tools/noer','#/tools/ra'])
+  const routes=new Set([home,'#/changelog','#/tools/settings','#/tools/er','#/tools/translater','#/tools/noer','#/tools/ra'])
   let active=true,prepared='',ready=false,revision=0
   const loading=new Map<string,Promise<void>>()
   function preload(path=home){

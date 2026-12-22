@@ -1,3 +1,5 @@
+import {restoreChange} from './restore-change'
+import {dictionary} from './dictionary'
 import {confirmRemoval} from './removal'
 import {allows,effect,stopEffect} from './surface-effect'
 import {springOpen} from './container-motion'
@@ -22,6 +24,7 @@ type Task=(...args:never[])=>unknown
 type Page={signal:AbortSignal,main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,Task>,draw:()=>void}
 type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules:{report:()=>string},
  file:(name:string)=>Promise<Version[]>,meta:(p:Omit<Partial<Project>,'deletedAt'>&{deletedAt?:number|null},id:string)=>void,
+ canLeave:()=>Promise<boolean|undefined>,navigate:(id:string,page:string)=>Promise<void>,
  open:(id:string,page?:string)=>Promise<void>,create:(name:string|null,data?:Archive,route?:null)=>Promise<string>,
  set:(name:string,value:unknown)=>void,json:(name:string,fallback:string)=>string,pack:()=>Promise<Archive>,snapshot:(name:string)=>Promise<void>,
  toast:(s:string)=>void,fail:(e:unknown)=>void,
@@ -37,7 +40,7 @@ declare const NKStorage:{boundProject:(pid:string)=>boolean,restore:(o:unknown)=
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
 async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
- {id,t,list,current,modules,file,meta,open,create,set,json,pack,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
+ {id,t,list,current,modules,file,meta,open,canLeave,navigate,create,set,json,pack,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
@@ -90,6 +93,7 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     };
     Object.assign(window,{compareView})
     projects(main,t,endpoint,dockerDAV,!!desktop);
+    let beforeTrash={sort:'recent',query:''}
     const grid=$('.ws-cards'),sort=$('#sort'),view=$('#card-view'),orderStatus=$('[data-order-status]')
     const orderKey=WS.workspaceId==='local'?'projectOrder':'projectOrder:'+WS.workspaceId
     const order=():unknown=>json(orderKey,'')
@@ -98,6 +102,11 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     const render = () => {
       if(!main.isConnected)return
       const mode=v('sort'),query=v('query').trim().toLowerCase(),all=WS.workspaceProjects()
+      const back=main.querySelector<HTMLButtonElement>('[data-do=showtrash]')
+      if(back){
+        back.textContent=mode==='trash'?t('← Projects','← Progetti','← 返回项目'):t('Trash','Cestino','回收站')
+        back.dataset.back=String(mode==='trash')
+      }
       $('#trash-info').textContent=mode==='trash'?t('Restore any time. Permanent deletion is available after 30 days. Cloud files are kept.','Ripristino sempre disponibile. Eliminazione definitiva dopo 30 giorni. I file cloud restano intatti.','随时可恢复，满 30 天后可手动彻底删除。云端文件不会删除。'):'';
       $('#sort option[value="trash"]').textContent=t('Trash','Cestino','回收站')+' ('+all.filter(p=>p.deleted).length+')';
       const manual=mode==='manual'
@@ -409,6 +418,15 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     // A pointer activation need not focus its button. Capture before opening any dialog.
     const actionRect=(command:string)=>main.querySelector<HTMLElement>('[data-do="'+CSS.escape(command)+'"]')?.getBoundingClientRect()
     Object.assign(a, {
+      dictionary:async (pid:string)=>{
+        if(__EXAM__)return
+        const project=await WS.readProject(pid,false)
+        if(signal.aborted)return
+        dictionary(project.data,t,signal,async data=>{
+          await WS.replaceVersion(pid,{...project,data},project,()=>!signal.aborted&&main.isConnected,true)
+          draw()
+        },pid===id?target=>{WS.focusResult=target;go('er')}:undefined)
+      },
       diagnose:async (pid:string)=>{
         const project=await WS.readProject(pid,false)
         if(main.isConnected)await reviewProjects([project],t,false)
@@ -439,6 +457,13 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         markChanged(pid);
       },
       showtrash: async ()=>{
+        if(sort.value==='trash'){
+          sort.value=beforeTrash.sort
+          $('#query').value=beforeTrash.query
+          render()
+          return
+        }
+        beforeTrash={sort:sort.value,query:v('query')}
         const count=WS.workspaceProjects().filter(p=>p.deleted).length
         const msg=count?t('Projects','Progetti','项目')+' · '+count:t('Trash is empty.','Il cestino è vuoto.','回收站为空。')
         if(!await confirmRemoval(t,msg,{browse:true}))return
@@ -453,18 +478,31 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       },
       trash: async (pid:string) => {
         const original=find(pid)
+        let successor:string|undefined
         const deleted=!original.deleted
         if(deleted){
           if(!await confirmRemoval(t,t('Move “'+original.name+'” to trash?','Spostare “'+original.name+'” nel cestino?','将“'+original.name+'”移入回收站？'),{trash:true}))return
           const current=find(pid)
-          if(!current||current.deleted||current.name!==original.name||pid===id)return
+          if(!current||current.deleted||current.name!==original.name)return
           if(NKStorage.boundProject(pid))throw Error(t('Disconnect before deleting','Scollega prima di eliminare','删除前需断开同步'))
+          if(pid===id){
+            if(!await canLeave()||!main.isConnected)return
+            successor=WS.workspaceProjects().find(p=>p.id!==pid&&!p.deleted&&!p.temporary)?.id
+              ||await create(t('Untitled','Senza titolo','未命名项目'),undefined,null)
+            if(!successor)return
+          }
           set('dav-active-'+pid,false);
           sessionStorage.removeItem(sessionKey(pid));
           await WS.file(pid+'/private-base',null);
           await WS.file(pid+'/dav-v2',null);
         }
+        if(deleted&&(!find(pid)||find(pid).deleted||find(pid).name!==original.name||NKStorage.boundProject(pid)))return
         meta({deleted,deletedAt:deleted?Date.now():null},pid);
+        if(successor){
+          try{await navigate(successor,'projects')}
+          catch(error){meta({deleted:false,deletedAt:null},pid);throw error}
+          return
+        }
         const bin=main.querySelector<HTMLElement>('[data-do=showtrash]')
         if(deleted)receipt(grid,pid,bin)
         if(!deleted){
@@ -582,7 +620,16 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         const old = history[i].obj, now = await WS.readProject(pid,false);
         if(box.isConnected&&versions.get(pid)?.history===history)
           compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t,undefined,
-            pid===id?target=>{WS.focusResult=target;go('er')}:undefined)
+            pid===id?target=>{WS.focusResult=target;go('er')}:undefined,async row=>{
+              try{
+                const data=restoreChange(now.data,row,t)
+                if(!await confirmAction(t,t('Restore only this item? Related objects will not be restored. A recovery point will be kept.',
+                  'Ripristinare solo questa voce? Gli oggetti correlati restano invariati. Verrà salvato un punto di ripristino.',
+                  '仅恢复此项？关联对象不会一起恢复。将保留恢复点。')+'\n'+row.path))return
+                await WS.replaceVersion(pid,{...now,data},now,()=>box.isConnected&&versions.get(pid)?.history===history,true)
+                if(main.isConnected)draw()
+              }catch(e){fail(e)}
+            })
       },
     });
   }

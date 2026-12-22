@@ -526,3 +526,7 @@ html[data-feedback]:not([data-nk-economy]) .tool.hot[aria-busy=true]:before{anim
  }
  html[data-flourish]:not([data-nk-economy]) #stage .pill:is(:hover,:focus-visible) .roll-clip>span{transform:translateY(-100%)}
 }
+@media screen {
+  :is(.pill,#reset,#effects button,#steps button,.tool){font-weight:550;font-style:normal}
+  :is(.pill,#reset,#effects button):not(:focus-visible){border-color:transparent}
+}

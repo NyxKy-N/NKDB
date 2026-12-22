@@ -31,7 +31,7 @@ const stylesheet=`
 .nk-grab,.nk-layout-open{display:none}
 @media screen and (min-width:1025px){
  .nk-dock{--left-slot:var(--lbw);--right-slot:var(--rbw);grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
- .nk-dock.tr-body{--left-slot:var(--tr-split,42%);--right-slot:0px}
+ .nk-dock.tr-body{--left-slot:var(--tr-split,clamp(260px,28vw,356px));--right-slot:0px}
  .tr-tool .nk-dock.tr-body{grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
  .nk-dock.nk-swapped{grid-template-columns:var(--right-slot) minmax(0,1fr) var(--left-slot)!important}
  .nk-dock.nk-float-left,.nk-dock.lb-collapsed{--left-slot:0px}
@@ -47,7 +47,8 @@ const stylesheet=`
  .nk-dock .nk-grab{display:block;position:sticky;top:0;z-index:5;flex:none;margin-inline:auto;min-width:76px;width:55%;height:20px;touch-action:none;cursor:grab;background:var(--panel);border:none;border-radius:10px;padding:0}
  .nk-grab:after{content:'';display:block;margin:auto;width:38px;height:4px;border-radius:4px;background:var(--border-strong)}
  .nk-grab:is(:hover,:focus-visible):after{background:var(--accent)}
- .nk-dock>.nk-floating{grid-column:1/-1!important;position:absolute!important;left:var(--float-x)!important;top:var(--float-y)!important;right:auto!important;bottom:auto!important;z-index:16;max-height:calc(100% - var(--float-y) - 6px);height:min(580px,80%);box-shadow:0 6px 24px #0002;border:1px solid var(--border-strong);border-radius:14px;overflow:auto;background:var(--panel);margin:0;transition:none}
+ .nk-dock>.nk-floating{grid-column:1/-1!important;position:absolute!important;left:var(--float-x)!important;top:var(--float-y)!important;right:auto!important;bottom:auto!important;z-index:16;max-height:calc(100% - var(--float-y) - 6px);height:min(580px,80%);box-shadow:0 6px 24px #0002;border:1px solid var(--border-strong);border-radius:var(--nk-card,20px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;background:var(--panel);margin:0;transition:none}
+ .nk-dock>.nk-floating.tool-right>.tab-panel{min-width:0;max-width:100%;overflow-x:hidden}
  .nk-dock>.nk-floating:is(:focus-within,.nk-front){z-index:17}
  .nk-dock>.nk-floating.tool-left{width:var(--lbw)}
  .nk-dock>.nk-floating.tool-right{width:var(--rbw)}
@@ -212,14 +213,26 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       for(const sibling of body.querySelectorAll('.nk-front'))sibling.classList.remove('nk-front')
       panel.classList.add('nk-front')
     })
+    let session:AbortController|undefined
     grip.onpointerdown=e=>{
-      if(drag||e.button!==0)return
+      if(!e.isPrimary||e.button!==0)return
+      if(drag)finish(drag.id,false)
       const box=body.getBoundingClientRect(),r=panel.getBoundingClientRect()
       suppress=false
       drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:r.left-box.left,top:r.top-box.top,w:r.width,moved:false}
-      grip.setPointerCapture(e.pointerId)
+      session=new AbortController()
+      const opts={capture:true,signal:session.signal}
+      const id=e.pointerId
+      const cancel=()=>finish(id,false)
+      window.addEventListener('pointermove',move,opts)
+      window.addEventListener('pointerup',ev=>finish(ev.pointerId,true),opts)
+      window.addEventListener('pointercancel',ev=>finish(ev.pointerId,false),opts)
+      window.addEventListener('blur',cancel,{signal:session.signal})
+      window.addEventListener('pagehide',cancel,opts)
+      window.addEventListener('hashchange',cancel,opts)
+      try{grip.setPointerCapture(id)}catch{/* Window listeners retain the drag. */}
     }
-    grip.onpointermove=e=>{
+    function move(e:PointerEvent){
       if(!drag||drag.id!==e.pointerId)return
       const dx=e.clientX-drag.x,dy=e.clientY-drag.y
       if(!drag.moved&&Math.hypot(dx,dy)<6)return
@@ -233,8 +246,11 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       else delete body.dataset.target
       place({x:drag.left+dx,y:drag.top+dy},drag.w)
     }
-    function finish(e:PointerEvent,commit:boolean){
-      if(!drag||drag.id!==e.pointerId)return
+    function finish(id:number,commit:boolean){
+      if(!drag||drag.id!==id)return
+      session?.abort()
+      session=undefined
+      if(grip.hasPointerCapture(id))grip.releasePointerCapture(id)
       const d=drag
       drag=undefined
       suppress=d.moved
@@ -247,8 +263,7 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       delete body.dataset.target
       if(d.moved)update()
     }
-    grip.onpointerup=e=>finish(e,true)
-    grip.onlostpointercapture=grip.onpointercancel=e=>finish(e,false)
+    grip.onlostpointercapture=e=>{if(!e.buttons)finish(e.pointerId,true)}
     grip.onclick=e=>{
       if(suppress&&e.detail)return
       if(layout[side])delete layout[side]

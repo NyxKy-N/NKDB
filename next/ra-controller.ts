@@ -1,3 +1,5 @@
+import {formatAlgebra,parseAlgebra} from './algebra-text'
+import {column,predicate} from './algebra-predicate'
 import {beforeTree} from './tool-feedback'
 import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
@@ -8,7 +10,7 @@ import {bindCards} from './card-pointer'
 import {validation,expression} from './editor-feedback'
 import {render} from 'vue'
 import {algebraTour} from './algebra-tour'
-import {list as parseList,renameRule,type Expression} from './algebra-engine'
+import {inferSchema,list as parseList,parseProjectionItem,parseSortSpecs,renameRule,suggestEquivalences,traceColumnLineage,type ColumnLineage,type Expression} from './algebra-engine'
 declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {cardEdges,type CardPath} from './card-edges'
 import {editorPending,editorHistory} from './editor-pending'
@@ -16,7 +18,9 @@ export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
 type View=XY&{s:number}
-type Expr=Omit<Expression,'children'>&{children:Expr[],ox:number,oy:number,bx?:number,by?:number,x?:number,y?:number}
+type Table={id:string,name:string,attrs:{id:string,name:string,_type?:string,pk?:boolean,fk?:boolean}[]}
+type Source={tool:'translater',id:string,name:string,type?:string,pk?:boolean,fk?:boolean}
+type Expr=Omit<Expression,'children'>&{sources?:Source[],children:Expr[],ox:number,oy:number,bx?:number,by?:number,x?:number,y?:number}
 type Model={name:string,root:Expr,version:number}
 type Snapshot={model:Model,view:View}
 type State=Snapshot&{sel:string|null,tab:string}
@@ -34,13 +38,13 @@ declare const DDB:{
  registerTool:(k:string,tool:{title:string,mount:(root:HTMLElement)=>()=>void})=>void
  util:{uid(k:string):string,esc(s:string):string,fmtAgo(t:number):string,clamp(n:number,a:number,b:number):number,
  closest(el:EventTarget|null,selector:string):HTMLElement|null,inField(e:KeyboardEvent):boolean}
- ui:{toast(s:string,type?:string):void,switchPanel?(panels:HTMLElement[],active:HTMLElement):void,
+ ui:{confirm(opts:{title:string,message:string,okLabel:string,danger:boolean}):Promise<boolean>,toast(s:string,type?:string):void,switchPanel?(panels:HTMLElement[],active:HTMLElement):void,
  prompt(opts:{title:string,label:string,value:string}):Promise<string|null>,
  modal(opts:{title:string,body:string,wide:boolean,onMount(el:HTMLElement,close:()=>void):void,actions?:unknown[]}):HTMLElement}
  createHistory(opts:{get():Model,set(value:Model):void,onChange():void,limit:number}):History
  store:{save(k:string,n:string,m:Model):boolean,list(k:string):{name:string,savedAt:number}[],load(k:string,n:string):Snapshot|null,remove(k:string,n:string):void}
  io:{pickFile(a:string):Promise<{name:string,text:string}|null>,download(n:string,t:string,m:string,feedback?:boolean):void,copy(t:string):Promise<boolean>}
- room:{lease(id:string):boolean,active:boolean,guest:boolean,change(k:string):void,history(k:string):History|null,attach(k:string,a:Adapter):void}
+ room:{initial(k:string):{tables?:Table[]}|null,lease(id:string):boolean,active:boolean,guest:boolean,change(k:string):void,history(k:string):History|null,attach(k:string,a:Adapter):void}
  draft:{clear(k:string):void,save(k:string,s:Snapshot):void,load(k:string):Snapshot|null}
  sqlUnlocked():boolean
 }
@@ -72,7 +76,7 @@ declare const nkEdges:typeof import('./edges').mountEdges
 declare const nkCardCanvas:(canvas:HTMLElement,nodes:HTMLElement,view:()=>View)=>Surface
 declare const nkSize:{card(el:HTMLElement):{w:number,h:number}}
 declare const nkInspector:{ra(host:HTMLElement,n:Expr|undefined,k:Kinds,text?:string,names?:string[]|null):void}
-declare const nkNodes:{cards(el:HTMLElement,rows:unknown[]):Map<string,HTMLElement>,algebra(n:Expr,def:Kinds[string],lines:{t:string,dim?:boolean}[],names:string[]|null):unknown}
+declare const nkNodes:{cards(el:HTMLElement,rows:unknown[]):Map<string,HTMLElement>,algebra(n:Expr,def:Kinds[string],lines:{t:string,dim?:boolean}[],names:string[]|null,t?:typeof WS.t):unknown}
 declare const nkTools:{algebra(el:HTMLElement,rows:{id:string,depth:number,text:string}[],selected:string|null,t:typeof WS.t):void}
 declare const nkModels:{ra(m:unknown,empty:()=>Model,uid:(k:string)=>string,mkNode:(k:string)=>Expr,kinds:Kinds):Model}
 declare const nkExport:{json(io:typeof DDB.io,name:string,m:Model):void}
@@ -92,14 +96,56 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     project: { sym: 'π', label: '投影', arity: 1, prop: 'cols', ph: 'name, dept' },
     rename: { sym: 'ρ', label: '重命名', arity: 1, prop: 'map', ph: 'S(sid, sname)' },
     join: { sym: '⋈', label: '连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    njoin: { sym: '⋈', label: '自然连接', arity: 2 },
+    ljoin: { sym: '⟕', label: '左外连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    rjoin: { sym: '⟖', label: '右外连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    fjoin: { sym: '⟗', label: '全外连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    lsemi: { sym: '⋉', label: '左半连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    rsemi: { sym: '⋊', label: '右半连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
+    anti: { sym: '▷', label: '反连接', arity: 2, prop: 'cond', ph: 'S.sid = E.sid' },
     product: { sym: '×', label: '笛卡尔积', arity: 2 },
     union: { sym: '∪', label: '并', arity: 2 },
     intersect: { sym: '∩', label: '交', arity: 2 },
     diff: { sym: '−', label: '差', arity: 2 },
     group: { sym: 'γ', label: '分组聚合', arity: 1 },
     division: { sym: '÷', label: '除', arity: 2 },
+    sort: { sym: 'τ', label: '排序', arity: 1, prop: 'cols', ph: 'score DESC, sname ASC' },
+    distinct: { sym: 'δ', label: '去重', arity: 1 },
     slot: { sym: '＋', label: '占位符', arity: 0 }
   };
+
+  const KIND_LABELS:Record<string,[string,string,string]> = {
+    relation: ['Relation','Relazione','关系'],
+    select: ['Select','Selezione','选择'],
+    project: ['Project','Proiezione','投影'],
+    rename: ['Rename','Rinomina','重命名'],
+    join: ['Join','Join','连接'],
+    njoin: ['Natural join','Join naturale','自然连接'],
+    ljoin: ['Left outer join','Left outer join','左外连接'],
+    rjoin: ['Right outer join','Right outer join','右外连接'],
+    fjoin: ['Full outer join','Full outer join','全外连接'],
+    lsemi: ['Left semi-join','Semi-join sinistro','左半连接'],
+    rsemi: ['Right semi-join','Semi-join destro','右半连接'],
+    anti: ['Anti-join','Anti-join','反连接'],
+    product: ['Cartesian product','Prodotto cartesiano','笛卡尔积'],
+    union: ['Union','Unione','并'],
+    intersect: ['Intersection','Intersezione','交'],
+    diff: ['Difference','Differenza','差'],
+    group: ['Aggregate','Aggregazione','分组聚合'],
+    division: ['Division','Divisione','除'],
+    sort: ['Sort','Ordinamento','排序'],
+    distinct: ['Distinct','Distinti','去重'],
+    slot: ['Placeholder','Segnaposto','占位符']
+  };
+  function kindLabel(kind:string){
+    const pair = KIND_LABELS[kind];
+    return pair ? WS.t(pair[0], pair[1], pair[2]) : (KINDS[kind]?.label || kind);
+  }
+  function localizedKinds():Kinds{
+    const out:Kinds = {};
+    for(const k of Object.keys(KINDS)) out[k] = { ...KINDS[k], label: kindLabel(k) };
+    return out;
+  }
 
   function uid(p?:string) { return util.uid(p || 'n'); }
 
@@ -139,11 +185,6 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
   }
 
   /* ---------------- 工具函数 ---------------- */
-  function reference(s:string) {
-    const dot=s.lastIndexOf('.')
-    return {name:s.slice(dot+1),src:dot<0?'':s.slice(0,dot)}
-  }
-
   function findNode(n:Expr,id:string,parent?:Expr) {return nkFields.findNode(n,id,parent)}
 
   function everyNode(n:Expr,fn:(n:Expr)=>void) {
@@ -155,45 +196,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
   /* 输出字段推断 */
   function schemaOf(n:Expr, depth=0):{name:string,src:string}[]|null {
       if(__EXAM__)return null;
-    depth = depth || 0;
-    if (!n || n.kind === 'slot' || depth > 40) return null;
-    const c = n.children || [];
-    switch (n.kind) {
-      case 'relation':
-        return parseList(n.cols).map(function (x) { return { name: x, src: n.name || '?' }; });
-      case 'select': return schemaOf(c[0], depth + 1);
-      case 'project':
-        return parseList(n.cols).map(reference)
-      case 'rename': {
-        const sub = schemaOf(c[0], depth + 1);
-        const rule=renameRule(n.map)
-        if(!rule)return sub
-        const names=rule.names??sub?.map(c=>c.name)
-        return names?.map(name=>({name,src:rule.src}))??null
-      }
-      case 'join': case 'product': {
-        const a = schemaOf(c[0], depth + 1), b = schemaOf(c[1], depth + 1);
-        if (!a && !b) return null;
-        return (a || []).concat(b || []);
-      }
-      case 'union': case 'intersect': case 'diff':
-        return schemaOf(c[0], depth + 1);
-      case 'group': {
-        const out = parseList(n.groupBy).map(reference);
-        parseList(n.aggs).forEach(function (a) {
-          const mm = a.match(/\bas\s+([\p{L}_][\p{L}\d_]*)$/iu);
-          out.push({ name: mm ? mm[1] : a.split('(')[0].trim().toLowerCase() || 'agg', src: '' });
-        });
-        return out;
-      }
-      case 'division': {
-        const a = schemaOf(c[0], depth + 1) || [];
-        const b = schemaOf(c[1], depth + 1) || [];
-        const bn = b.map(function (x) { return x.name; });
-        return a.filter(function (x) { return bn.indexOf(x.name) < 0; });
-      }
-      default: return null;
-    }
+    return inferSchema(n, depth || 0);
   }
 
   function schemaNames(n:Expr) {
@@ -210,18 +213,28 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     if (!n || n.kind === 'slot' || depth > 40) return '?';
     const c = n.children || [];
     const sub = function (i:number) { return exprOf(c[i], depth + 1,unnamed); };
+    const optCond = (sym:string) => n.cond?.trim() ? sym + '_{' + n.cond.trim() + '}' : sym;
     switch (n.kind) {
       case 'relation': return (n.name || unnamed);
       case 'select': return 'σ_{' + (n.pred || '?') + '}(' + sub(0) + ')';
       case 'project': return 'π_{' + (n.cols || '?') + '}(' + sub(0) + ')';
       case 'rename': return 'ρ_{' + (n.map || '?') + '}(' + sub(0) + ')';
       case 'join': return '(' + sub(0) + ' ⋈_{' + (n.cond || '?') + '} ' + sub(1) + ')';
+      case 'njoin': return '(' + sub(0) + ' ⋈ ' + sub(1) + ')';
+      case 'ljoin': return '(' + sub(0) + ' ' + optCond('⟕') + ' ' + sub(1) + ')';
+      case 'rjoin': return '(' + sub(0) + ' ' + optCond('⟖') + ' ' + sub(1) + ')';
+      case 'fjoin': return '(' + sub(0) + ' ' + optCond('⟗') + ' ' + sub(1) + ')';
+      case 'lsemi': return '(' + sub(0) + ' ' + optCond('⋉') + ' ' + sub(1) + ')';
+      case 'rsemi': return '(' + sub(0) + ' ' + optCond('⋊') + ' ' + sub(1) + ')';
+      case 'anti': return '(' + sub(0) + ' ' + optCond('▷') + ' ' + sub(1) + ')';
       case 'product': return '(' + sub(0) + ' × ' + sub(1) + ')';
       case 'union': return '(' + sub(0) + ' ∪ ' + sub(1) + ')';
       case 'intersect': return '(' + sub(0) + ' ∩ ' + sub(1) + ')';
       case 'diff': return '(' + sub(0) + ' − ' + sub(1) + ')';
       case 'group': return 'γ_{' + (n.groupBy ? n.groupBy+'; ' : '') + (n.aggs || '?') + '}(' + sub(0) + ')';
       case 'division': return '(' + sub(0) + ' ÷ ' + sub(1) + ')';
+      case 'sort': return 'τ_{' + (n.cols || '?') + '}(' + sub(0) + ')';
+      case 'distinct': return 'δ(' + sub(0) + ')';
       default: return '?';
     }
   }
@@ -275,6 +288,106 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     }
 
     const viewRefs=nkLayout(root,'ra',true);
+    let syncExtLabels:(()=>void)|undefined
+    if(!__EXAM__){
+      const extDetails=document.createElement('details')
+      extDetails.className='nk-ra-ext-ops'
+      const extSum=document.createElement('summary')
+      const extGrid=document.createElement('div')
+      extGrid.className='nk-ra-ext-grid'
+      const extDefs:[string,string,string,string,string][]=[
+        ['njoin','⋈','Natural join','Join naturale','自然连接'],
+        ['ljoin','⟕','Left outer','Left outer','左外连接'],
+        ['rjoin','⟖','Right outer','Right outer','右外连接'],
+        ['fjoin','⟗','Full outer','Full outer','全外连接'],
+        ['lsemi','⋉','Left semi','Semi-join sx','左半连接'],
+        ['rsemi','⋊','Right semi','Semi-join dx','右半连接'],
+        ['anti','▷','Anti join','Anti-join','反连接'],
+        ['sort','τ','Sort','Ordina','排序'],
+        ['distinct','δ','Distinct','Elimina duplicati','去重']
+      ]
+      const extBtns:{b:HTMLButtonElement,sym:string,en:string,it:string,zh:string,txt:Text}[]=[]
+      for(const [kind,sym,en,it,zh] of extDefs){
+        const b=document.createElement('button')
+        b.type='button'
+        b.className='btn btn--sm'
+        b.dataset.act='add-op'
+        b.dataset.kind=kind
+        const wrap=document.createElement('span')
+        wrap.dataset.i18nSkip=''
+        const opSpan=document.createElement('span')
+        opSpan.className='nk-operator'
+        opSpan.textContent=sym
+        const txt=document.createTextNode('')
+        wrap.append(opSpan,txt)
+        b.append(wrap)
+        extGrid.append(b)
+        extBtns.push({b,sym,en,it,zh,txt})
+      }
+      extDetails.append(extSum,extGrid)
+      root.querySelector('.ra-ops')?.after(extDetails)
+      const catalog=document.createElement('details')
+      const label=document.createElement('summary')
+      catalog.append(label)
+      extDetails.after(catalog)
+      syncExtLabels=()=>{
+        extSum.textContent=WS.t('Extended operators','Operatori estesi','扩展算子')
+        label.textContent=WS.t('Tables from translatER','Tabelle da translatER','来自 translatER 的表')
+        for(const item of extBtns){
+          const name=WS.t(item.en,item.it,item.zh)
+          item.b.title=item.sym+' '+name
+          item.txt.textContent=' '+name
+        }
+        if(catalog.open)populate()
+      }
+      syncExtLabels()
+      function tables(){
+        if(DDB.room.guest)return []
+        const data=DDB.room.active?DDB.room.initial('translater'):DDB.draft.load('translater') as unknown as {tables?:Table[]}|null
+        return Array.isArray(data?.tables)?data.tables.filter(t=>t?.id&&t.name&&Array.isArray(t.attrs)&&t.attrs.length&&t.attrs.every(f=>f?.id&&f.name&&!f.name.includes(','))):[]
+      }
+      function populate(){
+        catalog.replaceChildren(label)
+        const rows=tables()
+        if(!rows.length){
+          const hint=document.createElement('p')
+          hint.textContent=WS.t('No available tables','Nessuna tabella disponibile','没有可用的表')
+          catalog.append(hint)
+        }
+        for(const table of rows){
+          const button=document.createElement('button')
+          button.type='button'
+          button.className='btn btn--sm'
+          const cols=table.attrs.map(f=>f.name).join(', ')
+          button.textContent=table.name+' ('+cols+')'
+          button.title=table.attrs.map(f=>[f.name,f._type,f.pk?'PK':'',f.fk?'FK':''].filter(Boolean).join(' ')).join('\n')
+          button.onclick=async()=>{
+            const rootNode=state.model.root
+            const n=state.sel?findNode(rootNode,state.sel)?.node:rootNode
+            if(!n||!['slot','relation'].includes(n.kind)){
+              ui.toast(WS.t('Select a placeholder or base table','Seleziona un segnaposto o una tabella','请选择占位符或基表'),'warn')
+              return
+            }
+            const before=JSON.stringify(n)
+            if(n.kind==='relation'&&!await DDB.ui.confirm({
+              title:WS.t('Replace base table?','Sostituire la tabella?','替换基表？'),
+              message:n.name+' ('+n.cols+') → '+button.textContent,okLabel:WS.t('Replace','Sostituisci','替换'),danger:false
+            }))return
+            if(events.signal.aborted||findNode(state.model.root,n.id)?.node!==n||before!==JSON.stringify(n))return
+            if(!tables().some(t=>t.id===table.id&&JSON.stringify(t)===JSON.stringify(table))){
+              populate();ui.toast(WS.t('Review changed tables','Controlla le tabelle modificate','请重新检查已更改的表'),'warn');return
+            }
+            n.kind='relation';n.name=table.name;n.cols=cols
+            n.sources=[{tool:'translater',id:table.id,name:table.name},...table.attrs.map((f):Source=>({
+              tool:'translater',id:f.id,name:f.name,type:f._type||'',pk:!!f.pk,fk:!!f.fk
+            }))]
+            state.sel=n.id;pushNow();refresh();scrollSelectedIntoView()
+          }
+          catalog.append(button)
+        }
+      }
+      catalog.addEventListener('toggle',()=>{if(catalog.open)populate()},{signal:events.signal})
+    }
 
     const canvasEl = viewRefs.raCanvas;
     const worldEl = viewRefs.raWorld;
@@ -389,6 +502,15 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         out.push({ t: n.map ? 'ρ.map = ' + n.map : 'ρ.map = ？', dim: !n.map });
       } else if (n.kind === 'join') {
         out.push({ t: n.cond ? '⋈.cond = ' + n.cond : '⋈.cond = ？', dim: !n.cond });
+      } else if (n.kind === 'njoin') {
+        out.push({ t: WS.t('Natural join (common columns)','Join naturale (colonne comuni)','自然连接（同名列）'), dim: true });
+      } else if (['ljoin','rjoin','fjoin','lsemi','rsemi','anti'].includes(n.kind)) {
+        const sym=(KINDS[n.kind]||KINDS.join).sym;
+        out.push({ t: n.cond ? sym + '.cond = ' + n.cond : sym + ' (' + WS.t('natural','naturale','自然') + ')', dim: !n.cond });
+      } else if (n.kind === 'sort') {
+        out.push({ t: n.cols ? 'τ.order = ' + n.cols : 'τ.order = ？', dim: !n.cols });
+      } else if (n.kind === 'distinct') {
+        out.push({ t: WS.t('Eliminate duplicates','Elimina duplicati','去除重复行'), dim: true });
       } else if (n.kind === 'group') {
         out.push({ t: n.groupBy ? 'γ.groupBy = ' + n.groupBy : 'γ.groupBy = ？', dim: !n.groupBy });
         out.push({ t: n.aggs ? 'γ.aggs = ' + n.aggs : 'γ.aggs = ？', dim: !n.aggs });
@@ -396,15 +518,39 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       return out;
     }
 
+    let activeLineage:{col:string,lineage:ColumnLineage}|null=null
+    let equivOpen=false
+    function applyLineageHighlight(){
+      const hitIds=activeLineage?new Set(activeLineage.lineage.nodeIds):null
+      for(const [id,el] of mountedCards){
+        const hit=!!hitIds?.has(id)
+        el.classList.toggle('nk-lineage-hit',hit)
+        el.style.outline=hit?'2px solid var(--accent)':''
+        el.style.outlineOffset=hit?'3px':''
+        el.style.opacity=hitIds&&!hit?'0.42':''
+      }
+    }
+    function toggleLineage(colName:string){
+      if(__EXAM__)return
+      if(activeLineage&&activeLineage.col===colName){
+        activeLineage=null
+      }else{
+        activeLineage={col:colName,lineage:traceColumnLineage(state.model.root,colName)}
+      }
+      applyLineageHighlight()
+      renderExpr()
+      renderInspector()
+    }
+
     function renderNodes() {
-      tour?.reset()
       // 空模型（根就是一个占位符）时用画布中央的提示代替节点，避免重复占位
       const emptyRoot = !state.model.root || state.model.root.kind === 'slot';
       const list:Expr[]=[];
       if (!emptyRoot) everyNode(state.model.root, function (n) { list.push(n); });
+      const defs=localizedKinds()
       mountedCards=nkNodes.cards(nodesEl,list.map(n=>{
         const names = __EXAM__?null:schemaNames(n);
-        return nkNodes.algebra(n,KINDS[n.kind]||KINDS.slot,n.kind==='slot'?[]:infoLines(n),names);
+        return nkNodes.algebra(n,defs[n.kind]||defs.slot,n.kind==='slot'?[]:infoLines(n),names,WS.t);
       }));
 
       geo=Object.create(null);
@@ -417,6 +563,10 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         el.style.top=n.y+'px'
         el.classList.toggle('selected',state.sel===n.id)
       }
+      if(activeLineage){
+        activeLineage={col:activeLineage.col,lineage:traceColumnLineage(state.model.root,activeLineage.col)}
+      }
+      applyLineageHighlight()
       const hint = viewRefs.raHint;
       if (hint) hint.style.display = emptyRoot ? '' : 'none';
     }
@@ -448,13 +598,17 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       const rows:{id:string,depth:number,text:string}[]=[];
       function walk(n:Expr,depth:number) {
         const def = KINDS[n.kind] || KINDS.slot;
-        let label = def.label;
+        let label = kindLabel(n.kind);
         if (n.kind === 'relation') label = n.name || WS.t('(Unnamed)','(Senza nome)','（未命名）');
-        else if (n.kind === 'select') label = 'σ ' + (n.pred || '…');
-        else if (n.kind === 'project') label = 'π ' + (n.cols || '…');
-        else if (n.kind === 'rename') label = 'ρ ' + (n.map || '…');
-        else if (n.kind === 'join') label = '⋈ ' + (n.cond || '…');
-        else if (n.kind === 'group') label = 'γ ' + (n.groupBy || '…');
+        else if (n.kind === 'select') label = n.pred || '…';
+        else if (n.kind === 'project') label = n.cols || '…';
+        else if (n.kind === 'rename') label = n.map || '…';
+        else if (n.kind === 'join') label = n.cond || '…';
+        else if (n.kind === 'njoin') label = WS.t('Natural','Naturale','自然连接');
+        else if (['ljoin','rjoin','fjoin','lsemi','rsemi','anti'].includes(n.kind)) label = n.cond || WS.t('Natural','Naturale','自然');
+        else if (n.kind === 'sort') label = n.cols || '…';
+        else if (n.kind === 'distinct') label = WS.t('Distinct','Distinti','去重');
+        else if (n.kind === 'group') label = n.groupBy || n.aggs || '…';
         rows.push({id:n.id,depth,text:def.sym+' '+label});
         n.children.forEach(child=>walk(child,depth+1))
       }
@@ -467,9 +621,56 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
 
     function renderInspector() {const host=viewRefs.raTabInsp;
         if(!host)return;
+        host.querySelectorAll('[data-ra-ext-param]').forEach(el=>el.remove())
         const selected=state.sel ? findNode(state.model.root,state.sel):null;
-        if(__EXAM__)return nkInspector.ra(host,selected?.node,KINDS);
-        nkInspector.ra(host,selected?.node,KINDS, selected?undefined:exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表')),selected?schemaNames(selected.node):undefined);}
+        const defs=localizedKinds();
+        if(__EXAM__)return nkInspector.ra(host,selected?.node,defs);
+        nkInspector.ra(host,selected?.node,defs, selected?undefined:exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表')),selected?schemaNames(selected.node):undefined);
+        const node=selected?.node
+        if(node&&['ljoin','rjoin','fjoin','lsemi','rsemi','anti','sort'].includes(node.kind)){
+          const def=defs[node.kind]
+          const isSort=node.kind==='sort'
+          const sec=document.createElement('div')
+          sec.className='insp-section'
+          sec.dataset.raExtParam=''
+          const title=document.createElement('div')
+          title.className='insp-title'
+          title.textContent=def.sym+' '+(isSort
+            ?WS.t('Sort keys τ','Chiavi di ordinamento τ','排序键 τ')
+            :WS.t('Join condition (optional)','Condizione di join (opzionale)','连接条件（可选，留空按同名列自然连接）'))
+          const wrap=document.createElement('label')
+          wrap.className='field'
+          const lab=document.createElement('span')
+          lab.textContent=isSort
+            ?WS.t('Columns (col [ASC|DESC], …)','Colonne (col [ASC|DESC], …)','排序列（col [ASC|DESC]，逗号分隔）')
+            :WS.t('Condition expression','Espressione della condizione','条件表达式')
+          const inp=document.createElement('input')
+          inp.type='text'
+          inp.setAttribute('data-bind',isSort?'cols':'cond')
+          inp.value=isSort?(node.cols||''):(node.cond||'')
+          inp.placeholder=def.ph||''
+          wrap.append(lab,inp)
+          sec.append(title,wrap)
+          const sections=host.querySelectorAll('.insp-section')
+          if(sections[1]){
+            sections[1].replaceWith(sec)
+          }else{
+            host.querySelector('.insp')?.append(sec)
+          }
+        }
+        // Make output column chips interactive for column lineage tracing.
+        for(const chip of host.querySelectorAll<HTMLElement>('.ra-cols span')){
+          const col=chip.textContent?.trim()||''
+          if(!col||col==='…')continue
+          chip.style.cursor='pointer'
+          chip.title=WS.t('Click to trace column lineage','Fai clic per tracciare la provenienza della colonna','点击高亮该列的血缘路径')
+          if(activeLineage?.col===col){
+            chip.style.outline='2px solid var(--accent)'
+            chip.style.fontWeight='600'
+          }
+          chip.onclick=e=>{e.stopPropagation();toggleLineage(col)}
+        }
+    }
 
     /* ---------- 检查 ---------- */
     function checks() {
@@ -478,19 +679,20 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       (function walk(n:Expr) {
         if (!n) return;
         if (n.kind === 'slot') {
-          list.push({ level: 'err', msg: '存在未填充的占位符，表达式不完整。', target: n.id });
+          list.push({ level: 'err', msg: WS.t('Unfilled placeholder: expression is incomplete.','Segnaposto vuoto: espressione incompleta.','存在未填充的占位符，表达式不完整。'), target: n.id });
           return;
         }
         if (n.kind === 'relation') {
-          if (!n.name) list.push({ level: 'err', msg: '基表缺少表名。', target: n.id });
-          if (!parseList(n.cols).length) list.push({ level: 'err', msg: '基表「' + (n.name || '未命名') + '」缺少字段列表。', target: n.id });
+          if (!n.name) list.push({ level: 'err', msg: WS.t('Base table is missing a name.','La tabella di base non ha nome.','基表缺少表名。'), target: n.id });
+          if (!parseList(n.cols).length) list.push({ level: 'err', msg: WS.t('Base table "'+(n.name || 'Unnamed')+'" has no columns.','La tabella "'+(n.name || 'Senza nome')+'" non ha colonne.','基表「' + (n.name || '未命名') + '」缺少字段列表。'), target: n.id });
         }
-        if (n.kind === 'select' && !String(n.pred || '').trim()) list.push({ level: 'err', msg: 'σ 选择缺少条件。', target: n.id });
-        if (n.kind === 'project' && !parseList(n.cols).length) list.push({ level: 'err', msg: 'π 投影缺少字段。', target: n.id });
-        if (n.kind === 'rename' && !String(n.map || '').trim()) list.push({ level: 'warn', msg: 'ρ 重命名缺少规则。', target: n.id });
-        if (n.kind === 'join' && !String(n.cond || '').trim()) list.push({ level: 'err', msg: '⋈ 连接缺少连接条件。', target: n.id });
+        if (n.kind === 'select' && !String(n.pred || '').trim()) list.push({ level: 'err', msg: WS.t('σ Select is missing a condition.','σ Selezione senza condizione.','σ 选择缺少条件。'), target: n.id });
+        if (n.kind === 'project' && !parseList(n.cols).length) list.push({ level: 'err', msg: WS.t('π Project is missing columns.','π Proiezione senza colonne.','π 投影缺少字段。'), target: n.id });
+        if (n.kind === 'sort' && !parseList(n.cols).length) list.push({ level: 'err', msg: WS.t('τ Sort is missing sort columns.','τ Ordinamento senza colonne.','τ 排序缺少排序字段。'), target: n.id });
+        if (n.kind === 'rename' && !String(n.map || '').trim()) list.push({ level: 'warn', msg: WS.t('ρ Rename is missing a rule.','ρ Rinomina senza regola.','ρ 重命名缺少规则。'), target: n.id });
+        if (n.kind === 'join' && !String(n.cond || '').trim()) list.push({ level: 'err', msg: WS.t('⋈ Join is missing a condition.','⋈ Join senza condizione.','⋈ 连接缺少连接条件。'), target: n.id });
         if (n.kind === 'group') {
-          if (!String(n.aggs || '').trim()) list.push({ level: 'err', msg: 'γ 聚合缺少聚合函数。', target: n.id });
+          if (!String(n.aggs || '').trim()) list.push({ level: 'err', msg: WS.t('γ Aggregate is missing aggregate functions.','γ Aggregazione senza funzioni aggregate.','γ 聚合缺少聚合函数。'), target: n.id });
         }
         n.children.forEach(walk);
       })(state.model.root);
@@ -498,32 +700,74 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       (function walk2(n:Expr) {
         if (!n || n.kind === 'slot') return;
         const kids = n.children.filter(function (c) { return c.kind !== 'slot'; });
-        if (n.kind === 'project' && kids[0]) {
-          const child = schemaNames(kids[0]);
-          const cols = parseList(n.cols);
-          if (child) {
-            cols.forEach(function (c) {
-              const base = c.indexOf('.') >= 0 ? c.slice(c.lastIndexOf('.')+1) : c;
-              if (child.indexOf(base) < 0) list.push({ level: 'warn', msg: 'π 字段「' + c + '」不在子表达式输出中（' + child.join(', ') + '）。', target: n.id });
-            });
-          }
-        }
-        if (n.kind === 'union' && n.children[0] && n.children[1]) {
-          const a = schemaNames(n.children[0]), b = schemaNames(n.children[1]);
-          if (a && b && a.length !== b.length) {
-            list.push({ level: 'warn', msg: '∪ 并运算两侧字段数不一致（' + a.length + ' vs ' + b.length + '）。', target: n.id });
-          }
+        const problem=(msg:string)=>list.push({level:'err',msg,target:n.id})
+        const duplicates=(names:string[])=>new Set(names).size!==names.length
+        if(n.kind==='relation'&&duplicates(parseList(n.cols)))
+          problem(WS.t('Duplicate base column','Colonna di base duplicata','基表列重复'))
+        const left=kids[0]?schemaOf(kids[0]):null,right=kids[1]?schemaOf(kids[1]):null
+        if(left){
+          try{
+            const resolve=(name:string)=>column(left,name,WS.t)
+            if(n.kind==='select'&&n.pred?.trim())predicate(n.pred,left,WS.t)
+            if((n.kind==='join'||['ljoin','rjoin','fjoin','lsemi','rsemi','anti'].includes(n.kind))&&right&&n.cond?.trim())predicate(n.cond,left.concat(right),WS.t)
+            if(n.kind==='njoin'&&right){
+              const shared=left.filter(lc=>right.some(rc=>rc.name===lc.name))
+              if(!shared.length)list.push({level:'info',msg:WS.t('Natural join has no common columns (acts as Cartesian product)','Join naturale senza colonne comuni (equivale al prodotto cartesiano)','自然连接没有同名列（将退化为笛卡尔积）'),target:n.id})
+            }
+            if(n.kind==='project'){
+              const items=parseList(n.cols).map(parseProjectionItem)
+              const outNames=new Set<string>()
+              for(const item of items){
+                if(item.computed){
+                  if(!item.alias)problem(WS.t('Computed projection requires AS alias','La proiezione calcolata richiede AS alias','计算投影需要 AS 别名')+' · '+item.raw)
+                  for(const r of item.refs)resolve(r)
+                  if(item.alias){
+                    if(outNames.has(item.alias))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+                    outNames.add(item.alias)
+                  }
+                }else{
+                  const idx=resolve(item.simpleRef!)
+                  const key=item.alias||(left[idx].src?left[idx].src+'.'+left[idx].name:left[idx].name)
+                  if(outNames.has(key))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+                  outNames.add(key)
+                }
+              }
+            }
+            if(n.kind==='group'){
+              const indices=parseList(n.groupBy).map(resolve)
+              if(new Set(indices).size!==indices.length)
+                problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+            }
+            if(n.kind==='sort'&&n.cols?.trim()){
+              const specs=parseSortSpecs(n.cols)
+              if(!specs)problem(WS.t('Check sort specification (col [ASC|DESC])','Controlla ordinamento (col [ASC|DESC])','请检查排序格式（列名 [ASC|DESC]）'))
+              else for(const s of specs)resolve(s.col)
+            }
+            if(n.kind==='rename'&&n.map){
+              const rule=renameRule(n.map)
+              const names=rule?.names??left.map(c=>c.name)
+              if(!rule||names.length!==left.length||duplicates(names))
+                problem(WS.t('Check the new column names','Verifica i nuovi nomi delle colonne','请检查新列名'))
+            }
+            if(right&&n.kind==='division'){
+              const indices=right.map(c=>resolve(c.name))
+              if(new Set(indices).size!==indices.length)
+                problem(WS.t('Duplicate divisor column','Colonna duplicata nel divisore','除数的列重复'))
+            }
+            if(right&&['union','intersect','diff'].includes(n.kind)&&left.length!==right.length)
+              problem(WS.t('Set operands have different column counts','Numero di colonne diverso negli operandi','集合运算列数不一致')+' · '+left.length+' / '+right.length)
+          }catch(error){problem(error instanceof Error?error.message:String(error))}
         }
         if (n.kind === 'join') {
           const cond = String(n.cond || '');
           if (cond && cond.indexOf('=') < 0 && cond.indexOf('>') < 0 && cond.indexOf('<') < 0) {
-            list.push({ level: 'info', msg: '⋈ 连接条件看起来不像比较运算，请确认。', target: n.id });
+            list.push({ level: 'info', msg: WS.t('⋈ Join condition does not look like a comparison; please verify.','La condizione di ⋈ join non sembra un confronto; verifica.','⋈ 连接条件看起来不像比较运算，请确认。'), target: n.id });
           }
         }
         n.children.forEach(walk2);
       })(state.model.root);
 
-      if (!list.length) list.push({ level: 'ok', msg: '表达式完整，没有发现问题。' });
+      if (!list.length) list.push({ level: 'ok', msg: WS.t('Expression is complete with no issues found.','Espressione completa, nessun problema rilevato.','表达式完整，没有发现问题。') });
       return list;
     }
 
@@ -548,6 +792,57 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       renderExpr();
     }
     if(!__EXAM__)window.addEventListener('ddb:sql-unlock',unlock,{signal:events.signal});
+    let pendingText:{value:string,source:string}|undefined
+    function editExpression(){
+      if(__EXAM__||!DDB.sqlUnlocked())return
+      const source=JSON.stringify(state.model.root)
+      const originals:Expr[]=[]
+      everyNode(state.model.root,n=>{if(n.kind==='relation')originals.push(n)})
+      const title=WS.t('Edit expression','Modifica espressione','编辑表达式')
+      ui.modal({title,wide:false,
+        body:'<textarea rows="5" maxlength="12000" spellcheck="false" style="width:100%" data-ra-input></textarea><pre class="code" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere" data-ra-preview></pre><button type="button" class="btn btn--primary" data-ra-apply></button>',
+        onMount(panel,close){
+          const input=panel.querySelector<HTMLTextAreaElement>('[data-ra-input]')!
+          const preview=panel.querySelector<HTMLElement>('[data-ra-preview]')!
+          const apply=panel.querySelector<HTMLButtonElement>('[data-ra-apply]')!
+          input.setAttribute('aria-label',title)
+          input.placeholder='π Name (σ Age > 18 (STUDENT))'
+          input.value=pendingText?.source===source?pendingText.value:state.model.root.kind==='slot'?'':exprOf(state.model.root)
+          apply.textContent=WS.t('Replace tree','Sostituisci albero','替换表达式树')
+          let candidate:Expr|undefined
+          const update=()=>{
+            pendingText={source,value:input.value}
+            apply.disabled=true
+            candidate=undefined
+            try{
+              const tree=parseAlgebra(input.value,mkNode,originals)
+              const empty=new Set<string>()
+              everyNode(tree,n=>{if(n.kind==='relation'&&!n.cols)empty.add(n.name)})
+              preview.textContent=exprOf(tree)+(empty.size?'\n'+WS.t('Set columns manually','Specifica le colonne manualmente','需手动填写字段')+' · '+[...empty].join(', '):'')
+              candidate=tree
+              apply.disabled=exprOf(tree)===exprOf(state.model.root)
+            }catch(error){
+              preview.textContent=WS.t('Check position','Verifica posizione','检查字符位置')+' · '+(error instanceof Error?error.message:'?')
+            }
+          }
+          input.oninput=update
+          apply.onclick=()=>{
+            if(!candidate||events.signal.aborted||!DDB.sqlUnlocked())return
+            if(JSON.stringify(state.model.root)!==source){
+              preview.textContent=WS.t('Tree changed. Reopen this editor.','Albero modificato. Riapri il pannello.','表达式树已更改，请重新打开。')
+              apply.disabled=true
+              return
+            }
+            state.model.root=candidate
+            state.sel=null
+            pendingText=undefined
+            pushNow();refresh();fitView();close()
+          }
+          update()
+          input.focus()
+        }
+      })
+    }
     function renderExpr() {
       if(__EXAM__)return;
       if(!DDB.sqlUnlocked()){const host=viewRefs.raTabExpr;if(host)render(null,host);return;}
@@ -556,6 +851,123 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       const txt = exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表'));
       const schema = schemaNames(state.model.root);
       expression(box,txt,schema,WS.t)
+      // Make output column chips interactive to trace & highlight column lineage on the canvas.
+      for(const chip of box.querySelectorAll<HTMLElement>('.ra-cols span')){
+        const col=chip.textContent?.trim()||''
+        if(!col)continue
+        chip.style.cursor='pointer'
+        chip.title=WS.t('Click to trace column lineage','Fai clic per tracciare la provenienza della colonna','点击追踪并高亮该列的血缘路径')
+        if(activeLineage?.col===col){
+          chip.style.outline='2px solid var(--accent)'
+          chip.style.fontWeight='600'
+        }
+        chip.onclick=e=>{e.stopPropagation();toggleLineage(col)}
+      }
+      const insp=box.querySelector<HTMLElement>('.insp')
+      box.querySelectorAll('[data-ra-lineage],[data-ra-equiv]').forEach(el=>el.remove())
+      if(insp&&activeLineage){
+        const lin=activeLineage.lineage
+        const linBox=document.createElement('div')
+        linBox.className='insp-section'
+        linBox.dataset.raLineage=''
+        const head=document.createElement('div')
+        head.className='insp-title'
+        head.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px'
+        const hText=document.createElement('span')
+        hText.textContent=WS.t('Column lineage','Provenienza colonna','列血缘路径')+' · '+lin.targetColumn
+        const clearBtn=document.createElement('button')
+        clearBtn.type='button'
+        clearBtn.className='btn btn--sm'
+        clearBtn.textContent=WS.t('Clear','Cancella','清除高亮')
+        clearBtn.onclick=()=>{activeLineage=null;applyLineageHighlight();renderExpr();renderInspector()}
+        head.append(hText,clearBtn)
+        const lines:string[]=[]
+        if(lin.origins.length){
+          lines.push(WS.t('Origins','Origini','来源基表')+': '+lin.origins.map(o=>o.table+'.'+o.column).join(', '))
+        }
+        if(lin.renames.length){
+          lines.push(WS.t('Renames','Ridenominazioni','重命名点')+': '+lin.renames.map(r=>r.from+' → '+r.to).join('; '))
+        }
+        if(lin.aggregationSources.length){
+          lines.push(WS.t('Aggregations','Aggregazioni','聚合来源')+': '+lin.aggregationSources.map(a=>a.expr).join('; '))
+        }
+        if(lin.projectionDrops.length){
+          lines.push(WS.t('Dropped at','Rimossa in','投影丢弃')+': '+lin.projectionDrops.map(d=>d.reason).join('; '))
+        }
+        if(lin.steps.length){
+          lines.push(WS.t('Path','Percorso','经过算子')+': '+lin.steps.map(s=>(KINDS[s.kind]?.sym||s.kind)+(s.columnOut?'('+s.columnOut+')':'')).join(' ← '))
+        }
+        const pre=document.createElement('pre')
+        pre.className='code'
+        pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere'
+        pre.textContent=lines.join('\n')||WS.t('No origin found','Nessuna origine trovata','未找到来源')
+        linBox.append(head,pre)
+        insp.children[1]?.after(linBox)
+      }
+      if(insp){
+        const suggestions=suggestEquivalences(state.model.root)
+        const eqDet=document.createElement('details')
+        eqDet.className='insp-section'
+        eqDet.dataset.raEquiv=''
+        eqDet.open=equivOpen
+        eqDet.ontoggle=()=>{equivOpen=eqDet.open}
+        const eqSum=document.createElement('summary')
+        eqSum.className='insp-title'
+        eqSum.style.cursor='pointer'
+        eqSum.textContent=WS.t('Safe equivalences','Equivalenze sicure','安全等价变换')+' ('+suggestions.length+')'
+        const eqBody=document.createElement('div')
+        eqBody.style.cssText='display:grid;gap:10px;margin-top:8px'
+        if(!suggestions.length){
+          const empty=document.createElement('div')
+          empty.className='hint'
+          empty.textContent=WS.t('No safe rewrite rules apply to this tree.','Nessuna riscrittura sicura applicabile a questo albero.','当前表达式树暂无可应用的安全等价变换。')
+          eqBody.append(empty)
+        }else{
+          for(const s of suggestions){
+            const card=document.createElement('div')
+            card.style.cssText='display:grid;gap:6px;padding:8px;border:1px solid var(--border);border-radius:10px'
+            const title=document.createElement('strong')
+            title.textContent=WS.t(s.ruleName.en,s.ruleName.it,s.ruleName.zh)
+            const cond=document.createElement('small')
+            cond.className='hint'
+            cond.textContent=WS.t(s.precondition.en,s.precondition.it,s.precondition.zh)
+            const diff=document.createElement('pre')
+            diff.className='code'
+            diff.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin:0'
+            diff.textContent='− '+s.beforeExpr+'\n+ '+s.afterExpr
+            const applyBtn=document.createElement('button')
+            applyBtn.type='button'
+            applyBtn.className='btn btn--sm btn--primary'
+            applyBtn.textContent=WS.t('Apply rewrite','Applica riscrittura','应用等价变换')
+            applyBtn.onclick=()=>{
+              state.model=normalize({...state.model,root:structuredClone(s.after) as Expr})
+              state.sel=null
+              activeLineage=null
+              pushNow();refresh();fitView()
+              ui.toast(WS.t('Applied equivalence (Undo available)','Equivalenza applicata (annullabile)','已应用安全等价变换（支持撤销）'),'ok')
+            }
+            card.append(title,cond,diff,applyBtn)
+            eqBody.append(card)
+          }
+        }
+        eqDet.append(eqSum,eqBody)
+        insp.append(eqDet)
+      }
+      const actions=box.querySelector<HTMLElement>('.insp-actions')
+      if(!actions||actions.querySelector('[data-ra-format]'))return
+      const add=(name:string,run:()=>void)=>{
+        const button=document.createElement('button')
+        button.className='btn btn--sm'
+        button.type='button'
+        button.dataset.raFormat=name
+        button.textContent=name
+        button.onclick=run
+        actions.append(button)
+      }
+      add(WS.t('Edit expression','Modifica espressione','编辑表达式'),editExpression)
+      for(const [kind,label,suffix,mime] of [['unicode','Unicode','.ra.txt','text/plain'],['ascii','ASCII','.ascii.txt','text/plain'],['latex','LaTeX','.tex','text/plain'],['mathml','MathML','.mml','application/mathml+xml']] as const){
+        add(label,()=>DDB.io.download(slug(state.model.name||'relational-algebra')+suffix,formatAlgebra(state.model.root,kind),mime,true))
+      }
     }
 
     const tabs=[viewRefs.tab_insp,viewRefs.tab_checks,viewRefs.tab_expr].filter(Boolean)
@@ -594,20 +1006,20 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
 
     /* ---------- 保存 / 打开 / 导入导出 ---------- */
     function save() {
-      ui.prompt({ title: '保存表达式', label: '名称', value: state.model.name || 'Untitled expression' }).then(function (name) {
+      ui.prompt({ title: WS.t('Save expression','Salva espressione','保存表达式'), label: WS.t('Name','Nome','名称'), value: state.model.name || 'Untitled expression' }).then(function (name) {
         if(events.signal.aborted)return
         if (!name) return;
         state.model.name = name;
-        if (DDB.store.save('ra', name, state.model)) ui.toast('已保存「' + name + '」', 'ok');
-        else ui.toast('保存失败：浏览器存储不可用', 'err');
+        if (DDB.store.save('ra', name, state.model)) ui.toast(WS.t('Saved "'+name+'"','Salvata "'+name+'"','已保存「' + name + '」'), 'ok');
+        else ui.toast(WS.t('Save failed: browser storage unavailable','Salvataggio non riuscito: archiviazione non disponibile','保存失败：浏览器存储不可用'), 'err');
       });
     }
     function open() {
       const items = DDB.store.list('ra');
       ui.modal({
-        title:'打开表达式',wide:false,
+        title:WS.t('Open expression','Apri espressione','打开表达式'),wide:false,
         ...savedModels(items,util.fmtAgo,{
-          empty:'还没有保存过表达式。',
+          empty:WS.t('No saved expressions yet.','Nessuna espressione salvata.','还没有保存过表达式。'),
           open(name,close){
             const rec=DDB.store.load('ra',name)
             if(!rec?.model)return
@@ -618,7 +1030,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
             fitView()
             close()
           },
-          remove(name){DDB.store.remove('ra',name);ui.toast('已删除「'+name+'」')}
+          remove(name){DDB.store.remove('ra',name);ui.toast(WS.t('Deleted "'+name+'"','Eliminata "'+name+'"','已删除「'+name+'」'))}
         })
       })
 
@@ -632,8 +1044,8 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
           const obj = JSON.parse(f.text);
           state.model = normalize(obj);
           state.sel = null; history.reset(); refresh(); fitView();
-          ui.toast('已导入 ' + f.name, 'ok');
-        } catch (e) { ui.toast('导入失败：JSON 解析错误', 'err'); }
+          ui.toast(WS.t('Imported ','Importato ','已导入 ') + f.name, 'ok');
+        } catch (e) { ui.toast(WS.t('Import failed: invalid JSON','Importazione non riuscita: JSON non valido','导入失败：JSON 解析错误'), 'err'); }
       });
     }
     function exportExpr() {
@@ -643,7 +1055,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(__EXAM__)return;
       DDB.io.copy(exprOf(state.model.root)).then(function (ok) {
         if(events.signal.aborted)return
-        ui.toast(ok ? '已复制表达式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
+        ui.toast(ok ? WS.t('Expression copied','Espressione copiata','已复制表达式') : WS.t('Copy failed; select manually','Copia non riuscita','复制失败，请手动选择'), ok ? 'ok' : 'err');
         if (!ok || !btn?.isConnected) return
         if(btn.dispatchEvent(new Event('nk:copied',{bubbles:true,cancelable:true}))===false)return
         clearTimeout(copyTimer)
@@ -651,6 +1063,10 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         copyTimer=window.setTimeout(()=>{btn.textContent=WS.t('Copy','Copia','复制')},1200)
       });
     }
+    window.addEventListener('ddb:lang',()=>{
+      syncExtLabels?.()
+      refresh({languageOnly:true})
+    },{signal:events.signal})
 
     /* ---------- 规范化 ---------- */
     function normalize(model:unknown) {return nkModels.ra(model,emptyModel,uid,mkNode,KINDS)}
@@ -673,10 +1089,11 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     }
 
     /* ---------- 刷新 ---------- */
-    function refresh(opts:{keepInspector?:boolean}={}) {
+    function refresh(opts:{keepInspector?:boolean,languageOnly?:boolean}={}) {
       const sample=window.nkRenderSample,start=sample?performance.now():0
       opts = opts || {};
       const shift=beforeTree(mountedCards)
+      if(!opts.languageOnly)tour?.reset()
       renderNodes();
       renderEdges();
       shift?.(mountedCards,renderEdges)
@@ -684,7 +1101,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(!__EXAM__){renderChecks();renderExpr()}
       if (!opts.keepInspector) renderInspector();
       updateToolbar();
-      saveDraft();
+      if(!opts.languageOnly)saveDraft();
       sample?.(start)
     }
 

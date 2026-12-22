@@ -99,6 +99,10 @@ export function confirmRemoval(t:Translate,message:string,options:Choice={}):Pro
         const start={transform:style.transform,clipPath:style.clipPath==='none'?open.clipPath:style.clipPath,opacity:style.opacity}
         animation?.cancel()
         d.inert=true
+        if(origin&&focused?.isConnected){
+          focused.removeAttribute('data-nk-removing')
+          motion.track(focused.animate([{opacity:0},{opacity:1}],{duration:motion.ms(135),easing:'ease-out'}))
+        }
         animation=motion.track(d.animate([start,{...closed,opacity:0}],{duration:motion.ms(165),easing:springClose,fill:'forwards'}))
         animation.id='nk-removal-exit'
         animation.finished.then(cleanup,cleanup)

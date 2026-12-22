@@ -79,6 +79,8 @@ async def run(port):
             navigation_start = perf_counter()
             await p.goto(link, wait_until="domcontentloaded")
             if "join=" in link:
+                await p.locator(".modal input").fill(f"Peer{guest_index}")
+                await p.locator(".modal .btn--primary").click()
                 if os.getenv("NKDB_TEST_NETWORK") == "slow-seed":
                     await p.wait_for_selector(".nk-room-preview canvas", timeout=8000)
                     assert await p.evaluate("""()=>{
@@ -216,6 +218,8 @@ async def run(port):
         expected=seed+people+1+(people-1 if early else 0)
         await h.locator("[data-act=add-entity]").first.click()
         await h.locator("[data-act=live]").click()
+        await h.locator(".modal input").fill("Owner")
+        await h.locator(".modal .btn--primary").click()
         link = await h.locator(".collab-panel input[readonly]").input_value()
         await h.locator(".collab-panel button").last.click()
         start=perf_counter()
@@ -426,7 +430,7 @@ async def run(port):
                   if(!document.querySelector('.collab-panel'))
                     document.querySelector('[data-act=live]').click()
                 }""")
-                await page.locator(".collab-panel button").nth(1).click(timeout=5000)
+                await page.locator(".collab-panel input[readonly] + div > button").first.click(timeout=5000)
                 await page.wait_for_function("()=>openTestSockets===0 && !document.querySelector('.collab-panel')", timeout=8000)
                 await page.wait_for_function("()=>!document.documentElement.dataset.roomStatic", timeout=2500)
                 if os.getenv("NKDB_BENCH_MODE") in ("full","off"):

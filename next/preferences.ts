@@ -1,3 +1,4 @@
+import {cookieChoice,cookieSite,chooseCookies} from './language-cookie'
 import {scrub} from './scrub'
 import {MotionSettings} from './motion-settings'
 import {monitorLabel,openMonitor} from './runtime-monitor'
@@ -53,6 +54,7 @@ function shortcutsText(t:Translate){
 const PreferencesPanel=defineComponent({
   name:'PreferencesPanel',
   setup(){
+    const consent=ref(cookieChoice())
     const {t,words}=WS
     const prefs=reactive(WS.json<Preferences>('prefs',{}))
     const nickname=ref(WS.json('nickname',''))
@@ -151,8 +153,20 @@ const PreferencesPanel=defineComponent({
         h('small',words.length+' '+t('rows','righe','行'))
       ]),
       fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键'),h(Keymap)),
-      h('button',{type:'button',class:'btn btn--sm',onClick:(e:Event)=>openMonitor(e.currentTarget as HTMLElement)},monitorLabel()),
-      h('h2',{class:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私'))
+      h('button',{type:'button',class:'btn btn--sm nk-monitor-open',onClick:(e:Event)=>openMonitor(e.currentTarget as HTMLElement)},monitorLabel()),
+      h('h2',{class:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私')),
+      cookieSite()?fold(t('Cookie preferences','Preferenze cookie','Cookie 偏好'),h('div',{class:'log-cookie-options'},[
+        h('p',t('An optional cookie remembers your language for 180 days. No ads or tracking.',
+          'Un cookie facoltativo ricorda la lingua per 180 giorni. Nessuna pubblicità o tracciamento.',
+          '可选 Cookie 会记住你的语言 180 天，不用于广告或追踪。')),
+        ...(['necessary','language'] as const).map(choice=>h('label',{class:'ws-toggle'},[
+          h('input',{type:'radio',name:'nk-cookie-choice',value:choice,checked:consent.value===choice,onChange:()=>{
+            chooseCookies(choice,document.documentElement.lang.slice(0,2))
+            consent.value=cookieChoice()
+          }}),
+          choice==='necessary'?t('Necessary only','Solo necessari','仅必要项'):t('Remember language','Ricorda la lingua','记住语言')
+        ]))
+      ])):null
     ])
   }
 })

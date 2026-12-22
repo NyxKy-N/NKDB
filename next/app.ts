@@ -3,10 +3,9 @@ import type {Translate} from './projects'
 import type {createRouter} from './router'
 import {workspaceTour,replayTour} from './workspace-tour'
 import {cookieDrawer} from './cookie-preferences'
-import {cookieSite} from './language-cookie'
 import {welcome} from './welcome'
 import {mountLanding,releaseLanding} from './landing'
-import {story,infoMotion,aboutDeck} from './info-motion'
+import {infoMotion} from './info-motion'
 import {desktopUpdates} from './desktop-update'
 type Route=ReturnType<ReturnType<typeof createRouter>['parseRoute']>
 type UpdateResult={ok:boolean,message?:string}
@@ -248,6 +247,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   function syncPillActive(route:Route) {
     const pill = document.querySelector('.app-header .header-right [data-nav-pill]');
     if (!pill) return;
+    const projects=pill.querySelector('[data-nav-projects]')
+    if(projects)projects.textContent=({it:'Progetti',zh:'项目中心',en:'Projects'})[window.DDB_I18N?.lang||'en']
     const navKey = route && route.nav;
     Array.prototype.forEach.call(pill.querySelectorAll('a.ddq-tool'), function (a:Element) {
       const m = /#\/tools\/([a-z]+)/.exec(a.getAttribute('href') || '');
@@ -304,7 +305,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
         prevRouteKey=target.key
         window.nkMotion?.route(target.key,{entered:true})
         installSharedView(window.nkMotion?.signal())
-        if(target.key==='about')infoMotion(view,window.nkMotion?.signal())
+        if(target.key==='changelog')infoMotion(view,window.nkMotion?.signal())
         view.focus({preventScroll:true})
         if(path==='#/tools/settings'){
           const trigger=view.querySelector('.nk-project-menu summary')
@@ -316,82 +317,6 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     disposeCookies=cookieDrawer(WS.t,language)
   }
 
-  /* ---------------- About page ---------------- */
-  function showAbout() {
-    disposeCookies()
-    const t = WS.t;
-    const repo = 'https://github.com/NyxKy-N/deepDB';
-    const link = (url:string, label:string) => '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
-    const helpers = [
-      ['DeepSeek', '', 'deepseek-icon.png', 'https://www.deepseek.com/'],
-      ['GPT', 'OpenAI', 'chatgpt.svg', 'https://chatgpt.com/'],
-      ['Gemini', 'Google', 'gemini.png', 'https://gemini.google.com/'],
-    ];
-    const title = t('About','Informazioni','关于');
-    const curLang = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
-    const langs = [['en','EN','English'],['zh','中','中文'],['it','IT','Italiano']].map(([code,txt,lbl]) =>
-      `<button type="button" lang="${code}" title="${lbl}" aria-label="${lbl}" data-set-lang="${code}" aria-pressed="${code===curLang}">${txt}</button>`
-    ).join('');
-    document.title = title + ' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
-    view.innerHTML = `
-      <div class="aboutpage info-page" data-i18n-skip>
-        <div class="nk-info-bar">
-          <div class="nk-info-nav">
-            <a class="nk-info-back" href="#/tools/projects">← ${t('Projects','Progetti','项目')}</a>
-          </div>
-          <a class="about-home" href="#/" aria-label="NK.DB">NK.<span>DB</span></a>
-          <details class="nk-project-menu">
-            <summary>${t('Menu','Menu','菜单')}</summary>
-            <div class="nk-project-options">
-              <a href="#/">${t('Home','Home','首页')}</a>
-              <a href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
-              <button type="button" data-project-settings>${t('Settings','Impostazioni','设置')}</button>
-              <div class="nk-project-langs" role="group" aria-label="${t('Language','Lingua','语言')}">${langs}</div>
-            </div>
-          </details>
-        </div>
-        <section class="about-hero">
-          ${aboutDeck()}
-          <div class="about-label">${window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB'} / v${DEEPDB_VERSION}</div>
-          <h1 class="about-title">${title} <em>NK.DB</em></h1>
-          <p class="about-lead">${t('Draw ER diagrams, write relational schemas, model documents and explore relational algebra. Work locally or invite others to edit together.', 'Disegna diagrammi ER, scrivi schemi relazionali, modella documenti ed esplora l’algebra relazionale. Lavora in locale o invita altre persone a collaborare.', '用四个编辑器绘制 ER 图、编写关系模式、设计文档模型、探索关系代数。可以本地工作，也可以邀请他人一起编辑。')}</p>
-          <div class="about-actions"><a href="#/changelog">${t('Changelog','Cronologia versioni','更新日志')}</a>
-          ${link(repo+'/releases/latest',t('Download latest','Scarica l’ultima versione','下载最新版'))}</div>
-        </section>
-        ${story(t)}
-        <div class="about-grid">
-          <article class="about-card">
-            <div class="about-card-head">
-              <img class="about-avatar" ${__EXAM__?'':'data-author-avatar'} src="assets/img/avatar.jpg" alt="NyxKy">
-              <div><div class="about-label">${t('Author','Autore','作者')}</div><h2>NyxKy</h2></div>
-            </div>
-            <p>${t('Designs and develops NKDB, from the modelling tools to the interface.','Progetta e sviluppa NKDB, dagli strumenti di modellazione all’interfaccia.','负责 NKDB 的设计与开发，包括建模工具和界面。')}</p>
-            <div class="about-links">${link('https://github.com/NyxKy-N',t('GitHub profile','Profilo GitHub','GitHub 主页'))}</div>
-          </article>
-          <article class="about-card">
-            <div class="about-card-head">
-              <div><div class="about-label">${t('Collaborators','Collaborazione','协作伙伴')}</div><h2>${t('AI helpers','Assistenti IA','AI 助手')}</h2></div>
-            </div>
-            <div class="helper-list">${helpers.map(([name,org,img,url])=>link(url,
-              '<img alt="'+name+'" src="assets/img/'+img+'"><span>'+name+(org?'<small>'+org+'</small>':'')+'</span>')).join('')}</div>
-          </article>
-        </div>
-        <div class="about-table">
-          <div class="about-row"><b>${t('Project','Progetto','项目')}</b><span>${link(repo,'GitHub')} · ${link(repo+'/issues',t('Report an issue','Segnala un problema','反馈问题'))} · ${link('https://deepdbweb.vercel.app/#/',t('Website','Sito web','项目网站'))}</span></div>
-          <div class="about-row"><b>${t('Inspiration','Ispirazione','设计灵感')}</b><span>${link('https://designerdb.io/#tools','designerdb.io')} · ${link('https://altshift.agency/','Alt Shift')}</span></div>
-          <div class="about-row"><b>${t('Storage','Archiviazione','存储')}</b><span>${t('Drafts stay in this profile. Back up before switching devices or editions.','Le bozze restano nel profilo. Fai un backup prima di cambiare dispositivo o edizione.','草稿保存在当前配置中。切换设备或版本前请先备份。')} · ${link(repo+'#readme',t('Guide and Docker','Guida e Docker','使用指南与 Docker'))} · Ctrl+K${cookieSite()?' · <button type="button" data-cookie-settings>'+t('Cookie preferences','Preferenze cookie','Cookie 偏好')+'</button>':''}</span></div>
-          <div class="about-row"><b>${t('Typography & stack','Tipografia e tecnologie','字体与技术')}</b><span>Space Grotesk · Instrument Serif · Vue 3 · TypeScript · Tauri 2 · Rust</span></div>
-          <div class="about-row"><b>© 2026 NyxKy</b><span>NK.DB · v${DEEPDB_VERSION}</span></div>
-        </div>
-      </div>`;
-    const cookies=view.querySelector<HTMLButtonElement>('[data-cookie-settings]')
-    if(cookies)cookies.onclick=()=>{
-      disposeCookies()
-      disposeCookies=cookieDrawer(t,language,cookies)
-    }
-    window.scrollTo(0,0);
-  }
-
   function ensureHeaderMenu() {
     const right = document.querySelector('.app-header .header-right');
     if (!right) return;
@@ -401,9 +326,9 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       '<details class="nk-language"><summary class="nk-lang-key" data-i18n-skip aria-label="Language · Lingua · 语言">EN</summary>'+
       '<div class="dd-lang" data-i18n-skip><button type="button" lang="en" data-set-lang="en">English</button><button type="button" lang="it" data-set-lang="it">Italiano</button><button type="button" lang="zh" data-set-lang="zh">简体中文</button></div></details>'+
       '<details class="nk-navigation"><summary class="dd-menu-btn" data-menu-trigger><span>Menu</span><i class="dd-dots"><b></b><b></b></i></summary>'+
-      '<nav class="nk-nav-options">'+
+      '<nav class="nk-nav-options"><a class="ddq" href="#/tools/projects"><span data-nav-projects data-i18n-skip>Projects</span></a>'+
       ['designER','translatER','noER','designQT'].map((name,i)=>'<a class="ddq ddq-tool" href="#/tools/'+['er','translater','noer','ra'][i]+'"><span>'+name+'</span></a>').join('')+
-      '<button type="button" class="ddq" data-hdr-settings><span>Settings</span></button><a class="ddq" href="#/about"><span>About</span></a></nav></details></div>'
+      '<button type="button" class="ddq" data-hdr-settings><span>Settings</span></button><a class="ddq" href="#/changelog"><span data-nav-log data-i18n-skip>Changelog</span></a></nav></details></div>'
     const pill=right.querySelector<HTMLElement>('[data-nav-pill]')!
     pill.querySelector('[data-hdr-settings]')?.addEventListener('click',()=>openSettings(pill.querySelector('[data-menu-trigger]')!))
     if (window.DDB_I18N && window.DDB_I18N.retranslate) window.DDB_I18N.retranslate(pill);
@@ -450,17 +375,18 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   let revision = 0;
   function loadInfo(route:Route){
-    if (['about','changelog'].includes(route.key) && !document.getElementById('info-css')) {
+    if (route.key==='changelog' && !document.getElementById('info-css')) {
       const css=document.createElement('link')
       css.id='info-css';css.rel='stylesheet';css.href='assets/css/info.css';document.head.append(css)
     }
   }
   function render() {
+    if(/^#\/?about\/?$/.test(location.hash))history.replaceState(history.state,'','#/changelog')
     const ticket = ++revision;
     view.style.viewTransitionName = '';
     const route = parseRoute();
     loadInfo(route)
-    if (!routeReady(route)||route.key!=='home'&&!window.nkMotion) {
+    if (!routeReady(route)||route.key!=='home'&&!window.nkMotion&&document.documentElement.dataset.roomStatic!=='1') {
       if(!view.firstElementChild)view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
       ensureRoute(route).then(() => { if (ticket === revision&&parseRoute().key===route.key) renderNow(); }, function (err) {
         if (ticket !== revision) return;
@@ -490,12 +416,13 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       routeFocus(route);
     }
     if (route.key === 'home') showHome();
-    else if (route.key === 'about') showAbout();
+
     else if (route.key === 'changelog') window.mountChangelog(view);
     else showTool(route);
     ensureHeaderMenu();
 
     syncLangChips();
+
     syncMeta();
   }
 
@@ -510,7 +437,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     const route = parseRoute()
     const noMotion=document.documentElement.dataset.motion==='off'
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(prevRouteKey==='about'||prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
+    if(prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
     const motion=window.nkMotion
     if(route.key!=='home'&&unmountLanding){unmountLanding();unmountLanding=null}
     leaveView(prevRouteKey,route.key)
@@ -521,8 +448,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if(route.key!=='home'){
       motion?.route(route.key)
       installSharedView(motion?.signal())
-      if(route.key==='about'||route.key==='changelog')infoMotion(view,motion?.signal())
-      if(route.key==='about'||route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
+      if(route.key==='changelog')infoMotion(view,motion?.signal())
+      if(route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
     }
     if (!motion&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
@@ -549,7 +476,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   document.addEventListener('pointerdown',e=>{
     if(window.nkMotion?.signal())return
     const r=document.body.dataset.route
-    if(r!=='projects'&&r!=='report'&&r!=='about'&&r!=='changelog')return
+    if(r!=='projects'&&r!=='report'&&r!=='changelog')return
     for(const menu of view.querySelectorAll<HTMLDetailsElement>('.nk-export[open],.nk-project-menu[open]')){
       if(!menu.contains(e.target as Node))menu.open=false
     }
@@ -563,6 +490,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   /* language switch (home capsule + workspace header): one shared control */
   function syncLangChips() {
+    const log=view.ownerDocument.querySelector('[data-nav-log]')
+    if(log)log.textContent=WS.t('Changelog','Cronologia versioni','更新日志')
     const cur = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
     const key=document.querySelector<HTMLElement>('.nk-lang-key')
     if(key)key.textContent=cur==='zh'?'中':cur.toUpperCase()
@@ -580,12 +509,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   });
   window.addEventListener('ddb:lang', () => {
     syncLangChips();
-    if (view.querySelector('.info-page')) {
-      const y=scrollY
-      showAbout()
-      infoMotion(view,window.nkMotion?.signal())
-      window.scrollTo(0,y)
-    }
+
     view.querySelector('.release-page')?.dispatchEvent(new Event('localize'));
   });
 

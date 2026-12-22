@@ -1,3 +1,6 @@
+import {rangeEditor} from './er-range'
+import {fields} from './field-tree'
+import {identifierFields} from './er-identifiers'
 import {advice,inspectorSection as section} from './inspector-help'
 import {effect} from './surface-effect'
 import {springOpen} from './container-motion'
@@ -11,15 +14,143 @@ import {h,isVNode,type VNodeChild} from 'vue'
 import {actions,bind,button,check,danger,field,hint,input,options,show as renderControls,type Named,type Choice,type Data} from './controls'
 
 declare const __EXAM__:boolean
-import type {Field as Attribute,Entity,Relation,Model,Entry as Fk} from './er-types'
+import type {Field as Attribute,Entity,Relation,Model,Entry as Fk,Isa,IsaStrategy,IsaStrategyAnalysis,ConstraintKind,SemanticConstraint} from './er-types'
 type Owner=(Entity|Relation)&{weak?:boolean}
 type Helpers={
   fkEntries:(e:Entity)=>Fk[],fkLabel:(f:Fk)=>string,fkIsIdentifying:(e:Entity,f:Fk['fk'])=>boolean,
   fkCandidates:(e:Entity)=>{entity:Named,attr:Named,relId:string,relName:string}[],
-  cardHint?:(r:Relation)=>string
+  cardHint?:(r:Relation)=>string,
+  analyzeIsaStrategy?:(m:Model,isa:Isa,strategy:IsaStrategy,t:Translate)=>IsaStrategyAnalysis,
+  isaDraftStrategy?:(id:string)=>IsaStrategy|undefined
 }
 type Selection={ntype:string,id:string}
 const kv=(name:string,...content:VNodeChild[])=>h('div',{class:'kv'},[h('span',{class:'k'},name),h('span',{class:'v'},content)])
+function hasMultiAncestor(items:Attribute[],targetId:string):boolean{
+  let cur:Attribute|undefined=parentField(items,targetId)
+  let guard=0
+  while(cur&&guard++<64){
+    if(cur.multi)return true
+    cur=parentField(items,cur.id)
+  }
+  return false
+}
+function childKeyReason(owner:Owner,parent:Attribute,c:Attribute):string{
+  if(c.children?.length||c.composite)return t('Composite subattributes cannot be direct key members; mark their leaf subattributes instead.','I sottoattributi composti non possono essere chiave direttamente; seleziona le foglie.','复合子属性不能直接作为主键成员，请标记其叶子子属性。')
+  if(c.multi||parent.multi||hasMultiAncestor(owner.attributes,parent.id))return t('Multivalued attributes cannot be part of the primary key.','Gli attributi multivalore non possono far parte della chiave primaria.','多值属性不能作为主键的一部分。')
+  if(c.derived)return t('Derived attributes cannot be part of the primary key.','Gli attributi derivati non possono far parte della chiave primaria.','派生属性不能作为主键的一部分。')
+  return ''
+}
+function constraintKindLabel(kind:ConstraintKind):string{
+  switch(kind){
+    case 'inclusion':return t('Inclusion (⊆)','Inclusione (⊆)','包含约束 (⊆)')
+    case 'exclusion':return t('Exclusion (∩ = ∅)','Esclusione (∩ = ∅)','排斥约束 (∩ = ∅)')
+    case 'equality':return t('Equality (=)','Uguaglianza (=)','等价约束 (=)')
+    case 'xor':return t('Exclusive-OR (XOR)','Esclusivo (XOR)','互斥选择 (XOR)')
+    case 'total':return t('Total coverage','Copertura totale','完全覆盖')
+    case 'identifying':return t('Identifying constraint','Vincolo identificativo','标识约束')
+    default:return kind
+  }
+}
+function constraintShortTag(kind:ConstraintKind):string{
+  switch(kind){
+    case 'inclusion':return '⊆'
+    case 'exclusion':return '∩=∅'
+    case 'equality':return '='
+    case 'xor':return 'XOR'
+    case 'total':return 'TOT'
+    case 'identifying':return 'ID'
+    default:return String(kind).toUpperCase()
+  }
+}
+function constraintsPanel(m:Model,currentId:string){
+  const list=m.constraints||[]
+  const catalog:{id:string,label:string}[]=[
+    ...m.entities.map(e=>({id:e.id,label:'E: '+e.name})),
+    ...m.relationships.map(r=>({id:r.id,label:'R: '+r.name})),
+    ...m.isas.map(i=>({id:i.id,label:'ISA: '+(i.name||'ISA')}))
+  ]
+  const byId=new Map(catalog.map(item=>[item.id,item.label]))
+  const kinds:Choice[]=[
+    ['inclusion',constraintKindLabel('inclusion')],
+    ['exclusion',constraintKindLabel('exclusion')],
+    ['equality',constraintKindLabel('equality')],
+    ['xor',constraintKindLabel('xor')],
+    ['total',constraintKindLabel('total')],
+    ['identifying',constraintKindLabel('identifying')]
+  ]
+  function formFields(item?:SemanticConstraint){
+    const cid=item?.id||''
+    const selectedTargets=item?item.targets:(currentId?[currentId]:[])
+    const orderedIds=[...new Set([...selectedTargets,...catalog.map(x=>x.id)])]
+    const attrs={'data-constraint-id':cid}
+    return h('div',{class:'nk-constraint-form'},[
+      field(t('Name','Nome','名称'),h('input',{type:'text','data-constraint-name':'',value:item?.name||'',placeholder:t('e.g. Disjoint roles','es. Ruoli disgiunti','例如：互斥角色')})),
+      field(t('Kind','Tipo','类型'),options(kinds,item?.kind||'exclusion',{'data-constraint-kind':''})),
+      h('div',{class:'nk-constraint-targets'},[
+        h('div',{class:'nk-derived-title'},t('Target elements','Elementi coinvolti','目标元素')),
+        ...orderedIds.map(tid=>h('label',{class:'check',key:tid},[
+          h('input',{type:'checkbox','data-constraint-target':tid,checked:selectedTargets.includes(tid)}),
+          ' '+(byId.get(tid)||t('Missing element','Elemento mancante','已缺失元素'))
+        ]))
+      ]),
+      field(t('Note (optional)','Nota (facoltativa)','备注（可选）'),h('input',{type:'text','data-constraint-note':'',value:item?.note||'',placeholder:t('Business rule or CHECK expression','Regola o espressione CHECK','业务规则或 CHECK 说明')})),
+      h('label',{class:'check'},[
+        h('input',{type:'checkbox','data-constraint-logical':'',checked:item?item.logical!==false:true}),
+        ' '+t('Carry into logical schema notes','Riporta nello schema logico','带入逻辑模式说明')
+      ]),
+      actions(
+        button('save-constraint',item?t('Apply','Applica','应用'):t('Add constraint','Aggiungi vincolo','添加约束'),attrs),
+        item?button('del-constraint',t('Remove','Rimuovi','移除'),attrs,danger):null
+      )
+    ])
+  }
+  function editor(item:SemanticConstraint){
+    return h('details',{key:item.id,class:'nk-constraint-item','data-constraint-editor':''},[
+      h('summary',[
+        h('span',{class:'nk-constraint-summary-name'},item.name||constraintKindLabel(item.kind)),
+        h('span',{class:'badge nk-constraint-badge'},constraintShortTag(item.kind))
+      ]),
+      formFields(item)
+    ])
+  }
+  const ordered=[...list].sort((a,b)=>(b.targets.includes(currentId)?1:0)-(a.targets.includes(currentId)?1:0))
+  return h('div',{class:'insp-section'},[
+    h('details',{class:'nk-constraints-fold','data-constraints-panel':''},[
+      h('summary',[
+        h('span',t('Advanced constraints','Vincoli avanzati','高级语义约束')),
+        list.length?h('span',{class:'badge nk-constraint-count'},String(list.length)):null
+      ]),
+      h('div',{class:'nk-constraints-body'},[
+        ...ordered.map(editor),
+        h('div',{key:'new-constraint',class:'nk-constraint-new','data-constraint-editor':''},[
+          ordered.length?h('div',{class:'nk-constraint-new-title'},t('New constraint','Nuovo vincolo','新增语义约束')):null,
+          formFields()
+        ])
+      ])
+    ])
+  ])
+}
+function identifiers(entity:Entity){
+  const leaves=identifierFields(entity), keys=entity.candidateKeys||[]
+  function edit(key?:typeof keys[number]){
+    const attrs={'data-entity-id':entity.id,'data-key-id':key?.id||''}
+    const order=[...new Set([...(key?.members||[]),...leaves.keys()])]
+    return h('details',{key:key?.id||'new','data-key-editor':''},[
+      h('summary',key?.name||t('+ Alternate key','+ Identificatore alternativo','＋ 备用标识符')),
+      field(t('Name','Nome','名称'),h('input',{type:'text','data-key-name':'',value:key?.name||''})),
+      ...order.map(id=>{
+        const item=leaves.get(id)
+        return h('label',{class:'check',key:id},[
+          h('input',{type:'checkbox','data-member':id,checked:key?.members.includes(id),disabled:!item?.eligible}),
+          ' '+(item?.name||t('Missing','Mancante','已缺失'))])
+      }),
+      h('div',{class:'row'},[
+        button('save-candidate',t('Apply','Applica','应用'),attrs),
+        key?button('del-candidate',t('Remove','Rimuovi','移除'),attrs,danger):null])
+    ])
+  }
+  return section(t('Alternate identifiers','Identificatori alternativi','备用标识符'),[...keys.map(edit),edit()],keys.length)
+}
 function foreignKeys(e:Entity,f:Helpers){
   const list=f.fkEntries(e),choices=f.fkCandidates(e)
   if(__EXAM__&&!list.length&&!choices.length)return null
@@ -49,36 +180,79 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
   const attrs={'data-owner':base.owner,'data-owner-id':base.ownerId,'data-attr-id':a.id}
   const binding=(f:string,c=child)=>({t:c?'child':'attr',...base,childId:c?.id,f})
   const composite=!child&&!!a.children?.length
-  const disabled=!__EXAM__&&!owner.attributes.some(other=>other.id!==a.id&&other.key)
-  const card=d.nocard?'none':d.multi?d.min===1?'multi1':'multi0':'opt'
+  const card=d.max!==undefined?'range':d.nocard?'none':d.multi?d.min===1?'multi1':'multi0':'opt'
   const controls:VNodeChild[]=[
     h('div',{class:'insp-actions',style:'margin-bottom:10px'},[button('attr-close',t('← Back to attributes','← Torna agli attributi','← 返回属性列表'))]),
     field(t('Name','Nome','名称'),input(binding('name'),d.name)),
     composite?null:field(t('Type','Tipo','类型'),options(types.map(v=>[v,v==='AUTO'?t('AUTO (infer type)','AUTO (tipo automatico)','AUTO（自动推断）'):v]),d.type||'AUTO',bind(binding('type')))),
     hint(child?t('Attribute “','Attributo «','属于属性「')+a.name+t('” · ','» · ','」 · ')+owner.name:
       (kind==='entity'?t('Entity · ','Entità · ','实体 · '):t('Relationship · ','Relazione · ','关系 · '))+owner.name),
-    field(t('Cardinality','Cardinalità','基数'),options([['none',t('Required (1,1)','Obbligatorio (1,1)','普通必填 (1,1)')],['opt',t('Optional (0,1)','Facoltativo (0,1)','可选单值 (0,1)')],['multi0',t('Optional, multiple (0,N)','Multiplo facoltativo (0,N)','多值可选 (0,N)')],['multi1',t('Required, multiple (1,N)','Multiplo obbligatorio (1,N)','多值必填 (1,N)')]],card,
+    field(t('Cardinality','Cardinalità','基数'),options([['none',t('Required (1,1)','Obbligatorio (1,1)','普通必填 (1,1)')],['opt',t('Optional (0,1)','Facoltativo (0,1)','可选单值 (0,1)')],['multi0',t('Optional, multiple (0,N)','Multiplo facoltativo (0,N)','多值可选 (0,N)')],['multi1',t('Required, multiple (1,N)','Multiplo obbligatorio (1,N)','多值必填 (1,N)')],...(d.max!==undefined?[['range','('+d.min+','+d.max+')'] as Choice]:[])],card,
       {...attrs,'data-attr-id':d.id,'data-act':'attr-card'}))
   ]
-  if(child){
-    controls.push(check(t('Part of a composite primary key','Parte di una chiave primaria composta','作为复合主键的一部分'),binding('key'),child.key,disabled))
-    if(!__EXAM__)controls.push(advice(disabled?t('Set a key attribute first to include a subattribute in the composite key.','Imposta prima un attributo chiave per includere un sottoattributo nella chiave composta.','先在实体里设置一个主键属性，子属性才能加入复合键。'):t('Combines with other key attributes to form a composite key.','Forma una chiave composta con gli altri attributi chiave.','和其它主键属性一起组成复合键。')))
-    const branch={...attrs,'data-attr-id':child.id,'data-nk':kind,'data-nid':owner.id}
-    if(child.children?.length)controls.push(h('div',{class:'attr-children'},child.children.map(c=>
-      button('sel-child',c.name,{...branch,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')}))))
-    controls.push(actions(button('add-child',t('+ Add subattribute','+ Aggiungi sottoattributo','＋ 添加子属性'),branch),button('del-child',t('Delete subattribute','Elimina sottoattributo','删除子属性'),{...attrs,'data-child-id':child.id},danger)))
-    return section(t('Subattribute','Sottoattributo','子属性'),controls,child.key?t('Composite key member','Parte della chiave composta','复合主键成员'):t('Standard','Normale','普通'))
+  controls.push(rangeEditor(t,d.nocard?1:d.min||0,d.max||(d.multi?'N':'1'),{'data-attr-id':d.id}))
+  if(!d.children?.length){
+    const derivedSources=fields(owner.attributes).filter(f=>f.id!==d.id&&!f.children?.length)
+    controls.push(h('details',{class:'nk-derived-box','data-derived':''},[
+      h('summary',t('Derived attribute','Attributo derivato','派生属性')+(d.derived?' ƒ':'')),
+      h('div',{class:'nk-derived-body',style:'display:grid;gap:8px;margin-top:8px'},[
+        field(t('Expression (documentation only)','Espressione (solo descrizione)','表达式（仅说明）'),h('input',{'data-formula':'',value:d.derived?.expression||''})),
+        h('div',{class:'nk-derived-flag'},[
+          h('label',{class:'check'},[h('input',{type:'checkbox','data-stored':'',checked:!!d.derived?.stored}),' '+t('Store physically','Memorizza fisicamente','物理存储')])
+        ]),
+        h('div',{class:'nk-derived-sources',style:'display:grid;gap:6px'},[
+          h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('Source fields','Campi di origine','来源字段')),
+          derivedSources.length
+            ? h('div',{class:'nk-derived-list',style:'display:grid;gap:6px'},derivedSources.map(f=>h('label',{class:'check',key:f.id},[
+                h('input',{type:'checkbox','data-source':f.id,checked:!!d.derived?.sources.includes(f.id)}),' '+f.name])))
+            : hint(t('Add another leaf attribute to select as a source.','Aggiungi un altro attributo foglia come origine.','请先添加其它叶子属性作为来源字段。'))
+        ]),
+        actions(
+          button('derive-field',t('Apply','Applica','应用'),{'data-owner-id':owner.id,'data-attr-id':d.id}),
+          d.derived?button('clear-derivation',t('Clear','Rimuovi','移除'),{'data-attr-id':d.id}):null
+        )
+      ])
+    ]))
   }
-  if(!composite)controls.push(check(owner.weak?t('Partial key (weak entity)','Chiave parziale (entità debole)','部分键（弱实体标识）'):t('Primary key / identifier','Chiave primaria / identificatore','主键 / 标识属性'),binding('key'),a.key))
-  else if(!__EXAM__)controls.push(advice(t('Use subattributes as key components instead of their parent.','Usa i sottoattributi come componenti della chiave al posto del loro attributo composto.','有子属性的属性不能作主键；主键可由子属性组成。')))
-  if(!__EXAM__)controls.push(advice(t('A single key has a filled dot. A composite key connects hollow dots.','Una chiave semplice ha un punto pieno. Una chiave composta collega punti vuoti.','单主键为黑球；多主键为白球并连成复合键。')))
+  if(child){
+    if(kind==='entity'){
+      const reason=childKeyReason(owner,a,child)
+      controls.push(check(
+        owner.weak?t('Part of partial key (weak entity)','Parte della chiave parziale (entità debole)','作为部分键的一部分（弱实体）'):t('Primary key / composite key member','Chiave primaria / parte della chiave composta','主键 / 复合主键成员'),
+        binding('key'),child.key,!!reason
+      ))
+      if(!__EXAM__)controls.push(advice(reason||t('Subattributes of a composite attribute can form the primary key alone or combined with other key attributes.','I sottoattributi di un attributo composto possono formare la chiave primaria da soli o con altri attributi chiave.','复合属性的子属性可以单独或与其它主键属性一起构成实体主键。')))
+    }
+    const branch={...attrs,'data-attr-id':child.id,'data-nk':kind,'data-nid':owner.id}
+    if(child.children?.length){
+      controls.push(h('div',{class:'attr-children'},child.children.map(c=>
+        button('sel-child',c.name,{...branch,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')}))))
+      if(!child.multi)controls.push(actions(button('flatten-composite',t('Flatten composite…','Appiattisci composto…','展开复合属性…'),branch)))
+    }
+    controls.push(actions(button('add-child',t('+ Add subattribute','+ Aggiungi sottoattributo','＋ 添加子属性'),branch),button('del-child',t('Delete subattribute','Elimina sottoattributo','删除子属性'),{...attrs,'data-child-id':child.id},danger)))
+    return section(t('Subattribute','Sottoattributo','子属性'),controls,child.key?t('Key member','Parte chiave','主键成员'):t('Standard','Normale','普通'))
+  }
+  if(kind==='entity'&&a.multi)controls.push(actions(button('extract-multiple',t('Extract weak entity…','Estrai entità debole…','提取为弱实体…'),attrs)))
+  if(composite&&!a.multi)controls.push(actions(button('flatten-composite',t('Flatten composite…','Appiattisci composto…','展开复合属性…'),attrs)))
+  if(kind==='entity'){
+    if(!composite)controls.push(check(owner.weak?t('Partial key (weak entity)','Chiave parziale (entità debole)','部分键（弱实体标识）'):t('Primary key / identifier','Chiave primaria / identificatore','主键 / 标识属性'),binding('key'),a.key))
+    else if(!__EXAM__)controls.push(advice(t('Mark leaf subattributes as PK components instead of the composite parent.','Contrassegna i sottoattributi foglia come PK al posto dell’attributo composto.','复合属性本身不直接作主键；请勾选下方子属性的 PK 组成主键或复合键。')))
+    if(!__EXAM__)controls.push(advice(t('A single key has a filled dot. A composite key connects hollow dots.','Una chiave semplice ha un punto pieno. Una chiave composta collega punti vuoti.','单主键为黑球；多主键为白球并连成复合键。')))
+  }
   if(composite)controls.push(h('div',{class:'insp-title',style:'margin-top:14px'},t('Subattribute','Sottoattributo','子属性')),
-    h('div',{class:'attr-children'},a.children!.map(c=>h('div',{class:'attr-child-row',key:c.id},[
-      input(binding('name',c),c.name,t('Subattribute','Sottoattributo','子属性')),
-      h('label',{class:'check check--mini',title:'PK'},[h('input',{type:'checkbox',...bind(binding('key',c)),checked:!!c.key,disabled}),' PK']),
-      button('sel-child','›',{...attrs,'data-nk':kind,'data-nid':owner.id,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')},'icon-x'),
-      button('del-child','✕',{...attrs,'data-child-id':c.id,title:t('Delete subattribute','Elimina sottoattributo','删除子属性')},'icon-x')
-    ]))))
+    h('div',{class:'attr-children'},a.children!.map(c=>{
+      const reason=kind==='entity'?childKeyReason(owner,a,c):''
+      return h('div',{class:'attr-child-row',key:c.id},[
+        input(binding('name',c),c.name,t('Subattribute','Sottoattributo','子属性')),
+        kind==='entity'
+          ? h('label',{class:'check check--mini',title:reason||t('Include in primary key','Includi nella chiave primaria','加入主键 / 复合键')},[
+              h('input',{type:'checkbox',...bind(binding('key',c)),checked:!!c.key,disabled:!!reason}),' PK'
+            ])
+          : null,
+        button('sel-child','›',{...attrs,'data-nk':kind,'data-nid':owner.id,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')},'icon-x'),
+        button('del-child','✕',{...attrs,'data-child-id':c.id,title:t('Delete subattribute','Elimina sottoattributo','删除子属性')},'icon-x')
+      ])
+    })))
   controls.push(actions(button('add-child',t('+ Add subattribute','+ Aggiungi sottoattributo','＋ 添加子属性'),attrs),button('del-attr',t('Delete attribute','Elimina attributo','删除属性'),attrs,danger)))
   return section(t('Attributes','Attributi','属性'),controls,a.name)
 }
@@ -108,14 +282,16 @@ function participants(rel:Relation,choices:Choice[],linking:boolean){
           button('del-part','✕',{...attrs,'data-pid':p.id,title:t('Remove participant','Rimuovi partecipante','移除该端')},'icon-x')
         ]),
         h('div',{class:'participant-card'},[
-          h('label',[t('Minimum cardinality','Cardinalità minima','最小基数'),options(['0','1'],p.min,bind(by('min')))]),
-          h('label',[t('Maximum cardinality','Cardinalità massima','最大基数'),options(['1','N'],p.max,bind(by('max')))])
+          h('label',[t('Minimum cardinality','Cardinalità minima','最小基数'),options([...new Set(['0','1',String(p.min)])],p.min,bind(by('min')))]),
+          h('label',[t('Maximum cardinality','Cardinalità massima','最大基数'),options([...new Set(['1','N',p.max])],p.max,bind(by('max')))])
         ]),
+        rangeEditor(t,p.min,p.max,{'data-rel-id':rel.id,'data-pid':p.id}),
         h('label',{class:'participant-role'},[h('span',t('Role name','Nome del ruolo','角色名')),input(by('role'),p.role,t('Optional, useful for recursive relationships','Facoltativo, utile per relazioni ricorsive','可选，自反关系建议填写'))])
       ])
     }):[hint(t('No participants yet.','Nessuna entità partecipante.','还没有参与实体。'))]),
     actions(button('link-part',linking?t('Select an entity…','Seleziona un’entità…','正在链接…点击实体'):t('Link an entity','Collega entità','链接实体（添加参与端）'),attrs,'btn btn--sm '+(linking?'btn--on':'btn--primary')),
-      button('add-part',t('+ Add participant','+ Aggiungi partecipante','＋ 添加参与端'),attrs)),
+      button('add-part',t('+ Add participant','+ Aggiungi partecipante','＋ 添加参与端'),attrs),
+      rel.participants.length>=2?button('reify-relationship',t('Convert to associative entity…','Trasforma in entità associativa…','转换为关联实体…'),attrs):null),
     __EXAM__?null:advice(t('N means many. A minimum of 1 indicates total participation (double line).','N significa molti. Un minimo di 1 indica partecipazione totale (linea doppia).','参与端 (min,max)：N 表示多；min=1 为完全参与（双线）。'))
   ])
 }
@@ -124,10 +300,11 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     const prior=levels.get(panel)
     const same=prior?.owner===id&&!!panel.querySelector('.insp')
     const field=attr?.id
-    const down=field&&(!same||!prior?.field)
-    const back=same&&prior?.field&&!field
+    const down=Boolean(field&&(!same||!prior?.field))
+    const back=Boolean(same&&prior?.field&&!field)
     const top=down&&same?panel.scrollTop:same&&prior?prior.top:0
-    const finish=down||back?null:rearrange(panel,'data-attr-id')
+    // Only animate list reordering in the attribute list view; detail controls share data-attr-id.
+    const finish=!field&&!prior?.field&&!down&&!back?rearrange(panel,'data-attr-id'):null
     renderControls(panel,key,children)
     levels.set(panel,{owner:id,field,top})
     finish?.()
@@ -175,7 +352,7 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     if(entity){
       const ids=names(),parent=m.isas.find(i=>i.childIds.includes(id)),group=m.isas.find(i=>i.parentId===id)
       const linking=link==='isa'
-      children.push(attributes(owner,kind,t('Select a dot to edit or use + Attribute to add one.','Seleziona un punto per modificarlo o usa + Attributo per aggiungerne uno.','点小球可编辑；用上方「＋ 属性」新增。')),foreignKeys(owner as Entity,helpers),
+      children.push(attributes(owner,kind,t('Select a dot to edit or use + Attribute to add one.','Seleziona un punto per modificarlo o usa + Attributo per aggiungerne uno.','点小球可编辑；用上方「＋ 属性」新增。')),identifiers(owner as Entity),foreignKeys(owner as Entity,helpers),
         section(t('ISA generalization','Generalizzazione ISA','ISA 泛化'),[
           button('link-isa',linking?t('Select another entity…','Seleziona un’altra entità…','正在链接…点击另一个实体'):t('Link entity (ISA)','Collega entità (ISA)','链接实体（连成 ISA）'),{'data-id':id},'btn btn--sm btn--block '+(linking?'btn--on':'btn--primary')),
           group?kv(t('Child entities','Entità figlie','子实体'),group.childIds.map(i=>ids.get(i)||t('(deleted)','(eliminato)','（已删除）')).join(t(', ',', ','、'))):null,
@@ -183,21 +360,64 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
           (linking?hint:advice)(linking?t('Select the parent of ','Seleziona il padre di ','选择父实体 · ')+owner.name:t('Choose Link entity, then select the parent on the canvas.','Scegli Collega entità, poi seleziona il padre sulla tela.','点按钮后再点另一个实体，当前实体将继承对方（对方为父实体）。'))
         ]))
       const links=m.relationships.flatMap(r=>r.participants.filter(p=>p.entityId===id).map(p=>kv(r.name,'('+p.min+','+p.max+')')))
-      children.push(section(t('Relationships','Relazioni','参与的关系'),links,links.length))
+      children.push(section(t('Relationships','Relazioni','参与的关系'),links,links.length),constraintsPanel(m,id))
     }else{
-      children.push(participants(rel,choices(),link==='part'),attributes(rel,kind,__EXAM__?undefined:helpers.cardHint?.(rel)))
+      children.push(participants(rel,choices(),link==='part'),attributes(rel,kind,__EXAM__?undefined:helpers.cardHint?.(rel)),constraintsPanel(m,id))
     }
   }else if(kind==='isa'){
     const isa=m.isas.find(i=>i.id===id)
     if(!isa)return show(host,key,[hint(t('(deleted)','(eliminato)','（已删除）'))])
     const ids=names()
+    const activeStrategy:IsaStrategy=isa.strategy==='single-table'||isa.strategy==='concrete-subtypes'?isa.strategy:'parent-child'
+    const draftStrategy:IsaStrategy=helpers.isaDraftStrategy?.(id)||activeStrategy
+    const analysis=!__EXAM__&&helpers.analyzeIsaStrategy?helpers.analyzeIsaStrategy(m,isa,draftStrategy,t):null
+    const strategyChoices:Choice[]=[
+      ['parent-child',t('Parent + child tables (default)','Tabella padre + figlie (predefinita)','父表 + 子表（一表一类，默认）')],
+      ['single-table',t('Single table (merge into parent)','Tabella unica (accorpa nel padre)','单表映射（合并入父表）')],
+      ['concrete-subtypes',t('Concrete subtypes (drop parent)','Sottotipi concreti (rimuovi padre)','下沉到具体子表（移除父表）')]
+    ]
+    const strategyLabel=(s:IsaStrategy)=>s==='single-table'?t('Single table','Tabella unica','单表映射'):s==='concrete-subtypes'?t('Concrete subtypes','Sottotipi concreti','具体子表'):t('Parent + child','Padre + figlie','父表 + 子表')
+    const statusText=analysis?(analysis.applicable?(analysis.severity==='warn'?t('Applicable with notes','Applicabile con avvisi','适用（有提示）'):t('Applicable','Applicabile','适用')):t('Not recommended','Non consigliata','不推荐')):''
+    const levelAttr=analysis?(analysis.severity==='err'?'error':analysis.severity==='warn'?'warning':'ok'):'ok'
     children.push(section(t('ISA generalization','Generalizzazione ISA','ISA 泛化'),[
       field(t('Parent entity','Entità padre','父实体'),options([['',t('— Not set —','— Non impostata —','— 未设置 —')],...choices()],isa.parentId??'',bind({t:'isa',id,f:'parentId'}))),
       field(t('Generalization type','Tipo di generalizzazione','泛化类别'),options([['t,e',t('Total · Exclusive (t, e)','Totale · Esclusiva (t, e)','全参与 · 排他（t, e）')],['t,o',t('Total · Overlapping (t, o)','Totale · Sovrapposta (t, o)','全参与 · 重叠（t, o）')],['p,e',t('Partial · Exclusive (p, e)','Parziale · Esclusiva (p, e)','部分参与 · 排他（p, e）')],['p,o',t('Partial · Overlapping (p, o)','Parziale · Sovrapposta (p, o)','部分参与 · 重叠（p, o）')]],
         (isa.totality||'t')+','+(isa.exclusivity||'e'),bind({t:'isa',id,f:'preset'}))),
       advice(t('Select the constraint on the line. Total requires at least one subtype. Exclusive permits at most one.','Seleziona il vincolo sulla linea. Totale richiede almeno un sottotipo. Esclusiva ne consente al massimo uno.','约束显示在连接线上，点击也可选中。全参与＝每个父实体实例必须有子实体；排他＝只能属于一个子实体。'))
-    ]),section(t('Child entities','Entità figlie','子实体'),isa.childIds.length?isa.childIds.map(cid=>kv(ids.get(cid)||t('(deleted)','(eliminato)','（已删除）'),
-      button('del-isa-child','✕',{'data-isa-id':id,'data-child-id':cid},'icon-x'))):[hint(t('No child entities yet.','Nessuna entità figlia.','还没有子实体。'))],isa.childIds.length))
+    ]),
+    !__EXAM__&&analysis?section(t('Translation strategy','Strategia di traduzione','映射策略'),[
+      h('div',{class:'nk-isa-strategy',style:'display:grid;gap:8px'},[
+        field(t('Strategy','Strategia','映射方案'),options(strategyChoices,draftStrategy,{'data-act':'preview-isa-strategy','data-isa-id':id})),
+        h('div',{class:'nk-isa-status',style:'display:flex;align-items:center;gap:6px;flex-wrap:wrap'},[
+          h('span',{class:'badge nk-isa-badge','data-level':levelAttr},statusText),
+          draftStrategy!==activeStrategy?h('span',{class:'hint'},t('Pending apply','Da applicare','待应用')):null
+        ]),
+        analysis.warnings.length?h('div',{class:'nk-isa-warnings',style:'display:grid;gap:6px'},analysis.warnings.map(w=>h('div',{class:analysis.severity==='err'?'err-note':'warn-note'},w))):null,
+        h('details',{class:'nk-isa-preview','data-isa-preview':''},[
+          h('summary',t('Live strategy preview','Anteprima strategia','实时策略预览')+' ('+(analysis.tableDelta>=0?'+':'')+analysis.tableDelta+' '+t('tables','tabelle','表')+')'),
+          h('div',{class:'nk-isa-preview-body',style:'display:grid;gap:8px;margin-top:8px'},[
+            h('div',{class:'hint'},analysis.summary),
+            kv(t('Table delta','Variazione tabelle','表数量变化'),(analysis.tableDelta>=0?'+':'')+analysis.tableDelta+(analysis.resultingTables.length?' · '+analysis.resultingTables.join(', '):'')),
+            analysis.removedTables.length?kv(t('Removed tables','Tabelle rimosse','移除的表'),analysis.removedTables.join(', ')):null,
+            kv(t('Added columns','Colonne aggiunte','新增/下沉列'),analysis.addedColumns.length?analysis.addedColumns.join(', '):t('None','Nessuna','无')),
+            analysis.pkFkChanges.length?h('div',{class:'nk-isa-list',style:'display:grid;gap:4px'},[
+              h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('PK / FK changes','Modifiche PK / FK','PK / FK 变化')),
+              ...analysis.pkFkChanges.map(line=>h('div',{class:'hint'},line))
+            ]):null,
+            kv(t('NULL risk','Rischio NULL','NULL 风险'),analysis.nullRisk),
+            kv(t('Redundancy','Ridondanza','数据冗余'),analysis.redundancyRisk),
+            analysis.unpreservedConstraints.length?h('div',{class:'nk-isa-list',style:'display:grid;gap:4px'},[
+              h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('Unpreserved constraints','Vincoli non garantiti','未自动保留的约束')),
+              ...analysis.unpreservedConstraints.map(line=>h('div',{class:'hint'},line))
+            ]):null
+          ])
+        ]),
+        actions(button('apply-isa-strategy',t('Apply strategy','Applica strategia','应用映射策略'),{'data-isa-id':id},'btn btn--sm '+(draftStrategy!==activeStrategy?'btn--primary':'')))
+      ])
+    ],strategyLabel(activeStrategy)):null,
+    section(t('Child entities','Entità figlie','子实体'),isa.childIds.length?isa.childIds.map(cid=>kv(ids.get(cid)||t('(deleted)','(eliminato)','（已删除）'),
+      button('del-isa-child','✕',{'data-isa-id':id,'data-child-id':cid},'icon-x'))):[hint(t('No child entities yet.','Nessuna entità figlia.','还没有子实体。'))],isa.childIds.length),
+    constraintsPanel(m,id))
   }else return show(host,key,[hint(t('(deleted)','(eliminato)','（已删除）'))])
   const title=owner?.name??m.isas.find(v=>v.id===id)?.name??'ISA'
   children.unshift(h('div',{class:'nk-inspector-head'},[h('strong',{'data-i18n-skip':'',title},title),actions(button('locate',t('Center','Centra','居中显示'),nodeData),

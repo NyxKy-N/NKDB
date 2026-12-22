@@ -6,7 +6,7 @@ import {reportExtras} from './report-extras'
 import {mountPreferences} from './preferences'
 
 type Key='projects'|'report'
-type Services=Pick<ProjectHooks,'id'|'t'|'list'|'current'|'file'|'meta'|'open'|'set'|'pack'|'snapshot'>
+type Services=Pick<ProjectHooks,'id'|'t'|'list'|'current'|'file'|'meta'|'canLeave'|'navigate'|'open'|'set'|'pack'|'snapshot'>
 declare const WS:Services & ReportHooks['WS'] & {
   modules:Record<Key,()=>string>,json:ReportHooks['json'],save:ReportHooks['save'],load:(url:string)=>Promise<unknown>,
   get:((key:'er')=>{model:Model}|null)&((key:string)=>Record<string,string>),
@@ -62,7 +62,7 @@ const pickER=()=>pick('.er,.json,.nkdb,.deepdb',file=>importReport(file))
 function show(page:Page,key:Key,docker:boolean){
   const {id,list,current,modules,file,meta,open,create,set,json,pack,snapshot,get,save}=WS
   if(key==='projects')return mountProjects(page,docker,{
-    id,t,list,current,modules,file,meta,open,create,set,json,pack,snapshot,
+    id,t,list,current,modules,file,meta,open,canLeave:WS.canLeave,navigate:WS.navigate,create,set,json,pack,snapshot,
     toast,fail,pick,pickER,reportFrom:importReport,dl,go,desktop:'deepdbDesktop' in window
   })
   return report({

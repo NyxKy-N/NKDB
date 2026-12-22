@@ -64,7 +64,7 @@ with sync_playwright() as pw:
         do{
           await frame()
           if(performance.now()>until)throw Error('route '+key)
-        }while(document.body.dataset.route!==key.split('/').pop())
+        }while(document.body.dataset.route!==(key==='about'?'changelog':key.split('/').pop()))
       }
     }""")
     p.wait_for_timeout(650)

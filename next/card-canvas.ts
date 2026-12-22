@@ -1,8 +1,13 @@
 type View={x:number,y:number,s:number}
-type Shape={x:number,y:number,w:number,h:number,bg:string,r:number,line:string,width:number,
-            top?:string,bottom?:string,dash:boolean}
+type Radii=[number,number,number,number]
+type Shape={x:number,y:number,w:number,h:number,bg:string,r:Radii,line:string,width:number,
+            top?:string,bottom?:string,dash:boolean,clip?:boolean}
 type TextRun={x:number,y:number,w:number,text:string,font:string,color:string}
 type Card={x:number,y:number,w:number,h:number,boxes:Shape[],runs:TextRun[]}
+
+function cornerRadius(val:string,w:number,h:number){
+  return val.includes('%')?Math.min(w,h)/2:parseFloat(val)||0
+}
 
 // Capture layout once per changed Vue card. Keep its original DOM for
 // accessibility, hit testing, drag, text editing, and rich/multiline content.
@@ -18,13 +23,19 @@ function measure(node:HTMLElement,s:number):Card|undefined{
     if(style.backgroundImage!=='none'||style.visibility!=='visible'||style.textDecorationLine!=='none')return
     const width=parseFloat(style.borderLeftWidth)
     const w=rect.width/s,h=rect.height/s
-    const r=style.borderTopLeftRadius.includes('%')?Math.min(w,h)/2:parseFloat(style.borderTopLeftRadius)
+    const r:Radii=[
+      cornerRadius(style.borderTopLeftRadius,w,h),
+      cornerRadius(style.borderTopRightRadius,w,h),
+      cornerRadius(style.borderBottomRightRadius,w,h),
+      cornerRadius(style.borderBottomLeftRadius,w,h)
+    ]
+    const clip=style.overflow==='hidden'||style.overflow==='clip'||style.overflowX==='hidden'||style.overflowX==='clip'
     if(width||style.backgroundColor!=='rgba(0, 0, 0, 0)'||parseFloat(style.borderTopWidth)||parseFloat(style.borderBottomWidth)){
       boxes.push({x:(rect.left-origin.left)/s,y:(rect.top-origin.top)/s,w,h,r,
         bg:style.backgroundColor,width,line:style.borderLeftColor,
         top:!width&&parseFloat(style.borderTopWidth)?style.borderTopColor:undefined,
         bottom:!width&&parseFloat(style.borderBottomWidth)?style.borderBottomColor:undefined,
-        dash:style.borderTopStyle==='dashed'||style.borderLeftStyle==='dashed'})
+        dash:style.borderTopStyle==='dashed'||style.borderLeftStyle==='dashed',clip})
     }
     for(const text of item.childNodes){
       if(text.nodeType!==Node.TEXT_NODE||!text.nodeValue?.trim())continue
@@ -32,8 +43,10 @@ function measure(node:HTMLElement,s:number):Card|undefined{
       const bounds=range.getClientRects()
       if(bounds.length!==1||bounds[0].width>rect.width+1)return
       const line=bounds[0]
+      const raw=text.nodeValue
+      const label=style.textTransform==='uppercase'?raw.toUpperCase():style.textTransform==='lowercase'?raw.toLowerCase():raw
       runs.push({x:(line.left-origin.left)/s,y:(line.top+line.height/2-origin.top)/s,w:line.width/s,
-        text:text.nodeValue,font:style.fontWeight+' '+style.fontSize+' '+style.fontFamily,color:style.color})
+        text:label,font:style.fontWeight+' '+style.fontSize+' '+style.fontFamily,color:style.color})
     }
   }
   return {x:parseFloat(node.style.left)||0,y:parseFloat(node.style.top)||0,w:origin.width/s,h:origin.height/s,boxes,runs}
@@ -41,7 +54,9 @@ function measure(node:HTMLElement,s:number):Card|undefined{
 function paint(ctx:CanvasRenderingContext2D,card:Card){
   ctx.save()
   ctx.translate(card.x,card.y)
-  for(const box of card.boxes){
+  const clipIdx=card.boxes.findIndex(b=>b.clip&&b.r.some(v=>v>0))
+  const outer=clipIdx>=0?card.boxes[clipIdx]:undefined
+  function drawBox(box:Shape){
     const {x,y,w,h,r,bg,line,width,top,bottom}=box
     const d=width/2
     ctx.beginPath()
@@ -57,11 +72,34 @@ function paint(ctx:CanvasRenderingContext2D,card:Card){
       ctx.moveTo(x,yy);ctx.lineTo(x+w,yy);ctx.stroke()
     }
   }
+  for(let i=0;i<(outer?clipIdx:0);i++)drawBox(card.boxes[i])
+  if(outer){
+    const d=outer.width/2
+    ctx.beginPath()
+    ctx.roundRect(outer.x+d,outer.y+d,outer.w-outer.width,outer.h-outer.width,outer.r)
+    ctx.fillStyle=outer.bg
+    ctx.fill()
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(outer.x+d,outer.y+d,outer.w-outer.width,outer.h-outer.width,outer.r)
+    ctx.clip()
+  }
+  for(let i=outer?clipIdx+1:0;i<card.boxes.length;i++)drawBox(card.boxes[i])
   ctx.textBaseline='middle'
   for(const {text,x,y,w,font,color} of card.runs){
     ctx.fillStyle=color
     ctx.font=font
     ctx.fillText(text,x,y,w)
+  }
+  if(outer){
+    ctx.restore()
+    if(outer.width){
+      const d=outer.width/2
+      ctx.setLineDash(outer.dash?[3,3]:[])
+      ctx.beginPath()
+      ctx.roundRect(outer.x+d,outer.y+d,outer.w-outer.width,outer.h-outer.width,outer.r)
+      ctx.strokeStyle=outer.line;ctx.lineWidth=outer.width;ctx.stroke()
+    }
   }
   ctx.restore()
 }
@@ -85,7 +123,8 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   }
   function draw(){
     const w=host.clientWidth,h=host.clientHeight
-    if(!w||!h)return reveal()
+    // Keep readable document cards in a single text renderer across hover.
+    if(!w||!h||(nodes.id==='noerNodes'&&(nodes.childElementCount<=80||view().s>=.55)))return reveal()
     const {x,y,s}=view(),ratio=Math.min(devicePixelRatio,2,4096/w,4096/h)
     const a=Math.ceil(w*ratio),b=Math.ceil(h*ratio)
     if(sheet.width!==a||sheet.height!==b){

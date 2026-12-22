@@ -128,7 +128,7 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
     const host=workspace?slot:document.querySelector('.app-header')
     if(host&&button.parentNode!==host){
       if(workspace)host.append(status,button)
-      else host.querySelector('#wsGo')?.after(status,button)
+      else host.querySelector('.header-right')?.before(status,button)
     }
     button.disabled=busy()
     if(caption.textContent!==label)caption.textContent=label

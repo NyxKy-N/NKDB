@@ -226,7 +226,7 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
     const rows=WS.workspaceProjects()
     const matches=rows.filter(p=>picked.has(p.id)&&!p.deleted)
     render(h('div',{class:'ws-row'},[
-      h('button',{class:'nk-space-trigger',type:'button',onClick:safe(browse),'aria-haspopup':'dialog'},current?.name||'—'),
+      h('button',{class:'nk-space-trigger',type:'button',onClick:safe(browse),'aria-haspopup':'dialog'},[h('span',{class:'nk-glyph nk-device','aria-hidden':'true'}),current?.name||'—']),
       h('label',[h('input',{type:'checkbox',checked:WS.autoSaveEnabled(),onChange:async(e:Event)=>{
         const el=e.target as HTMLInputElement
         try{

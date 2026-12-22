@@ -174,7 +174,7 @@ const cache:Record<string,HTMLElement>={}
     const min=split?300:left?224:280;
     const max=()=>split?Math.max(min,body.clientWidth-390):Math.min(left?480:560,Math.max(min,Math.floor(window.innerWidth*.35)));
     const clamp=(n:number)=>Math.max(min,Math.min(max(),Math.round(n)));
-    const defaults=()=>split?body.clientWidth*.42:left?224:356;
+    const defaults=()=>split?Math.min(390,Math.max(300,Math.round(body.clientWidth*.28))):left?224:356;
     let drag:{x:number,id:number,width:number}|null=null;
     function draw(width:number){
       const size=clamp(width);

@@ -34,7 +34,7 @@ function projectMenu(t:T){
     }},[
       h('a',{href:'#/'},t('Home','Home','首页')),
       h('button',{type:'button','data-project-settings':''},t('Settings','Impostazioni','设置')),
-      h('a',{href:'#/about'},t('About','Informazioni','关于')),
+      h('a',{href:'#/changelog'},t('Changelog','Cronologia versioni','更新日志')),
       h('div',{class:'nk-project-langs',role:'group','aria-label':t('Language','Lingua','语言')},
         [['en','EN','English'],['zh','中','中文'],['it','IT','Italiano']].map(([lang,text,title])=>
           h('button',{type:'button',lang,title,'aria-label':title,'data-set-lang':lang,
@@ -71,12 +71,12 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
     })
   }
   const row=(...body:VNodeChild[])=>h('div',{class:'ws-row'},body)
-  const button=(act:string,label:string,primary=false)=>h('button',{'data-do':act,class:primary?'primary':''},label)
+  const button=(act:string,label:string,primary=false)=>h('button',{'data-do':act,class:primary?'primary':''},act==='new'?[h('span',{class:'nk-glyph nk-project-plus','aria-hidden':'true'}),label]:label)
   const fold=(title:string,content:VNodeChild[])=>h('details',{class:'ws-fold'},[h('summary',title),...content])
   const trash=t('Trash','Cestino','回收站')
   render(h(Fragment,null,[
     h('div',{class:'ws-row nk-project-actions'},[
-      button('new','＋ '+t('New project','Nuovo progetto','新建项目')),
+      button('new',t('New project','Nuovo progetto','新建项目')),
       __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
       button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告')),

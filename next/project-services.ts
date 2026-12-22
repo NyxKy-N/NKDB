@@ -406,7 +406,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       forks.set(k,{id:copy,content:next,raw:saved});
       return true;
     }
-    return {open,create,conflict}
+    return {open,create,conflict,canLeave,navigate}
   }
   return {controller,purge,restore:replaceVersion,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}
 }

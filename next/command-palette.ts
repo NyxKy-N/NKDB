@@ -133,6 +133,18 @@ export function commands(t:Translate,entries:Command[],fail:(e:unknown)=>void){
       e.preventDefault();previous=pos;sub=shown[pos];draw()
     }
   }
+  // Backdrop events target the dialog itself. Keep padding and scrollbar clicks local.
+  const outside=(e:PointerEvent)=>{
+    const r=d.getBoundingClientRect()
+    return e.target===d&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)
+  }
+  let backdrop:number|undefined
+  d.onpointerdown=e=>{backdrop=outside(e)&&e.button===0?e.pointerId:undefined}
+  d.onpointerup=e=>{
+    if(backdrop===e.pointerId&&outside(e))closeDialog(d)
+    backdrop=undefined
+  }
+  d.onpointercancel=()=>{backdrop=undefined}
   d.onclose=()=>{stopEffect(results);d.remove()}
   draw();document.body.append(d);showDialog(d,undefined,undefined,true);highlight(0,false);reveal(10)
 }

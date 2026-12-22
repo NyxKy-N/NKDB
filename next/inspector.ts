@@ -17,7 +17,7 @@ function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boo
   const fieldTypes:Choice[]=types.map(item=>[item.id,item.label])
   const foreign:Choice[]=[['',t("(select one)","(seleziona)","（请选择）")]]
   for(const item of items)if(item.id!==cid)foreign.push([item.id,item.name])
-  function row(parent:DocField,child?:DocField):VNode{
+  function row(parent:DocField,child?:DocField,depth=0):VNode{
     const f=child||parent,fid=parent.id
     const selected=sel?.fid===fid&&(child?child.id===sel.chid:!sel.chid)
     const key=(k:string)=>({t:child?'child':'field',cid,fid,chid:child?.id,k})
@@ -32,10 +32,10 @@ function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boo
         child?null:check(t("Unique","Univoco","唯一"),key('unique'),f.unique),
         child?null:check(t("Primary key","Chiave","主键"),key('key'),f.key)
       ]),
-      !child&&f.type==='ref'?field(t("Referenced collection","Collezione referenziata","引用集合"),options(foreign,f.ref,bind(key('ref')))):null,
-      !child&&f.type==='array'?field(t("Array element type","Tipo degli elementi dell'array","数组元素类型"),options(arrayTypes,f.itemType||arrayTypes[0],bind(key('itemType')))):null,
-      !child&&nested(f)?h('div',{class:'attr-children'},[
-        ...(f.children||[]).map(d=>row(f,d)),
+      (f.type==='ref'||f.type==='array'&&f.itemType==='ref')?field(t("Referenced collection","Collezione referenziata","引用集合"),options(foreign,f.ref,bind(key('ref')))):null,
+      f.type==='array'?field(t("Array element type","Tipo degli elementi dell'array","数组元素类型"),options(arrayTypes,f.itemType||arrayTypes[0],bind(key('itemType')))):null,
+      depth<32&&nested(f)?h('div',{class:'attr-children',style:depth>1?{marginInlineStart:'0',paddingInlineStart:'2px'}:undefined},[
+        ...(f.children||[]).map(d=>row(parent,d,depth+1)),
         button('add-child',t("＋ Nested field","＋ Campo annidato","＋ 嵌套字段"),{'data-col':cid,'data-fid':fid})
       ]):null
     ])
@@ -43,13 +43,13 @@ function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boo
   const sources=refs.filter(r=>r.target===cid)
   const finish=rearrange(host,'data-list-field')
   show(host,cid,[
-    section(t("Collection","Collezione Collection","集合 Collection"),[
+    section(t("Collection","Collezione","集合"),[
       field(t("Collection name","Nome della collezione","集合名"),input({t:'collection',cid,k:'name'},c.name)),
       actions(button('add-field',t("＋ Field","＋ Campo","＋ 字段"),{'data-col':cid}),button('locate',t("Locate","Vai all'elemento","定位"),{'data-id':cid}),button('del-col',t("Delete collection","Elimina collezione","删除集合"),{'data-id':cid},danger))
     ]),
     section(t("Field","Campo","字段"),c.fields.length?c.fields.map(f=>row(f)):[hint(t("No fields yet; click 「＋ Field」 to add one.","Nessun campo: fai clic su 「＋ Campo」 per aggiungerne uno.","还没有字段，点「＋ 字段」添加。"))],c.fields.length),
     sources.length?section(t('Referenced by','Riferimenti in entrata','被引用'),[
-      hint(sources.map(r=>(byId.get(r.cid)?.name||'?')+'.'+r.name).join('、'))
+      hint(sources.map(r=>(byId.get(r.cid)?.name||'?')+'.'+r.name).join(t(', ',', ','、')))
     ],sources.length):null
   ])
   finish()
@@ -102,7 +102,7 @@ function inspectSource(host:HTMLElement,model:{entities:Source[],relationships:S
       const parts=(item.participants||[]).map(p=>h('span',{class:'tr-src-attr'},(entities.get(p.entityId)||'?')+'('+p.min+','+p.max+')'))
       if(rel&&!parts.length)parts.push(h('span',{class:'tr-dim'},t('no participants','nessun partecipante','无参与实体')))
       if(!rel&&!attrs.length)attrs.push(h('span',{class:'tr-dim'},t('no attributes','nessun attributo','无属性')))
-      return h('div',{class:'tr-src-block',key:item.id},[
+      return h('div',{class:['tr-src-block',rel?'is-rel':'is-ent'],key:item.id},[
         h('div',{class:'tr-src-head'},[h('span',{class:rel?'tr-src-kind rel':'tr-src-kind'},rel?t('Relationship','Associazione','关系'):t('Entity','Entità','实体')),h('b',item.name||'—')]),
         h('div',{class:'tr-src-attrs'},[...parts,...attrs])
       ])

@@ -239,7 +239,9 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     window.visualViewport?.addEventListener('scroll',schedule,{signal})
     document.addEventListener('scroll',schedule,{signal,capture:true,passive:true})
     function point(e:Event){
-      if(e.target instanceof Element)highlight(e.target.closest<HTMLElement>('button:enabled,a[href]')||undefined)
+      if(!(e.target instanceof Element))return
+      const item=e.target.closest<HTMLElement>('button:enabled,a[href]')||undefined
+      if(item!==hot)highlight(item)
     }
     d.addEventListener('focusin',()=>shell.classList.toggle('key-focus',trigger.matches(':focus-visible')),{signal})
     panel.addEventListener('pointerover',point,{signal})
@@ -303,24 +305,35 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       else open(d)
     }else if(current===d&&e.target.closest('button,a'))shut(!e.target.closest('[data-project-settings],[data-hdr-settings]'),d.matches('.nk-language'))
   },{capture:true,signal:scope})
+  let dwell=0
+  const stopDwell=()=>clearTimeout(dwell)
+  scope.addEventListener('abort',stopDwell,{once:true})
+  document.addEventListener('pointerdown',stopDwell,{signal:scope,capture:true})
+  document.addEventListener('keydown',stopDwell,{signal:scope,capture:true})
   document.addEventListener('pointerover',e=>{
     const d=host(e.target)
-    if(d===current&&d?.matches('.dd-file-menu'))clearTimeout(timer)
-    if(!d?.matches('.dd-file-menu')||current===d||e.pointerType!=='mouse'||innerWidth<=900)return
-    if(e.target instanceof Element&&e.target.closest('summary'))open(d,false)
+    if(d===current)clearTimeout(timer)
+    if(!d||current===d||e.pointerType!=='mouse'||innerWidth<=900||e.buttons)return
+    if(!(e.target instanceof Element&&e.target.closest('summary')))return
+    if(pinned&&current||!matchMedia('(hover:hover) and (pointer:fine)').matches)return
+    if(d.matches('.dd-file-menu'))return open(d,false)
+    stopDwell()
+    dwell=window.setTimeout(()=>{
+      if(!current&&d.isConnected&&d.querySelector('summary:hover')&&!document.querySelector('dialog[open],.modal-backdrop:not(:empty)'))open(d,false)
+    },310)
   },{signal:scope})
   let priorX=0,priorY=0
   document.addEventListener('pointermove',e=>{priorX=e.clientX;priorY=e.clientY},{signal:scope,passive:true})
   document.addEventListener('pointerout',e=>{
     if(current&&!pinned&&host(e.target)===current&&host(e.relatedTarget)!==current){
-      const rect=current.querySelector('.dd-file-pop')?.getBoundingClientRect()
+      const rect=current.querySelector('.dd-file-pop,.nk-fly')?.getBoundingClientRect()
       const dx=e.clientX-priorX,dy=e.clientY-priorY
       const time=rect&&dy?((dy>0?rect.top:rect.bottom)-e.clientY)/dy:-1
       const x=e.clientX+time*dx
       const aiming=rect&&time>=0&&x>rect.left-12&&x<rect.right+12
       const other=e.relatedTarget instanceof Element&&e.relatedTarget.closest('button,summary')
       clearTimeout(timer)
-      timer=window.setTimeout(()=>shut(),aiming?360:other?0:80)
+      timer=window.setTimeout(()=>shut(),aiming?360:other?100:195)
     }
   },{signal:scope})
   document.addEventListener('focusin',e=>{

@@ -1,4 +1,4 @@
-import {createApp, h, ref, render, Fragment} from 'vue'
+import {createApp, h, ref, reactive, shallowRef, onBeforeUpdate, onUpdated, render, Fragment, defineComponent} from 'vue'
 
 function mountZoom(host: HTMLElement, zoom: (scale:number)=>void) {
   const scale = ref(100)
@@ -27,7 +27,6 @@ import {sameSnapshot} from '../tools/collab/snapshot'
 Object.assign(window,{nkSameSnapshot:sameSnapshot})
 import './geometry'
 import './interaction'
-import './tables'
 import './records'
 import './nodes'
 import './inspector'
@@ -43,8 +42,7 @@ import './schema-export'
 
 import './models'
 import './board'
-import './studio'
 
-Object.assign(window,{nkVue:{createApp,h,ref,render,Fragment}})
+Object.assign(window,{nkVue:{createApp,h,ref,reactive,shallowRef,onBeforeUpdate,onUpdated,render,Fragment,defineComponent}})
 
 export type { mountZoom }

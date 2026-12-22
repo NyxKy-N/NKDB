@@ -132,19 +132,19 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
       get diamond(){mountContent(node);return item.diamond?.el as HTMLElement|undefined}}
   })
 }
-type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number}
+type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number,max?:string,derived?:unknown}
 function captions(name:string,card:string){
   return [h('span',{class:'er-attr-name'},name),card?h('span',{class:'er-attr-card'},card):null]
 }
 function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer=false){
   if(defer)return h('div',{key:Symbol(a.id),class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
     'data-nid':root,'data-owner-kind':kind})
-  const card=a.nocard?'':'('+(a.multi?String(a.min||0)+',N':'0,1')+')'
+  const card=a.nocard?'':'('+(a.max!==undefined?String(a.min||0)+','+a.max:a.multi?String(a.min||0)+',N':'0,1')+')'
   // A deferred marker owns an independent child root. Replace the anchor
   // on a later content change so Vue never diffs against untracked children.
   return h('div',{key:a.id,class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
     'data-owner-kind':kind,'data-owner-id':owner,'data-nid':root,'data-nk':rootKind,'data-dir':'up'},
-    captions(a.name,card))
+    captions((a.derived?'ƒ ':'')+a.name,card))
 }
 function fieldPages(host:HTMLElement,items:VNode[]){
   const pages:VNode[]=[]
@@ -212,14 +212,14 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
       h('div',{class:['noer-card',current&&!sel?.fid?'selected':'']},[
         h('div',{class:'noer-head','data-col':c.id,'data-head':'1'},[
           h('span',{class:'dot'}),h('span',{class:'nm','data-edit-name':c.id},c.name),
-          h('span',{class:'kind'},c.fields.length+t(' fields',' campi',' 个字段')+(count?' · '+count+t(' nested',' annidati',' 个嵌套'):''))
+          h('span',{class:'kind'},c.fields.length+(c.fields.length===1?t(' field',' campo',' 个字段'):t(' fields',' campi',' 个字段'))+(count?' · '+count+(count===1?t(' nested',' annidato',' 个嵌套'):t(' nested',' annidati',' 个嵌套')):''))
         ]),h('div',{class:'noer-fields'},rows)
       ])
     ])
   }))
 }
-type Table={id:string,name:string,attrs:{name:string,id:string,pk?:boolean,fk?:boolean}[]}
-function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefined,t:Translate,inputs?:Map<string,HTMLInputElement>){
+type Table={id:string,name:string,attrs:{name:string,id:string,pk?:boolean,fk?:boolean,_type?:string,_nn?:boolean,_uniq?:boolean,_fk?:{table:string,column:string}}[]}
+function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefined,t:Translate,inputs?:Map<string,HTMLInputElement>,showFds=false){
   if(!items.length){
     layer(host,[h('div',{class:'tr-empty tr-empty-editor'},[
       h('b',t('No tables yet','Nessuna tabella','暂无表')),
@@ -228,24 +228,35 @@ function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefin
     return ()=>{}
   }
   const fields=new Map<string,VNode>()
+  const detailed=host.hasAttribute("data-column-view")
   const keys:{box:VNode,line:VNode,first?:VNode,last?:VNode}[]=[]
   layer(host,items.map((item,i)=>{
     const linked=match(item.name)
-    const field=h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),spellcheck:false})
+    const field=h('input',{class:'tr-attr-input','data-attr-input':item.id,placeholder:t('+ Add attributes (comma-separated, Enter)','+ Aggiungi attributi separati da virgola, Invio','＋ 输入属性（逗号分隔，回车添加）'),spellcheck:false})
     fields.set(item.id,field)
-    const chips=item.attrs.map(a=>h('button',{key:a.id,type:'button',onVnodeMounted:fieldFeedback,class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','(FK)'):null]))
+    const chips=item.attrs.map(a=>h('button',{key:a.id,type:'button',onVnodeMounted:fieldFeedback,class:['tr-chip',a.pk?'pk':'',a.fk?'fk':'',a._uniq?'uq':''],'data-chip':a.id,'data-table':item.id},[a.name,a.fk?h('i','FK'):null,a._uniq&&!a.pk?h('i','UQ'):null]))
     const line=h('span',{class:'tr-pk-line'})
     const box=h('div',{class:'tr-chips','data-chips':item.id},[...chips,line])
     const pk=chips.filter((_,index)=>item.attrs[index].pk)
-    keys.push({box,line,first:pk[0],last:pk[pk.length-1]})
+    if(!detailed)keys.push({box,line,first:pk[0],last:pk[pk.length-1]})
     return h('div',{key:item.id,class:'tr-table','data-table':item.id},[
       h('div',{class:'tr-table-head'},[
         h('span',{class:'tr-table-idx'},i+1),
         h('input',{class:'tr-table-name','data-table-name':item.id,value:item.name,placeholder:t('Table name','Nome tabella','表名'),spellcheck:false}),
         linked?h('span',{class:'tr-match'},'= '+linked.name):null,
-        h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
+        showFds?h('button',{type:'button',class:'btn btn--sm tr-fds-btn','data-tr-fds':item.id},t('FDs / BCNF','FD / BCNF','依赖 / BCNF')):null,
+        h('button',{type:'button',class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
       ]),
-      h('div',{class:'tr-paren'},['(',box,field,')'])
+      detailed?h('div',{class:'nk-table-scroll'},[
+        h('table',{class:'nk-columns'},[
+          h('thead',[h('tr',[t('Column','Colonna','字段'),t('Type','Tipo','类型'),t('Constraints','Vincoli','约束'),t('Reference','Riferimento','引用')].map(label=>h('th',{scope:'col'},label)))]),
+          h('tbody',item.attrs.map((a,index)=>h('tr',{key:a.id},[
+            h('td',[chips[index]]),h('td',a._type||'AUTO'),
+            h('td',[a.pk?'PK':'',a._nn||a.pk?'NOT NULL':'',a._uniq?'UNIQUE':''].filter(Boolean).join(' · ')||'—'),
+            h('td',a.fk?(a._fk?.table&&a._fk.column?a._fk.table+'.'+a._fk.column:t('Unbound','Non collegata','未绑定')):'—')
+          ])))
+        ]),field
+      ]):h('div',{class:'tr-paren'},[box,field])
     ])
   }))
   if(inputs)for(const [id,field] of fields)if(field.el instanceof HTMLInputElement)inputs.set(id,field.el)
@@ -266,9 +277,13 @@ function tables(host:HTMLElement,items:Table[],match:(name:string)=>Node|undefin
     for(const apply of updates)apply()
   }
 }
-function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boolean},lines:{dim:boolean,t:string}[],names:string[]|null){
+function algebra(n:{id:string,kind:string},def:{sym:string,label:string,rel?:boolean},lines:{dim:boolean,t:string}[],names:string[]|null,t?:Translate){
+  const tr:Translate=t||((en,it,zh)=>{
+    const w=window as unknown as {WS?:{t?:Translate}}
+    return w.WS?.t?w.WS.t(en,it,zh):en
+  })
   return h('div',{class:'ra-node',key:n.id,'data-node':n.id},[n.kind==='slot'?
-    h('div',{class:'ra-slot'},['＋ 占位符',h('br'),'点击左侧操作填充']):
+    h('div',{class:'ra-slot'},[tr('＋ Placeholder','＋ Segnaposto','＋ 占位符'),h('br'),tr('Pick an operator on the left','Scegli un operatore a sinistra','点击左侧操作填充')]):
     h('div',{class:['ra-card',def.rel?'ra-rel':'']},[
       h('div',{class:'ra-sym'},[h('span',{class:'s'},def.sym),h('span',def.label)]),
       lines.length?h('div',{class:'ra-info'},lines.map(l=>h('div',{class:l.dim?'ln dim':'ln'},l.t))):null,

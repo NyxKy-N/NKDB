@@ -26,6 +26,11 @@ export function frame(el:HTMLElement,from:DOMRect,kind:string){
   stopFlip(el)
   const to=el.getBoundingClientRect()
   if(!to.width||!to.height)return
+  // The minimap already has its own rim, including in its circular state.
+  if(kind==='minimap'){
+    flip(el,from,to,kind+'-surface')
+    return
+  }
   const layer=document.createElement('i')
   layer.inert=true
   layer.ariaHidden='true'

@@ -36,9 +36,9 @@ export function cookieDrawer(t:Translate,language:()=>string,trigger?:HTMLElemen
       'Vuoi usare un cookie per ricordare la lingua per 180 giorni?',
       '允许使用 Cookie 记住你的语言 180 天吗？')
     details.textContent=t(
-      'No ads or tracking. Change your choice anytime in About.',
-      'Niente pubblicità o tracciamento. Puoi cambiare scelta in Informazioni.',
-      '不用于广告或追踪。可随时在「关于」中更改。')
+      'No ads or tracking. Change your choice anytime in Settings.',
+      'Niente pubblicità o tracciamento. Puoi cambiare scelta nelle Impostazioni.',
+      '不用于广告或追踪。可随时在「设置」中更改。')
     reject.textContent=t('Decline','Rifiuta','不允许')
     accept.textContent=t('Allow','Consenti','允许')
     const choice=cookieChoice()

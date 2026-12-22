@@ -1,3 +1,7 @@
+import {extraction,flattenComposite,reifyRelationship} from './er-extraction'
+import {derivationError} from './er-derivation'
+import {bounds} from './er-range'
+import {inspectKeys,keyMessage} from './er-identifiers'
 import {removeItem,confirmRemoval} from './removal'
 declare const WS:{t:import('./projects').Translate}
 declare const __EXAM__:boolean
@@ -9,7 +13,7 @@ type UI={
 }
 type IO={copy:(s:string)=>Promise<boolean>,download:(name:string,body:string,mime:string,feedback?:boolean)=>void}
 type Base={ui:UI,history:{reset:()=>void},canvasEl:HTMLElement,undo:Action,redo:Action,fitView:(scale?:number)=>void,refresh:(options?:{keepInspector:boolean})=>void}
-import type {Entity,Relation as Relationship,FK,Isa,Owner,Model as ERModel,State as ERState,Schema,Field} from './er-types'
+import type {Entity,Relation as Relationship,FK,Isa,IsaStrategy,IsaStrategyAnalysis,ConstraintKind,Owner,Model as ERModel,State as ERState,Schema,Field} from './er-types'
 type Item={id:string,name:string}
 type Services<K extends string>={[key in K]:Action}
 type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'addAttribute'|'addAttributeFromSelection'|'addChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
@@ -29,6 +33,10 @@ type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg
   findAttrById:(target:Entity,id:string)=>Item|null,keyAttrList:(target:Entity)=>Item[]
   fkIsIdentifying:(target:Entity,fk:FK)=>boolean,uid:(prefix:string)=>string
   inlineRename:(span:HTMLElement,old:string,apply:(v:string)=>void)=>void
+  analyzeIsaStrategy?:(m:ERModel,isa:Isa,strategy:IsaStrategy,t:import('./projects').Translate)=>IsaStrategyAnalysis
+  previewIsaStrategy?:(id:string,strategy:IsaStrategy)=>void
+  clearIsaDraft?:(id:string)=>void
+  isaDraftStrategy?:(id:string)=>IsaStrategy|undefined
 }
 type Cards=Base&Services<'save'|'open'|'exportJSON'|'importJSON'>&{zoomAt:(x:number,y:number,factor:number)=>void}
 type Location={cid:string,fid?:string|null,chid?:string|null}
@@ -47,7 +55,7 @@ type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addO
 }
 
 function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
-  if(!approved&&['del-fk','unlink-isa','del-part','del-isa-child','del-isa'].includes(act)){
+  if(!approved&&['del-candidate','del-constraint','del-fk','unlink-isa','del-part','del-isa-child','del-isa'].includes(act)){
     const model=services.state.model
     void removeItem(btn,()=>{if(model===services.state.model)er(act,btn,services,true)})
     return
@@ -130,6 +138,197 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
     case 'edit-card':
       showCardMenu(d.relId, d.pid, btn.getBoundingClientRect());
       break;
+    case 'extract-multiple': {
+      const owner=getEntity(d.ownerId),model=state.model
+      if(!owner)break
+      const t=WS.t,plan=extraction(model,owner,d.attrId,t)
+      if(!plan)break
+      if(plan.error!==undefined){ui.toast(plan.error,'warn');break}
+      const signature=plan.signature
+      void ui.confirm({title:t('Extract weak entity','Estrai entità debole','提取为弱实体'),message:plan.message,okLabel:t('Apply','Applica','应用')}).then(ok=>{
+        if(!ok||!root.isConnected)return
+        const current=state.model===model&&getEntity(d.ownerId)===owner?extraction(model,owner,d.attrId,t):null
+        if(!current?.apply||current.signature!==signature){
+          ui.toast(t('Model changed. Review again.','Modello modificato. Ricontrolla.','模型已变更，请重新预览。'),'warn')
+          return
+        }
+        pushNow()
+        const entity=current.apply(uid)
+        state.selected={id:entity.id,ntype:'entity'}
+        state.selectedAttr=null
+        commitChange()
+        refresh()
+      })
+      break
+    }
+    case 'flatten-composite': {
+      const owner=d.owner==='entity'?getEntity(d.ownerId):getRel(d.ownerId),model=state.model
+      if(!owner)break
+      const t=WS.t,plan=flattenComposite(model,owner,d.attrId,t)
+      if(!plan)break
+      if('error' in plan&&plan.error!==undefined){ui.toast(plan.error,'warn');break}
+      const signature=plan.signature
+      void ui.confirm({title:t('Flatten composite attribute','Appiattisci attributo composto','展开复合属性'),message:plan.message,okLabel:t('Apply','Applica','应用')}).then(ok=>{
+        if(!ok||!root.isConnected)return
+        const latest=d.owner==='entity'?getEntity(d.ownerId):getRel(d.ownerId)
+        const current=state.model===model&&latest===owner?flattenComposite(model,owner,d.attrId,t):null
+        if(!current||!('apply' in current)||current.signature!==signature){
+          ui.toast(t('Model changed. Review again.','Modello modificato. Ricontrolla.','模型已变更，请重新预览。'),'warn')
+          return
+        }
+        pushNow()
+        current.apply()
+        state.selectedAttr=null
+        commitChange()
+        refresh()
+        ui.toast(t('Composite attribute flattened','Attributo composto appiattito','已展开复合属性'),'ok')
+      })
+      break
+    }
+    case 'reify-relationship': {
+      const rel=getRel(d.relId),model=state.model
+      if(!rel)break
+      const t=WS.t,plan=reifyRelationship(model,rel.id,t)
+      if(!plan)break
+      if('error' in plan&&plan.error!==undefined){ui.toast(plan.error,'warn');break}
+      const signature=plan.signature
+      void ui.confirm({title:t('Convert to associative entity','Trasforma in entità associativa','转换为关联实体'),message:plan.message,okLabel:t('Apply','Applica','应用')}).then(ok=>{
+        if(!ok||!root.isConnected)return
+        const current=state.model===model&&getRel(d.relId)===rel?reifyRelationship(model,rel.id,t):null
+        if(!current||!('apply' in current)||current.signature!==signature){
+          ui.toast(t('Model changed. Review again.','Modello modificato. Ricontrolla.','模型已变更，请重新预览。'),'warn')
+          return
+        }
+        pushNow()
+        const result=current.apply(uid)
+        state.selected={id:result.entity.id,ntype:'entity'}
+        state.selectedAttr=null
+        commitChange()
+        refresh()
+        ui.toast(t('Converted to associative entity “'+result.entity.name+'”','Trasformata in entità associativa «'+result.entity.name+'»','已转换为关联实体「'+result.entity.name+'」'),'ok')
+      })
+      break
+    }
+    case 'preview-isa-strategy': {
+      if(__EXAM__)break
+      const isa=getIsa(d.isaId)
+      if(!isa)break
+      const raw=btn instanceof HTMLSelectElement||btn instanceof HTMLInputElement?btn.value:''
+      const strat:IsaStrategy=raw==='single-table'||raw==='concrete-subtypes'?raw:'parent-child'
+      services.previewIsaStrategy?.(isa.id,strat)
+      renderInspector()
+      break
+    }
+    case 'apply-isa-strategy': {
+      if(__EXAM__)break
+      const isa=getIsa(d.isaId),model=state.model
+      if(!isa)break
+      const t=WS.t
+      const box=btn.closest('.nk-isa-strategy')
+      const raw=box?.querySelector<HTMLSelectElement>('[data-act="preview-isa-strategy"]')?.value||services.isaDraftStrategy?.(isa.id)||isa.strategy||'parent-child'
+      const strat:IsaStrategy=raw==='single-table'||raw==='concrete-subtypes'?raw:'parent-child'
+      const analysis=services.analyzeIsaStrategy?.(model,isa,strat,t)
+      const commitStrategy=()=>{
+        if(state.model!==model||getIsa(d.isaId)!==isa)return
+        pushNow()
+        if(strat==='parent-child')delete isa.strategy
+        else isa.strategy=strat
+        services.clearIsaDraft?.(isa.id)
+        commitChange()
+        refresh()
+        ui.toast(t('ISA translation strategy updated','Strategia di traduzione ISA aggiornata','已更新 ISA 映射策略'),'ok')
+      }
+      if(analysis&&!analysis.applicable){
+        void ui.confirm({
+          title:t('Apply unsafe ISA strategy?','Applicare una strategia ISA non consigliata?','仍要应用存在风险的 ISA 策略？'),
+          message:analysis.warnings.join('\n'),
+          okLabel:t('Apply anyway','Applica comunque','仍要应用'),
+          danger:analysis.severity==='err'
+        }).then(ok=>{if(ok&&root.isConnected)commitStrategy()})
+        break
+      }
+      commitStrategy()
+      break
+    }
+    case 'save-constraint':
+    case 'del-constraint': {
+      const t=WS.t
+      const list=[...(state.model.constraints||[])]
+      const index=list.findIndex(c=>c.id===d.constraintId)
+      if(act==='del-constraint'){
+        if(index<0)break
+        pushNow()
+        list.splice(index,1)
+        state.model.constraints=list
+        commitChange();refresh()
+        ui.toast(t('Constraint removed','Vincolo rimosso','已移除语义约束'),'ok')
+        break
+      }
+      const editor=btn.closest('[data-constraint-editor]')
+      if(!editor)break
+      const name=editor.querySelector<HTMLInputElement>('[data-constraint-name]')?.value.trim()||''
+      const kindRaw=editor.querySelector<HTMLSelectElement>('[data-constraint-kind]')?.value||'exclusion'
+      const kind=(['inclusion','exclusion','equality','xor','total','identifying'].includes(kindRaw)?kindRaw:'exclusion') as ConstraintKind
+      const targets=Array.from(editor.querySelectorAll<HTMLInputElement>('[data-constraint-target]:checked'),el=>el.dataset.constraintTarget!)
+      const note=editor.querySelector<HTMLInputElement>('[data-constraint-note]')?.value.trim()||''
+      const logical=!!editor.querySelector<HTMLInputElement>('[data-constraint-logical]')?.checked
+      const minTargets=['inclusion','exclusion','equality','xor'].includes(kind)?2:1
+      if(!name||targets.length<minTargets){
+        ui.toast(t(
+          'Enter a name and select at least '+minTargets+' target element(s).',
+          'Inserisci un nome e seleziona almeno '+minTargets+' elementi.',
+          '请输入名称并至少选择 '+minTargets+' 个目标元素。'
+        ),'warn')
+        break
+      }
+      const next={id:d.constraintId||uid('con'),name,kind,targets,...(note?{note}:{}),logical}
+      pushNow()
+      if(index>=0)list[index]=next
+      else list.push(next)
+      state.model.constraints=list
+      commitChange();refresh()
+      ui.toast(t('Constraint saved','Vincolo salvato','已保存语义约束'),'ok')
+      break
+    }
+    case 'clear-derivation':
+    case 'derive-field': {
+      const field=findAttrModel(d.attrId),panel=btn.closest('[data-derived]')
+      if(!field||!panel)break
+      if(act==='clear-derivation')delete field.derived
+      else{
+        const owner=getEntity(d.ownerId)||getRel(d.ownerId)
+        if(!owner)break
+        const expression=panel.querySelector<HTMLInputElement>('[data-formula]')?.value.trim()
+        const sources=Array.from(panel.querySelectorAll<HTMLInputElement>('[data-source]:checked'),x=>x.dataset.source!)
+        if(!expression||!sources.length||derivationError(owner.attributes,field,sources)){
+          ui.toast(WS.t('Enter an expression and select sources without cycles.','Indica espressione e origini senza cicli.','请填写表达式并选择无循环依赖的来源。'),'warn')
+          break
+        }
+        field.derived={expression,sources,stored:!!panel.querySelector<HTMLInputElement>('[data-stored]')?.checked}
+      }
+      commitChange();refresh()
+      break
+    }
+    case 'set-bounds': {
+      const panel=btn.closest('[data-bounds]')
+      if(!panel)break
+      const range=bounds(panel.querySelector<HTMLInputElement>('[data-low]')!.value,panel.querySelector<HTMLInputElement>('[data-high]')!.value)
+      if(!range){
+        ui.toast(WS.t('Use integers with 0 ≤ min ≤ max, or N for max.','Usa interi con 0 ≤ min ≤ max, o N come massimo.','请输入满足 0 ≤ 最小值 ≤ 最大值 的整数，上限也可填 N。'),'warn')
+        break
+      }
+      if(d.attrId){
+        const field=findAttrModel(d.attrId)
+        if(!field)break
+        Object.assign(field,range,{multi:range.max==='N'||Number(range.max)>1,nocard:false})
+      }else{
+        const part=getRel(d.relId)?.participants.find(p=>p.id===d.pid)
+        if(!part)break
+        Object.assign(part,range)
+      }
+      commitChange();refresh()
+      break
+    }
     case 'set-min':
     case 'set-max': {
       const rel = getRel(d.relId);
@@ -137,6 +336,10 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if (!part) { hideEdgeMenu(true); break; }
       const field = act === 'set-min' ? 'min' : 'max';
       if (String(part[field]) === d.v) break;
+      if(!bounds(field==='min'?d.v:String(part.min),field==='max'?d.v:part.max)){
+        ui.toast('0 ≤ min ≤ max','warn')
+        break
+      }
       if (field === 'min') part.min = d.v === '1' ? 1 : 0;
       else part.max = d.v === 'N' ? 'N' : '1';
       commitChange();
@@ -150,7 +353,7 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       isa.totality = bits[0] === 'p' ? 'p' : 't';
       isa.exclusivity = bits[1] === 'o' ? 'o' : 'e';
       commitChange();
-      refresh({ keepInspector: true });
+      refresh({ keepInspector: state.selected?.ntype !== 'isa' || state.selected.id !== isa.id });
       hideEdgeMenu(true);
       break;
     }
@@ -159,19 +362,21 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if (!ent) break;
       state.model.isas.forEach(function (i) { i.childIds = i.childIds.filter(function (c) { return c !== ent.id; }); });
       pruneEmptyIsas();
-      commitChange(); refresh(); ui.toast('已解除继承关系');
+      commitChange(); refresh(); ui.toast(WS.t('Unlinked from ISA hierarchy','Rimossa dalla gerarchia ISA','已解除继承关系'));
       break;
     }
     case 'attr-card': {
       const a = findAttrModel(d.attrId);
       if (!a) break;
       const v = btn instanceof HTMLSelectElement||btn instanceof HTMLInputElement?btn.value:'';
+      if(v==='range')break
+      delete a.max
       if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
       else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; }
       else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; }
       else { a.nocard = false; a.multi = true; a.min = 0; }
       commitChange(); refresh();
-      ui.toast(a.nocard ? '已设为普通必填 (1,1)' : (a.multi ? ('已设为多值属性 (' + a.min + ',N)') : '已设为可选单值 (0,1)'));
+      ui.toast(a.nocard ? WS.t('Set to required (1,1)','Impostato obbligatorio (1,1)','已设为普通必填 (1,1)') : (a.multi ? WS.t('Set to multivalued (' + a.min + ',N)','Impostato multivalore (' + a.min + ',N)','已设为多值属性 (' + a.min + ',N)') : WS.t('Set to optional (0,1)','Impostato facoltativo (0,1)','已设为可选单值 (0,1)')));
       break;
     }
     case 'layout':
@@ -192,7 +397,7 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       const ent = getEntity(d.entityId);
       if (!ent) break;
       const pick = root.querySelector<HTMLSelectElement>('[data-act="fk-pick"][data-entity-id="' + CSS.escape(ent.id) + '"]');
-      if (!pick || !pick.value) { ui.toast('没有可用的外键来源（另一端实体需要主键）', 'warn'); break; }
+      if (!pick || !pick.value) { ui.toast(WS.t('No available foreign key source (target entity needs a primary key)','Nessuna chiave esterna disponibile (l\'altra entità richiede una chiave primaria)','没有可用的外键来源（另一端实体需要主键）'), 'warn'); break; }
       const parts = pick.value.split('|');
       const refEntityId = parts[0], refAttrId = parts[1], relId = parts[2];
       const target = getEntity(refEntityId);
@@ -200,7 +405,7 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if (!target || !ref) break;
       if (!Array.isArray(ent.fks)) ent.fks = [];
       if (ent.fks.some(function (f) { return f.refEntityId === refEntityId && f.refAttrId === refAttrId && f.relId === relId; })) {
-        ui.toast('这个外键已经存在', 'warn'); break;
+        ui.toast(WS.t('This foreign key already exists','Questa chiave esterna esiste già','这个外键已经存在'), 'warn'); break;
       }
       ent.fks.push({
         id: uid('fk'),
@@ -210,8 +415,31 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
         inPk: keyAttrList(ent).length === 0
       });
       commitChange(); refresh();
-      ui.toast('已添加外键 ' + ref.name + ' → ' + target.name, 'ok');
+      ui.toast(WS.t('Added foreign key ','Aggiunta chiave esterna ','已添加外键 ') + ref.name + ' → ' + target.name, 'ok');
       break;
+    }
+    case 'save-candidate':
+    case 'del-candidate': {
+      const ent=getEntity(d.entityId), editor=btn.closest('[data-key-editor]')
+      if(!ent||!editor)break
+      const keys=[...(ent.candidateKeys||[])]
+      const index=keys.findIndex(k=>k.id===d.keyId)
+      if(d.keyId&&index<0)break
+      if(act==='del-candidate'){
+        if(index<0)break
+        keys.splice(index,1)
+      }else{
+        const name=editor.querySelector<HTMLInputElement>('[data-key-name]')?.value.trim()||''
+        const members=Array.from(editor.querySelectorAll<HTMLInputElement>('[data-member]:checked:not(:disabled)'),el=>el.dataset.member!)
+        const key={name,members,id:d.keyId||uid('ak')}
+        const rest=keys.filter(k=>k.id!==key.id)
+        const error=inspectKeys({...ent,candidateKeys:[...rest,key]}).at(-1)?.error
+        if(error){ui.toast(keyMessage(error,WS.t),'warn');break}
+        keys[index<0?keys.length:index]=key
+      }
+      ent.candidateKeys=keys
+      commitChange();refresh()
+      break
     }
     case 'toggle-fk-pk': {
       const ent = getEntity(d.entityId);
@@ -227,7 +455,7 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if (!ent) break;
       ent.fks = (ent.fks || []).filter(function (f) { return f.id !== d.fkId; });
       commitChange(); refresh();
-      ui.toast('已删除外键', 'ok');
+      ui.toast(WS.t('Deleted foreign key','Chiave esterna eliminata','已删除外键'), 'ok');
       break;
     }
     case 'menu-rename': {
@@ -503,7 +731,7 @@ const nkCommands={er,noer,ra,translater}
 export type { nkCommands }
 Object.assign(window,{nkCommands})
 export {}
-type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_ord?:number}
+type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_fk?:{group?:string},_ord?:number}
 type ChipTable={id:string,attrs:Chip[]}
 async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   tableById:(id:string)=>ChipTable|null,hideMenu:()=>void,ui:UI,orderAttrs:(t:ChipTable)=>void,
@@ -518,7 +746,7 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   if(act==='pk'||act==='fk'){
     field[act]=!field[act]
     if(field[act])field._ord=Date.now()
-    if(act==='fk'&&!field.fk)field._fkGroup=''
+    if(act==='fk'&&!field.fk){delete field._fk;field._fkGroup=''}
   }else if(act==='fk-group'){
     if(field._fkGroup)field._fkGroup=''
     else{
@@ -527,6 +755,7 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
       if(!field?.fk||!group?.trim())return
       field._fkGroup=group.trim()
     }
+    if(field._fk)field._fk.group=field._fkGroup
   }else if(act==='del'){
     const prompt=confirmRemoval(WS.t,WS.t('Delete attribute','Elimina attributo','删除属性')+' “'+field.name+'”?')
     c.hideMenu()

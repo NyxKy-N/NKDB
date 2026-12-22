@@ -1,3 +1,4 @@
+declare const __EXAM__:boolean
 import {Fragment,h,render} from 'vue'
 
 interface Project{
@@ -38,8 +39,9 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
         p.id===active?cmd('snap',t('Name a version','Nomina versione','命名版本')):cmd('report',report),
         cmd('duplicate',t('Duplicate','Duplica','复制')),
         p.id!==active?cmd('single',t('Export','Esporta','导出')):null,
+        __EXAM__?null:cmd('dictionary',t('Dictionary & checks','Dizionario e controlli','数据字典与检查')),
         cmd('diagnose',t('Check compatibility','Verifica compatibilità','兼容性检查')),
-        p.id===active?null:cmd('trash',t('Trash','Cestino','移入回收站'))
+        cmd('trash',t('Move to trash','Sposta nel cestino','移入回收站'))
       ])
     ])
     const actions=p.deleted?[

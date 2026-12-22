@@ -30,6 +30,8 @@ export function policy(cancel:()=>void){
     if(!mounted)return
     const auto=economical(profile)||weight>=2500?'reduced':pressure||weight>=500||profile==='balanced'||small.matches||weak&&profile!=='fast'?'balanced':'full'
     const mode=root.dataset.roomStatic==='1'||config.mode==='off'?'off':reduce.matches?'reduced':config.mode==='auto'?auto:config.mode
+    root.toggleAttribute('data-room-feedback',root.dataset.roomStatic==='1'&&!reduce.matches&&!forced.matches&&
+      !['off','reduced'].includes(config.mode)&&!config.disabled.includes('dialog')&&!economical(profile)&&weight<2500)
     if(mode!==effective)cancel()
     effective=mode
     // Scene counts change during editing. Avoid invalidating the entire tree
@@ -117,6 +119,7 @@ export function policy(cancel:()=>void){
     window.removeEventListener('nk:performance',refresh)
     reduce.removeEventListener('change',apply)
     small.removeEventListener('change',apply)
+    root.removeAttribute('data-room-feedback')
     delete root.dataset.nkMotion
     if(old===undefined)delete root.dataset.motion
     else root.dataset.motion=old

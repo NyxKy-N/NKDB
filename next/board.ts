@@ -649,7 +649,11 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
   tool.className = 'btn btn--sm';
   tool.type = 'button';
   tool.dataset.board = 'tools';
-  tool.textContent = '✦ ' + t('Canvas', 'Tela', '画布');
+  tool.textContent = t('Canvas', 'Tela', '画布');
+  const glyph=document.createElement('span')
+  glyph.className='nk-glyph nk-board'
+  glyph.setAttribute('aria-hidden','true')
+  tool.prepend(glyph)
   layers.live.after(tool);
   const status = document.createElement('div');
   status.className = 'board-status';
