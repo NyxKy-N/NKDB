@@ -33,7 +33,9 @@ with sync_playwright() as pw:
     p.close(run_before_unload=False)
     q=projects()
     q.locator('[data-recover-drafts]').click()
-    q.locator('dialog p button').first.click()
+    # A pointer released while the sheet is still travelling can miss the button.
+    q.locator('dialog.nk-drafts[open]').evaluate('d=>Promise.allSettled(d.getAnimations().map(a=>a.finished))')
+    q.locator('dialog.nk-drafts[open] .nk-confirm').click()
     q.wait_for_function('WS.list().length===2')
     assert q.evaluate("WS.readProject(WS.list().find(p=>p.id!==WS.id).id).then(p=>p.data.er.model.name)")=='new'
     browser.close()

@@ -51,23 +51,29 @@ with sync_playwright() as pw:
       const buttons={}, stored={uid:'a',tag:'"v1"',cipher:'keep'}
       const project={data:{},format:'deepDB/2'}
       let calls=0
-      const env={WS:{id:'local',json:(_,def)=>def,check(){},data:()=>({}),compareER(){},syncSnapshot:async()=>project,
+      const env={list:()=>[{id:"local"}],WS:{id:'local',json:(_,def)=>def,check(){},data:()=>({}),compareER(){},syncSnapshot:async()=>project,
         file:async(key,value)=>value?Object.assign(stored,value):stored},DDB:{},t:en=>en,
         binding:{uid:'a',tag:stored.tag,blocked:true,url:'https://localhost/file',auth:'local test',name:'file'},
         strong:()=>true,lock:fn=>fn(),sync:async()=>calls++,fingerprint:()=> 'fresh',
         bind:()=>{throw Error('authorization must not change')},slot:'local/dav-v2',
         section:()=>({field:()=>document.createElement('input'),body:document.createElement('div'),
-          box:document.createElement('details'),button:(text,fn)=>buttons[text]=fn})}
+          box:Object.assign(document.createElement('details'),{innerHTML:'<summary>Cloud</summary>'}),button:(text,fn)=>buttons[text]=fn})}
       window.fetch=async()=>new Response(JSON.stringify(project),{headers:{etag:'"v2"'}})
-      window.confirm=()=>true
       Api.createCloud(env)(document.body)
       await buttons['Review cloud version']()
+      async function replace(){
+        const pending=buttons['Replace local project']()
+        const dialog=document.querySelector('dialog.nk-confirm[open]')
+        if(!dialog?.textContent.includes('file'))throw Error('missing replace confirmation')
+        dialog.querySelector('button[value=ok]').click()
+        await pending
+      }
       stored.uid='another-tab'
       let conflict=false
-      try{await buttons['Replace local project']()}catch(e){conflict=e.status===412}
+      try{await replace()}catch(e){conflict=e.status===412}
       if(!conflict||calls||stored.uid!=='another-tab')throw Error('stale tab changed binding')
       stored.uid='a'
-      await buttons['Replace local project']()
+      await replace()
       if(calls!==1||stored.mode!=='pull'||stored.tag!=='"v2"'||stored.uid!=='a'||stored.cipher!=='keep'||stored.auth)
         throw Error('queue identity or credentials changed')
     }""")
@@ -86,7 +92,6 @@ with sync_playwright() as pw:
         throw Error('offline test')
       }
       Object.defineProperty(navigator,'onLine',{value:false})
-      window.confirm=()=>true
     }""")
     p.add_script_tag(content=bundle('recovery.ts'))
     p.evaluate("""()=>{
@@ -100,6 +105,7 @@ with sync_playwright() as pw:
         p.get_by_label('App password').fill('placeholder')
         p.get_by_text('Connect and list',exact=True).click()
         p.get_by_text('Auto-sync · work.nkdb',exact=True).click()
+        p.locator('dialog.nk-confirm[open] button[value=ok]').click()
         p.wait_for_function("n=>signals.filter(x=>x==='reset').length===n",arg=1 if folder=='one' else 2)
         if folder=='one':
             p.evaluate("""async()=>{
