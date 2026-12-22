@@ -1,12 +1,15 @@
+import {confirmRemoval} from './removal'
+import {rearrange} from './shared-frame'
+import {showDialog,closeDialog} from './dialog-motion'
 import {readJson} from './json-reader'
-import {defineComponent,h,ref,render,shallowRef} from 'vue'
+import {onBeforeUpdate,onUpdated,defineComponent,h,ref,render,shallowRef} from 'vue'
 import type {Translate} from './projects'
 type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
 type Entry={id:string,group:string,name:string,project:Archive}
 type Context={t:Translate,create:(name:string,project:Archive)=>Promise<string>,dl:(name:string,value:unknown)=>void,
   fail:(e:unknown)=>void,pick:(accept:string,fn:(f:File)=>unknown)=>void}
 declare const WS:{editTemplates:(entry:Entry|string)=>Promise<Entry[]>,syncSnapshot:()=>Promise<Archive>,check:(o:unknown)=>void,kinds:string[],json:<T>(key:string,v:T)=>T,set:(key:string,v:unknown)=>void,
-  ask:(prompt:string,init?:string)=>Promise<string|null>,file:(key:string,value?:unknown)=>Promise<unknown>}
+  ask:(prompt:string,init?:string,secret?:boolean,origin?:DOMRect)=>Promise<string|null>,file:(key:string,value?:unknown)=>Promise<unknown>}
 function uid(){return 'tpl_'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('_')}
 function catalog(t:Translate){
   const education=t('Education','Istruzione','教育'),business=t('Business','Impresa','商业'),services=t('Services','Servizi','服务')
@@ -81,8 +84,9 @@ export async function templates({t,create,fail,dl,pick}:Context){
   const fav=ref(WS.json<string[]>('favoriteTemplates',[]))
   const search=ref(''),category=ref(''),stars=ref(false),busy=ref(false)
   const label=t('Template name','Nome modello','模板名称')
-  const button=(text:string,fn:()=>unknown,action:string)=>h('button',{type:'button',class:'btn','data-template':action,
-    disabled:busy.value,onClick:async()=>{if(busy.value)return;busy.value=true;try{await fn()}catch(e){fail(e)}finally{busy.value=false}}},text)
+  const button=(text:string,fn:(target:HTMLElement)=>unknown,action:string)=>h('button',{type:'button',class:'btn','data-template':action,
+    'aria-label':action==='star'?t('Favorite','Preferito','收藏'):undefined,'aria-pressed':action==='star'?text==='★':undefined,
+    disabled:busy.value,onClick:async(e:MouseEvent)=>{if(busy.value)return;busy.value=true;try{await fn(e.currentTarget as HTMLElement)}catch(e){fail(e)}finally{busy.value=false}}},text)
   async function store(project:Archive){
     const checked=clean(project)
     const name=(await WS.ask(label,checked.name))?.trim()
@@ -90,14 +94,18 @@ export async function templates({t,create,fail,dl,pick}:Context){
     saved.value=await WS.editTemplates({id:uid(),name,group:mine,project:{...checked,name}})
     category.value=mine;stars.value=false;search.value=''
   }
-  const app=defineComponent({setup:()=>()=> {
+  const app=defineComponent({setup:()=>{
+    let finish=()=>{}
+    onBeforeUpdate(()=>{finish=rearrange(dialog,'data-template-id')})
+    onUpdated(()=>finish())
+    return ()=>{
     const rows=[...saved.value.map(v=>({...v,group:mine})),...built].filter(v=>
       (!stars.value||fav.value.includes(v.id))&&(!category.value||category.value===v.group)&&
       [v.name,...(v.project.data.er?.model?.entities||[]).map(e=>e.name)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
     const find=t('Search templates','Cerca modelli','搜索模板')
     const all=t('All categories','Tutte le categorie','全部分类')
     return h('section',[
-      h('div',{class:'ws-row'},[h('h2',title),button(t('Close','Chiudi','关闭'),()=>dialog.close(),'close')]),
+      h('div',{class:'ws-row'},[h('h2',title),h('button',{class:'nk-close','data-template':'close','aria-label':t('Close','Chiudi','关闭'),onClick:()=>closeDialog(dialog)},'×')]),
       h('p',t('Creates a separate project. Templates contain tool data, without history or database files.',
         'Crea un progetto separato con i dati degli strumenti, senza cronologia o file del database.',
         '使用模板创建独立项目。模板包含工具数据，不含历史记录和数据库文件。')),
@@ -113,31 +121,42 @@ export async function templates({t,create,fail,dl,pick}:Context){
           try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(await readJson(f,2))}catch(e){fail(e)}
         }),'import')
       ]),
-      ...rows.map(v=>h('details',{class:'ws-fold',key:v.id},[
-        h('summary',v.name+' · '+v.group),
+      h('div',{class:'nk-template-grid'},rows.map(v=>h('article',{key:v.id,'data-template-id':v.id},[
+        h('details',{class:'ws-fold'},[
+        h('summary',{onKeydown:(event:KeyboardEvent)=>{
+          if(event.key!=='Enter'||event.isComposing)return
+          event.preventDefault()
+          const details=(event.currentTarget as HTMLElement).closest('details')!
+          details.open=true
+          details.querySelector<HTMLButtonElement>('[data-template=create]')?.click()
+        }},[
+          h('strong',v.name),h('small',[h('b',v.group),' · '+(v.project.data.er?.model?.entities?.length||0)+' '+t('entities','entità','实体')]),
+          h('span',{class:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,4).map(e=>h('span',e.name)))
+        ]),
         h('p',Object.keys(v.project.data).join(' · ')),
-        h('div',{class:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,12).map(e=>h('span',e.name))),
         h('div',{class:'ws-row'},[
-          button(t('Create project','Crea progetto','创建项目'),async()=>{
-            const name=(await WS.ask(t('Project name','Nome progetto','项目名'),v.name))?.trim()
+          button(t('Create project','Crea progetto','创建项目'),async target=>{
+            const name=(await WS.ask(t('Project name','Nome progetto','项目名'),v.name,false,target.closest('details')?.getBoundingClientRect()))?.trim()
             if(!name)return
             const project=built.includes(v)?catalog(t).find(x=>x.id===v.id)!.project:structuredClone(v.project)
-            if(await create(name,project))dialog.close()
+            if(await create(name,project))closeDialog(dialog)
           },'create'),
+          button(t('Export','Esporta','导出'),()=>dl(v.name+'.json',v.project),'export'),
+          v.group===mine?button(t('Remove','Rimuovi','移除'),async()=>{
+            if(!await confirmRemoval(t,v.name+' · '+t('Remove?','Rimuovere?','确认移除？')))return
+            saved.value=await WS.editTemplates(v.id)
+          },'remove'):null
+        ])
+        ]),
           button(fav.value.includes(v.id)?'★':'☆',()=>{
             fav.value=fav.value.includes(v.id)?fav.value.filter(x=>x!==v.id):[...fav.value,v.id]
             WS.set('favoriteTemplates',fav.value)
           },'star'),
-          button(t('Export','Esporta','导出'),()=>dl(v.name+'.json',v.project),'export'),
-          v.group===mine?button(t('Remove','Rimuovi','移除'),async()=>{
-            if(!confirm(v.name+' · '+t('Remove?','Rimuovere?','确认移除？')))return
-            saved.value=await WS.editTemplates(v.id)
-          },'remove'):null
-        ])
-      ])),
-      rows.length?null:h('p',t('No matching templates','Nessun modello trovato','没有匹配的模板'))
+      ]))),
+      rows.length?null:h('p',[t('No matching templates','Nessun modello trovato','没有匹配的模板'),' ',
+        button(t('Clear filters','Cancella filtri','清空筛选'),()=>{search.value='';category.value='';stars.value=false},'reset')])
     ])
-  }})
+  }}})
   dialog.onclose=()=>{render(null,dialog);dialog.remove()}
-  document.body.append(dialog);render(h(app),dialog);dialog.showModal()
+  document.body.append(dialog);render(h(app),dialog);showDialog(dialog)
 }

@@ -90,6 +90,7 @@ function mount(){
     }
     if(warn)DDB.ui.toast(message,'warn',6500);
   }
+  const transfer=new WeakMap<Job,'upload'|'download'>()
   function paintStatus(){
     window.dispatchEvent(new Event('nkdb:save-state'))
     let badge=document.getElementById('cloud-state');
@@ -138,7 +139,30 @@ function mount(){
     badge.setAttribute('aria-busy',String(!!binding.busy&&navigator.onLine))
     badge.dataset.status=!navigator.onLine?'offline':binding.blocked?'paused':binding.failures?'retry':binding.busy?'active':'idle'
     badge.title=binding.message||'WebDAV';
-    badge.textContent='☁ '+(!navigator.onLine?t('Offline','Offline','离线'):binding.historyError?t('History pending','Cronologia in attesa','历史待同步'):binding.blocked?t('Paused','In pausa','暂停'):binding.busy?t('Syncing','Sincronizzo','同步中'):binding.failures?t('Retry','Riprova','重试'):binding.pending?t('Pending','In attesa','待上传'):t('Cloud','Cloud','云端'));
+    const phase=!navigator.onLine?'offline':binding.blocked?
+      binding.http===412?'conflict':binding.http===401||binding.http===403?'auth':'failed':
+      binding.busy?transfer.get(binding)||'checking':binding.failures?'retry':
+      binding.pending||binding.historyError?'pending':binding.last?'synced':'idle'
+    const icons={offline:'M4 3L20 21',conflict:'M12 9V13M12 16V16.2',auth:'M10 12V10A2 2 0 0 1 14 10V12M9 12H15V16H9Z',failed:'M9 10L15 16M9 16L15 10',upload:'M12 16V9M9 12L12 9L15 12',download:'M12 9V16M9 13L12 16L15 13',checking:'M9 13H9.2M12 13H12.2M15 13H15.2',retry:'M15 13A3 3 0 1 1 12 10L14 10M12 8L14 10L12 12',pending:'M12 12V13',synced:'M8 13L11 16L16 10',idle:''}
+    if(!badge.querySelector('.nk-cloud-mark')){
+      const icon=document.createElementNS('http://www.w3.org/2000/svg','svg')
+      icon.setAttribute('viewBox','0 0 24 24')
+      icon.setAttribute('aria-hidden','true')
+      icon.setAttribute('width','19')
+      icon.setAttribute('height','19')
+      icon.classList.add('nk-cloud-mark')
+      for(const path of ['M6 19A5 5 0 0 1 5 9A7 7 0 0 1 18.5 9A5 5 0 0 1 18 19Z','']){
+        const line=document.createElementNS(icon.namespaceURI!,'path')
+        line.setAttribute('d',path);icon.append(line)
+      }
+      badge.replaceChildren(icon,document.createTextNode(''))
+    }
+    if(badge.dataset.phase!==phase){
+      const glyph=badge.querySelector('.nk-cloud-mark path:last-child')!
+      glyph.setAttribute('d',icons[phase])
+      badge.dataset.phase=phase
+    }
+    badge.lastChild!.nodeValue=' '+(!navigator.onLine?t('Offline','Offline','离线'):binding.historyError?t('History pending','Cronologia in attesa','历史待同步'):binding.blocked?t('Paused','In pausa','暂停'):binding.busy?t('Syncing','Sincronizzo','同步中'):binding.failures?t('Retry','Riprova','重试'):binding.pending?t('Pending','In attesa','待上传'):t('Cloud','Cloud','云端'));
   }
   addEventListener('offline',paintStatus);
   new MutationObserver(paintStatus).observe(document.body,{attributes:true,attributeFilter:['data-route']});
@@ -303,6 +327,7 @@ function mount(){
   async function call(job:Job,method:string,headers:Record<string,string>,body?:string){
     if(job.private&&(privateSession()?.uid!==job.uid||WS.json(enabled,false)))throw problem(409);
     if(method==='PUT'&&(!strong(headers['If-Match'])||held()))throw problem(409)
+    if(job===binding&&job.busy){transfer.set(job,method==='GET'?'download':'upload');paintStatus()}
     if(job.private&&method==='PUT')method='POST';
     const response=await fetch(job.url,{method,headers:{Authorization:job.auth,...headers},body,
       credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:job.ctl?.signal});
@@ -348,6 +373,7 @@ function mount(){
     }
     if(!navigator.onLine){job.pending=true;showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return;}
     if(WS.current().deleted)return stopSync();
+    transfer.delete(job)
     job.busy=true;job.http=0
     showSync(direction==='upload'?t('Uploading…','Caricamento…','正在上传…'):t('Checking revisions…','Verifica delle versioni…','正在检查版本…'))
     const controller=job.ctl=new AbortController();
@@ -516,15 +542,16 @@ function mount(){
       if(!row||row.uid!==job.uid||job!==binding||job.busy)throw problem(409)
       await WS.file(key,{...row,policy,history})
       if(job!==binding)return
-      Object.assign(job,{policy,history,scan:true})
+      Object.assign(job,{policy,history,scan:history!=='local'})
+      if(history==='local'){job.historyError='';job.historyRetry=0}
       WS.set('sync-history-'+WS.id,history!=='local')
       channel?.postMessage('reset')
       if(policy==='smart')schedule(50)
-      if(history!=='local')historyNotice(job)
+      historyNotice(job)
     })
   }
   const {queueVersion,remoteHistory,drain,historyNotice}=createHistory({
-    WS,held,get binding(){return binding},privateSession,privateSlot,slot,problem,strong,bytes,b64,t,paintStatus,restore
+    WS,held,get binding(){return binding},privateSession,privateSlot,slot,problem,strong,bytes,b64,t,paintStatus,restore,configure
   })
   const cloud=createCloud({WS,DDB,get binding(){return binding},t,section,bytes,b64,restore,
     fingerprint,bind,stopSync,strong,mergeProject,lock,privateSlot,slot,saveTag,showSync,pendingText,channel,

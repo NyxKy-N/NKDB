@@ -1,3 +1,4 @@
+import {showDialog,closeDialog} from './dialog-motion'
 import type {Translate} from './projects'
 export function question(t:Translate,message:string,labels?:string[]){
   return new Promise<number>(resolve=>{
@@ -14,13 +15,13 @@ export function question(t:Translate,message:string,labels?:string[]){
       const button=document.createElement('button')
       button.textContent=value
       button.className=i===0?'btn btn--primary':'btn'
-      button.onclick=()=>dlg.close(String(i))
+      button.onclick=()=>closeDialog(dlg,String(i))
       buttons.append(button)
     })
-    dlg.onclose=()=>{dlg.remove();resolve(dlg.returnValue===''?-1:Number(dlg.returnValue))}
+    dlg.onclose=()=>dlg.remove()
     dlg.append(title,buttons)
     document.body.append(dlg)
-    dlg.showModal()
+    showDialog(dlg,undefined,v=>resolve(v===''?-1:Number(v)))
   })
 }
 type Hooks={t:Translate,save:()=>Promise<boolean>,leave:()=>Promise<boolean>,dirty:()=>boolean,
@@ -34,28 +35,107 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
   status.id='nk-save-state'
   status.setAttribute('role','status')
   status.dataset.i18nSkip=''
-  let pending=false
+  const caption=document.createElement('span')
+  const result=document.createElement('span'),text=document.createElement('span')
+  result.className='nk-save-result'
+  result.setAttribute('aria-hidden','true')
+  const path=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  path.setAttribute('viewBox','0 0 24 24')
+  path.setAttribute('width','16')
+  path.setAttribute('height','16')
+  path.setAttribute('fill','none')
+  for(const d of ['M12 3A9 9 0 1 1 3 12','M4 13L10 19L21 5']){
+    const stroke=document.createElementNS(path.namespaceURI!,'path')
+    stroke.setAttribute('d',d)
+    stroke.setAttribute('pathLength','1')
+    path.append(stroke)
+  }
+  result.append(path,text)
+  button.append(caption,result)
+  let pending=false,feedbackTimer=0,feedbackFrame=0,request=0
+  type Phase='idle'|'pending'|'saving'|'saved'|'retry'|'upload'
+  let phase:Phase='idle'
+  function present(next:Phase){
+    phase=next
+    button.dataset.savePhase=phase
+    button.toggleAttribute('data-nk-saved',phase==='saved'&&!room()&&!!window.nkMotion?.enabled('hover'))
+    update()
+  }
+  function clearFeedback(){
+    request++
+    clearTimeout(feedbackTimer)
+    cancelAnimationFrame(feedbackFrame)
+    present('idle')
+  }
+  async function manual(){
+    clearFeedback()
+    const id=request
+    const shared=room(),cloud=!shared&&linked()
+    present('pending')
+    feedbackTimer=window.setTimeout(()=>{if(id===request&&busy())present('saving')},250)
+    let ok=false
+    try{ok=await save()}finally{
+      if(request===id){
+        clearTimeout(feedbackTimer)
+        // The successful commit may replace the Projects slot in this frame.
+        feedbackFrame=requestAnimationFrame(()=>{
+          if(request!==id)return
+          if(room()!==shared||!shared&&linked()!==cloud)return clearFeedback()
+          if(!ok||failed()){
+            present(cloud&&!failed()&&!dirty()?'upload':'retry')
+            return
+          }
+          if(dirty()||busy()||document.hidden)return clearFeedback()
+          present('saved')
+          feedbackTimer=window.setTimeout(clearFeedback,1250)
+        })
+      }
+    }
+  }
+  for(const event of ['nk:room-motion','nk:motion','hashchange','pagehide','nkdb:write-failed'])
+    addEventListener(event,clearFeedback)
+  addEventListener('nkdb:changed',()=>{if(phase==='saved')clearFeedback()})
   function reflect(){
     pending=false
     const route=document.body.dataset.route
     const slot=document.querySelector('[data-save-slot]')
-    const workspace=route==='projects'||(route==='home'&&!!slot)
+    const workspace=route==='projects'||route==='report'||(route==='home'&&!!slot)
     if(!workspace&&!['er','translater','noer','ra','report'].includes(route||'')){
       button.remove();status.remove();return
     }
     const label=room()?t('Save for all','Salva per tutti','全员保存'):
       linked()?t('Save and upload','Salva e carica','保存并上传云端'):t('Save','Salva','保存')
-    const message=failed()?t('Save failed','Salvataggio fallito','保存失败'):busy()?t('Saving…','Salvataggio…','正在保存…'):
-      dirty()?t('Unsaved','Da salvare','未保存'):t('Saved locally','Salvato in locale','已保存到本地')
+    const uploadPending=phase==='upload'&&!failed()&&!busy()
+    const retry=phase==='retry'||failed()&&!busy()
+    const saving=busy()||phase==='saving'
+    const done=phase==='saved'&&!dirty()&&!retry&&!uploadPending&&!saving
+    const message=saving?room()?t('Saving for all…','Salvataggio condiviso…','正在全员保存…'):
+        linked()?t('Saving and syncing…','Salvataggio e sincronizzazione…','正在保存并同步…'):t('Saving…','Salvataggio…','正在保存…'):
+      uploadPending?t('Saved locally · upload pending','Salvato · caricamento in attesa','本地已保存 · 待上传'):
+      retry?t('Save failed','Salvataggio fallito','保存失败'):
+      dirty()?t('Unsaved','Da salvare','未保存'):
+      room()?(done?t('Saved for all','Salvato per tutti','已全员保存'):'P2P'):
+      done&&linked()?t('Synced','Sincronizzato','已同步'):t('Saved locally','Salvato in locale','已保存到本地')
+    const feedback=saving?t('Saving','Salvo','保存中'):retry?t('Retry','Riprova','重试'):uploadPending?t('Pending','In attesa','待上传'):done?t('Saved','Salvato','已保存'):''
+    button.toggleAttribute('data-status-only',workspace&&!!slot&&done)
+    button.classList.toggle('nk-wide',label.length>=9)
+    if(text.textContent!==feedback)text.textContent=feedback
+    button.toggleAttribute('data-retry',retry&&!saving)
+    button.toggleAttribute('data-upload-pending',uploadPending&&!saving)
+    button.toggleAttribute('data-dirty',dirty()||failed())
+    button.setAttribute('aria-label',retry&&!saving?feedback:label)
+    button.setAttribute('aria-busy',String(saving))
     const host=workspace?slot:document.querySelector('.app-header')
     if(host&&button.parentNode!==host){
       if(workspace)host.append(status,button)
       else host.querySelector('#wsGo')?.after(status,button)
     }
     button.disabled=busy()
-    button.textContent=label
+    if(caption.textContent!==label)caption.textContent=label
     button.title=name()+' · '+message+' · Ctrl / ⌘ S'
-    status.textContent=room()?'P2P':message
+    if(status.textContent!==message)status.textContent=message
+    const state=retry?'failed':uploadPending?'pending':saving?'saving':dirty()?'dirty':done?'saved':'idle'
+    if(status.dataset.phase!==state)status.dataset.phase=state
     status.dataset.dirty=String(dirty()||failed())
   }
   function update(){
@@ -63,43 +143,52 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
     pending=true
     requestAnimationFrame(reflect)
   }
-  button.onclick=()=>void save()
+  button.onclick=()=>void manual()
   for(const name of ['nkdb:changed','nkdb:write-failed','nkdb:save-state','ddb:lang','nkdb:room','pageshow'])
     addEventListener(name,update)
   new MutationObserver(update).observe(document.body,{attributes:true,attributeFilter:['data-route','class']})
   new MutationObserver(update).observe(document.querySelector('#view')!,{childList:true})
   update()
-  let previous=location.href,checking=false
-  // Capture before the router. Restore the original address while the decision
-  // is pending so a second click cannot change which project is being saved.
-  addEventListener('hashchange',async e=>{
-    const url=new URL(location.href)
+  let previous=location.href,decision:URL|undefined
+  // Only the capture listener owns navigation. A pushState/committed render
+  // updates the same cursor even if the browser did not fire hashchange.
+  const sync=()=>{previous=location.href;decision=undefined}
+  addEventListener('nk:route-ready',()=>{
+    // A cold import may resolve while leave() is flushing the old route.
+    // Repainting that same URL cannot revoke the pending user decision.
+    if(!decision||location.href!==previous)sync()
+  })
+  addEventListener('pagehide',sync)
+  addEventListener('hashchange',e=>{
+    if(e.newURL&&e.newURL!==location.href)return
+    const url=new URL(location.href),old=new URL(previous)
     const tools=/^#\/tools\/(er|translater|noer|ra|report)$/
-    const old=new URL(previous)
-    const leavingProjects=old.hash==='#/tools/projects'&&url.hash!=='#/tools/projects'
-    if((!tools.test(old.hash)&&!leavingProjects)||tools.test(url.hash)||room()){previous=url.href;return}
+    if(url.href===previous||(!tools.test(old.hash)&&old.hash!=='#/tools/projects')||tools.test(url.hash)||room())return sync()
     dispatchEvent(new Event('nkdb:flush'))
-    if(!dirty()&&!failed()&&!busy()){previous=url.href;return}
+    if(!dirty()&&!failed()&&!busy())return sync()
     e.stopImmediatePropagation()
     history.replaceState(history.state,'',previous)
-    if(checking)return
-    checking=true
-    try{
-      if(await leave()){
-        previous=url.href
+    if(decision){decision.hash=url.hash;return}
+    decision=url
+    void (async()=>{
+      try{
+        if(!await leave()||decision!==url)return
         if((window as Window&{WS?:{dropped?:boolean}}).WS?.dropped){
           url.searchParams.delete('project')
           history.replaceState(history.state,'',url.href)
           location.reload()
-        }else location.hash=url.hash
-      }
-    }finally{checking=false}
+        }else{
+          previous=url.href
+          location.hash=url.hash
+        }
+      }finally{if(decision===url)decision=undefined}
+    })()
   },true)
   addEventListener('keydown',e=>{
     if((!e.ctrlKey&&!e.metaKey)||e.altKey||e.shiftKey||e.isComposing||e.key.toLowerCase()!=='s'||!button.isConnected||document.body.dataset.route==='home')return
     e.preventDefault()
     e.stopImmediatePropagation()
-    if(!e.repeat&&!document.querySelector('dialog[open],.modal-backdrop'))void save()
+    if(!e.repeat&&!document.querySelector('dialog[open],.modal-backdrop'))void manual()
   },true)
   return update
 }

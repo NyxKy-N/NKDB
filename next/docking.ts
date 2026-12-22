@@ -1,3 +1,6 @@
+import {springOpen} from './container-motion'
+import {showDialog,closeDialog} from './dialog-motion'
+import {frame as shareFrame,shared} from './shared-frame'
 import type {Translate} from './projects'
 import {monitorLabel,openMonitor} from './runtime-monitor'
 declare const WS:{t:Translate}
@@ -6,6 +9,24 @@ type Position={x:number,y:number}
 type Layout={left?:Position,right?:Position,swapped?:boolean}
 type State={desktop:Record<string,number|boolean>,handles:(()=>void)[],storageKey:string}
 const clamp=(n:number,max:number)=>Math.max(0,Math.min(max,n))
+const icons={
+  focus:'M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4m11-5v4a1 1 0 0 1-1 1h-4M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  fullscreen:'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6M3 3l6 6m12 12-6-6',
+  swap:'M3 8h17l-4-4m5 12H4l4 4',
+  source:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M10 4v16',
+  reset:'M4 10a8 8 0 1 1 1.1 7M4 4v6h6',
+  performance:'M4 18a9 9 0 1 1 16 0M12 14l5-6M12 14a1 1 0 1 0 0 2 1 1 0 0 0 0-2',
+  close:'M6 6l12 12M18 6 6 18'
+}
+function dockIcon(id:keyof typeof icons){
+  const ns='http://www.w3.org/2000/svg'
+  const svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  path.setAttribute('d',icons[id])
+  svg.append(path)
+  return svg
+}
 const stylesheet=`
 .nk-grab,.nk-layout-open{display:none}
 @media screen and (min-width:1025px){
@@ -34,7 +55,10 @@ const stylesheet=`
  .nk-dock .nk-floating .nk-grab{cursor:move}
  .nk-dock .nk-grab:active{cursor:grabbing}
  .nk-dock[data-target]::after{content:'';position:absolute;inset:0 auto 0 0;width:5%;background:var(--accent);opacity:.2;pointer-events:none;z-index:20}
- .nk-dock[data-target=right]::after{left:auto;right:0}
+ .nk-dock[data-target=right]::after{left:auto;right:0;transform-origin:right}
+ @keyframes nk-dock-glow{from{transform:scaleX(.45);opacity:0}}
+ html[data-nk-hover]:not([data-room-static]) .nk-dock[data-target]::after{animation:nk-dock-glow calc(190ms * var(--nk-rate,1)) ${springOpen};box-shadow:0 0 16px var(--accent)}
+ .nk-dock[data-target=left]::after{transform-origin:left}
  .nk-dock.nk-focus>:is(.tool-left,.tool-right,.tr-src,.panel-divider),.nk-focus .side-toggles{display:none}
  /* Both the dock and the saved panel widths used to animate different
     properties. Interpolate the actual tracks, even when sides are swapped. */
@@ -42,17 +66,14 @@ const stylesheet=`
  .nk-dock:is(.lb-collapsed,.rb-collapsed)>:is(.tool-left,.tool-right,.tr-src):not(.nk-floating){width:auto;min-width:0}
  .nk-dock.lb-collapsed>.tr-src{overflow:hidden;padding:0;opacity:0;border:0}
  html:is([data-nk-motion=full],[data-nk-motion=balanced]) .nk-dock.nk-slide:not(.lb-resizing){
-   transition:grid-template-columns calc(245ms * var(--nk-rate,1)) cubic-bezier(.22,.74,.24,1)
+   transition:grid-template-columns calc(245ms * var(--nk-rate,1)) ${springOpen}
  }
  .nk-dock:not(.nk-slide)>:is(.tool-left,.tool-right,.tr-src){transition:none}
  .nk-dock.nk-slide>:is(.tool-left,.tool-right,.tr-src):not(.nk-floating){transition:opacity calc(195ms * var(--nk-rate,1)) ease}
  .nk-dock.nk-focus{--left-slot:0px;--right-slot:0px}
  .tool-bar .nk-layout-open{display:inline-flex}
- .tool:fullscreen{height:100vh;background:var(--surface-2)}
+ .tool:fullscreen{height:100dvh;background:var(--surface-2)}
 }
-.nk-layout-menu{background:var(--panel);border:1px solid var(--border);color:var(--ink);border-radius:14px;padding:14px;max-width:90vw}
-.nk-layout-menu::backdrop{background:#0003}
-.nk-layout-menu button{display:block;width:100%;margin:5px 0}
 `
 
 const slides=new WeakMap<HTMLElement,number>()
@@ -98,20 +119,42 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
   open.type='button'
   open.className='btn btn--sm nk-layout-open'
   open.dataset.i18nSkip=''
+  open.setAttribute('aria-haspopup','dialog')
+  open.setAttribute('aria-expanded','false')
   tool.querySelector('.tool-bar')!.append(open)
   const menu=document.createElement('dialog')
-  menu.className='nk-layout-menu'
+  menu.className='nk-layout-menu ws-dialog'
+  menu.onclick=e=>{
+    if(e.target!==menu)return
+    const r=menu.getBoundingClientRect()
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog(menu)
+  }
   menu.dataset.i18nSkip=''
+  menu.onclose=()=>{if(!menu.open)open.setAttribute('aria-expanded','false')}
   body.append(menu)
   open.onclick=()=>{
-    menu.replaceChildren()
-    const item=(id:string,label:string,fn:()=>void)=>{
+    const header=document.createElement('div')
+    header.className='nk-layout-header'
+    const title=document.createElement('strong')
+    title.textContent=t('Workspace layout','Layout di lavoro','工作区布局')
+    const close=document.createElement('button')
+    close.type='button'
+    close.dataset.dock='close'
+    close.setAttribute('aria-label',t('Close','Chiudi','关闭'))
+    close.append(dockIcon('close'))
+    close.onclick=()=>closeDialog(menu)
+    header.append(title,close)
+    menu.replaceChildren(header)
+    const item=(id:Exclude<keyof typeof icons,'close'>,label:string,fn:()=>void)=>{
       const b=document.createElement('button')
       b.type='button'
       b.className='btn btn--sm'
-      b.textContent=label
+      b.append(dockIcon(id),label)
+      b.autofocus=id==='focus'
       b.dataset.dock=id
-      b.onclick=()=>{menu.close();fn();update()}
+      const state:Record<string,boolean>={focus,swap:!!layout.swapped,source:!!desktop.left,fullscreen:!!document.fullscreenElement}
+      if(id in state)b.setAttribute('aria-pressed',String(state[id]))
+      b.onclick=()=>{closeDialog(menu);fn();update()}
       menu.append(b)
     }
     item('focus',focus?t('Leave focus mode','Esci dalla modalità concentrazione','退出专注模式'):t('Focus mode','Modalità concentrazione','专注模式'),()=>{focus=!focus})
@@ -126,13 +169,14 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       Object.assign(desktop,{left:false,right:false,leftWidth:0,rightWidth:0})
     })
     item('performance',monitorLabel(),()=>openMonitor(open))
-    item('close',t('Close','Chiudi','关闭'),()=>{})
-    menu.setAttribute('aria-label',open.textContent!)
-    menu.showModal()
+    menu.setAttribute('aria-label',title.textContent)
+    open.setAttribute('aria-expanded','true')
+    menu.returnValue=''
+    showDialog(menu,open.getBoundingClientRect())
   }
   handles.push(()=>{
     const compact=innerWidth<=1024
-    if(compact&&menu.open)menu.close()
+    if(compact&&menu.open)closeDialog(menu)
     body.classList.toggle('nk-focus',!compact&&focus)
     body.classList.toggle('nk-swapped',!compact&&!!layout.swapped)
     open.textContent=focus&&!compact?t('Leave focus mode','Esci dalla modalità concentrazione','退出专注模式'):t('Panels','Pannelli','面板')
@@ -151,9 +195,11 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
     const width=()=>Number(body.querySelector('.divider-'+side)?.getAttribute('aria-valuenow'))||300
     function sync(){
       const float=innerWidth>1024&&!desktop[side]?layout[side]:undefined
+      const start=shared()&&panel.classList.contains('nk-floating')!==!!float?panel.getBoundingClientRect():null
       body.classList.toggle('nk-float-'+side,!!float)
       panel.classList.toggle('nk-floating',!!float)
       if(float)place(float,width())
+      if(start)shareFrame(panel,start,'dock')
       const hint=t('Drag to either edge to dock. Click to float or dock.','Trascina su un bordo per ancorare. Clic per sganciare o ancorare.','拖到任一侧停靠，点击切换浮动和停靠。')
       grip.title=hint
       grip.setAttribute('aria-label',hint)

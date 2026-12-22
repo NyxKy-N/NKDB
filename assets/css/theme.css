@@ -179,13 +179,49 @@ html[data-theme]
   :is(
     .btn--primary,
     .ws-shell button.primary,
-    .ws-shell button:hover,
+    .ws-shell button:hover:not(:where(.nk-fly button, .danger, .btn--danger, .nk-discard, [data-do^='delete'], [data-do^='purge'], [data-do^='removeVersion'])),
     .tabbar .tab.active,
     .room-switch a[aria-current]
   ) {
   color: var(--accent-ink) !important;
   background: var(--accent) !important;
   border-color: var(--accent) !important;
+}
+html[data-theme] body .btn--danger:not(:where(.nk-fly button)) {
+  background: #b91c1c !important;
+  border-color: #b91c1c !important;
+  color: #ffffff !important;
+}
+html[data-theme] body .btn--danger:not(:where(.nk-fly button)):is(:hover, :focus-visible) {
+  background: #991b1b !important;
+  border-color: #991b1b !important;
+  color: #ffffff !important;
+}
+html[data-theme] body .btn--danger:focus-visible {
+  outline: 2px solid var(--danger) !important;
+  outline-offset: 2px;
+}
+html[data-theme]
+  body
+  .ws-shell
+  button:is(.danger, .nk-discard, [data-do^='delete'], [data-do^='purge'], [data-do^='removeVersion']):not(
+    .btn--danger,
+    :where(.nk-fly button)
+  ) {
+  background: var(--panel) !important;
+  color: var(--danger) !important;
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border)) !important;
+}
+html[data-theme]
+  body
+  .ws-shell
+  button:is(.danger, .nk-discard, [data-do^='delete'], [data-do^='purge'], [data-do^='removeVersion']):not(
+    .btn--danger,
+    :where(.nk-fly button)
+  ):is(:hover, :focus-visible) {
+  background: var(--danger-soft) !important;
+  color: var(--danger) !important;
+  border-color: var(--danger) !important;
 }
 html[data-theme] body :is(.btn--primary, .ws-shell button.primary):hover {
   background: var(--brand-hover) !important;
@@ -312,6 +348,17 @@ html[data-theme]
   color: var(--ink) !important;
   border-color: var(--border-strong) !important;
 }
+html[data-theme='dark'] body .ws-shell #paperBody {
+  background: #1b1c26 !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .35) !important;
+}
+html[data-theme='dark'] body .ws-shell #paperBody > :is(svg, img) {
+  background: #eef0f6 !important;
+  border: 1px solid var(--border);
+  filter: brightness(.92) contrast(1.02);
+}
 @media print {
   html[data-theme] body #paperBody,
   html[data-theme] body #paperBody * {
@@ -324,6 +371,11 @@ html[data-theme]
     background: white !important;
     color: #111 !important;
     color-scheme: light;
+    filter: none !important;
+    box-shadow: none !important;
+  }
+  html[data-theme] body #paperBody {
+    border: none !important;
   }
 }
 
@@ -375,13 +427,105 @@ body:not([data-route="home"]) :is(.info-page,.release-page,.workspace-prefs,.col
   overflow-wrap:anywhere;
 }
 body:not([data-route="home"]) :is(.modal,.settings-panel,.collab-panel,.ws-dialog) {
-  max-width:calc(100vw - 24px);
-  max-height:calc(100dvh - 32px);
+  max-width:calc(100vw - 32px);
+  max-height:calc(var(--nk-visible, 100dvh) - 32px);
   overscroll-behavior:contain;
 }
-body:not([data-route="home"]) :is(.tool-left,.tool-right,.settings-panel,.release-page,.collab-panel) {
-  scrollbar-width:thin;
-  scrollbar-color:color-mix(in srgb,var(--dim) 50%,transparent) transparent;
+html[data-theme] body :is(dialog.ws-dialog, dialog.nk-lightbox, .modal) {
+  background: var(--panel) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 24px 64px rgba(18, 16, 46, .18), 0 2px 10px rgba(18, 16, 46, .08) !important;
+}
+html[data-theme] body dialog:is(.ws-dialog, .nk-lightbox) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+}
+html[data-theme] body dialog.ws-dialog.nk-confirm p {
+  margin: 0;
+  line-height: 1.55;
+}
+html[data-theme] body dialog.ws-dialog.nk-confirm .ws-row {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+html[data-theme] body dialog:is(.ws-dialog, .nk-lightbox)::backdrop,
+html[data-theme] body .modal-backdrop {
+  background: rgba(15, 18, 42, .34);
+  backdrop-filter: blur(5px);
+}
+html[data-theme='dark'] body :is(dialog.ws-dialog, dialog.nk-lightbox, .modal) {
+  background: var(--panel) !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 24px 72px rgba(0, 0, 0, .62), 0 2px 12px rgba(0, 0, 0, .35) !important;
+}
+html[data-theme='dark'] body dialog:is(.ws-dialog, .nk-lightbox)::backdrop,
+html[data-theme='dark'] body .modal-backdrop {
+  background: rgba(4, 5, 12, .68);
+  backdrop-filter: blur(6px);
+}
+html[data-theme='dark'] body dialog.ws-dialog button:not(.primary, .btn--primary, .btn--danger, .nk-confirm, .nk-discard) {
+  background: var(--surface-2) !important;
+  color: var(--ink) !important;
+  border-color: var(--border) !important;
+}
+html[data-theme='dark'] body dialog.ws-dialog button:not(.primary, .btn--primary, .btn--danger, .nk-confirm, .nk-discard):enabled:is(:hover, :focus-visible) {
+  background: var(--brand-selected) !important;
+  color: var(--ink) !important;
+  border-color: var(--accent) !important;
+}
+html[data-theme='dark'] body .modal :is(.modal-head, .modal-foot) {
+  border-color: var(--border) !important;
+}
+html[data-theme='dark'] body .modal .icon-btn {
+  color: var(--ink-2) !important;
+}
+html[data-theme='dark'] body .modal .icon-btn:hover {
+  background: var(--surface-2) !important;
+  color: var(--ink) !important;
+}
+html[data-theme].ws-contrast body :is(dialog.ws-dialog, dialog.nk-lightbox, .modal) {
+  border: 2px solid var(--border-strong) !important;
+  box-shadow: none !important;
+}
+html[data-theme].ws-contrast body dialog:is(.ws-dialog, .nk-lightbox)::backdrop,
+html[data-theme].ws-contrast body .modal-backdrop {
+  backdrop-filter: none !important;
+}
+@media (max-height: 520px) {
+  html[data-theme] body dialog.ws-dialog {
+    padding: 14px 16px;
+    max-height: calc(var(--nk-visible, 100dvh) - 16px);
+  }
+}
+/* Leave the historical home and horizontal quick bars to their own styles. */
+@media screen and (forced-colors:none) {
+  html:has(body[data-route]:not([data-route=home])) {
+    --nk-scroll-thumb:color-mix(in srgb,var(--ink) 38%,transparent);
+    --nk-scroll-hover:color-mix(in srgb,var(--ink) 60%,transparent);
+    --nk-scroll-active:color-mix(in srgb,var(--accent) 82%,var(--ink));
+  }
+  html.ws-contrast:has(body[data-route]:not([data-route=home])) {
+    --nk-scroll-thumb:var(--ink);--nk-scroll-hover:var(--accent);--nk-scroll-active:var(--ink)
+  }
+  html:has(body[data-route]:not([data-route=home])),
+  body[data-route]:not([data-route=home]) :where(*):not(.tool-bar,.tr-toolbar,.m-quick,.app-nav,.ws-tabs){
+    scrollbar-width:thin;scrollbar-color:var(--nk-scroll-thumb) transparent
+  }
+  @supports selector(::-webkit-scrollbar) {
+    html:has(body[data-route]:not([data-route=home])),
+    body[data-route]:not([data-route=home]) :where(*):not(.tool-bar,.tr-toolbar,.m-quick,.app-nav,.ws-tabs){
+      scrollbar-width:auto;scrollbar-color:auto;
+      &::-webkit-scrollbar{width:8px;height:8px}
+      &::-webkit-scrollbar-track,&::-webkit-scrollbar-corner{background:transparent}
+      &::-webkit-scrollbar-thumb{background:var(--nk-scroll-thumb);background-clip:padding-box;border:2px solid transparent;border-radius:20px}
+      &::-webkit-scrollbar-thumb:hover{background-color:var(--nk-scroll-hover)}
+      &::-webkit-scrollbar-thumb:active{background-color:var(--nk-scroll-active)}
+    }
+  }
 }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   body:not([data-route="home"]) :is(.tool-bar,.ws-shell,.settings-panel,.collab-panel,.modal-foot) button {

@@ -1,0 +1,16 @@
+html body :is(#erEdgeMenu,#erMenu,#cpkPop,.tr-chip-menu,.chip-menu,.node-menu)[data-nk-origin]{overflow:visible!important;background:transparent!important;box-shadow:none!important;border-color:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;isolation:isolate}
+.nk-menu-body{position:absolute;inset:-1px;transform-origin:0 0;border-radius:16px;pointer-events:none;z-index:-1;background:var(--glass-menu);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);box-sizing:border-box}
+.edge-menu-head b span{display:inline-block;font-variant-numeric:tabular-nums}
+html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on{position:relative;isolation:isolate}
+html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on:before{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:var(--accent);border-radius:inherit;animation:nk-bound var(--nk-normal) var(--nk-ease)}
+@keyframes nk-bound{from{transform:translateX(var(--from,0));opacity:.3}to{opacity:0}}
+html body .zoom-chip .zval{position:relative;padding-inline-end:0;box-sizing:content-box;min-width:57px}
+html body .zoom-chip .zval select{box-sizing:border-box!important;padding-inline-end:15px!important}
+html body .zoom-chip .zval:has(select)::after{content:'';position:absolute;right:5px;top:50%;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
+.zoom-chip .zval[data-nk-numeric] select{-webkit-text-fill-color:transparent!important;transition:none!important}
+.zoom-chip .zval[data-nk-numeric] option{-webkit-text-fill-color:var(--ink)}
+.nk-roll-value{position:absolute;box-sizing:border-box;overflow:hidden;white-space:nowrap;pointer-events:none;font:inherit;font-variant-numeric:tabular-nums}
+.nk-roll-value[data-dir=down]{--dy:-8px}
+.nk-digit{display:inline-block;animation:nk-roll var(--nk-normal) var(--nk-pop)}
+@keyframes nk-roll{from{translate:0 var(--dy,8px);opacity:.2}}
+html[data-nk-hover] .side-toggle:hover .side-glyph:before{translate:1px 0}

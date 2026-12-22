@@ -1,3 +1,4 @@
+import {confirmAction} from './dialog-motion'
 import {draftData} from './draft-port'
 import {checkSyncGraph} from './sync-graph'
 type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
@@ -289,7 +290,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     async function canLeave() {
       if (
         document.querySelector('[data-act=live][data-host]') &&
-        !confirm(t('Leave collaboration?', 'Uscire dalla collaborazione?', '离开协作房间？'))
+        !await confirmAction(t,t('Leave collaboration?', 'Uscire dalla collaborazione?', '离开协作房间？'))
       )
         return;
       flush();

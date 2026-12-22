@@ -1,3 +1,5 @@
+import {allows,effect} from './surface-effect'
+import {rearrange} from './shared-frame'
 import type {Translate} from './projects'
 type Release={version:string,date:string,title:string,changes:{text:string,category:string}[],translations:Record<string,{title:string,changes:string[]}>}
 type Catalog={categories:Record<string,[string,string,string]>,releases:Release[]}
@@ -39,7 +41,7 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
     root.dataset.i18nSkip = '';
     view.replaceChildren(root);
     let list!:HTMLElement, count!:HTMLElement, more!:HTMLButtonElement;
-    function draw() {
+    function draw(append=false) {
       const language = document.documentElement.lang;
       const lang = language.slice(0,2);
       const idx = ['en','it','zh'].indexOf(lang);
@@ -51,11 +53,12 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       count.textContent = matches.length ? t(matches.length===1?'1 release':matches.length+' releases',matches.length===1?'1 versione':matches.length+' versioni',matches.length+' 个版本')
         : t('No matches. Try another term or category.','Nessun risultato. Cambia parola o categoria.','未找到匹配版本，请更换关键词或分类。');
       more.hidden = limit >= matches.length;
+      const finish=append?undefined:rearrange(list,'data-version')
       list.innerHTML = matches.slice(0,limit).map(r=>{
         const local = r.translations[lang];
         const v = r.version;
         const changes = r.changes.map((c,i)=>
-          '<li><b>'+esc(categories[c.category][idx] || categories[c.category][0])+'</b><span>'+
+          '<li><b data-category="'+esc(c.category)+'">'+esc(categories[c.category][idx] || categories[c.category][0])+'</b><span>'+
           esc(local?.changes[i]??c.text)+'</span></li>').join('');
         return `<details data-version="${esc(v)}" ${open.has(v)?'open':''}>
           <summary><span class="release-meta"><strong>v${v}</strong>
@@ -69,19 +72,39 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
         </details>`;
       }).join('');
       window.nkMotion?.enter(count,'row')
-      window.nkMotion?.enter(list,'panel')
+      finish?.()
     }
     function render() {
       const label = t('Changelog','Cronologia versioni','更新日志');
       const searchLabel = t('Version, keyword or year','Versione, parola o anno','版本号、关键词或年份');
+      const curLang = document.documentElement.lang.slice(0,2);
+      const langs = [['en','EN','English'],['zh','中','中文'],['it','IT','Italiano']].map(([code,txt,lbl]) =>
+        `<button type="button" lang="${code}" title="${lbl}" aria-label="${lbl}" data-set-lang="${code}" aria-pressed="${code===curLang}">${txt}</button>`
+      ).join('');
       document.title = label+' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
-      root.innerHTML = `<a href="#/about">${t('About NKDB','Informazioni su NKDB','关于 NKDB')}</a>
+      root.innerHTML = `<div class="nk-info-bar">
+          <div class="nk-info-nav">
+            <a class="nk-info-back" href="#/about">← ${t('About NKDB','Informazioni su NKDB','关于 NKDB')}</a>
+            <a class="nk-info-back" href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
+          </div>
+          <details class="nk-project-menu">
+            <summary>${t('Menu','Menu','菜单')}</summary>
+            <div class="nk-project-options">
+              <a href="#/">${t('Home','Home','首页')}</a>
+              <a href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
+              <button type="button" data-project-settings>${t('Settings','Impostazioni','设置')}</button>
+              <a href="#/about">${t('About','Informazioni','关于')}</a>
+              <div class="nk-project-langs" role="group" aria-label="${t('Language','Lingua','语言')}">${langs}</div>
+            </div>
+          </details>
+        </div>
         <h1>${label}</h1>
         <div class="release-filters">
         <input type="search" aria-label="${searchLabel}" placeholder="${searchLabel}">
         <select aria-label="${t('Category','Categoria','类别')}"><option value="">${t('All categories','Tutte le categorie','全部类别')}</option>
         ${Object.entries(categories).map(([k,a])=>'<option value="'+k+'">'+esc(t(...a))+'</option>').join('')}</select>
         <button type="button" class="to-latest">${t('Latest release','Ultima versione','回到最新')}</button></div>
+        <div class="release-shortcuts">${['new','ui','fix','performance'].map(k=>'<button type="button" aria-pressed="false" data-filter="'+k+'">'+esc(t(...categories[k]))+'</button>').join('')}</div>
         <p role="status"></p><div class="release-list"></div>
         <button type="button" class="more-releases">${t('Show older releases','Mostra versioni precedenti','查看更多历史版本')}</button>`;
       const input = root.querySelector('input')!, select = root.querySelector('select')!;
@@ -90,7 +113,13 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       count = root.querySelector<HTMLElement>('[role=status]')!;
       input.value = query;
       select.value = filter;
+      const chips=root.querySelectorAll<HTMLButtonElement>('[data-filter]')
+      for(const chip of chips)chip.onclick=()=>{
+        select.value=select.value===chip.dataset.filter?'':chip.dataset.filter!
+        select.dispatchEvent(new Event('change'))
+      }
       input.oninput = select.onchange = () => {
+        for(const chip of chips)chip.ariaPressed=String(chip.dataset.filter===select.value)
         query = input.value; filter = select.value; limit = 10;
         if (location.hash.split('/')[2]) history.replaceState(history.state,'','#/changelog');
         draw();
@@ -104,8 +133,15 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       more.onclick = () => {
         const first = limit;
         limit += 10;
-        draw();
+        draw(true);
         list.children[first]?.querySelector('summary')?.focus();
+        if(allows('layout')){
+          const rows=Array.from(list.children).slice(first,first+5).filter(el=>el.getBoundingClientRect().top<innerHeight)
+          rows.forEach((row,i)=>{
+            const pose={opacity:.34,transform:'translateY(8px)'}
+            effect(row,'layout',[pose,{...pose,offset:.04+i*.075},{opacity:1,transform:'none'}],235+i*18,'ease-out')
+          })
+        }
       };
       root.querySelector<HTMLButtonElement>('.to-latest')!.onclick = () => {
         open.clear(); open.add(latest);

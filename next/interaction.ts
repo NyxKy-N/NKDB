@@ -131,9 +131,9 @@ function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:
   if(!menu.hidden&&!target.closest('#erMenu, [data-attr-node], .isa-label')){
     if(node&&menu.dataset.ntype===node.dataset.ntype&&menu.dataset.node===node.dataset.node)
       menu._toggleIntent=node.dataset.ntype+'|'+node.dataset.node
-    else c.hideNodeMenu(false)
+    else c.hideNodeMenu(!node)
   }
-  if(c.edgeMenuEl&&!c.edgeMenuEl.hidden&&!target.closest('#erEdgeMenu,[data-act="edit-card"],.isa-label'))c.hideEdgeMenu(false)
+  if(c.edgeMenuEl&&!c.edgeMenuEl.hidden&&!target.closest('#erEdgeMenu,[data-act="edit-card"],.isa-label'))c.hideEdgeMenu(!node)
   if(e.button===0&&!c.state.linking&&target.closest('.er-cpk,.er-fk'))return
   if(target.closest('[contenteditable],[data-act],button,a,input,select,textarea'))return
   const kind=node?.dataset.ntype,id=node?.dataset.node

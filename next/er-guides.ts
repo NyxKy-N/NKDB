@@ -66,8 +66,17 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
       if(ms&&sheet.animate)fade=sheet.animate([{opacity:.48},{opacity:.82}],{duration:ms})
     }
     for(const [x,y,a,b,label] of segments){
+      pen.lineWidth=label?1.5:1
       pen.setLineDash(label?[5,4]:[])
       pen.beginPath();pen.moveTo(x,y);pen.lineTo(a,b);pen.stroke()
+      if(label&&x!==a&&y!==b){
+        pen.save()
+        pen.fillStyle=pen.strokeStyle
+        for(const [cx,cy] of [[x,y],[a,b]]){
+          pen.beginPath();pen.arc(cx,cy,2.6,0,Math.PI*2);pen.fill()
+        }
+        pen.restore()
+      }
       if(label){
         // Display centre-to-centre distances in model units, independent of zoom.
         const left=Math.max(2,Math.min(width-78,(x===a?x:10)+6))
@@ -110,6 +119,7 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
     const result={...raw}
     const anchor=request.anchor
     const segments:Segment[]=[]
+    const outlines=new Set<Shape>()
     let angle:Segment|undefined
     if(anchor){
       const dx=raw.x-anchor.x,dy=raw.y-anchor.y,d=Math.hypot(dx,dy)
@@ -125,13 +135,30 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
       if(match){
         if(Math.abs(result[key]-match.value)>.5)angle=undefined
         result[key]=match.value
+        if(match.shape?.w)outlines.add(match.shape)
       }
-      if(!match)continue
+      if(!match){
+        // Ease the last four screen pixels into the configured exact snap zone.
+        if(!request.field&&!anchor){
+          const near=nearest(targets[key],raw[key],t+4/v.s)
+          if(near?.shape){
+            const d=near.value-raw[key],f=1-(Math.abs(d)-t)*v.s/4
+            result[key]+=d*f*f
+            outlines.add(near.shape)
+          }
+        }
+        continue
+      }
       const line=Math.round(match.line*v.s+v[key])+.5
       const caption=match.gap?'↔ '+Math.round(match.gap*10)/10:''
       segments.push(key==='x'?[line,0,line,height,caption]:[0,line,width,line,caption])
     }
     if(angle)segments.push(angle)
+    for(const shape of outlines){
+      const x=v.x+(shape.x-shape.w/2)*v.s,y=v.y+(shape.y-shape.h/2)*v.s
+      const r=x+shape.w*v.s,b=y+shape.h*v.s
+      segments.push([x,y,r,y,''],[r,y,r,b,''],[r,b,x,b,''],[x,b,x,y,''])
+    }
     draw(segments)
     return {x:result.x===raw.x?p.x:result.x-center.x,y:result.y===raw.y?p.y:result.y-center.y}
   }

@@ -1,3 +1,6 @@
+import {confirmRemoval} from './removal'
+import {beforeTables} from './tool-feedback'
+import {chooseDialog} from './dialog-motion'
 import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
 import {editorLifetime} from './editor-lifetime'
@@ -168,9 +171,11 @@ function mount(root:HTMLElement){
     const attrInputs=new Map<string,HTMLInputElement>()
     function renderTables(){
       if(signal.aborted)return
+      const feedback=beforeTables(tablesEl,state.tables)
       attrInputs.clear()
       pkLines=nkNodes.tables(tablesEl,state.tables,match,WS.t,attrInputs)
       scheduleKeys()
+      feedback?.()
     }
     const inputTable=(el:HTMLInputElement)=>tableById(el.dataset.tableName??el.dataset.attrInput??null)
     function append(inp:HTMLInputElement){
@@ -233,9 +238,7 @@ function mount(root:HTMLElement){
       const del=e.target.closest<HTMLElement>('[data-del-table]')
       const tb=del&&tableById(del.dataset.delTable??null)
       if(!tb)return
-      const ok=await ui.confirm({title:WS.t('Delete table','Elimina tabella','删除表'),
-        message:WS.t('Delete table "'+tb.name+'" and its attributes?','Eliminare la tabella "'+tb.name+'" e i suoi attributi?','删除表“'+tb.name+'”及其属性？'),
-        okLabel:WS.t('Delete','Elimina','删除'),danger:true})
+      const ok=await confirmRemoval(WS.t,WS.t('Delete table "'+tb.name+'" and its attributes?','Eliminare la tabella "'+tb.name+'" e i suoi attributi?','删除表“'+tb.name+'”及其属性？'),{source:del!})
       if(signal.aborted||!ok||tableById(tb.id)!==tb)return
       state.tables=state.tables.filter(t=>t!==tb)
       renderTables();renderOut();clear()
@@ -255,7 +258,7 @@ function mount(root:HTMLElement){
     menuEl.addEventListener('click',e=>nkChipAction(
         (e.target as Element).closest<HTMLElement>('[data-chip-act]')?.dataset.chipAct,menuFor,
         {tableById,hideMenu,ui,orderAttrs,state,renderTables,renderOut,clear}),{signal});
-    root.addEventListener('click', function (e) {
+    document.addEventListener('click', function (e) {
       if (!menuEl.hidden && !(e.target as Element).closest('#trMenu') && !(e.target as Element).closest('[data-chip]')) hideMenu();
     },{signal});
 
@@ -374,7 +377,7 @@ function mount(root:HTMLElement){
       clear,renderTables,renderOut,openSaved,importJson,textOf,markdownOf,addTable}
     if(!__EXAM__){
       const isSqlUnlocked=()=>!!DDB.sqlUnlocked?.()
-    function translateAll() {
+    async function translateAll() {
       if (!state.model || !state.model.entities || !state.model.entities.length) { ui.toast('Load an ER model first', 'warn'); return; }
       var built;
       try { built = ERSCHEMA.build(state.model); } catch (e) { ui.toast('Translate failed', 'err'); return; }
@@ -400,7 +403,9 @@ function mount(root:HTMLElement){
       if(previousTables.length){
         const byName=new Map(previousTables.map(t=>[t.name.toLowerCase(),t]));
         const changes=generated.filter(t=>JSON.stringify(t.attrs.map(x=>x.name))!==JSON.stringify(byName.get(t.name.toLowerCase())?.attrs.map(x=>x.name))).map(x=>x.name);
-        const choice=prompt(WS.t('1 Merge new fields · 2 Replace · Cancel to keep current','1 Unisci nuovi campi · 2 Sostituisci · Annulla per mantenere','1 合并新字段 · 2 全部替换 · 取消保留原模式')+'\nΔ '+changes.join(', '),'1');
+        const choice=await chooseDialog(WS.t,
+          WS.t('Update relational schema from ER model','Aggiorna lo schema relazionale dal modello ER','根据 ER 模型更新关系模式')+(changes.length?'\nΔ '+changes.join(', '):''),
+          [['1',WS.t('Merge new fields','Unisci nuovi campi','合并新字段')],['2',WS.t('Replace all','Sostituisci tutto','全部替换')]]);
         if(choice!=='1'&&choice!=='2')return;
         if(choice==='1'){
           for(const table of generated){
@@ -459,7 +464,7 @@ function mount(root:HTMLElement){
     }
 
 
-    function renderDone(){nkTools.validation(doneEl,state.checked?state.issues:null,WS.t)}
+    function renderDone(){nkTools.validation(doneEl,state.checked?state.issues:null,WS.t);if(state.checked)window.nkMotion?.enter(doneEl,'panel')}
     window.addEventListener('ddb:sql-unlock', function () {
       if (!isSqlUnlocked() && state.outMode === 'sql') {
         state.outMode = 'schema';

@@ -1,3 +1,5 @@
+import {confirmRemoval} from './removal'
+import {showDialog,closeDialog} from './dialog-motion'
 import {mountPose} from './marker-position'
 import {boardViews} from './board-views'
 import {fields} from './field-tree'
@@ -157,7 +159,7 @@ function controls(c:Board){
     const control=(text:string,onClick:()=>void)=>h('button',{type:'button',class:'btn btn--sm',onClick},text)
     function draw(){
       if(!d.isConnected)return
-      const items=[control(t('Close','Chiudi','关闭'),()=>d.close())]
+      const items=[control(t('Close','Chiudi','关闭'),()=>closeDialog(d))]
       if(!id){
         const filter=(title:string,value:string,values:string[][],update:(value:string)=>void)=>
           h('select',{'aria-label':title,value,onChange:(e:Event)=>{update((e.target as HTMLSelectElement).value);draw()}},
@@ -180,7 +182,7 @@ function controls(c:Board){
         }
       }else{
         const head=get()
-        if(!head){d.close();return}
+        if(!head){closeDialog(d);return}
         items.push(control(t('All comments','Tutti i commenti','全部评论'),()=>{id=undefined;draw()}))
         const rows=[head,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]
         const field=head.fieldId&&findAttr(head.fieldId)
@@ -203,14 +205,15 @@ function controls(c:Board){
               if(target&&target.name===before&&input.value.trim()){
                 target.name=input.value.trim();target.edited=Date.now();changed()
               }
-              edit.close();draw()
+              closeDialog(edit);draw()
             }
             const edit=open('nk-comment-edit')
-            edit.append(input,save);edit.showModal();input.focus()
+            edit.append(input,save);showDialog(edit);input.focus()
           }))
-          items.push(control(t('Delete','Elimina','删除'),()=>{
+          items.push(control(t('Delete','Elimina','删除'),async()=>{
             const index=current().findIndex(n=>n===find())
-            if(index<0||!confirm(t('Delete comment?','Eliminare il commento?','删除评论？')))return
+            if(index<0||!await confirmRemoval(t,t('Delete comment?','Eliminare il commento?','删除评论？')))return
+            if(current()[index]!==row)return
             const target=current()[index]
             if(current().some(n=>n.parentId===row.id)){
               target.name=t('Deleted comment','Commento eliminato','评论已删除')
@@ -239,7 +242,7 @@ function controls(c:Board){
           const n=get();if(!n)return
           const target=list().find(x=>x.id===n.target)
           if(target)select(target.participants?'relationship':'entity',target.id,n.fieldId)
-          jump((target?.x||0)+n.x,(target?.y||0)+n.y);d.close()
+          jump((target?.x||0)+n.x,(target?.y||0)+n.y);closeDialog(d)
         }))
       }
       render(h('div',{style:'display:contents'},items),d)
@@ -253,8 +256,8 @@ function controls(c:Board){
     }
     draw()
     if(d.isConnected){
-      d.showModal()
-      window.nkMotion?.enter(d,'member')
+      showDialog(d)
+
     }
   }
   async function note(region=false){
@@ -327,7 +330,7 @@ function controls(c:Board){
     const d=open('board-toolbox')
     d.setAttribute('aria-labelledby','board-toolbox-title')
     const needle=ref(''),tab=ref(0)
-    const close=()=>d.close()
+    const close=()=>closeDialog(d)
     const sections:{title:string,items:VNode[]}[]=[]
     let actions:VNode[]=[]
     function group(title:string){actions=[];sections.push({title,items:actions})}
@@ -387,7 +390,7 @@ function controls(c:Board){
         let examples:Component[]=[]
         const place=(v:Component)=>h('button',{class:'btn',type:'button',...gesture(v.name,e=>{
           if(!box.open||model!==state.model||root.closest('[inert]'))return
-          box.close();insert(v.items,true,e&&c.point(e),v.isas)
+          closeDialog(box);insert(v.items,true,e&&c.point(e),v.isas)
         })},v.name+' · '+v.items.length)
         let query=''
         function draw(){
@@ -415,18 +418,18 @@ function controls(c:Board){
                 const name=c.uniqueName(v.name,entries.map(entry=>entry.name))
                 WS.set('erComponents',[...entries,{...v,id:c.uid('component'),name}]);draw()
               }),
-              button(t('Remove','Rimuovi','移除'),()=>{
-                if(confirm(t('Remove component?','Rimuovere il componente?','移除此组件？'))){
+              button(t('Remove','Rimuovi','移除'),async()=>{
+                if(await confirmRemoval(t,t('Remove component?','Rimuovere il componente?','移除此组件？'))){
                   WS.set('erComponents',library().filter(x=>x.id!==v.id));draw()
                 }
               })
             ])),
             h('details',[h('summary',t('Insert an ER template','Inserisci un modello ER','插入 ER 模板')),
               h('div',{class:'ws-row'},examples.filter(v=>v.name.toLowerCase().includes(query)).map(place))]),
-            button(t('Close','Chiudi','关闭'),()=>box.close())
+            button(t('Close','Chiudi','关闭'),()=>closeDialog(box))
           ]),box)
         }
-        draw();box.showModal()
+        draw();showDialog(box)
         void diagramTemplates(t).then(entries=>{
           if(!box.open)return
           examples=entries.flatMap(({id,name,model})=>{
@@ -615,12 +618,12 @@ function controls(c:Board){
         ...shortcuts.map(([key,text])=>h('div',{class:'ct-key'},[h('kbd',key),h('span',text)]))])
     ]})
     render(h(Panel),d)
-    d.showModal()
+    showDialog(d)
     d.querySelector<HTMLElement>(search?'input[type=search]':'.ct-tabs button')?.focus()
   }
   bindBoardKeys(root,{copy,paste,lock,'previous-view':c.views.back,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
   return {copy,paste,lock,panel,annotations,busy:()=>moving,
-    destroy:()=>{for(const d of dialogs)d.close();elements.clear()}}
+    destroy:()=>{for(const d of dialogs)closeDialog(d);elements.clear()}}
 }
 
 import {bind,point as worldPoint,type Context} from './board-pointer'
@@ -635,7 +638,7 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
 }
 declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean,fly?:Options['moveView'])=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
 function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
@@ -653,7 +656,7 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
   status.dataset.i18nSkip = '';
   canvas.append(status);
   config.map ??= true;
-  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map,occupied);
+  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map,occupied,moveView);
   const marks = document.createElement('div');
   marks.className = 'board-marks';
   marks.dataset.i18nSkip = '';

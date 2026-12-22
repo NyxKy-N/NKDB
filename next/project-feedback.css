@@ -1,0 +1,27 @@
+.nk-transfer{position:fixed;z-index:10200;pointer-events:none;display:grid;place-items:center;overflow:hidden;border-radius:16px;background:var(--panel);box-shadow:var(--glass-shadow);color:var(--accent);font-weight:650}
+.ws-cards .ws-preview[draggable=true]{cursor:grab}
+.ws-cards [data-folder-target]{display:inline-flex;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;overflow-wrap:anywhere}
+.ws-cards [data-folder-target]::before{content:'';flex:none;width:13px;height:10px;background:currentColor;clip-path:polygon(0 0,40% 0,55% 20%,100% 20%,100% 100%,0 100%)}
+.ws-cards .nk-drop{background:var(--accent-soft);color:var(--accent);outline:1px solid currentColor}
+.ws-cards .nk-drop::before{transform:skewX(-16deg)}
+.ws-versions section:has(>[data-diff]){position:relative;padding-inline-start:18px!important}
+.ws-versions section:has(>[data-diff])::before,.ws-versions section:has(>[data-diff])::after{content:'';position:absolute;left:5px;top:0;height:100%;width:1px;background:var(--line);transform-origin:top}
+.ws-versions section:has(>[data-diff])::after{top:16px;left:2px;width:7px;height:7px;border-radius:50%;background:var(--accent);transform-origin:center}
+.ws-versions section:has(>[data-diff]):is(:hover,:focus-within){background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.ws-versions section:has(>[data-diff]):is(:hover,:focus-within)::after{scale:1.35}
+#nk-save-state[data-phase]::before{display:inline-block;margin-inline-end:5px;color:var(--accent)}
+#nk-save-state[data-phase=dirty]::before{content:'●'}
+#nk-save-state[data-phase=saving]::before{content:'◌'}
+#nk-save-state[data-phase=saved]::before{content:'✓'}
+html[data-nk-motion] body #cloud-state[aria-busy=true]::before{display:none;animation:none}
+#cloud-state .nk-cloud-mark{display:inline-block;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+html[data-nk-details]:not([data-room-static]) .ws-cards .nk-drag{scale:.91}
+html[data-nk-details]:not([data-room-static]) .ws-cards .nk-drop{scale:1.04}
+html[data-nk-details]:not([data-room-static]) .ws-cards :is([data-folder-target],[data-card]),html[data-nk-details]:not([data-room-static]) .ws-versions section:has(>[data-diff])::after{transition:scale var(--nk-fast) var(--nk-ease)}
+html[data-nk-details]:not([data-room-static]) .ws-versions section:has(>[data-diff]){animation:nk-history-in var(--nk-smooth) var(--nk-ease) var(--nk-delay) backwards}
+html[data-nk-details]:not([data-room-static]) .ws-versions section:has(>[data-diff])::before{animation:nk-track var(--nk-smooth) var(--nk-ease) var(--nk-delay) backwards}
+html[data-nk-details]:not([data-room-static]) #cloud-state:is([data-phase=upload],[data-phase=synced]) .nk-cloud-mark path:last-child{animation:nk-history-in var(--nk-smooth) var(--nk-ease)}
+html[data-nk-details]:not([data-room-static]) #cloud-state[data-phase=download] .nk-cloud-mark path:last-child{animation:nk-cloud-down var(--nk-smooth) var(--nk-ease)}
+@keyframes nk-cloud-down{from{opacity:.3;translate:0 -4px}}
+@keyframes nk-history-in{from{opacity:.35;translate:0 4px}}
+@keyframes nk-track{from{scale:1 0}}

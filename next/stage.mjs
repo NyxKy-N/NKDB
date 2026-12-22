@@ -89,6 +89,7 @@ async function prepare(){
   for(const name of ['gsap/dist/gsap.min.js','gsap/dist/ScrollTrigger.min.js','lenis/dist/lenis.min.js','lenis/LICENSE'])
     cpSync('node_modules/'+name,landing+'/vendor/'+name)
   const html=readFileSync('../preview-motion/index.html','utf8')
+    .replace('href=fonts.css','href=../css/fonts.css')
     .replaceAll('src=node_modules/','src=vendor/')
   cpSync('../preview-motion/hd',landing+'/hd',{recursive:true})
   const version=JSON.parse(readFileSync('package.json','utf8')).version

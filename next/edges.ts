@@ -102,16 +102,36 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
   function routeInk({from,field,total}:RouteSegment){
     return hover&&(hover===from||hover===field.entityId)?4:total?3:2
   }
-  function hoverRoutes(e:PointerEvent){
-    const id=e.target instanceof Element?e.target.closest<HTMLElement>('[data-node]')?.dataset.node:undefined
+  function hoverRoutes(e:Event){
+    const id=e.type==='pointerover'&&e.target instanceof Element&&(host.id!=='erCanvas'||!gesture?.()&&window.nkMotion?.enabled('hover')&&!document.documentElement.dataset.roomStatic)?e.target.closest<HTMLElement>('[data-node]')?.dataset.node:undefined
     if(id===hover)return
     if((hover&&curved.has(hover))||(id&&curved.has(id)))vectorDirty=true
     if(hover)for(const i of byNode.get(hover)||[])pendingRoutes.add(i)
     hover=id
+    if(host.id==='erCanvas'){
+      const related=new Set<string>()
+      if(id&&routes.length+scene.length<=180){
+        for(const i of byNode.get(id)||[]){
+          const r=routes[i]
+          related.add(r.from===id?r.field.entityId:r.from)
+        }
+        for(const p of scene){
+          if(p.from===id&&p.to)related.add(p.to)
+          if(p.to===id&&p.from)related.add(p.from)
+        }
+      }
+      host.dispatchEvent(new CustomEvent('nk:er-neighbors',{detail:[...related]}))
+    }
     if(id)for(const i of byNode.get(id)||[])pendingRoutes.add(i)
     if(pendingRoutes.size||vectorDirty){revision++;patchFrame()}
   }
   host.addEventListener('pointerover',hoverRoutes)
+  if(host.id==='erCanvas'){
+    host.addEventListener('pointerleave',hoverRoutes)
+    host.addEventListener('pointerdown',hoverRoutes)
+    window.addEventListener('nk:room-motion',hoverRoutes)
+    window.addEventListener('nk:motion',hoverRoutes)
+  }
   window.addEventListener('nk:performance',profileChange)
   const changedVectors=new Map<number,Vector>()
   let vectorDirty=true
@@ -189,6 +209,12 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
     releaseWorker()
     clearTimeout(cameraTimer)
     host.removeEventListener('pointerover',hoverRoutes)
+    if(host.id==='erCanvas'){
+      host.removeEventListener('pointerleave',hoverRoutes)
+      host.removeEventListener('pointerdown',hoverRoutes)
+      window.removeEventListener('nk:room-motion',hoverRoutes)
+      window.removeEventListener('nk:motion',hoverRoutes)
+    }
     window.removeEventListener('nk:performance',profileChange)
     fallback()
     cancelAnimationFrame(frame)
@@ -290,10 +316,19 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
               if(!current||vectorDirty||pending.size||pendingRoutes.size||changedVectors.size){
                 // Send the latest small patch while the worker is free.
                 // Full scene rebuilds still coalesce at the next paint.
-                if(intermediate&&!dirty&&!vectorDirty&&!frame&&
-                   (pending.size||pendingRoutes.size)&&pending.size+pendingRoutes.size<=64)draw()
+                if(gesture?.()&&!dirty&&!vectorDirty&&
+                   (pending.size||pendingRoutes.size||changedVectors.size)&&
+                   pending.size+pendingRoutes.size+changedVectors.size<=64){
+                  if(frame)cancelAnimationFrame(frame)
+                  draw()
+                }
                 else patchFrame()
               }
+            }else if(active&&gesture?.()&&!disabled){
+              // A pre-gesture reply cannot be shown over a moved node.
+              // Dispatch the newest geometry without a second RAF delay.
+              if(frame)cancelAnimationFrame(frame)
+              draw()
             }else patchFrame()
           }catch{failWorker()}finally{bitmap.close()}
         }

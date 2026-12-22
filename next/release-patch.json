@@ -1,42 +1,42 @@
 {
-  "version": "4.0.2",
-  "date": "2026-12-21",
-  "title": "Workspace sync and continuous cardinality editing",
+  "version": "4.0.3",
+  "date": "2026-12-22",
+  "title": "Menus, motion and workspace controls",
   "changes": [
     {
+      "category": "ui",
+      "text": "Dropdowns, settings and floating panels now share a lighter glass finish. The layout menu groups actions and marks active modes."
+    },
+    {
       "category": "improvement",
-      "text": "Change both ends of a cardinality range without reopening the menu. Each change can be undone separately."
+      "text": "Switch tools, open a dialog or search with Ctrl+K with smoother transitions. Keyboard controls and touch pickers remain available."
     },
     {
-      "category": "new",
-      "text": "Sync multiple projects in a workspace, verify transfers between providers and recover local drafts."
-    },
-    {
-      "category": "new",
-      "text": "Import an ER diagram without leaving a collaboration room. Desktop apps notify you when an update is available."
+      "category": "improvement",
+      "text": "Review a deletion before confirming it. Open contextual hints from the inspector and adjust cookie preferences in About."
     },
     {
       "category": "ui",
-      "text": "Larger sidebar controls, consistent spacing and corners, and staggered high-resolution image loading improve small screens and scrolling."
+      "text": "Smoother About cards, feedback when dragging sliders and clearer menus on compact screens. Shared rooms keep motion off."
     }
   ],
   "translations": {
     "zh": {
-      "title": "工作区同步与连续编辑基数",
+      "title": "菜单、动效与工作区操作优化",
       "changes": [
-        "在同一个菜单里连续调整基数上下限，每次更改都可单独撤销。",
-        "支持工作区多项目同步、跨云传输校验和本地草稿恢复。",
-        "协作中导入 ER 图可保持连接。桌面版可提示可用更新。",
-        "增大侧栏按钮，统一控件间距和圆角，高分辨率图片分批加载，减少滚动干扰。"
+        "统一下拉菜单、设置和浮动面板的毛玻璃效果。布局菜单按用途分组，标出当前开启的选项。",
+        "优化工具切换、弹窗开合和 Ctrl+K 搜索动效，保留键盘导航和触屏原生选择器。",
+        "删除前可就地确认，在检查器按需查看提示，在「关于」中更改 Cookie 偏好。",
+        "优化关于页卡片、滑块数值反馈和窄屏菜单。协作房间内继续关闭动效。"
       ]
     },
     "it": {
-      "title": "Sincronizzazione e modifica delle cardinalità",
+      "title": "Menu, animazioni e comandi dell’area di lavoro",
       "changes": [
-        "Modifica minimo e massimo senza riaprire il menu. Puoi annullare ogni modifica separatamente.",
-        "Sincronizza più progetti nello stesso spazio, verifica i trasferimenti tra servizi e recupera le bozze locali.",
-        "Importa uno schema ER senza uscire dalla sessione condivisa. Le app desktop segnalano gli aggiornamenti disponibili.",
-        "Pulsanti laterali più grandi, spaziature e angoli uniformi e caricamento graduale delle immagini ad alta risoluzione."
+        "Menu, impostazioni e pannelli mobili hanno uno sfondo traslucido più leggero. Il menu del layout raggruppa i comandi e indica le modalità attive.",
+        "Transizioni più fluide tra strumenti, finestre e ricerca con Ctrl+K. Restano disponibili la tastiera e i selettori nativi sui dispositivi touch.",
+        "Conferma le eliminazioni accanto al comando, consulta i suggerimenti nel pannello delle proprietà e cambia le preferenze dei cookie in Informazioni.",
+        "Migliorate le schede di Informazioni, la lettura dei valori dei cursori e i menu su schermi piccoli. Le animazioni restano disattivate nelle stanze condivise."
       ]
     }
   }

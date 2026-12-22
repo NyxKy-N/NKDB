@@ -1,3 +1,5 @@
+import {effect} from './surface-effect'
+import {springOpen} from './container-motion'
 import {h,Fragment,render as mountView} from 'vue'
 type Translate=(en:string,it:string,zh:string)=>string
 type Attr={name:string,type:string,key?:boolean,nocard?:boolean,min?:number,multi?:boolean,children?:Attr[]}
@@ -100,9 +102,18 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     const d = draft, m = model;
     const names = new Map((m?.entities || []).map(e => [e.id,e.name]));
     const rt:Translate = (...labels) => labels[Number(v('outlang'))] || t(...labels);
-    main.ondragover = event => event.preventDefault();
+    const dropEnd=()=>main.classList.remove('nk-drop-ready')
+    main.ondragover = event => {
+      event.preventDefault()
+      if(event.dataTransfer?.types.includes('Files'))main.classList.add('nk-drop-ready')
+    }
+    main.ondragleave = event => {
+      if(!(event.relatedTarget instanceof Node&&main.contains(event.relatedTarget)))dropEnd()
+    }
+    main.ondragend=dropEnd
     main.ondrop = event => {
       event.preventDefault();
+      dropEnd()
       const f = event.dataTransfer?.files[0];
       if (f) reportFrom(f).catch(fail);
     };
@@ -115,6 +126,7 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
     const choice=(id:string,label:string,items:string[][])=>labeled(label,h('select',{id,'aria-label':label},
       items.map(([value,caption])=>h('option',{value},caption||value))))
     mountView(h(Fragment,[
+      h('div',{class:'nk-report-config'},[
       h('div',{class:'ws-er-import'},[
         h('div',[
           h('p',t('Choose .er, ER JSON or .nkdb. The report opens in a new project.',
@@ -134,6 +146,7 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
       ]),
       labeled(t('Report notes','Note della relazione','报告备注'),h('textarea',{id:'requirements',rows:3,spellcheck:false,value:d.requirements||'',
         'aria-label':t('Report notes','Note della relazione','报告备注')})),
+      ]),
       h('div',{class:'ws-row nk-paper-actions'},[
         action('print','PDF / '+t('Print','Stampa','打印')),action('docx','Word (.docx)'),
         action('word',t('Save HTML','Salva HTML','保存 HTML'))
@@ -145,6 +158,8 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
       const fields = { cover:v('cover'),school:v('school'),student: v('student'), requirements: v('requirements'), language: v('outlang'),
         paper:v('paper'), orientation:v('orientation') };
       const stage = $('#paperBody');
+      stage.dataset.stock=fields.paper
+      stage.dataset.orientation=fields.orientation
       const heading = [fields.cover||current().name,fields.school,fields.student,fields.requirements]
       if(stage.dataset.language===fields.language&&stage.childElementCount>=4){
         heading.forEach((value,i)=>{
@@ -204,6 +219,13 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
           '导入 ER 图或在 designER 中添加实体，即可生成报告。');
         stage.append(empty);
       }
+      const picture=stage.querySelector(':scope > svg,:scope > img[alt=designER]')
+      if(picture){
+        picture.setAttribute('role','button')
+        picture.setAttribute('tabindex','0')
+        picture.setAttribute('aria-haspopup','dialog')
+        picture.setAttribute('aria-label',t('Enlarge ER diagram','Ingrandisci diagramma ER','放大 ER 图'))
+      }
       const headings=Array.from(stage.querySelectorAll('h2'));
       if(headings.length){
         const toc=document.createElement('nav'), caption=document.createElement('strong');
@@ -218,26 +240,40 @@ function report({model,draft,t,save,current,json,esc,table,pre,pickER,reportFrom
         headings[0].before(toc);
       }
       stage.dataset.language=fields.language
+      window.nkMotion?.enter(stage,'panel')
       return fields;
     };
     $('#outlang').value =
       d.language || { en: '0', it: '1', zh: '2' }[document.documentElement.lang.slice(0, 2)] || '0';
     if (d.paper === 'A3') $('#paper').value = d.paper;
     if (d.orientation === 'landscape') $('#orientation').value = d.orientation;
-    main.oninput = () => save('report', render());
+    main.oninput = event => {
+      save('report', render())
+      if(event.target instanceof HTMLSelectElement&&event.target.matches('#paper,#outlang,#orientation'))
+        effect($('#paperBody'),'page',[{opacity:.52,transform:'scale(.989)'},{opacity:1,transform:'none'}],180,springOpen)
+    }
     render();
     a.docx = async () => {
       const copy=$('#paperBody').cloneNode(true) as HTMLElement;
       const name=(v('cover').trim() || current().name).replace(/[\\/:*?"<>|]/g,'-');
       await load('assets/vendor/word.js');
       const blob=await word(copy,v('paper'),v('orientation')==='landscape');
-      download(name+'.docx',blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      return download(name+'.docx',blob,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     };
     a.print = () => {
       const style = document.createElement('style');
       style.textContent = '@page{size:' + v('paper') + ' ' + v('orientation') + '; margin:14mm; @bottom-center {content:counter(page) " / " counter(pages)}}';
       document.head.append(style);
-      try{window.print()}finally{style.remove()}
+      // beforeprint confirms that a print view was prepared. Browsers do not
+      // expose whether the user saved a PDF or cancelled the system dialog.
+      let prepared=false
+      const ready=()=>{prepared=true}
+      window.addEventListener('beforeprint',ready,{once:true})
+      try{window.print()}finally{
+        window.removeEventListener('beforeprint',ready)
+        style.remove()
+      }
+      if(prepared&&main.isConnected)$('[data-do=print]').dispatchEvent(new Event('nk:preview',{bubbles:true}))
     };
     a.word = () =>
       dl(current().name + '.html', '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +

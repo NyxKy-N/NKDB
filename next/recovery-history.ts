@@ -1,4 +1,6 @@
+import {confirmRemoval} from './removal'
 import {boundedBody} from './response-body'
+import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
 // Immutable version payloads share one conditional index per workspace.
 // The getter keeps every asynchronous boundary tied to the live connection.
@@ -44,6 +46,16 @@ type Env={
   t:(en:string,it:string,zh:string)=>string
   paintStatus:()=>void
   restore:(obj:Snapshot)=>Promise<unknown>
+  configure?:(prefs:{policy?:'manual'|'smart',history?:'local'|'manual'|'all'})=>Promise<void>
+}
+function normalizeTag(raw:string|null):string|null{
+  if(!raw)return null
+  let tag=raw.trim()
+  if(/^W\//i.test(tag))tag=tag.slice(2).trim()
+  const m=tag.match(/^"([^"\r\n]+)"$/)
+  if(!m)return null
+  const inner=m[1].replace(/-(?:gzip|br|deflate)$/i,'')
+  return inner?'"'+inner+'"':null
 }
 function statusOf(error:unknown) {
   return error && typeof error==='object' && 'status' in error && typeof error.status==='number' ? error.status : 0
@@ -91,12 +103,33 @@ export function createHistory(env:Env) {
     WS.check(obj.data)
     return {obj,tag:res.headers.get('etag')}
   }
-  async function readIndex(job:HistoryBinding):Promise<Index>{
+  async function propfindTag(job:HistoryBinding,name:string):Promise<string|null>{
+    if(job.private)return null
+    try{
+      assertCurrent(job)
+      const target=new URL(name+'.nkversion',job.url)
+      const res=await fetch(target,{method:'PROPFIND',
+        headers:{Authorization:job.auth,Depth:'0','Content-Type':'application/xml'},
+        body:'<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>',
+        credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        signal:AbortSignal.timeout(15000)})
+      assertCurrent(job)
+      if(res.status!==207){await res.body?.cancel();return null}
+      const xml=new DOMParser().parseFromString(await (await boundedBody(res,262144,problem)).text(),'application/xml')
+      return normalizeTag(xml.getElementsByTagNameNS('DAV:','getetag')[0]?.textContent||null)
+    }catch{return null}
+  }
+  async function readIndex(job:HistoryBinding,preferPropfind=false):Promise<Index>{
     const name=historyName(job)
     const res=await versionRequest(job,name)
     if(!res)return {rows:[],tag:null}
     const {versions:rows}=await readPayload(job,name,res)
-    const etag=res.headers.get('etag')
+    const rawTag=res.headers.get('etag')
+    let etag=normalizeTag(rawTag)
+    if(preferPropfind||!etag||(rawTag&&(/^W\//i.test(rawTag)||/-(?:gzip|br|deflate)"$/i.test(rawTag)))){
+      const davTag=await propfindTag(job,name)
+      if(davTag)etag=davTag
+    }
     if(!strong(etag)||!Array.isArray(rows)||rows.length>100||rows.some(row=>
       typeof row?.id!=='string'||!/^nkdbv_[a-f0-9]{32}$/.test(row.id)||
       !Number.isSafeInteger(row.at)||typeof row.label!=='string'||row.label.length>160))throw problem(422)
@@ -144,7 +177,7 @@ export function createHistory(env:Env) {
       try{return await saveIndex(job,index,[row,...index.rows]);}
       catch(err){
         if(statusOf(err)!==412||i===3)throw err;
-        index=await readIndex(job);
+        index=await readIndex(job,true);
       }
     }
   }
@@ -202,9 +235,9 @@ export function createHistory(env:Env) {
     if(![200,204,404].includes(res.status))throw problem(res.status);
   }
   async function removeVersions(job:HistoryBinding,selected:Row[]){
-    if(!confirm(t('Delete shared versions on all devices? Local copies are kept.',
+    if(!(await confirmRemoval(t,t('Delete shared versions on all devices? Local copies are kept.',
       'Eliminare le versioni condivise su tutti i dispositivi? Le copie locali restano.',
-      '从所有设备的共享历史中删除这些版本？本地副本会保留。')+' · '+selected.length))return;
+      '从所有设备的共享历史中删除这些版本？本地副本会保留。')+' · '+selected.length)))return;
     const ids=new Set(selected.map(r=>r.id));
     const index=await readIndex(job);
     // Keep retryable markers until the payloads are gone, even after a crash.
@@ -282,17 +315,30 @@ export function createHistory(env:Env) {
     let lastList='';
     const space=document.createElement('small'),toggle=document.createElement('input'),label=document.createElement('label');
     toggle.type='checkbox';toggle.checked=historyEnabled();
-    label.append(toggle,t('Automatically share new versions','Condividi automaticamente le nuove versioni','自动共享新版本'));
-    toggle.onchange=e=>{
+    label.append(toggle,t('Share versions in cloud','Condividi versioni sul cloud','在云端共享版本'));
+    toggle.onchange=async e=>{
       e.stopPropagation();
-      WS.set('sync-history-'+WS.id,toggle.checked);
-      if(toggle.checked)drain(job);
+      const on=toggle.checked;
+      WS.set('sync-history-'+WS.id,on);
+      if(!on){
+        job.historyError='';job.historyRetry=0;job.scan=false;
+        historyNotice(job);
+      }
+      if(env.configure&&job.history){
+        try{
+          await env.configure({policy:job.policy||'manual',history:on?(job.history==='all'?'all':'manual'):'local'});
+        }catch{
+          toggle.checked=historyEnabled();
+          return;
+        }
+      }
+      if(on)void drain(job);
     };
-    if(job.history)label.hidden=true
     host.append(head,label,status,space);
     const reload=action(host,t('Refresh list','Aggiorna elenco','刷新列表'),refresh);
     host.ontoggle=()=>{if(host.open)reload.click();};
     host.addEventListener('versions',()=>{
+      toggle.checked=historyEnabled();
       head.textContent=t('Shared versions','Versioni condivise','跨设备版本')+(job.historyError?' · '+job.historyError:'');
       if(!rows.contains(document.activeElement)&&host.open&&!document.hidden)reload.click();
     });
@@ -301,7 +347,7 @@ export function createHistory(env:Env) {
       host.append(select);
       action(host,t('Share selected version','Condividi versione scelta','共享所选版本'),async()=>{
         const v=history[Number(select.value)];
-        if(!confirm(t('Upload this snapshot as a separate file?','Caricare questa versione come file separato?','将此版本作为独立文件上传？')))return;
+        if(!(await confirmAction(t,t('Upload this snapshot as a separate file?','Caricare questa versione come file separato?','将此版本作为独立文件上传？'))))return;
         await publishVersion(job,v,newVersionId());
         return refresh();
       });

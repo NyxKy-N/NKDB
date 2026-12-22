@@ -1,3 +1,5 @@
+import {allows} from './surface-effect'
+import {springClose} from './container-motion'
 import type {Translate} from './projects'
 
 const storageKey='nkdb:workspace-tour:1'
@@ -46,7 +48,7 @@ export function workspaceTour(t:Translate,replay=false){
   back.textContent=t('Back','Indietro','上一步')
   let index=0,frame=0,target:HTMLElement|null=null
   type Pose={x:number,y:number,w:number,h:number,r:number,depth:number}
-  let card:Pose|undefined,halo:Pose|undefined,flight=0
+  let card:Pose|undefined,halo:Pose|undefined,flight:((settle?:boolean)=>void)|undefined
   let outgoing:HTMLElement|undefined, goal:Pose|undefined
   const reduce=matchMedia('(prefers-reduced-motion: reduce)')
   const motion=()=>!reduce.matches&&!document.hidden&&document.documentElement.dataset.roomStatic!=='1'&&
@@ -82,22 +84,20 @@ export function workspaceTour(t:Translate,replay=false){
     destination=dest
     if(!change&&flight&&motion())return
     const a=card,b=halo
-    const duration=motion()&&a&&b&&change?window.nkMotion?.ms(Math.min(630,350+Math.hypot(a.x-x,a.y-y)*.38))??420:0
-    cancelAnimationFrame(flight)
+    const duration=motion()&&a&&b&&change?Math.min(630,350+Math.hypot(a.x-x,a.y-y)*.38):0
+    flight?.(false)
     function settle(){
       paint(panel,card=destination!);paint(ring,halo=goal!)
       outgoing?.remove();outgoing=undefined
       body.style.opacity='';body.style.transform=''
       panel.removeAttribute('data-moving')
-      flight=0
+      flight=undefined
     }
     if(!duration||!a||!b){settle();return}
-    const start=performance.now()
     panel.dataset.moving=''
     const oldAlpha=Number(outgoing?.style.opacity||1)
     const oldOffset=parseFloat(outgoing?.style.transform.slice(11)||'0')||0
-    function advance(now:number){
-      const t=Math.max(0,(now-start)/duration)
+    function advance(t:number){
       if(t>=1||!motion()){settle();return}
       paint(panel,card=between(a!,destination!,t));paint(ring,halo=between(b!,goal!,t))
       if(outgoing){
@@ -107,35 +107,52 @@ export function workspaceTour(t:Translate,replay=false){
       }
       const f=Math.max(0,Math.min(1,(t-.28)/.56))
       body.style.opacity=String(f);body.style.transform='translateY('+px(8*(1-f))+')'
-      flight=requestAnimationFrame(advance)
     }
-    advance(start)
+    flight=window.nkMotion!.tween('teaching',duration,advance,true)
   }
   function position(){
-    if(!frame)frame=requestAnimationFrame(()=>place())
+    if(!exiting&&!frame)frame=requestAnimationFrame(()=>place())
   }
   const observer=new ResizeObserver(position)
   let timer=0
   const content=new MutationObserver(start)
   function stop(){
+    if(signal.aborted)return
     clearTimeout(timer)
     content.disconnect()
     events.abort()
     observer.disconnect()
     cancelAnimationFrame(frame)
-    cancelAnimationFrame(flight)
+    flight?.(false)
     ring.remove()
     panel.remove()
     release=undefined
   }
+  let exiting=false
   function finish(){
+    if(exiting)return
+    exiting=true
     const focused=panel.contains(document.activeElement)
     dismissed=true
     try{localStorage.setItem(storageKey,'done')}catch{}
-    stop()
+    const m=window.nkMotion
+    if(m&&motion()&&allows('teaching')){
+      flight?.(false)
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      panel.inert=true
+      const a=panel.getBoundingClientRect(),b=ring.getBoundingClientRect()
+      const dx=b.x+b.width/2-a.x-a.width/2,dy=b.y+b.height/2-a.y-a.height/2
+      const k=10/Math.max(10,Math.hypot(dx,dy))
+      const fades=[ring,panel].map(el=>m.track(el.animate([{},{
+        opacity:0,scale:el===ring?'.92':'.96',translate:el===panel?dx*k+'px '+dy*k+'px':'0 0'
+      }],{duration:m.ms(165),easing:springClose,fill:'forwards'})))
+      Promise.allSettled(fades.map(a=>a.finished)).then(stop)
+    }else stop()
     if(focused)target?.focus({preventScroll:true})
   }
   function step(n:number){
+    if(exiting)return
     if(n===steps.length){finish();return}
     const onBack=document.activeElement===back
     index=n
@@ -209,5 +226,7 @@ export function workspaceTour(t:Translate,replay=false){
       else stop()
     }
   },{signal,capture:true})
+  window.nkMotion?.signal()?.addEventListener('abort',stop,{signal})
+  window.addEventListener('hashchange',stop,{signal,once:true})
   window.addEventListener('pagehide',stop,{signal,once:true})
 }

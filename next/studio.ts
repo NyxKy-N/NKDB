@@ -73,8 +73,9 @@ function show(page:Page,key:Key,docker:boolean){
   })(page)
 }
 function mount(root:HTMLElement,key:Key,docker:boolean){
+  let pageLife:AbortController|undefined
   const lifetime=new AbortController()
-  const header=document.querySelector<HTMLElement>('.app-header')
+  const header=key==='report'?document.querySelector<HTMLElement>('.app-header'):null
   const observer=header&&new ResizeObserver(()=>{
     document.documentElement.style.setProperty('--ws-header-height',header.offsetHeight+'px')
   })
@@ -90,22 +91,33 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     lastProject=WS.id
     if(old)render(null,old)
     workspace(root,key,Object.entries(WS.modules).map(([id,f])=>[id,f()]),
-      WS.current().name,DEEPDB_VERSION)
+      WS.current().name,DEEPDB_VERSION,WS.t)
     const active=root.querySelector<HTMLElement>('aside a.current')
     active?.scrollIntoView({block:'nearest',inline:'nearest'})
     const main=root.querySelector('main')!
     const $=(selector:string)=>main.querySelector<HTMLInputElement>(selector)!
     const actions:Page['actions']={}
-    const page={main,$,v:(name:string)=>$('#'+name).value,actions,draw}
+    pageLife?.abort()
+    pageLife=new AbortController()
+    const page={signal:pageLife.signal,main,$,v:(name:string)=>$('#'+name).value,actions,draw}
     main.onclick=async event=>{
       const command=event.target instanceof Element?event.target.closest<HTMLElement>('[data-do]')?.dataset.do:null
       if(!command)return
       const [name,...args]=command.split(':')
       if(!Object.hasOwn(actions,name))return
+      const target=(event.target as Element).closest<HTMLElement>('[data-do]')!
+      if(target.ariaBusy==='true')return
       try{
         const run=actions[name] as (...args:string[])=>unknown
-        await run(...args)
+        const pending=run(...args)
+        if(pending instanceof Promise)target.ariaBusy='true'
+        const result=await pending
+        if(result!==false&&['export','single','batch','docx','word'].includes(name)){
+          const trigger=target.closest('.nk-export')?.querySelector('summary')||target
+          trigger.dispatchEvent(new Event('nk:download',{bubbles:true}))
+        }
       }catch(error){fail(error)}
+      finally{target.removeAttribute('aria-busy')}
     }
     try{
       const pending=show(page,key,docker)
@@ -122,6 +134,7 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
   window.addEventListener('ddb:lang',()=>{if(root.isConnected)draw()},{signal:lifetime.signal})
   draw()
   return ()=>{
+    pageLife?.abort()
     lifetime.abort()
     observer?.disconnect()
     const main=root.querySelector('main')

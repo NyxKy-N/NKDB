@@ -1,3 +1,5 @@
+import {allows,effect} from './surface-effect'
+import {flick,resisted,springOpen,springClose,depth} from './container-motion'
 import type {Translate} from './projects'
 import {mount as dock,slideDock} from './docking'
 declare const DDB:{keys?:{panels?:string,lbw?:string}}
@@ -37,7 +39,11 @@ const cache:Record<string,HTMLElement>={}
       const left=side==='left', hidden=!!p[side];
       body.classList.toggle(left?'lb-collapsed':'rb-collapsed',hidden);
       const panel=body.querySelector<HTMLElement>(left?'.tool-left,.tr-src':'.tool-right');
-      if(panel)panel.inert=hidden&&(!compactLayout()||!panel.matches('.tr-src'));
+      if(panel){
+        const leaving=hidden&&!panel.inert&&!compactLayout()&&body.classList.contains('nk-slide')
+        panel.inert=hidden&&(!compactLayout()||!panel.matches('.tr-src'))
+        if(leaving)effect(panel,'page',[{opacity:1},{opacity:0}],120,springClose)
+      }
       const button=body.querySelector<HTMLElement>('.side-toggle[data-side="'+side+'"]');
       if(!button)continue;
       const label=left
@@ -46,7 +52,11 @@ const cache:Record<string,HTMLElement>={}
       const short=left?WS.t('Tools','Strumenti','工具'):WS.t('Details','Dettagli','详情');
       const caption=button.querySelector<HTMLElement>('.side-caption')!;
       const text=hidden?short:WS.t('Close','Chiudi','关闭');
-      if(caption.textContent!==text)caption.textContent=text;
+      if(caption.textContent!==text){
+        const changed=!!caption.textContent
+        caption.textContent=text
+        if(changed)effect(caption,'page',[{opacity:.35,translate:'0 3px'},{opacity:1,translate:'0 0'}],130,springOpen)
+      }
       button.setAttribute('aria-expanded',String(!hidden));
       button.setAttribute('aria-label',label);
       button.title=label;
@@ -73,8 +83,29 @@ const cache:Record<string,HTMLElement>={}
             const chevron = document.createElement('i');
             head.appendChild(labelSpan);
             head.appendChild(chevron);
+            // Keep the live count node (including its original id) in the visible heading.
+            if(title){
+              const hint=title.querySelector<HTMLElement>(':scope > .hint')
+              let compact:boolean|undefined
+              const heading=()=>{
+                const small=compactLayout()
+                if(small===compact)return
+                compact=small
+                title.toggleAttribute('data-folded-title',small)
+                if(hint){
+                  if(small)head.insertBefore(hint,chevron)
+                  else title.append(hint)
+                }
+              }
+              const body=panel.closest<HTMLElement>('.tool-body')
+              if(body&&panelState.has(body)){
+                panelState.get(body)!.handles.push(heading)
+                heading()
+              }
+            }
             const wrapBody = document.createElement('div');
             wrapBody.className = 'm-acc-body';
+            wrapBody.inert = compactLayout();
             const inner = document.createElement('div');
             Array.from(panel.childNodes).forEach(function (n) {
               if (n === title) return;
@@ -88,7 +119,14 @@ const cache:Record<string,HTMLElement>={}
             head.setAttribute('aria-expanded', open0 ? 'true' : 'false');
             head.addEventListener('click', function () {
               const next = !acc.classList.contains('open');
+              const h=wrapBody.getBoundingClientRect().height
+              const angle=getComputedStyle(chevron).transform
               acc.classList.toggle('open', next);
+              const duration=next?220:155,curve=next?springOpen:springClose
+              effect(wrapBody,'layout',[{height:h+'px',opacity:getComputedStyle(wrapBody).opacity,gridTemplateRows:'1fr'},
+                {height:(next?inner.scrollHeight:0)+'px',opacity:next?1:0,gridTemplateRows:'1fr'}],duration,curve)
+              effect(chevron,'layout',[{transform:angle},{transform:next?'rotate(90deg)':'rotate(0deg)'}],duration,curve)
+              wrapBody.inert = !next;
               head.setAttribute('aria-expanded', next ? 'true' : 'false');
             });
             panel.appendChild(acc);
@@ -114,7 +152,7 @@ const cache:Record<string,HTMLElement>={}
     });
     canvas.appendChild(quick);
     panelState.get(body)!.handles.push(()=>{
-      if(readPanels(body).left)quick.style.removeProperty('display')
+      if(readPanels(body).left&&readPanels(body).right)quick.style.removeProperty('display')
       else quick.style.setProperty('display','none','important')
     })
   }
@@ -222,47 +260,109 @@ const cache:Record<string,HTMLElement>={}
         window.dispatchEvent(new Event('resize'));
       }
 
+      const velocity=flick()
+      let layer:AbortController|undefined,paint:ReturnType<typeof depth>|undefined
+      let settling:Animation|undefined
+      let pointer:number|undefined
+      const resetGesture=()=>{
+        settling?.cancel();settling=undefined
+        pointer=undefined
+        panel.style.transform=''
+        body.classList.remove('sheet-dragging')
+        grip.classList.remove('is-dragging')
+      }
+      const sync=()=>{
+        if(!panel.isConnected||innerWidth>900||readPanels(body)[side]){
+          resetGesture()
+          paint?.close()
+          layer?.abort();layer=undefined;paint=undefined
+        }else{
+          // The fixed sheet can extend under the toolbar on short landscape screens.
+          const top=Math.max(0,Math.ceil(body.getBoundingClientRect().top))
+          panel.style.setProperty('--nk-sheet-top',top+'px')
+          if(!layer){
+            layer=new AbortController()
+            layer.signal.addEventListener('abort',resetGesture,{once:true})
+            paint=depth(panel,layer.signal,900)
+          }
+        }
+      }
+      panelState.get(body)!.handles.push(sync)
+      window.nkMotion?.signal()?.addEventListener('abort',()=>{layer?.abort();layer=undefined;paint=undefined},{once:true})
+      const snap=(full:boolean)=>{
+        const before=panel.getBoundingClientRect().top
+        settling?.cancel();settling=undefined
+        panel.style.transform=''
+        body.classList.toggle('sheet-expanded',full)
+        paint?.()
+        const dy=before-panel.getBoundingClientRect().top,m=window.nkMotion
+        if(m&&allows('shared')&&allows('layout')&&dy)settling=m.track(panel.animate([{translate:'0 '+dy+'px'},{translate:'0 0'}],{duration:m.ms(300),easing:springOpen}))
+      }
       let startY = 0;
+      let lift = 0;
       let dy = 0;
-      let active = false;
+      let offset = 0;
       grip.addEventListener('pointerdown', function (e) {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        active = true;
-        startY = e.clientY;
+        if (pointer!==undefined||e.button!==0||!e.isPrimary) return
+        pointer=e.pointerId
+        const visual=panel.getBoundingClientRect().top
+        settling?.cancel();settling=undefined
+        panel.style.transform=''
+        const rest=panel.getBoundingClientRect().top
+        offset=visual-rest
+        if(offset)panel.style.setProperty('transform','translateY('+offset+'px)','important')
+        paint?.(offset)
+        lift=Math.max(0,Math.min(innerHeight*.36,rest-body.getBoundingClientRect().top))
+        velocity.reset(e);startY = e.clientY;
         dy = 0;
         grip.classList.add('is-dragging');
         try { grip.setPointerCapture(e.pointerId); } catch (err) {}
         e.preventDefault();
       });
       grip.addEventListener('pointermove', function (e) {
-        if (!active) return;
-        dy = e.clientY - startY;
-        body.classList.add('sheet-dragging');
-        if (panel) {
-          const maxDown = Math.max(120, panel.getBoundingClientRect().height);
-          const clamped = Math.max(0, Math.min(dy, maxDown));
-          panel.style.transform = 'translateY(' + clamped + 'px)';
-        }
-        grip.style.transform = 'translateY(' + (dy < 0 ? Math.max(dy / 4, -12) : 0) + 'px)';
-      });
-      function end() {
-        if (!active) return;
-        active = false;
-        body.classList.remove('sheet-dragging');
-        grip.classList.remove('is-dragging');
-        grip.style.transform = '';
-        if (panel) panel.style.transform = '';
-        if (dy >= 22) commit(false);
-        dy = 0;
+        if (e.pointerId!==pointer) return
+        dy=e.clientY-startY
+        velocity.sample(e)
+        if(!allows('shared'))return
+        body.classList.add('sheet-dragging')
+        const amount=body.classList.contains('sheet-expanded')?resisted(dy+offset):Math.max(-lift,dy+offset)
+        panel!.style.setProperty('transform','translateY('+amount+'px)','important')
+        paint?.(amount)
+      })
+      function end(e:PointerEvent){
+        if(e.pointerId!==pointer)return
+        pointer=undefined
+        body.classList.remove('sheet-dragging')
+        grip.classList.remove('is-dragging')
+        const full=body.classList.contains('sheet-expanded')
+        if(e.type==='pointerup'&&velocity.close(e,dy)&&(!full||dy>innerHeight*.4)){
+          const node=panel!,m=window.nkMotion
+          if(!m||!allows('shared')||!allows('layout')){commit(false);return}
+          const remaining=Math.max(0,innerHeight-node.getBoundingClientRect().top+4)
+          const duration=Math.max(115,Math.min(210,remaining/Math.max(.7,velocity.speed())))
+          paint?.close(duration)
+          const exit=settling=m.track(node.animate([{translate:'0 0'},{translate:'0 '+remaining+'px'}],
+            {duration:m.ms(duration),easing:springClose,fill:'forwards'}))
+          const finish=()=>{
+            if(settling!==exit)return
+            settling=undefined
+            commit(false)
+            exit.cancel()
+          }
+          exit.finished.then(finish,finish)
+        }else snap(e.type!=='pointerup'?full:dy< -28?true:dy>28?false:full)
       }
-      grip.addEventListener('pointerup', end);
-      grip.addEventListener('pointercancel', ()=>{dy=0;end()});
-      grip.addEventListener('keydown', function (e) {
-        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
-        e.preventDefault();
-        const p = readPanels(body);
-        commit(!!p[side]);
-      });
+      for(const event of ['pointerup','pointercancel','lostpointercapture'] as const)grip.addEventListener(event,end)
+      grip.addEventListener('keydown',e=>{
+        if(!['ArrowUp','ArrowDown','Enter',' ','Escape'].includes(e.key))return
+        e.preventDefault()
+        if(pointer!==undefined)return
+        if(e.key==='ArrowUp'||e.key==='ArrowDown')snap(e.key==='ArrowUp')
+        else{
+          commit(false)
+          body.querySelector<HTMLElement>('.side-toggle[data-side="'+side+'"]')?.focus({preventScroll:true})
+        }
+      })
     });
   }
 
@@ -348,8 +448,13 @@ const cache:Record<string,HTMLElement>={}
       const open = !compact;
       body.querySelectorAll('.m-acc').forEach(function (d) {
         d.classList.toggle('open', open);
-        const h = d.querySelector('.m-acc-head');
+        const h = d.querySelector<HTMLElement>('.m-acc-head');
         if (h) h.setAttribute('aria-expanded', open ? 'true' : 'false');
+        const content=d.querySelector<HTMLElement>('.m-acc-body')
+        if(content){
+          if(!open&&content.contains(document.activeElement))h?.focus({preventScroll:true})
+          content.inert=!open
+        }
       });
     });
   });

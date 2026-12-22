@@ -8,7 +8,7 @@ The interface is available in **English, 中文 and Italiano**, with light, dark
 
 ## NKDB 4.0
 
-Open the [web app](https://nkdbweb.vercel.app/#/) or [download the 4.0.2 release](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.2). Export your projects in 3.x first. Keep your original data until you have verified the imported workspace, history and attachments. Use the same browser profile and site address for a web upgrade. Close 3.x before opening the new desktop app. Install 4.0 manually. The older Electron updater does not install Tauri packages.
+Open the [web app](https://nkdbweb.vercel.app/#/) or [download the 4.0.3 release](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.3). Export your projects in 3.x first. Keep your original data until you have verified the imported workspace, history and attachments. Use the same browser profile and site address for a web upgrade. Close 3.x before opening the new desktop app. Install 4.0 manually. The older Electron updater does not install Tauri packages.
 
 The web client uses Vue 3, TypeScript and Vite. Run the following in the repository root with Node 22.12+ and serve `next/dist`. The root HTML and assets are inputs for the build. The [3.x maintenance branch](https://github.com/NyxKy-N/NKDB/tree/backup/3.x) preserves the previous release.
 
@@ -182,8 +182,8 @@ The invitation secret stays in the URL fragment. WebRTC (PeerJS signaling) and a
 Build from source with `docker compose up --build -d`. To import a local Linux AMD64 build, run the commands below. Keep the existing Compose project name and volume when upgrading. See [migration and rollback](docs/migration.md).
 
 ```sh
-docker load -i NKDB-4.0.2-docker-linux-amd64.tar.gz
-docker run --rm -p 127.0.0.1:8080:8080 nkdb:4.0.2
+docker load -i NKDB-4.0.3-docker-linux-amd64.tar.gz
+docker run --rm -p 127.0.0.1:8080:8080 nkdb:4.0.3
 ```
 
 Open http://localhost:8080/ or build from source with `docker build -t nkdb:local .`. For remote guests, expose the app through a reachable HTTPS reverse proxy and create the invitation from that public URL. A localhost URL points to each guest's own computer. Docker serves the editor, while drafts stay in the browser.
@@ -192,18 +192,18 @@ Rebuild the optional collaboration bundle with `cd tools/collab && npm ci && npm
 
 Use the same test environment with `tools/collab/test_handoff.py` to test succession, return and abrupt disconnects. Set `CHANNEL=direct` or `CHANNEL=relay` to exercise each transport alone.
 
-## NKDB 4.0.2
+## NKDB 4.0.3
 
 | Download | Package |
 | --- | --- |
-| [Windows x64 Standard](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.2/NKDB-4.0.2-windows-x64-setup.exe) | Setup |
-| [Windows x64 Exam](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.2/NKDB-Exam-4.0.2-windows-x64-setup.exe) | Setup |
-| [macOS Universal](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.2/NKDB-4.0.2-macOS-Universal.zip) | Intel and Apple Silicon, both editions, one DMG and English, Chinese and Italian PDF guides |
-| [Docker Linux amd64](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.2/NKDB-4.0.2-docker-linux-amd64.tar.gz) | Docker image archive |
+| [Windows x64 Standard](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.3/NKDB-4.0.3-windows-x64-setup.exe) | Setup |
+| [Windows x64 Exam](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.3/NKDB-Exam-4.0.3-windows-x64-setup.exe) | Setup |
+| [macOS Universal](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.3/NKDB-4.0.3-macOS-Universal.zip) | Intel and Apple Silicon, both editions, one DMG and English, Chinese and Italian PDF guides |
+| [Docker Linux amd64](https://github.com/NyxKy-N/NKDB/releases/download/v4.0.3/NKDB-4.0.3-docker-linux-amd64.tar.gz) | Docker image archive |
 
 macOS 14 or later. Open the ZIP and use the included DMG to drag either or both apps into Applications. Apps are ad-hoc signed, without Developer ID or Apple notarization. Verify your source before following [Apple’s opening instructions](https://support.apple.com/en-us/102445). Update manually by replacing the apps after exporting backups. See the [Mac release process](.github/workflows/mac4.yml).
 
-**Shared versions.** Once connected to two-way WebDAV or a private workspace, new manual and automatic checkpoints are queued for upload by default. Previous history and recovery points stay local unless shared explicitly. In Projects → Save history → Shared versions, turn off automatic sharing, check the index, or restore a checkpoint as a separate project. The queue survives a reload with the same binding. Disconnecting cancels outstanding uploads and keeps local copies. Browser closure ends private server sessions. An index holds up to 100 versions. Clear individual snapshots or automatic versions separately on this device or across devices. A shared deletion removes the corresponding file for everyone. Local copies and the workspace head are unaffected. Size totals cover serialized snapshots, not provider backups or trash. Legacy sizes may be unknown. Back up the entire storage folder. Use server and client 4.0.2 together for cleanup. WebDAV needs strong ETags, conditional writes and DELETE permission, including CORS for direct connections. Interrupted deletion can be retried. Interrupted uploads may leave unlisted files if the original queued snapshot is discarded.
+**Shared versions.** Once connected to two-way WebDAV or a private workspace, new manual and automatic checkpoints are queued for upload by default. Previous history and recovery points stay local unless shared explicitly. In Projects → Save history → Shared versions, turn off automatic sharing, check the index, or restore a checkpoint as a separate project. The queue survives a reload with the same binding. Disconnecting cancels outstanding uploads and keeps local copies. Browser closure ends private server sessions. An index holds up to 100 versions. Clear individual snapshots or automatic versions separately on this device or across devices. A shared deletion removes the corresponding file for everyone. Local copies and the workspace head are unaffected. Size totals cover serialized snapshots, not provider backups or trash. Legacy sizes may be unknown. Back up the entire storage folder. Use server and client 4.0.3 together for cleanup. WebDAV needs strong ETags, conditional writes and DELETE permission, including CORS for direct connections. Interrupted deletion can be retried. Interrupted uploads may leave unlisted files if the original queued snapshot is discarded.
 
 **Project versions.** Choose ER changes on a saved version to see added, removed and modified nodes. Use the text comparison for field details. Open a second project with Manage / New tab. Use Ctrl+K to search for projects, tools and ER elements.
 
@@ -225,7 +225,7 @@ From Projects or Report, choose **Import ER diagram** to open an ER JSON, .er or
 
 Docker also supports [server-side WebDAV](docs/docker-webdav.md) for private networks. The standard local volume remains the default.
 
-[Download NKDB 4.0.2](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.2). Windows builds target x64 Setup only. Standard and Exam use separate profiles. Export before switching. The Exam edition is a teaching editor, not a locked-down browser.
+[Download NKDB 4.0.3](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.3). Windows builds target x64 Setup only. Standard and Exam use separate profiles. Export before switching. The Exam edition is a teaching editor, not a locked-down browser.
 
 Open **Projects** to import an existing project or upload a new copy to a trusted WebDAV server with CORS enabled. Prefer HTTPS. HTTP transmits credentials and data in clear text and may be blocked on HTTPS pages. Use Docker server-side WebDAV for private HTTP endpoints. Replace an existing .nkdb file only when the server provides a strong ETag. Use **Settings → Storage and recovery** for a checked backup of the current project. Keep the optional password separately. Passwords cannot be recovered. Backups and WebDAV exports are different operations. WebDAV uploads contain plain project JSON.
 
@@ -237,7 +237,7 @@ Live editing includes the designER diagram, translatER tables and columns, noER 
 
 For optional shared storage on a trusted Docker instance, set NKDB_TOKEN to a random secret of at least 24 characters in your environment. Start with:
 
-    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e NKDB_TOKEN nkdb:4.0.2
+    docker run --rm -p 127.0.0.1:8080:8080 -v deepdb_data:/data -e NKDB_TOKEN nkdb:4.0.3
 
 Use HTTPS for remote access. The token grants shared access, without per-user accounts. Private workspace files are plain JSON on the server. Configure room storage before creating a room to save encrypted snapshots. Keep the original invitation and server token for recovery. Only successfully uploaded changes can be recovered.
 

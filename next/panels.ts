@@ -1,4 +1,6 @@
 import {h,render,type VNode} from 'vue'
+import {springOpen} from './container-motion'
+import {effect} from './surface-effect'
 import {mountEdges} from './edges'
 type Item={id:string,name:string}
 type Model={entities:(Item&{attributes:unknown[]})[],relationships:(Item&{participants:unknown[]})[],isas:(Item&{childIds:string[]})[]}
@@ -11,6 +13,53 @@ function mountPanels(tree:HTMLElement,checks:HTMLElement,t:Translate){
   // The model labels are user data. Count suffixes and empty hints use t().
   tree.dataset.i18nSkip=''
   type Row={id:string,kind:string,name:string,count:string,active:boolean,vnode:VNode}
+  let query='',type=''
+  const filter=()=>{
+    const find=t('Search model','Cerca nel modello','搜索模型')
+    const options=[['',t('All','Tutti','全部')],['entity',t('Entities','Entità','实体')],['relationship',t('Relations','Relazioni','关系')],['isa','ISA']]
+    const index=options.findIndex(([key])=>key===type)
+    function choose(key:string){
+      if(type===key)return
+      const mark=tree.querySelector<HTMLElement>('.nk-outline-track i')
+      const from=mark?.getBoundingClientRect()
+      type=key
+      draw()
+      if(!mark||!from||!mark.isConnected)return
+      const to=mark.getBoundingClientRect()
+      if(to.width)effect(mark,'hover',[{transform:'translateX('+(from.x-to.x)+'px) scaleX('+from.width/to.width+')'},{transform:'none'}],215,springOpen)
+    }
+    return h('div',{key:'filters',class:'nk-outline-filter'},[
+      h('input',{type:'search',placeholder:find,'aria-label':find,value:query,onInput:(e:Event)=>{
+        query=(e.target as HTMLInputElement).value
+        draw()
+      }}),
+      h('div',{class:'nk-outline-track',role:'group','aria-label':t('Filter by type','Filtra per tipo','按类型筛选')},[
+        h('i',{'aria-hidden':'true',style:{gridColumn:String(index+1)}}),
+        ...options.map(([key,title],i)=>h('button',{key,title,type:'button',style:{gridColumn:String(i+1)},
+          'aria-pressed':type===key,onClick:()=>choose(key)},title))
+      ])
+    ])
+  }
+  function draw(){
+    const term=query.trim().toLowerCase()
+    const rows=term||type?previous.filter(r=>(!type||type===r.kind)&&r.name.toLowerCase().includes(term)):previous
+    const children=[filter()]
+    if(!rows.length)children.push(h('div',{class:'hint'},previous.length?t('No matches','Nessun risultato','无匹配结果'):t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。')))
+    if(rows.length<=256)children.push(...rows.map(r=>r.vnode))
+    else{
+      for(let start=0;start<rows.length;){
+        const kind=rows[start].kind
+        let end=start
+        while(end<rows.length&&end<start+32&&rows[end].kind===kind)end++
+        children.push(h('div',{key:'chunk:'+kind+':'+rows[start].id,style:{
+          display:'grid',gap:'2px',minWidth:0,contentVisibility:'auto',
+          containIntrinsicBlockSize:'auto '+(32*(end-start)-2)+'px'
+        }},rows.slice(start,end).map(r=>r.vnode)))
+        start=end
+      }
+    }
+    render(h(Fragment,null,children),tree)
+  }
   let previous:Row[]=[]
   let byKey=new Map<string,Row>()
   const locate=({ntype,id,attrId,participantId}:Target)=>({'data-participant-id':participantId,'data-attr-id':attrId,'data-act':'locate','data-ntype':ntype,'data-id':id})
@@ -58,29 +107,7 @@ function mountPanels(tree:HTMLElement,checks:HTMLElement,t:Translate){
       if(!changed&&rows.length&&rows.length===previous.length)return
       previous=rows
       byKey=new Map(rows.map(row=>[row.kind+':'+row.id,row]))
-      const views=rows.map(row=>row.vnode)
-      if(!views.length)views.push(h('div',{class:'hint'},t('Add an element above to begin.','Aggiungi un elemento per iniziare.','点击上方按钮添加元素。')))
-      if(views.length<=256){
-        render(h(Fragment,null,views),tree)
-        return
-      }
-      // Browser-managed windowing keeps all names keyboard- and find-in-page
-      // reachable. Avoid forcing thousands of offscreen text layouts up front.
-      const pages=[]
-      // Appending an entity must not shift every relationship to a new page.
-      // Keep the DOM order and all keyboard / find-in-page targets intact.
-      let offset=0
-      for(const group of [m.entities,m.relationships,m.isas]){
-        for(let i=0;i<group.length;i+=32){
-          const page=views.slice(offset+i,offset+Math.min(i+32,group.length))
-          pages.push(h('div',{key:rows[offset].kind+':'+i,style:{
-            display:'grid',gap:'2px',minWidth:0,contentVisibility:'auto',
-            containIntrinsicBlockSize:'auto '+(32*page.length-2)+'px'
-          }},page))
-        }
-        offset+=group.length
-      }
-      render(h(Fragment,null,pages),tree)
+      draw()
     },
     checks(m:Model,issues:Issue[],tables:number,options?:VNode){
       const stats=[
@@ -97,7 +124,12 @@ function mountPanels(tree:HTMLElement,checks:HTMLElement,t:Translate){
           issues.length?h('div',{class:'check-list'},issues.map(c=>h('div',{class:['check-item',c.level]},[
             h('span',{class:'cdot'}),h('span',{class:'cmsg'},[h('small',{class:'hint'},(c.level==='err'?t('Error','Errore','错误'):c.level==='warn'?t('Warning','Avviso','警告'):c.level==='suggestion'?t('Suggestion','Suggerimento','建议'):t('Info','Info','信息'))+' · '),c.msg,c.fix?h('span',{class:'nk-resolution'},c.fix):null]),
             c.target?h('button',{class:'cgo',...locate(c.target)},t('Locate','Trova','定位')):null
-          ]))):h('div',{class:'check-ok'},t('✓ No issues found.','✓ Nessun problema.','✓ 没有发现问题。'))
+          ]))):h('div',{class:'check-ok',key:'ok'},[
+            h('svg',{'aria-hidden':'true',viewBox:'0 0 24 24',width:17,height:17},[
+              h('path',{d:'M4 13L10 19L21 5',pathLength:'1','stroke-dasharray':'1',
+                onVnodeMounted:({el})=>{if(el instanceof Element)effect(el,'nodes',[{strokeDashoffset:1},{strokeDashoffset:0}],200,'cubic-bezier(.22,1,.36,1)')}})
+            ]),t('No issues found.','Nessun problema.','没有发现问题。')
+          ])
         ]),
         h('div',{class:'insp-section'},[
           h('div',{class:'insp-title'},t('Overview','Riepilogo','模型概况')),

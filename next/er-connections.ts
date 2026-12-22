@@ -25,6 +25,7 @@ type Hooks<Entry extends {fk:unknown}>={
   state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
   board:{track:(el:HTMLElement,x:number,y:number)=>void,cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  connections?:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
   computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
@@ -255,9 +256,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           descendants(a);
         });
       });
-      function routePath(d:string,role:'keychain'|'total'|'route'){
+      function routePath(d:string,role:'keychain'|'total'|'route',owner?:string){
         if(scene){
-          scene.push({d,role,...participantIds})
+          scene.push(owner?{d,role,from:owner}:{d,role,...participantIds})
           return
         }
         const path=create('path')
@@ -685,7 +686,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             s.end.x.toFixed(1) + ',' + s.end.y.toFixed(1));
         });
         dParts.push(endCmd);
-        routePath(dParts.join(' '),'keychain')
+        routePath(dParts.join(' '),'keychain',owner.id+':'+seq.length)
         seq.forEach(function (item) { addCross(item.p); });
         addMainDot(dotPt, true);
       }
@@ -746,6 +747,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
       board.stemLayer(scene?attrStems:null,routes.length?routes:undefined,scene)
       if(scene){
         if(externalLinks.size)for(const route of routes)route.external=externalLinks.has(route.from)
+        hooks.connections?.(attrStems,routes,scene)
         raster?.update(attrStems,routes,scene)
       }
     }

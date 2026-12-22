@@ -48,8 +48,10 @@ with sync_playwright() as pw:
     text.fill('Top renamed')
     action('save').click()
     p.wait_for_function("document.querySelector('[data-view-action=go]').textContent.includes('Top renamed')")
-    p.once('dialog',lambda dialog:dialog.accept())
     action('remove').last.click()
+    assert action('go').count()==2
+    p.locator('dialog.nk-confirm[open] button[value=ok]').click()
+    p.wait_for_function("document.querySelectorAll('[data-view-action=go]').length===1")
     assert action('go').count()==1
     action('go').first.click()
     assert project()==data,(project(),data)

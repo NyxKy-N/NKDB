@@ -1,5 +1,5 @@
 export type Shape={x:number,y:number,w:number,h:number}
-type Match={value:number,line:number,gap:number}
+type Match={value:number,line:number,gap:number,shape?:Shape}
 export type Index={x:Match[],y:Match[]}
 export const axes=['x','y'] as const
 export function index(points:Shape[],box:Shape){
@@ -8,16 +8,16 @@ export function index(points:Shape[],box:Shape){
     const size=key==='x'?'w':'h'
     const half=box[size]/2
     const values=new Map<number,Match>()
-    const add=(value:number,line:number,gap=0)=>{
-      if(!values.has(value))values.set(value,{value,line,gap})
+    const add=(value:number,line:number,gap=0,shape?:Shape)=>{
+      if(!values.has(value))values.set(value,{value,line,gap,shape})
     }
     const centers=new Set<number>()
     for(const p of points){
       const center=p[key],extent=p[size]/2
-      add(center,center)
+      add(center,center,0,p)
       if(half&&extent){
-        add(center-extent+half,center-extent)
-        add(center+extent-half,center+extent)
+        add(center-extent+half,center-extent,0,p)
+        add(center+extent-half,center+extent,0,p)
       }
       centers.add(center)
     }

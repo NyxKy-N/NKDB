@@ -1,3 +1,4 @@
+import {showDialog,closeDialog} from './dialog-motion'
 import {invoke} from '@tauri-apps/api/core'
 import type {Translate} from './projects'
 
@@ -57,6 +58,7 @@ export function desktopUpdates(t:Translate){
     modal.setAttribute('aria-labelledby',title.id)
     title.textContent=t('Update available','Aggiornamento disponibile','发现新版本')
     const versions=document.createElement('p')
+    versions.className='nk-version-change'
     versions.textContent='NKDB '+current+' → '+version
     const note=document.createElement('p')
     note.setAttribute('role','status')
@@ -69,7 +71,7 @@ export function desktopUpdates(t:Translate){
     later.className='btn'
     later.autofocus=true
     later.textContent=t('Later','Più tardi','稍后')
-    later.onclick=()=>modal.close()
+    later.onclick=()=>closeDialog(modal)
     const download=document.createElement('button')
     download.className='btn btn--primary'
     download.textContent=t('Download update','Scarica aggiornamento','下载更新')
@@ -77,7 +79,7 @@ export function desktopUpdates(t:Translate){
       download.disabled=true
       try{
         await invoke('desktop_open_update',{version})
-        modal.close()
+        closeDialog(modal)
       }catch{
         note.textContent=t('Cannot open the browser. Try again.','Impossibile aprire il browser. Riprova.','无法打开浏览器，请重试。')
         download.disabled=false
@@ -87,7 +89,7 @@ export function desktopUpdates(t:Translate){
     modal.append(title,versions,note,actions)
     modal.onclose=()=>modal.remove()
     document.body.append(modal)
-    modal.showModal()
+    showDialog(modal)
   }
 
   function lookup(target:Target){

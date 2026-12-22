@@ -38,6 +38,7 @@ with sync_playwright() as pw:
     panel.get_by_text("Connect and list",exact=True).click()
     p.evaluate("WS.save('notes',{text:'local'})")
     panel.get_by_text("Start from cloud · demo.nkdb",exact=True).click()
+    p.locator('dialog.ws-dialog.nk-confirm button[value="ok"]').click()
     panel.locator("[data-sync-state]").get_by_text("Cloud conflict").wait_for()
     assert p.evaluate("WS.get('notes').text==='local'")
     assert not errors,errors

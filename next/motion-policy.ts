@@ -17,7 +17,8 @@ export function readPreferences(){
 
 export function policy(cancel:()=>void){
   const root=document.documentElement
-  const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+  const reduce=matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)')
+  const forced=matchMedia('(forced-colors:active)')
   const small=matchMedia('(pointer:coarse), (max-width:760px)')
   let config=readPreferences(),mounted=false,weight=0,pressure=false
   let old:string|undefined
@@ -40,11 +41,12 @@ export function policy(cancel:()=>void){
       root.style.setProperty('--nk-rate',String(1/config.speed))
     }
     root.toggleAttribute('data-nk-economy',weak||pressure||weight>=2500||economical(profile))
+    root.toggleAttribute('data-nk-fold',enabled('page'))
     root.toggleAttribute('data-nk-hover',mode!=='off'&&mode!=='reduced'&&!config.disabled.includes('hover'))
     root.toggleAttribute('data-nk-details',mode==='full'&&weight<1000&&!config.disabled.includes('decoration'))
   }
   function enabled(feature:Category){
-    if(!mounted||document.hidden||effective==='off'||config.disabled.includes(feature))return false
+    if(root.dataset.roomStatic==='1'||forced.matches||!mounted||document.hidden||effective==='off'||config.disabled.includes(feature))return false
     if(effective==='reduced')return ['toast','dialog','collaboration'].includes(feature)
     if((effective==='balanced'||weight>=1000)&&feature==='decoration')return false
     if(weight>=2500&&['layout','nodes','edges','camera'].includes(feature))return false
@@ -61,7 +63,7 @@ export function policy(cancel:()=>void){
   }
   function probeLater(){
     stopProbe()
-    if(!mounted||document.hidden||!pressure||config.mode!=='auto')return
+    if(root.dataset.roomStatic==='1'||forced.matches||!mounted||document.hidden||!pressure||config.mode!=='auto')return
     timer=window.setTimeout(()=>{
       let previous=0,frames=0
       const sample=(now:number)=>{
@@ -118,6 +120,7 @@ export function policy(cancel:()=>void){
     delete root.dataset.nkMotion
     if(old===undefined)delete root.dataset.motion
     else root.dataset.motion=old
+    root.removeAttribute('data-nk-fold')
     root.removeAttribute('data-nk-hover')
     root.removeAttribute('data-nk-details')
     lastRate=0

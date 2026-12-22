@@ -1,3 +1,5 @@
+import {confirmRemoval} from './removal'
+import {linkInk} from './link-ink'
 import {dialogOpen} from './dialog-open'
 import {importModel} from './er-import'
 import {savedModels} from './saved-models'
@@ -388,14 +390,18 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return true;
     }
 
+    function layoutFeedback(){
+      if(state.model.entities.length+state.model.relationships.length<=80&&window.nkMotion?.enabled('layout'))
+        canvasEl.dispatchEvent(new Event('nk:layout-start'))
+    }
     function undo() {
       pushNow();
       if (live.undo) { live.undo.undo(); return; }
-      if (history.undo()) { normalizeSelection(); refresh(); }
+      if (history.undo()) { normalizeSelection(); layoutFeedback(); refresh(); }
     }
     function redo() {
       if (live.undo) { live.undo.redo(); return; }
-      if (history.redo()) { normalizeSelection(); refresh(); }
+      if (history.redo()) { normalizeSelection(); layoutFeedback(); refresh(); }
     }
 
     /* ---------- 查找 ---------- */
@@ -427,7 +433,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     const nodeSheet=nkNodeCanvas?.(canvasEl,nodesEl,()=>state.view,attrNodesEl,edgesEl);
     const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view,()=>drag??attrDrag);
     const zoomHost=refs.erZoom
-    const zoomControl = nkZoom?.(zoomHost, scale => zoomAt(scale/state.view.s));
+    const zoomControl = nkZoom?.(zoomHost, scale => zoomAt(scale/lens.targetScale(),undefined,undefined,true));
     function applyView() {
       lens.stop()
       paintView()
@@ -435,6 +441,12 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function paintView(intermediate=false) {
       if(signal.aborted)return;
       worldEl.style.transform = 'translate(' + state.view.x + 'px,' + state.view.y + 'px) scale(' + state.view.s + ')';
+      const {x,y,s}=state.view
+      const level=Math.log2(Math.max(.01,s)),fraction=level-Math.floor(level)
+      const spacing=16*2**fraction
+      canvasEl.style.setProperty('--nk-grid',spacing+'px')
+      canvasEl.style.setProperty('--nk-grid-alpha',(fraction*100).toFixed(2)+'%')
+      canvasEl.style.setProperty('--nk-grid-origin',x+'px '+y+'px')
       board?.observeView(intermediate)
       board?.paint();
       raster?.view();
@@ -506,7 +518,13 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const wy = (sy - state.view.y) / state.view.s;
       const ns = util.clamp((stepped ? lens.targetScale() : state.view.s)*factor,0.2,2.2)
       const target={x:sx-wx*ns,y:sy-wy*ns,s:ns}
-      if(stepped)return lens.to(target,96)
+      if(stepped){
+        // The click listener runs before the first camera frame. Supply the
+        // final percentage so the rolling digits never sample the old value.
+        if(cx==null&&cy==null)zoomHost?.querySelector('select')?.dispatchEvent(
+          new CustomEvent('nk:zoom-pick',{bubbles:true,detail:Math.round(ns*100)}))
+        return lens.to(target,96)
+      }
       Object.assign(state.view,target)
       applyView()
     }
@@ -624,7 +642,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const pop = cpkPop.pop;
       cpkPop = null;
       const remove = function () { if (pop && pop.parentNode) pop.parentNode.removeChild(pop); };
-      if (animate && ui.popFrom && pop) ui.popFrom(pop, ("_popAnchor" in pop && pop._popAnchor) || null, 'close', remove, CPK_POP);
+      if(animate&&pop)nkMenus.closeKey(pop,remove)
       else remove();
     }
     function showCpkPop(chip:HTMLElement|import('./hits').LocatedKey) {hideCpkPop(false);cpkPop=nkMenus.keys(chip,cpkTexts,ui,CPK_POP)}
@@ -776,7 +794,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function drawEdges(preGeo?:Geometry) {return indexedPaint(paintEdges,preGeo);}
     // Link labels use delegated handlers. Preserve DOM identity (and focus)
     // for unchanged SVG primitives and buttons during pointer updates.
-    const paintEdges=createConnections({state,edgesEl,overlayEl,setScene:nodeSheet?.setScene,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel});
+    const paintEdges=createConnections({state,edgesEl,overlayEl,setScene:nodeSheet?.setScene,connections:nodeSheet?.connections,board,raster,computeGeo,layoutAttrs,edgePoint,externalIdRelIds,keyNamesOf,fkEntries,fkIsIdentifying,fkLabel});
     function isaConstraint(isa:Isa) {return nkIsa.constraint(isa)}
 
     /* ---------- 渲染：左侧结构树 ---------- */
@@ -807,12 +825,16 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         ui.toast('已取消链接');
         return;
       }
+      hideNodeMenu(true)
+      hideEdgeMenu(true)
+      removeRing()
       state.linking = mode;
       state.linkFrom = node ? { ntype: node.type, id: node.id, name: node.name } : null;
       updateLinkHint();
       refresh({ keepInspector: false });
     }
     function cancelLink() {
+      removeRing()
       state.linking = null;
       state.linkFrom = null;
       updateLinkHint();
@@ -882,12 +904,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if (rel.participants.length !== 2) return '';
       const ps = rel.participants;
       const m1 = ps[0].max, m2 = ps[1].max;
-      if (m1 === '1' && m2 === '1') return '两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。';
-      if (m1 === 'N' && m2 === 'N') return '两端最大值均为 N → N:M 关系，需要新建关联表。';
+      if (m1 === '1' && m2 === '1') return WS.t('1:1 · Put a unique foreign key on the side with total participation.','1:1 · Inserisci una chiave esterna univoca sul lato con partecipazione totale.','两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。');
+      if (m1 === 'N' && m2 === 'N') return WS.t('N:M · Create a junction table.','N:M · Crea una tabella associativa.','两端最大值均为 N → N:M 关系，需要新建关联表。');
       const one = ps[0].max === '1' ? ps[0] : ps[1];
       const many = one === ps[0] ? ps[1] : ps[0];
       const e1 = getEntity(one.entityId), e2 = getEntity(many.entityId);
-      return '1:N 关系 → 外键放在 ' + (e1 ? e1.name : '1 端') + '（最大基数为 1 的一侧），引用 ' + (e2 ? e2.name : 'N 端') + ' 的主键。';
+      const a=e1?.name??'1',b=e2?.name??'N'
+      return WS.t('1:N · The foreign key in '+a+' references the primary key of '+b+'.',
+        '1:N · La chiave esterna in '+a+' punta alla chiave primaria di '+b+'.',
+        '1:N 关系 → 外键放在 '+a+'（最大基数为 1 的一侧），引用 '+b+' 的主键。');
     }
 
     /* ---------- 渲染：检查与输出 ---------- */
@@ -1013,7 +1038,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         const {relId,pid}=edgeMenuEl.dataset
         const part=relId && getRel(relId)?.participants.find(p=>p.id===pid)
         if(part && pid)nkMenus.syncCard(edgeMenuEl,relId,pid,part)
-        else hideEdgeMenu(false)
+        else hideEdgeMenu(true)
       }
       const pruned=pruneFks();
       const geometry:Geometry|undefined=opts.isolated&&!pruned?undefined:Object.create(null)
@@ -1067,7 +1092,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
     function updateLinkHint() {
       let el=linkToast
-      if (!state.linking) { if(el){render(null,el);el.remove();linkToast=undefined} canvasEl.classList.remove('linking'); return; }
+      if (!state.linking) { removeRing(); if(el){render(null,el);el.remove();linkToast=undefined} canvasEl.classList.remove('linking'); return; }
       canvasEl.classList.add('linking');
       if (!el) {
         el = document.createElement('div');
@@ -1215,16 +1240,17 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       return room.initial(kind)
     },WS.t,ui)
     function deleteSelected() {nkRecords.remove(state,getNode,delNode,delAttribute,delChild)}
-    function delNode(ntype:string,id:string) {const n=getNode(ntype,id);if(!n)return
+    function delNode(ntype:string,id:string,source?:HTMLElement) {const n=getNode(ntype,id);if(!n)return
         const del=()=>{if(getNode(ntype,id)!==n)return
           nkMutations.remove(state.model,ntype,id);state.selected=null;state.selectedAttr=null;dirty=true;pushNow();refresh({synced:true})
           if(ntype==='entity')ui.toast('已删除实体 '+n.name,'ok')}
-        if(impacts)return impacts.deleting({kind:ntype,id},del)
+        if(impacts)return impacts.deleting({kind:ntype,id},del,source)
         const count=ntype==='entity'&&state.model.relationships.filter(r=>r.participants.some(p=>p.entityId===id)).length
-        if(count)ui.confirm({title:'删除实体',message:'删除「'+n.name+'」会同时移除它在 '+count+' 个关系中的参与端。确定继续？',okLabel:'删除',danger:true}).then(ok=>{if(ok)del()})
+        if(count||source)confirmRemoval(WS.t,WS.t('Delete','Eliminare','删除')+' “'+n.name+'”?'+
+          (count?' · '+WS.t('Affected relationships','Relazioni interessate','涉及关系')+' '+count:''),{source}).then(ok=>{if(ok)del()})
         else del()}
 
-    function delAttribute(ownerKind:string,ownerId:string,attrId:string,childId?:string) {
+    function delAttribute(ownerKind:string,ownerId:string,attrId:string,childId?:string,source?:HTMLElement) {
       const owner=ownerKind==='entity'?getEntity(ownerId):getRel(ownerId)
       const item=owner&&findAttrById(owner,childId||attrId)
       if(!owner||!item)return
@@ -1234,7 +1260,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         if(ownerKind==='entity')removeFieldKeys(state.model,ownerId,item)
         state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
       }
-      if(impacts)return impacts.deleting({kind:ownerKind,id:ownerId,field:item.id},apply)
+      if(impacts)return impacts.deleting({kind:ownerKind,id:ownerId,field:item.id},apply,source)
+      if(source)return confirmRemoval(WS.t,WS.t('Delete','Eliminare','删除')+' “'+item.name+'”?',{source}).then(ok=>{
+        if(ok&&findAttrById(owner,item.id)===item)apply()
+      })
       apply()
     }
 
@@ -1249,10 +1278,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(mode==='preview'){
         preview(state.model,()=>state.model,geo,board.selection(),WS.t,()=>{
           attrLayoutCache=Object.create(null)
-          commitChange();refresh();fitView(.35,true)
+          layoutFeedback();commitChange();refresh();fitView(.35,true)
         },signal)
         return
       }
+      layoutFeedback()
       arrange(state.model,geo,id=>board.locked(id),name=>relWidth(clipLabel(name,14)))
       attrLayoutCache = Object.create(null);
       refresh();
@@ -1301,7 +1331,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function fileBaseName() {
       return (state.model.name || 'er-model').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-');
     }
-    function exportJson() {nkExport.json(io,fileBaseName(),state.model);ui.toast('已导出 JSON','ok')}
+    function exportJson() {nkExport.json(io,fileBaseName(),state.model)}
 
     if (!__EXAM__) {
     schemaTextOf = function(schema) {return nkSchemaExport.schemaTextOf(schema)}
@@ -1417,11 +1447,65 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     /* ---------- 画布交互 ---------- */
+    // Resolve against the same canvas hit index as the click. Only search the
+    // extra six-pixel halo on small models; never scan a large scene per move.
+    const ring=document.createElement('i')
+    ring.className='nk-link-ring'
+    ring.ariaHidden='true'
+    const ink=linkInk(canvasEl,signal)
+    function removeRing(){ring.remove();ink.clear()}
+    canvasEl.addEventListener('contextmenu',e=>{
+      if(!state.linking)return
+      e.preventDefault();e.stopImmediatePropagation();cancelLink()
+    },{signal,capture:true})
+    canvasEl.addEventListener('pointerleave',removeRing,{signal})
+    signal.addEventListener('abort',removeRing,{once:true})
+    function linkTarget(e:PointerEvent){
+      if(!state.linking||!state.linkFrom||!(e.target instanceof Element)||
+         !canvasEl.contains(e.target)||e.target.closest('button,a,input,select,textarea,[data-act],[contenteditable]'))return
+      const hit=nkHits.resolve(canvasEl,e)?.el||e.target
+      const node=hit.closest<HTMLElement>('[data-node]')
+      if(hit.closest('[data-attr-node]')||node&&node.dataset.ntype!=='entity')return
+      const sourceId=state.linkFrom.id
+      const from=state.linking==='part'?getRel(sourceId):undefined
+      if(state.linking==='part'&&!from)return
+      let nearest=6/state.view.s,result:{id:string,x:number,y:number,w:number,h:number}|undefined
+      const bounds=canvasEl.getBoundingClientRect()
+      const x=(e.clientX-bounds.left-state.view.x)/state.view.s,y=(e.clientY-bounds.top-state.view.y)/state.view.s
+      const one=node&&getEntity(node.dataset.node!)
+      if(!one&&(heavyScene()||state.model.entities.length>180))return
+      for(const ent of one?[one]:state.model.entities){
+        const {w,h}=nkSize.size('entity',clipLabel(ent.name,14))
+        const dist=Math.hypot(Math.max(ent.x-x,0,x-ent.x-w),Math.max(ent.y-y,0,y-ent.y-h))
+        if(ent.id===sourceId||!one&&dist>nearest||from&&from.participants.filter(p=>p.entityId===ent.id).length>=2)continue
+        nearest=dist
+        result={id:ent.id,x:ent.x,y:ent.y,w,h}
+      }
+      return result
+    }
     function pointerDown(e:PointerEvent) {if(drag||attrDrag||pan)return;
+        if(e.button===0&&state.linking&&state.linkFrom){
+          const match=linkTarget(e)
+          if(match){removeRing();resolveLink('entity',match.id);return}
+        }
         const start=nkPointer.down(e,{menuEl,edgeMenuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,resolveLink,cancelLink,
           toast:(...args)=>ui.toast(...args),t:WS.t,findAttrModel,getNode,fieldBox,ownerCentre,live});
         if(start)({drag=null,attrDrag=null,pan=null}=start);}
-    function pointerMove(e:PointerEvent) {if(!nkPointer.owns(e,drag||attrDrag||pan))return;
+    function pointerMove(e:PointerEvent) {
+        if(state.linking&&state.linkFrom){
+          const ref=state.linkFrom,node=getNode(ref.ntype,ref.id)
+          if(!node||!canvasEl.contains(e.target as Node)){removeRing();return}
+          const target=linkTarget(e)
+          const b=canvasEl.getBoundingClientRect(),v=state.view
+          const pointer={x:(e.clientX-b.left-v.x)/v.s,y:(e.clientY-b.top-v.y)/v.s}
+          ink.draw(v,{x:node.x,y:node.y,...nkSize.size(ref.ntype,clipLabel(node.name,14))},pointer,target,state.linking==='part')
+          if(!target)ring.remove()
+          else{
+            if(!ring.isConnected)worldEl.append(ring)
+            Object.assign(ring.style,{width:target.w+'px',height:target.h+'px',transform:'translate('+target.x+'px,'+target.y+'px)'})
+          }
+        }
+        if(!nkPointer.owns(e,drag||attrDrag||pan))return;
         if(nkInteraction.move(e,state.view,drag,attrDrag,pan,drawnAttrs,applyView,board.guides)){
         if(drag)board.track(drag.el,drag.model.x,drag.model.y)
         if(pendingFrame!==undefined)return
@@ -1444,6 +1528,19 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         nkPointer.up(e,d,a,p,{menuEl,canvasEl,state,hideNodeMenu,hideEdgeMenu,getNode,findAttrModel,live,
           select,showNodeMenu,save:()=>{dirty=true;pushNow()},drawEdges,renderNodes,applyView});}
     function inlineRename(span:HTMLElement|null,old:string,apply:(value:string)=>void) {nkInteraction.rename(span,old,apply,live,()=>{dirty=true;pushNow();refresh({synced:true})});}
+    root.addEventListener('dblclick',e=>{
+      if(!(e.target instanceof Element)||e.defaultPrevented||state.linking)return
+      const heading=e.target.closest<HTMLElement>('.outline-item,.nk-inspector-head strong')
+      if(!heading)return
+      const item=heading.closest<HTMLElement>('.outline-item')
+      const id=item?.dataset.id||state.selected?.id,kind=item?.dataset.ntype||state.selected?.ntype
+      const label=item?.querySelector<HTMLElement>('.oi-name')||heading
+      const node=id&&kind?getNode(kind,id):undefined
+      if(node&&kind){
+        e.stopPropagation()
+        inlineRename(label,node.name,value=>{node.name=value})
+      }
+    },{signal})
     function dblClick(e:MouseEvent) {if(!(e.target instanceof Element)||e.defaultPrevented||state.linking||e.target.closest<HTMLElement>('[contenteditable=true]'))return;
         const el=nkHits.resolve(canvasEl,e)?.el||e.target;
         const attr=el.closest<HTMLElement>('[data-attr-node]');
@@ -1560,13 +1657,13 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       }
     }
 
-    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt,fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf})})}
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt:factor=>zoomAt(factor,undefined,undefined,true),fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
 
           if(change.first)ui.toast('已添加子属性，「'+change.first+'」现在是复合属性')}
-    function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string) {
-      delAttribute(ownerKind,ownerId,attrId,childId)
+    function delChild(ownerKind:string,ownerId:string,attrId:string,childId:string,source?:HTMLElement) {
+      delAttribute(ownerKind,ownerId,attrId,childId,source)
     }
     function addParticipant(relId:string) {const rel=getRel(relId);if(!rel)return
         const occ=nkMutations.participate(state.model.entities,rel,uid)
@@ -1589,8 +1686,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         state.selected = null;
         state.selectedAttr = null;
       }
-      hideEdgeMenu(false);
-      hideNodeMenu(false);
+      hideEdgeMenu(true);
+      hideNodeMenu(true);
       commitChange();
       refresh();
       ui.toast('泛化已删除，实体已恢复为普通实体');
@@ -1605,6 +1702,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     function onClick(e:MouseEvent) {
+      if(e.target instanceof Element&&e.target.closest('[contenteditable=true]'))return
       if(!(e.target instanceof Element))return;
         if(!state.linking&&canvasEl.contains(e.target)&&!edgeMenuEl.contains(e.target)){
           const hit=nkHits.resolve(canvasEl,e)
@@ -1650,10 +1748,10 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
       if (k === 'delete' || k === 'backspace') { if (state.selected) { e.preventDefault(); deleteSelected(); } return; }
       if (k === 'escape') {
+        if (state.linking) { cancelLink(); return; }
         if (edgeMenuEl && !edgeMenuEl.hidden) { hideEdgeMenu(true); return; }
         if (menuEl && !menuEl.hidden) { hideNodeMenu(true); return; }
-        if (state.linking) cancelLink();
-        else select(null);
+        select(null);
         return;
       }
     }
@@ -1699,9 +1797,19 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       refresh()
       updateToolbar()
       const initialModel=state.model
-      if(initialModel.entities.length||initialModel.relationships.length)later(function(){
-        if(!live.guest&&initialModel===state.model&&(!state.view.s||state.view.s===1))fitView()
-      },60)
+      if(initialModel.entities.length||initialModel.relationships.length){
+        // A late fit must not change the world-to-pointer mapping once users
+        // have taken control, even if they have already released the pointer.
+        let touched=false
+        const takeControl=()=>{touched=true}
+        const inputs=['pointerdown','wheel','keydown']
+        for(const type of inputs)root.addEventListener(type,takeControl,{capture:true,passive:true,signal})
+        later(()=>{
+          for(const type of inputs)root.removeEventListener(type,takeControl,true)
+          if(!touched&&!drag&&!attrDrag&&!pan&&!live.guest&&initialModel===state.model&&
+             (!state.view.s||state.view.s===1))fitView()
+        },60)
+      }
     }
     if(live.guest){
       deferredPaint=true

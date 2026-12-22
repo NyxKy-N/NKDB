@@ -1,3 +1,4 @@
+import {cookieLanguage,syncLanguageCookie} from './language-cookie'
 type TextMap=Record<string,string>
 type Locale={texts:TextMap,attrs:TextMap}
 type Pattern=[RegExp,(match:RegExpExecArray,locale:string)=>string]
@@ -31,9 +32,10 @@ function readLang() {
     var v = localStorage.getItem(LANG_KEY);
     if (v === 'zh' || v === 'en' || v === 'it') return v;
   } catch (e) { }
-  return 'en';
+  return cookieLanguage()||'en';
 }
 function saveLang(l:string) {
+  syncLanguageCookie(l)
   try { localStorage.setItem(LANG_KEY, l); } catch (e) { }
 }
 function dictFor(l:string):Locale { return DICT[l] || {texts:{},attrs:{}}; }

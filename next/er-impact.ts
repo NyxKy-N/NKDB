@@ -1,3 +1,4 @@
+import {confirmRemoval} from './removal'
 import {h,render} from 'vue'
 import {fields} from './field-tree'
 import type {Bind,Field,Model,Runtime,Translate} from './er-types'
@@ -153,45 +154,29 @@ export function impactPreview(root:HTMLElement,signal:AbortSignal,model:()=>Mode
   root.addEventListener('focusout',hide,{signal})
   signal.addEventListener('abort',()=>{hide();sheet.remove()},{once:true})
 
-  function deleting(target:ChangeTarget,run:()=>void){
+  function deleting(target:ChangeTarget,run:()=>void,source?:HTMLElement){
     const data=model()
     const impact=inspectImpact(data,target,read,t,true)
-    if(!impact?.groups.length)return run()
+    if(!impact||(!impact.groups.length&&!source))return run()
     const signature=JSON.stringify([impact.item,impact.groups])
     const panel=document.createElement('div')
-    panel.dataset.i18nSkip=''
     panel.className='nk-impact-list'
-    const title=t('Delete','Elimina','删除')
-    const opts={
-      title:t('Review deletion','Verifica eliminazione','确认删除范围'),
-      body:'<div data-impact-body></div>',
-      onMount(dialog:HTMLElement){
-        dialog.querySelector('[data-impact-body]')!.append(panel)
-        render(h('div',[
-          h('strong',title+' · '+impact.item.name),
-          ...impact.groups.map(g=>h('section',[
-            h('b',g.label+' · '+g.names.length),
-            h('p',g.names.slice(0,12).join(', ')+(g.names.length>12?' … +'+(g.names.length-12):''))
-          ])),
-          impact.tools.length?h('small',t('No changes will be made in other tools.','Gli altri strumenti non verranno modificati.','不会修改其他工具的内容。')):null
-        ]),panel)
-      },
-      onDismiss(){render(null,panel)},
-      actions:[
-        {label:t('Cancel','Annulla','取消'),onClick:(close:()=>void)=>close()},
-        {label:title,danger:true,onClick:(close:()=>void)=>{
-          close()
-          if(signal.aborted||!root.isConnected)return
-          const now=inspectImpact(model(),target,read,t,true)
-          if(model()!==data||now?.item!==impact.item||signature!==JSON.stringify([now.item,now.groups])){
-            ui.toast(t('The model changed. Review again.','Il modello è cambiato. Controlla di nuovo.','模型已变化，请重新核对。'),'warn')
-            return
-          }
-          run()
-        }}
-      ]
-    }
-    ui.modal(opts)
+    if(impact.groups.length)render(h('div',[
+      ...impact.groups.map(g=>h('section',[
+        h('b',g.label+' · '+g.names.length),
+        h('p',g.names.slice(0,12).join(', ')+(g.names.length>12?' … +'+(g.names.length-12):''))
+      ])),
+      impact.tools.length?h('small',t('No changes will be made in other tools.','Gli altri strumenti non verranno modificati.','不会修改其他工具的内容。')):null
+    ]),panel)
+    void confirmRemoval(t,t('Delete','Eliminare','删除')+' “'+impact.item.name+'”?',{source,detail:panel}).then(ok=>{
+      if(!ok||signal.aborted||!root.isConnected)return
+      const now=inspectImpact(model(),target,read,t,true)
+      if(model()!==data||now?.item!==impact.item||signature!==JSON.stringify([now.item,now.groups])){
+        ui.toast(t('The model changed. Review again.','Il modello è cambiato. Controlla di nuovo.','模型已变化，请重新核对。'),'warn')
+        return
+      }
+      run()
+    })
   }
   return {deleting,hide}
 }

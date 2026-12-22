@@ -27,6 +27,7 @@ with sync_playwright() as pw:
     leaf.click()
     p.locator('[data-act=attr-card][data-attr-id=c]').select_option('multi1')
     p.locator('[data-act=del-child][data-child-id=c]').click()
+    p.locator('dialog.nk-removal .btn--danger').click()
     leaf.wait_for(state='detached')
     p.locator('[data-act=undo]').first.click()
     leaf.wait_for()

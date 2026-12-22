@@ -1,3 +1,4 @@
+import {beforeTree} from './tool-feedback'
 import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
 import {cardView} from './card-view'
@@ -38,7 +39,7 @@ declare const DDB:{
  modal(opts:{title:string,body:string,wide:boolean,onMount(el:HTMLElement,close:()=>void):void,actions?:unknown[]}):HTMLElement}
  createHistory(opts:{get():Model,set(value:Model):void,onChange():void,limit:number}):History
  store:{save(k:string,n:string,m:Model):boolean,list(k:string):{name:string,savedAt:number}[],load(k:string,n:string):Snapshot|null,remove(k:string,n:string):void}
- io:{pickFile(a:string):Promise<{name:string,text:string}|null>,download(n:string,t:string,m:string):void,copy(t:string):Promise<boolean>}
+ io:{pickFile(a:string):Promise<{name:string,text:string}|null>,download(n:string,t:string,m:string,feedback?:boolean):void,copy(t:string):Promise<boolean>}
  room:{lease(id:string):boolean,active:boolean,guest:boolean,change(k:string):void,history(k:string):History|null,attach(k:string,a:Adapter):void}
  draft:{clear(k:string):void,save(k:string,s:Snapshot):void,load(k:string):Snapshot|null}
  sqlUnlocked():boolean
@@ -203,14 +204,14 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
   }
 
   /* 关系代数表达式文本 */
-  function exprOf(n:Expr,depth=0):string {
+  function exprOf(n:Expr,depth=0,unnamed='未命名表'):string {
       if(__EXAM__)return '';
     depth = depth || 0;
     if (!n || n.kind === 'slot' || depth > 40) return '?';
     const c = n.children || [];
-    const sub = function (i:number) { return exprOf(c[i], depth + 1); };
+    const sub = function (i:number) { return exprOf(c[i], depth + 1,unnamed); };
     switch (n.kind) {
-      case 'relation': return (n.name || '未命名表');
+      case 'relation': return (n.name || unnamed);
       case 'select': return 'σ_{' + (n.pred || '?') + '}(' + sub(0) + ')';
       case 'project': return 'π_{' + (n.cols || '?') + '}(' + sub(0) + ')';
       case 'rename': return 'ρ_{' + (n.map || '?') + '}(' + sub(0) + ')';
@@ -295,17 +296,18 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     function redo(){moveHistory('redo')}
 
     /* ---------- 视图 ---------- */
-    const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
-    const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
+    let camera:ReturnType<typeof cardView>|undefined
+    const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>camera?.visible()??state.view);
+    const raster = nkEdges?.(canvasEl,edgesEl,()=>camera?.visible()??state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'ra');
     const paintConnections=cardEdges(edgesEl,raster,updateMap)
-    const camera=cardView(worldEl,viewRefs.raZoom,()=>state.view,2.2,()=>{
+    camera=cardView(worldEl,viewRefs.raZoom,()=>state.view,2.2,()=>{
       raster?.view()
       cards?.view()
       updateMap()
-    })
-    function applyView(){camera.applyView()}
-    function zoomAt(x:number,y:number,factor:number){camera.zoomAt(x,y,factor)}
+    },events.signal,()=>nodesEl.childElementCount>100)
+    function applyView(){camera!.applyView()}
+    function zoomAt(x:number,y:number,factor:number){camera!.zoomAt(x,y,factor)}
     function fitView() {
       const b = bounds();
       if (!b) return;
@@ -316,7 +318,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       state.view.s = s;
       state.view.x = (cw - b.w * s) / 2 - b.x * s;
       state.view.y = (ch - b.h * s) / 2 - b.y * s;
-      applyView();
+      camera!.applyView(255);
     }
     function bounds() {
       const all:Expr[] = [];
@@ -376,7 +378,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     function infoLines(n:Expr) {
       const out:{t:string,dim?:boolean}[]=[];
       if (n.kind === 'relation') {
-        if (!n.name) out.push({ t: '（未命名基表）', dim: true });
+        if (!n.name) out.push({ t: WS.t('(Unnamed base table)','(Tabella di base senza nome)','（未命名基表）'), dim: true });
         else out.push({ t: n.name });
         if (n.cols) out.push({ t: '(' + n.cols + ')', dim: true });
       } else if (n.kind === 'select') {
@@ -419,16 +421,16 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if (hint) hint.style.display = emptyRoot ? '' : 'none';
     }
 
-    function renderEdges() {
+    function renderEdges(offsets?:Map<string,XY>) {
       const parts:CardPath[]=[];
       function walk(n:Expr) {
         if (!n || !n.children.length || n.x===undefined || n.y===undefined) return;
         const gp = geo[n.id] || { w: 170, h: 60 };
-        const px = n.x + gp.w / 2, py = n.y + gp.h;
+        const px = n.x + gp.w / 2+(offsets?.get(n.id)?.x||0), py = n.y + gp.h+(offsets?.get(n.id)?.y||0);
         n.children.forEach(function (c) {
           if(c.x===undefined || c.y===undefined)return;
           const gc = geo[c.id] || { w: 170, h: 60 };
-          const cx = c.x + gc.w / 2, cy = c.y;
+          const cx = c.x + gc.w / 2+(offsets?.get(c.id)?.x||0), cy = c.y+(offsets?.get(c.id)?.y||0);
           const mid = (py + cy) / 2;
           parts.push({role:c.kind==='slot'?'slot':'algebra',
             d:'M'+px+','+py+' C'+px+','+mid+' '+cx+','+mid+' '+cx+','+cy})
@@ -447,7 +449,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       function walk(n:Expr,depth:number) {
         const def = KINDS[n.kind] || KINDS.slot;
         let label = def.label;
-        if (n.kind === 'relation') label = n.name || '（未命名）';
+        if (n.kind === 'relation') label = n.name || WS.t('(Unnamed)','(Senza nome)','（未命名）');
         else if (n.kind === 'select') label = 'σ ' + (n.pred || '…');
         else if (n.kind === 'project') label = 'π ' + (n.cols || '…');
         else if (n.kind === 'rename') label = 'ρ ' + (n.map || '…');
@@ -467,7 +469,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         if(!host)return;
         const selected=state.sel ? findNode(state.model.root,state.sel):null;
         if(__EXAM__)return nkInspector.ra(host,selected?.node,KINDS);
-        nkInspector.ra(host,selected?.node,KINDS, selected?undefined:exprOf(state.model.root),selected?schemaNames(selected.node):undefined);}
+        nkInspector.ra(host,selected?.node,KINDS, selected?undefined:exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表')),selected?schemaNames(selected.node):undefined);}
 
     /* ---------- 检查 ---------- */
     function checks() {
@@ -551,7 +553,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(!DDB.sqlUnlocked()){const host=viewRefs.raTabExpr;if(host)render(null,host);return;}
       const box = viewRefs.raTabExpr;
       if (!box) return;
-      const txt = exprOf(state.model.root);
+      const txt = exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表'));
       const schema = schemaNames(state.model.root);
       expression(box,txt,schema,WS.t)
     }
@@ -635,7 +637,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       });
     }
     function exportExpr() {
-      if(__EXAM__)return;DDB.io.download(slug(state.model.name||'relational-algebra')+'.txt',exprOf(state.model.root)+'\n','text/plain');ui.toast('已下载表达式文本','ok')}
+      if(__EXAM__)return;DDB.io.download(slug(state.model.name||'relational-algebra')+'.txt',exprOf(state.model.root)+'\n','text/plain',true)}
     let copyTimer=0
     function copyExpr(btn:HTMLElement) {
       if(__EXAM__)return;
@@ -643,6 +645,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         if(events.signal.aborted)return
         ui.toast(ok ? '已复制表达式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
         if (!ok || !btn?.isConnected) return
+        if(btn.dispatchEvent(new Event('nk:copied',{bubbles:true,cancelable:true}))===false)return
         clearTimeout(copyTimer)
         btn.textContent = WS.t('Copied','Copiato','已复制')
         copyTimer=window.setTimeout(()=>{btn.textContent=WS.t('Copy','Copia','复制')},1200)
@@ -666,15 +669,17 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(left>=40 && top>=40 && left+size.w*view.s<=w-40 && top+size.h*view.s<=h-40)return
       view.x=w/2-(node.x+size.w/2)*view.s
       view.y=h/2-(node.y+size.h/2)*view.s
-      applyView()
+      camera!.applyView(255)
     }
 
     /* ---------- 刷新 ---------- */
     function refresh(opts:{keepInspector?:boolean}={}) {
       const sample=window.nkRenderSample,start=sample?performance.now():0
       opts = opts || {};
+      const shift=beforeTree(mountedCards)
       renderNodes();
       renderEdges();
+      shift?.(mountedCards,renderEdges)
       renderOutline();
       if(!__EXAM__){renderChecks();renderExpr()}
       if (!opts.keepInspector) renderInspector();
@@ -697,7 +702,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if (bindEl) return;
       const actEl = util.closest(e.target, '[data-act]');
       if (actEl && root.contains(actEl)) { command(actEl.getAttribute('data-act')!, actEl); return; }
-      if (util.closest(e.target, '.tool-left') || util.closest(e.target, '.tool-right')) return;
+      if (util.closest(e.target, '.tool-left,.tool-right,.side-toggle')) return;
       const nodeEl = util.closest(e.target, '.ra-node');
       if (nodeEl) {
         state.sel = nodeEl.getAttribute('data-node');

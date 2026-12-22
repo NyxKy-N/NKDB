@@ -1,3 +1,5 @@
+import {confirmRemoval} from './removal'
+import {showDialog,closeDialog} from './dialog-motion'
 import {h,render,ref,type VNodeChild} from 'vue'
 import {syncError} from './recovery-policy'
 import type {Input} from './space-transport'
@@ -12,19 +14,20 @@ declare const WS:{
   set:(k:string,v:unknown)=>void
 }
 type Opts={draw:()=>void,refresh:()=>void,fail:(e:unknown)=>void,dl:(name:string,d:unknown)=>void}
-function modal(title:string,body:(close:()=>void)=>VNodeChild){
+function modal(title:string,body:(close:()=>void)=>VNodeChild,source?:Element|null){
   const el=document.createElement('dialog')
   el.className='ws-dialog nk-spaces-dialog'
   el.dataset.i18nSkip=''
   el.setAttribute('aria-label',title)
-  const close=()=>el.close()
+  const close=()=>closeDialog(el)
   el.onclose=()=>{render(null,el);el.remove()}
   document.body.append(el)
   render(h({setup:()=>()=>h('div',[
-    h('header',[h('h2',title),h('button',{'aria-label':WS.t('Close','Chiudi','关闭'),onClick:close},'×')]),
+    h('header',[h('h2',title),h('button',{class:'nk-close','aria-label':WS.t('Close','Chiudi','关闭'),onClick:close},'×')]),
     body(close)
   ])}),el)
-  el.showModal()
+  showDialog(el,source?.getBoundingClientRect())
+  return el
 }
 export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
   const {t,registry:r,id}=WS
@@ -131,7 +134,8 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
         reload()
       }
     }
-    modal(t('Workspaces','Workspace','工作区'),close=>{
+    const trigger=main.closest('.ws-shell')?.querySelector('.nk-space-trigger')
+    const popup=modal(t('Workspaces','Workspace','工作区'),close=>{
       void stamp.value
       const rows=r.spaces()
       const counts=new Map<string,number>()
@@ -148,7 +152,7 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
             const index=order.get(sid)!
             const status=s.deleted?t('Trash','Cestino','回收站'):s.archived?t('Archived','Archiviato','已归档'):
               (s.auto?t('Auto-save','Salvataggio automatico','自动保存'):t('Manual','Manuale','手动保存'))
-            return h('section',{key:sid},[
+            return h('section',{key:sid,onVnodeMounted:v=>{if(v.el instanceof HTMLElement&&rows.length<=30)window.nkMotion?.enter(v.el,'row')}},[
               h('div',{class:'ws-row'},[
                 h('strong',(s.favorite?'★ ':'')+s.name),h('small',(counts.get(s.id)||0)+' · '+status),
                 active?h('small',t('Current','Attuale','当前')):s.deleted||s.archived?
@@ -163,12 +167,16 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
                 btn(t('Duplicate','Duplica','复制'),async()=>{const name=await WS.ask(nameLabel,s.name+' (2)');if(name?.trim())await run(name,sid)}),
                 btn(t('Export','Esporta','导出'),()=>batch(r.projects(sid).filter(p=>!p.deleted).map(p=>p.id),s.name)),
                 locked||s.archived?null:btn(t('Archive','Archivia','归档'),()=>toggle({archived:true})),
-                locked?null:btn(t('Move to trash','Sposta nel cestino','移入回收站'),()=>toggle({deleted:true}))
+                locked?null:btn(t('Move to trash','Sposta nel cestino','移入回收站'),async()=>{
+                  if(await confirmRemoval(t,s.name+' · '+t('Move to trash?','Spostare nel cestino?','移入回收站？'),{trash:true})&&sid!==r.current())toggle({deleted:true})
+                })
               ])]):null
             ])
           })
       ]
-    })
+    },trigger)
+    trigger?.setAttribute('aria-expanded','true')
+    popup.addEventListener('close',()=>trigger?.setAttribute('aria-expanded','false'),{once:true})
   }
   async function batch(ids:string[],name='projects'){
     const projects=[]
@@ -206,7 +214,7 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
       r.plan(ids,sid.value);picked.clear();close();update()
     },true)])
   }
-  const controls=main.querySelector<HTMLElement>('.nk-workspace-bar')!
+  const controls=main.closest('.ws-shell')!.querySelector<HTMLElement>('.nk-workspace-bar')!
   const actions=main.querySelector<HTMLElement>('.nk-bulk')!
   function toolbar(){
     const current=r.active()
@@ -218,7 +226,7 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
     const rows=WS.workspaceProjects()
     const matches=rows.filter(p=>picked.has(p.id)&&!p.deleted)
     render(h('div',{class:'ws-row'},[
-      btn((current?.name||'—')+' ▾',browse),
+      h('button',{class:'nk-space-trigger',type:'button',onClick:safe(browse),'aria-haspopup':'dialog'},current?.name||'—'),
       h('label',[h('input',{type:'checkbox',checked:WS.autoSaveEnabled(),onChange:async(e:Event)=>{
         const el=e.target as HTMLInputElement
         try{
@@ -236,9 +244,9 @@ export function manager(main:HTMLElement,{draw,refresh,fail,dl}:Opts){
         h('strong',String(ids.length)),
         btn(t('Select visible','Seleziona visibili','选择可见项目'),()=>{visible.forEach(i=>picked.add(i.value));toolbar()}),
         btn(moveLabel,()=>move(ids)),btn(t('Export','Esporta','导出'),()=>batch(ids)),
-        !picked.has(id)?btn(t('Trash','Cestino','移入回收站'),()=>{
+        !picked.has(id)?btn(t('Trash','Cestino','移入回收站'),async()=>{
           if(ids.some(pid=>(window as Window&{NKStorage?:{boundProject:(id:string)=>boolean}}).NKStorage?.boundProject(pid)))throw Error(t('Disconnect before deleting','Scollega prima di eliminare','删除前需断开同步'))
-          if(matches.length!==ids.length||!confirm(t('Move selected projects to trash?','Spostare i progetti nel cestino?','将所选项目移入回收站？')))return
+          if(matches.length!==ids.length||!await confirmRemoval(t,t('Move selected projects to trash?','Spostare i progetti nel cestino?','将所选项目移入回收站？')+' · '+matches.length,{trash:true}))return
           const at=Date.now()
           const all=WS.list()
           WS.set('projects',all.map(p=>picked.has(p.id)&&owner(p)===r.current()?{...p,deleted:true,deletedAt:at}:p))

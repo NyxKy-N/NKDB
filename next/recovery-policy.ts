@@ -19,7 +19,7 @@ export function connectionOptions(host:HTMLElement,t:Translate,prefs:SyncPrefs={
     ['manual',t('Manual','Manuale','手动同步')],['smart',t('Smart · two-way','Automatica bidirezionale','智能双向同步')]
   ],prefs.policy||'manual')
   const history=choices<HistoryPolicy>(group,t('Version history','Cronologia','历史版本'),[
-    ['local',t('Local only','Solo locale','仅本地')],['manual',t('Manual saves','Salvataggi manuali','手动保存版本')],
+    ['local',t('Local only · off in cloud','Solo locale · disattivata sul cloud','仅本地 · 关闭云端共享')],['manual',t('Manual saves','Salvataggi manuali','手动保存版本')],
     ['all',t('All saves','Tutti i salvataggi','全部保存版本')]
   ],prefs.history||'manual')
   const remember=choices(group,t('Access','Accesso','授权'),[

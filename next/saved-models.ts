@@ -1,5 +1,7 @@
+import {confirmRemoval} from './removal'
 import {h,render} from 'vue'
 
+declare const WS:{t:import('./projects').Translate}
 type Options={
   open:(name:string,close:()=>void)=>void
   remove?:(name:string,close:()=>void)=>void|Promise<boolean>
@@ -27,6 +29,7 @@ export function savedModels(records:ReadonlyArray<{name:string,savedAt:number}>,
                 [options.document?'data-load':'data-open']:name,onClick:()=>options.open(name,close)},options.label||'打开'),
               options.remove?h('button',{class:'btn btn--sm btn--danger',
                 [options.document?'data-rm':'data-del']:name,onClick:async()=>{
+                  if(!await confirmRemoval(WS.t,WS.t('Delete saved model','Eliminare il modello','删除存档')+' “'+name+'”?')||!host)return
                   const removed=await options.remove?.(name,close)
                   if(removed===false||!host)return
                   rows=rows.filter(row=>row.name!==name)

@@ -26,7 +26,7 @@ with sync_playwright() as pw:
     dlg=p.locator(".ws-compare")
     dlg.locator("select").select_option("split")
     dlg.locator("input[type=checkbox]").check()
-    dlg.locator("li input").first.click()
+    dlg.locator("li button[type=button]").first.click()
     p.wait_for_function("""()=>[...document.querySelectorAll(".ws-compare canvas")].filter(c=>c.clientWidth>0&&c.dataset.drawn==="1"&&c.getContext("2d").getImageData(0,0,c.width,c.height).data.some(x=>x)).length===2""")
     dlg.locator('select').select_option('wipe')
     divider=dlg.get_by_role('slider')
@@ -39,7 +39,7 @@ with sync_playwright() as pw:
     p.mouse.up()
     assert abs(int(divider.get_attribute('aria-valuenow'))-25)<=1
     assert dlg.locator('canvas').evaluate_all("els=>els.every(e=>getComputedStyle(e).clipPath!=='none')")
-    dlg.locator("button").click()
+    dlg.locator("header button.nk-close").click()
     box.locator('[data-do^="diff:"]').first.click()
     row=box.locator('[data-change]').filter(has_text='attr2').last
     row.locator("[data-jump]").click()

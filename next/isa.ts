@@ -136,7 +136,7 @@ function draw(isas:Isa[],geo:Record<string,Box>,output:Output,paths?:ScenePath[]
     if(!paths)output.triangle(id,points)
     const moveLabel=output.label(id,x,y,constraint(isa))
     if(paths&&'segments' in shape&&Array.isArray(shape.segments)){
-      const triangle:ScenePath={d,role:'triangle'}
+      const triangle:ScenePath={d,role:'triangle',from:id}
       const bus:ScenePath[]=shape.segments.map(d=>({d,role:'isa'}))
       for(const path of bus)scene.push({id:isa.id,d:path.d,filled:false})
       triangle.branch={

@@ -2673,30 +2673,6 @@ body:not([data-route="home"]) #view:focus:not(:focus-visible) {
   }
 }
 
-/* 4. Custom warm scrollbars in workspace scroll containers (non-home) */
-:where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body) {
-  --scrollbar-thumb: rgba(18, 18, 14, 0.36);
-  --scrollbar-track: transparent;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-@supports not (scrollbar-color: auto) {
-  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body) {
-    scrollbar-width: auto;
-  }
-  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
-  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
-}
-
 /* 5. Workspace cards, RA palette, noER rows, and About page polish */
 body:not([data-route="home"]) .toast .x {
   appearance: none;

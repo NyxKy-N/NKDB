@@ -1,3 +1,26 @@
+const bytes=new WeakMap<object,number>()
+function measure(target:HTMLElement,items:Summary[]){
+  let index=0,total=2+Math.max(0,items.length-1)
+  function step(){
+    if(!target.parentElement)return
+    while(index<items.length){
+      const version=items[index++]
+      const cached=bytes.get(version)
+      if(cached!==undefined){total+=cached;continue}
+      const count=new Blob([JSON.stringify(version)]).size
+      bytes.set(version,count);total+=count
+      schedule()
+      return
+    }
+    target.textContent=(total/1048576).toFixed(2)+' MiB'
+  }
+  function schedule(){
+    const run=()=>{if(target.isConnected)step()}
+    if('requestIdleCallback' in window)requestIdleCallback(run,{timeout:250})
+    else setTimeout(run,10)
+  }
+  schedule()
+}
 import {differences,type Change} from './history-diff'
 import {Fragment,h,render,type VNode} from 'vue'
 import type {Translate} from './projects'
@@ -10,7 +33,7 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
   versions.forEach(({label,at,author,manual:saved,recovery},index)=>{
     const target=recovery||(saved??label!=='Auto')?manual:automatic
     const action=(command:string,name:string)=>button(command+':'+index+':'+pid,name)
-    target.push(h('section',{key:index},[
+    target.push(h('section',{key:index,style:{'--nk-delay':'calc('+Math.min(target.length,6)*28+'ms * var(--nk-rate))'}},[
       h('b',label),h('small',(author||'')+' · '+new Date(at).toLocaleString()),
       h('div',{class:'ws-row'},[
         action('graph',t('ER changes','Modifiche ER','图形对比')),
@@ -36,9 +59,9 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
     if(a===b){render(h('p',t('Choose two different versions','Scegli due versioni diverse','请选择两个不同版本')),output);return}
     pair(a,b,graph,output)
   }
-  const size=new Blob([JSON.stringify(versions)]).size
+
   render(h(Fragment,[
-    h('small',versions.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' '+(size/1048576).toFixed(2)+' MiB'),
+    h('small',[versions.length+' / 30 · '+t('History in export','Cronologia esportata','导出时历史大小')+' ',h('span',{'data-bytes':''},'…')]),
     versions.length<2?null:h('details',{class:'ws-fold','data-version-pair':''},[
       h('summary',t('Compare two versions','Confronta due versioni','比较两个历史版本')),
       h('label',[t('Before','Prima','之前'),picker(true)]),
@@ -56,6 +79,7 @@ export function historyView(body:HTMLElement, pid:string, versions:Summary[], t:
       button('trimVersions:'+pid,t('Clear local autosaves','Elimina salvataggi automatici locali','清理本地自动版本'))
     ]:[])
   ]),body)
+  measure(body.querySelector<HTMLElement>('[data-bytes]')!,versions)
 }
 
 export function compareView(box:Element,saved:Record<string,unknown>,now:Record<string,unknown>,databaseChanged:boolean,t:Translate,heading?:string,jump?:(target:NonNullable<Change['target']>)=>void){

@@ -1,10 +1,12 @@
 import {installSharedView,sharedView,leaveView,restoreView} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
-import {bindFileMenus} from './file-menus'
 import {workspaceTour,replayTour} from './workspace-tour'
+import {cookieDrawer} from './cookie-preferences'
+import {cookieSite} from './language-cookie'
 import {welcome} from './welcome'
-import {mountLanding} from './landing'
+import {mountLanding,releaseLanding} from './landing'
+import {story,infoMotion,aboutDeck} from './info-motion'
 import {desktopUpdates} from './desktop-update'
 type Route=ReturnType<ReturnType<typeof createRouter>['parseRoute']>
 type UpdateResult={ok:boolean,message?:string}
@@ -39,7 +41,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const ui = DDB.ui;
 
   const view = document.getElementById('view')!;
-  installSharedView()
+
   const nav = document.getElementById('appNav');
 
 
@@ -231,7 +233,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     function mountSettings(){
       area.replaceChildren();
       loadStudio().then(() => {
-        if (m.isConnected) WS.mountPreferences(area);
+        if (m.isConnected&&!m.closest('[inert]')){WS.mountPreferences(area);window.nkMotion?.enter(area,'panel')}
       }).catch(() => {
         if(!m.isConnected)return;
         DDB.ui.toast(WS.t('Could not load preferences','Impossibile caricare le preferenze','无法加载偏好设置'),'err');
@@ -249,7 +251,10 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     const navKey = route && route.nav;
     Array.prototype.forEach.call(pill.querySelectorAll('a.ddq-tool'), function (a:Element) {
       const m = /#\/tools\/([a-z]+)/.exec(a.getAttribute('href') || '');
-      a.classList.toggle('is-active', !!(m && navKey && m[1] === navKey));
+      const active=!!(m&&navKey&&m[1]===navKey)
+      a.classList.toggle('is-active',active)
+      if(active)a.setAttribute('aria-current','page')
+      else a.removeAttribute('aria-current')
     });
   }
 
@@ -260,6 +265,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     });
     syncPillActive(route);
   }
+  let disposeCookies:()=>void=()=>{}
+  const language=()=>window.DDB_I18N?.lang??'en'
   let unmountLanding:(()=>void)|null = null;
 
   /* ---------------- 按路由懒加载工具脚本 ---------------- */
@@ -267,38 +274,51 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   function showHome() {
     if(location.hash==='#/classic')history.replaceState(history.state,'','#/')
-    const projects=parseRoute('#/tools/projects')
+
     welcome(()=>window.DDB_I18N?.lang??'en')
     unmountLanding=mountLanding(view,{
-      language:()=>window.DDB_I18N?.lang??'en',
+      language,
       change:lang=>window.DDB_I18N?.setLang(lang),
-      preload:()=>ensureRoute(projects),
-      prepare(){
-        // Retain the landing overlay while the actual project page mounts.
+      preload:path=>ensureRoute(parseRoute(path)),
+      prepare(path){
+        const target=parseRoute(path)
+        loadInfo(target)
+        // Retain the landing overlay while the actual target page mounts.
         const leave=unmountLanding
         unmountLanding=null
         try{
           // Use the final workspace styles even while inert. Only the landing
           // portal should animate the already visible workspace into place.
-          window.nkMotion?.prepare(projects.key)
-          applyRouteDom(projects)
+          window.nkMotion?.prepare(target.key)
+          applyRouteDom(target,true)
         }
         finally{unmountLanding=leave}
       },
-      enter(){
+      enter(path){
+        const target=parseRoute(path)
         unmountLanding?.()
         unmountLanding=null
-        history.pushState(null,'','#/tools/projects')
-        prevRouteKey=projects.key
-        window.nkMotion?.route(projects.key,{entered:true})
+        history.pushState(null,'',path==='#/tools/settings'?'#/tools/projects':path)
+
+        dispatchEvent(new Event('nk:route-ready'))
+        prevRouteKey=target.key
+        window.nkMotion?.route(target.key,{entered:true})
+        installSharedView(window.nkMotion?.signal())
+        if(target.key==='about')infoMotion(view,window.nkMotion?.signal())
         view.focus({preventScroll:true})
+        if(path==='#/tools/settings'){
+          const trigger=view.querySelector('.nk-project-menu summary')
+          if(trigger)openSettings(trigger)
+        }
         workspaceTour(WS.t)
       }
     })
+    disposeCookies=cookieDrawer(WS.t,language)
   }
 
   /* ---------------- About page ---------------- */
   function showAbout() {
+    disposeCookies()
     const t = WS.t;
     const repo = 'https://github.com/NyxKy-N/deepDB';
     const link = (url:string, label:string) => '<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>';
@@ -308,16 +328,37 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       ['Gemini', 'Google', 'gemini.png', 'https://gemini.google.com/'],
     ];
     const title = t('About','Informazioni','关于');
+    const curLang = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
+    const langs = [['en','EN','English'],['zh','中','中文'],['it','IT','Italiano']].map(([code,txt,lbl]) =>
+      `<button type="button" lang="${code}" title="${lbl}" aria-label="${lbl}" data-set-lang="${code}" aria-pressed="${code===curLang}">${txt}</button>`
+    ).join('');
     document.title = title + ' · '+(window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB');
     view.innerHTML = `
       <div class="aboutpage info-page" data-i18n-skip>
+        <div class="nk-info-bar">
+          <div class="nk-info-nav">
+            <a class="nk-info-back" href="#/tools/projects">← ${t('Projects','Progetti','项目')}</a>
+          </div>
+          <a class="about-home" href="#/" aria-label="NK.DB">NK.<span>DB</span></a>
+          <details class="nk-project-menu">
+            <summary>${t('Menu','Menu','菜单')}</summary>
+            <div class="nk-project-options">
+              <a href="#/">${t('Home','Home','首页')}</a>
+              <a href="#/tools/projects">${t('Projects','Progetti','项目')}</a>
+              <button type="button" data-project-settings>${t('Settings','Impostazioni','设置')}</button>
+              <div class="nk-project-langs" role="group" aria-label="${t('Language','Lingua','语言')}">${langs}</div>
+            </div>
+          </details>
+        </div>
         <section class="about-hero">
+          ${aboutDeck()}
           <div class="about-label">${window.NKDB_EDITION==='exam'?t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版'):'NKDB'} / v${DEEPDB_VERSION}</div>
-          <h1 class="about-title">${title}</h1>
+          <h1 class="about-title">${title} <em>NK.DB</em></h1>
           <p class="about-lead">${t('Draw ER diagrams, write relational schemas, model documents and explore relational algebra. Work locally or invite others to edit together.', 'Disegna diagrammi ER, scrivi schemi relazionali, modella documenti ed esplora l’algebra relazionale. Lavora in locale o invita altre persone a collaborare.', '用四个编辑器绘制 ER 图、编写关系模式、设计文档模型、探索关系代数。可以本地工作，也可以邀请他人一起编辑。')}</p>
           <div class="about-actions"><a href="#/changelog">${t('Changelog','Cronologia versioni','更新日志')}</a>
           ${link(repo+'/releases/latest',t('Download latest','Scarica l’ultima versione','下载最新版'))}</div>
         </section>
+        ${story(t)}
         <div class="about-grid">
           <article class="about-card">
             <div class="about-card-head">
@@ -328,7 +369,9 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
             <div class="about-links">${link('https://github.com/NyxKy-N',t('GitHub profile','Profilo GitHub','GitHub 主页'))}</div>
           </article>
           <article class="about-card">
-            <h2 class="about-label">${t('AI helpers','Assistenti IA','AI 助手')}</h2>
+            <div class="about-card-head">
+              <div><div class="about-label">${t('Collaborators','Collaborazione','协作伙伴')}</div><h2>${t('AI helpers','Assistenti IA','AI 助手')}</h2></div>
+            </div>
             <div class="helper-list">${helpers.map(([name,org,img,url])=>link(url,
               '<img alt="'+name+'" src="assets/img/'+img+'"><span>'+name+(org?'<small>'+org+'</small>':'')+'</span>')).join('')}</div>
           </article>
@@ -336,144 +379,17 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
         <div class="about-table">
           <div class="about-row"><b>${t('Project','Progetto','项目')}</b><span>${link(repo,'GitHub')} · ${link(repo+'/issues',t('Report an issue','Segnala un problema','反馈问题'))} · ${link('https://deepdbweb.vercel.app/#/',t('Website','Sito web','项目网站'))}</span></div>
           <div class="about-row"><b>${t('Inspiration','Ispirazione','设计灵感')}</b><span>${link('https://designerdb.io/#tools','designerdb.io')} · ${link('https://altshift.agency/','Alt Shift')}</span></div>
-          <div class="about-row"><b>${t('Storage','Archiviazione','存储')}</b><span>${t('Drafts stay in this profile. Back up before switching devices or editions.','Le bozze restano nel profilo. Fai un backup prima di cambiare dispositivo o edizione.','草稿保存在当前配置中。切换设备或版本前请先备份。')} · ${link(repo+'#readme',t('Guide and Docker','Guida e Docker','使用指南与 Docker'))} · Ctrl+K</span></div>
-          <div class="about-row"><b>© 2026 NyxKy</b><span>NKDB · HTML, CSS, JavaScript · Anton, Space Grotesk, Instrument Serif</span></div>
+          <div class="about-row"><b>${t('Storage','Archiviazione','存储')}</b><span>${t('Drafts stay in this profile. Back up before switching devices or editions.','Le bozze restano nel profilo. Fai un backup prima di cambiare dispositivo o edizione.','草稿保存在当前配置中。切换设备或版本前请先备份。')} · ${link(repo+'#readme',t('Guide and Docker','Guida e Docker','使用指南与 Docker'))} · Ctrl+K${cookieSite()?' · <button type="button" data-cookie-settings>'+t('Cookie preferences','Preferenze cookie','Cookie 偏好')+'</button>':''}</span></div>
+          <div class="about-row"><b>${t('Typography & stack','Tipografia e tecnologie','字体与技术')}</b><span>Space Grotesk · Instrument Serif · Vue 3 · TypeScript · Tauri 2 · Rust</span></div>
+          <div class="about-row"><b>© 2026 NyxKy</b><span>NK.DB · v${DEEPDB_VERSION}</span></div>
         </div>
       </div>`;
+    const cookies=view.querySelector<HTMLButtonElement>('[data-cookie-settings]')
+    if(cookies)cookies.onclick=()=>{
+      disposeCookies()
+      disposeCookies=cookieDrawer(t,language,cookies)
+    }
     window.scrollTo(0,0);
-  }
-
-  /* ---------------- Global menu drawer ---------------- */
-  let menuPinned = false;
-  let menuCloseTimer = 0;
-  let menuDrawer:HTMLElement|null = null;
-  let drawerTrigger:Element|null=null;
-  let hdrPinned = false;
-
-
-  function buildMenuDrawer() {
-    if (menuDrawer) return menuDrawer;
-    const el = document.createElement('div');
-    el.className = 'dd-menu';
-    el.id = 'ddMenu';
-    el.innerHTML = [
-      '<div class="dd-menu-bd" data-menu-close></div>',
-      '<nav class="dd-menu-panel" aria-label="Menu">',
-      '  <div class="dd-menu-top"><span class="dd-mono">( MENU )</span><button type="button" class="dd-menu-x" data-menu-close>CLOSE ✕</button></div>',
-      '  <div class="dd-menu-links">',
-      '    <a class="dd-link" href="#/tools/er" data-menu-nav><span class="dd-num">01</span><b>designER</b><i>↗</i></a>',
-      '    <a class="dd-link" href="#/tools/translater" data-menu-nav><span class="dd-num">02</span><b>translatER</b><i>↗</i></a>',
-      '    <a class="dd-link" href="#/tools/noer" data-menu-nav><span class="dd-num">03</span><b>noER</b><i>↗</i></a>',
-      '    <a class="dd-link" href="#/tools/ra" data-menu-nav><span class="dd-num">04</span><b>designQT</b><i>↗</i></a>',
-      '  </div>',
-      '  <div class="dd-menu-foot">',
-      '    <button type="button" class="dd-link" data-menu-settings><span class="dd-num">05</span><b>Settings</b><i>↗</i></button>',
-      '    <a class="dd-link" href="#/about" data-menu-nav><span class="dd-num">06</span><b>About</b><i>↗</i></a>',
-      '    <div class="dd-mono dd-menu-meta"><span>AUTHOR · NYXKY</span><span>HELPER · DEEPSEEK</span></div>',
-      '  </div>',
-      '</nav>',
-    ].join('\n');
-    document.body.appendChild(el);
-    menuDrawer = el;
-    var panel = el.querySelector<HTMLElement>('.dd-menu-panel')!;
-    panel.addEventListener('pointerenter', function () {
-      if (isTouchLike()) return;
-      window.clearTimeout(menuCloseTimer);
-    });
-    panel.addEventListener('pointerleave', function () {
-      if (menuPinned) return;
-      if (isTouchLike()) return;
-      window.clearTimeout(menuCloseTimer);
-      menuCloseTimer = window.setTimeout(function () { if (!menuPinned) closeMenuDrawer(false); }, 240);
-    });
-    el.addEventListener('click', function (e) {
-      const close = (e.target as Element).closest('[data-menu-close]');
-      const nav = (e.target as Element).closest('[data-menu-nav]');
-      const set = (e.target as Element).closest('[data-menu-settings]');
-      if (close) { closeMenuDrawer(true); return; }
-      if (nav) { closeMenuDrawer(true); return; }
-      if (set) {
-        e.preventDefault();
-        openSettings(set);
-        /* keep the drawer until the settings modal has shrunk back to this row */
-        const h = function () { document.removeEventListener("ddb:modal-close", h); closeMenuDrawer(true); };
-        document.addEventListener("ddb:modal-close", h);
-      }
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
-      if (document.querySelector('#modalHost .modal-backdrop')) return; /* let the modal close first */
-      if (menuDrawer && menuDrawer.classList.contains('on')) closeMenuDrawer(true);
-    });
-    return el;
-  }
-
-  function openMenuDrawer(trigger:Element) {
-    const el = buildMenuDrawer();
-    window.clearTimeout(menuCloseTimer);
-    const panel = el.querySelector<HTMLElement>('.dd-menu-panel')!;
-    const r = trigger && trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : null;
-    const margin = 12;
-    const pw = Math.min(430, window.innerWidth - margin * 2);
-    const maxRight = Math.max(margin, window.innerWidth - pw - margin);
-    if (r) {
-      const right = Math.min(maxRight, Math.max(margin, window.innerWidth - r.left + 10));
-      panel.style.right = right + 'px';
-      panel.style.left = 'auto';
-    } else {
-      panel.style.right = maxRight + 'px';
-    }
-    el.classList.add('on');
-    el.setAttribute('aria-hidden', 'false');
-    drawerTrigger = trigger || null;
-    if (trigger && trigger.setAttribute) trigger.setAttribute('aria-expanded', 'true');
-    const ph = panel.offsetHeight || 460;
-    let top = r ? r.top : margin;
-    top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - ph - margin));
-    panel.style.top = top + 'px';
-    /* m13662: animate the drawer in from the Menu button itself */
-    const pr = panel.getBoundingClientRect();
-    if (pr.width && pr.height && r) {
-      const ox = Math.max(0, Math.min(100, ((r.left + r.width / 2) - pr.left) / pr.width * 100));
-      const oy = Math.max(0, Math.min(100, ((r.top + r.height / 2) - pr.top) / pr.height * 100));
-      panel.style.setProperty('--dd-menu-ox', ox + '%');
-      panel.style.setProperty('--dd-menu-oy', oy + '%');
-    }
-    document.body.classList.add('dd-menu-open');
-  }
-
-  function closeMenuDrawer(force:boolean) {
-    if (!menuDrawer) return;
-    const el = menuDrawer;
-    if (!force && menuPinned) return;
-    menuPinned = false;
-    el.classList.remove('on');
-    el.setAttribute('aria-hidden', 'true');
-    if (drawerTrigger && drawerTrigger.setAttribute) drawerTrigger.setAttribute('aria-expanded', 'false');
-    drawerTrigger = null;
-    document.body.classList.remove('dd-menu-open');
-  }
-
-  function isTouchLike() {
-    return (window.matchMedia && window.matchMedia("(hover: none), (pointer: coarse)").matches) || window.innerWidth <= 900;
-  }
-
-  const bound=new WeakSet<HTMLElement>()
-  function bindMenuTriggers() {
-    Array.prototype.forEach.call(document.querySelectorAll('[data-menu-trigger]'), function (btn:HTMLElement) {
-      if (btn.closest('[data-nav-pill]') || btn.closest('[data-ahmenu]')) return;
-      if (bound.has(btn)) return;
-      bound.add(btn);
-      /* Click-only: hovering a trigger must not pop the second-level drawer open. */
-      btn.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        const open = menuDrawer && menuDrawer.classList.contains('on');
-        if (open && menuPinned) { closeMenuDrawer(true); return; }
-        menuPinned = true;
-        openMenuDrawer(btn);
-      });
-    });
   }
 
   function ensureHeaderMenu() {
@@ -482,67 +398,14 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if (right.querySelector('[data-nav-pill]')) return;
     right.innerHTML =
       '<div class="dd-nav-pill" data-nav-pill>' +
-      '  <a class="ddq ddq-tool" href="#/tools/er"><span>designER</span><i>↗</i></a>' +
-      '  <a class="ddq ddq-tool" href="#/tools/translater"><span>translatER</span><i>↗</i></a>' +
-      '  <a class="ddq ddq-tool" href="#/tools/noer"><span>noER</span><i>↗</i></a>' +
-      '  <a class="ddq ddq-tool" href="#/tools/ra"><span>designQT</span><i>↗</i></a>' +
-      '  <button type="button" class="ddq" data-hdr-settings><span>Settings</span><i>↗</i></button>' +
-      '  <a class="ddq" href="#/about"><span>About</span><i>↗</i></a>' +
-      '  <div class="dd-lang" role="group" aria-label="Language · 语言 · Lingua">' +
-      '    <button type="button" data-set-lang="en">EN</button>' +
-      '    <button type="button" data-set-lang="zh">中</button>' +
-      '    <button type="button" data-set-lang="it">IT</button>' +
-      '  </div>' +
-      '  <button type="button" class="dd-menu-btn" data-menu-trigger aria-expanded="false"><span>Menu</span><i class="dd-dots"><b></b><b></b></i></button>' +
-      '</div>';
-    const pill = right.querySelector<HTMLElement>('[data-nav-pill]')!;
-    const mb = pill.querySelector<HTMLElement>('[data-menu-trigger]')!;
-    const setBtn = pill.querySelector('[data-hdr-settings]');
-    const setOpen = function (v:boolean) {
-      hdrPinned = v;
-      pill.classList.toggle('open', v);
-      mb.setAttribute('aria-expanded', v ? 'true' : 'false');
-    };
-    if (setBtn) setBtn.addEventListener('click', function () {
-      /* keep the capsule unfolded until the Settings modal has shrunk back */
-      hdrPinned = true;
-      pill.classList.add('open');
-      const h = function () {
-        document.removeEventListener('ddb:modal-close', h);
-        hdrPinned = false;
-        pill.classList.remove('open');
-      };
-      document.addEventListener('ddb:modal-close', h);
-      openSettings(setBtn);
-    });
-    pill.addEventListener('pointerenter', function () { if (isTouchLike()) return; if (!hdrPinned) pill.classList.add('open'); });
-    pill.addEventListener('pointerleave', function () { if (isTouchLike()) return; if (!hdrPinned) pill.classList.remove('open'); });
-    mb.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      /* desktop: unfold the pill in place; phones/tablets: the same drawer as before */
-      if (window.innerWidth <= 900) {
-        if (menuDrawer && menuDrawer.classList.contains('on')) { closeMenuDrawer(true); }
-        else { openMenuDrawer(mb); }
-        return;
-      }
-      setOpen(!pill.classList.contains('open'));
-    });
-    Array.prototype.forEach.call(pill.querySelectorAll('a.ddq'), function (a:Element) {
-      a.addEventListener('click', function () { setOpen(false); });
-    });
-    document.addEventListener('click', function (e) {
-      if (!pill.classList.contains('open') || hdrPinned !== true) return;
-      if (pill.contains(e.target as Node)) return;
-      /* a modal opened from the capsule owns the screen: keep it unfolded until it shrank back */
-      if (document.querySelector('#modalHost .modal-backdrop')) return;
-      setOpen(false);
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape' || !pill.classList.contains('open')) return;
-      if (document.querySelector('#modalHost .modal-backdrop')) return; /* let the modal close first */
-      setOpen(false);
-    });
+      '<details class="nk-language"><summary class="nk-lang-key" data-i18n-skip aria-label="Language · Lingua · 语言">EN</summary>'+
+      '<div class="dd-lang" data-i18n-skip><button type="button" lang="en" data-set-lang="en">English</button><button type="button" lang="it" data-set-lang="it">Italiano</button><button type="button" lang="zh" data-set-lang="zh">简体中文</button></div></details>'+
+      '<details class="nk-navigation"><summary class="dd-menu-btn" data-menu-trigger><span>Menu</span><i class="dd-dots"><b></b><b></b></i></summary>'+
+      '<nav class="nk-nav-options">'+
+      ['designER','translatER','noER','designQT'].map((name,i)=>'<a class="ddq ddq-tool" href="#/tools/'+['er','translater','noer','ra'][i]+'"><span>'+name+'</span></a>').join('')+
+      '<button type="button" class="ddq" data-hdr-settings><span>Settings</span></button><a class="ddq" href="#/about"><span>About</span></a></nav></details></div>'
+    const pill=right.querySelector<HTMLElement>('[data-nav-pill]')!
+    pill.querySelector('[data-hdr-settings]')?.addEventListener('click',()=>openSettings(pill.querySelector('[data-menu-trigger]')!))
     if (window.DDB_I18N && window.DDB_I18N.retranslate) window.DDB_I18N.retranslate(pill);
     syncPillActive(parseRoute());
   }
@@ -586,17 +449,20 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const positions=new Map<string,number>()
 
   let revision = 0;
+  function loadInfo(route:Route){
+    if (['about','changelog'].includes(route.key) && !document.getElementById('info-css')) {
+      const css=document.createElement('link')
+      css.id='info-css';css.rel='stylesheet';css.href='assets/css/info.css';document.head.append(css)
+    }
+  }
   function render() {
     const ticket = ++revision;
     view.style.viewTransitionName = '';
     const route = parseRoute();
-    if (['about','changelog'].includes(route.key) && !document.getElementById('info-css')) {
-      const css=document.createElement('link');
-      css.id='info-css'; css.rel='stylesheet'; css.href='assets/css/info.css'; document.head.append(css);
-    }
+    loadInfo(route)
     if (!routeReady(route)||route.key!=='home'&&!window.nkMotion) {
       if(!view.firstElementChild)view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
-      ensureRoute(route).then(() => { if (ticket === revision) renderNow(); }, function (err) {
+      ensureRoute(route).then(() => { if (ticket === revision&&parseRoute().key===route.key) renderNow(); }, function (err) {
         if (ticket !== revision) return;
         console.error('[NKDB] route load failed', err);
         view.innerHTML = '<div class="home"><div class="err-note">' + WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。') + '</div></div>';
@@ -607,11 +473,13 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     renderNow();
   }
 
-  function applyRouteDom(route:Route) {
+  function applyRouteDom(route:Route,behindLanding=false) {
+    disposeCookies()
     if (unmountLanding) { try { unmountLanding(); } catch (e) {} unmountLanding = null; }
+    if(!behindLanding&&route.key!=='home')releaseLanding(view)
     document.body.setAttribute('data-route', route.key);
     document.body.classList.add('dd-ed');
-    if (menuDrawer) closeMenuDrawer(true);
+
     document.title = route.title + (window.NKDB_EDITION==='exam' ? ' · '+WS.t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版') : '');
     setActiveNav(route);
     while (view.firstChild) view.removeChild(view.firstChild);
@@ -626,7 +494,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     else if (route.key === 'changelog') window.mountChangelog(view);
     else showTool(route);
     ensureHeaderMenu();
-    bindMenuTriggers();
+
     syncLangChips();
     syncMeta();
   }
@@ -644,6 +512,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
     if(prevRouteKey==='about'||prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
     const motion=window.nkMotion
+    if(route.key!=='home'&&unmountLanding){unmountLanding();unmountLanding=null}
     leaveView(prevRouteKey,route.key)
     motion?.before()
     if(route.key==='home')motion?.route('home')
@@ -651,9 +520,11 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     applyRouteDom(route);
     if(route.key!=='home'){
       motion?.route(route.key)
+      installSharedView(motion?.signal())
+      if(route.key==='about'||route.key==='changelog')infoMotion(view,motion?.signal())
       if(route.key==='about'||route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
     }
-    if ((route.key==='home'||!motion)&&!noMotion && !reduceMotion) {
+    if (!motion&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
         view.classList.remove('is-entering');
         void view.offsetWidth;
@@ -668,6 +539,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     restoreView(route.key)
     sharedView(route.key)
     prevRouteKey = route.key;
+    dispatchEvent(new Event('nk:route-ready'))
     workspaceTour(WS.t)
   }
 
@@ -675,14 +547,25 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const settingsBtn = document.getElementById('settingsBtn');
   if (settingsBtn) settingsBtn.addEventListener('click', function () { openSettings(settingsBtn); });
   document.addEventListener('pointerdown',e=>{
-    if(document.body.dataset.route!=='projects')return
-    const menu=document.querySelector<HTMLDetailsElement>('.nk-export[open]')
-    if(menu&&!menu.contains(e.target as Node))menu.open=false
+    if(window.nkMotion?.signal())return
+    const r=document.body.dataset.route
+    if(r!=='projects'&&r!=='report'&&r!=='about'&&r!=='changelog')return
+    for(const menu of view.querySelectorAll<HTMLDetailsElement>('.nk-export[open],.nk-project-menu[open]')){
+      if(!menu.contains(e.target as Node))menu.open=false
+    }
   },true)
+
+  view.addEventListener('click',e=>{
+    if(!(e.target instanceof Element)||!e.target.closest('[data-project-settings]'))return
+    const trigger=view.querySelector('.nk-project-menu summary')
+    if(trigger)openSettings(trigger)
+  })
 
   /* language switch (home capsule + workspace header): one shared control */
   function syncLangChips() {
     const cur = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
+    const key=document.querySelector<HTMLElement>('.nk-lang-key')
+    if(key)key.textContent=cur==='zh'?'中':cur.toUpperCase()
     Array.prototype.forEach.call(document.querySelectorAll('.dd-lang [data-set-lang]'), function (b:Element) {
       b.setAttribute('aria-pressed', b.getAttribute('data-set-lang') === cur ? 'true' : 'false');
     });
@@ -697,7 +580,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   });
   window.addEventListener('ddb:lang', () => {
     syncLangChips();
-    if (view.querySelector('.info-page')) showAbout();
+    if (view.querySelector('.info-page')) {
+      const y=scrollY
+      showAbout()
+      infoMotion(view,window.nkMotion?.signal())
+      window.scrollTo(0,y)
+    }
     view.querySelector('.release-page')?.dispatchEvent(new Event('localize'));
   });
 
@@ -714,7 +602,10 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   window.addEventListener('ddb:lang', syncMeta);
 
   applyAccent(readAccent());
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', (e) => {
+    if(e.newURL&&e.newURL!==location.href)return
+    render();
+  });
   if (!location.hash) history.replaceState(null,'','#/');
   render();
 
@@ -741,13 +632,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       if (DDB.setSqlUnlocked) DDB.setSqlUnlocked(next);
       const reduce = document.documentElement.getAttribute('data-motion') === 'off' ||
         (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-      if (!reduce && av.animate) {
-        av.animate(
+      if (!reduce && av.animate && window.nkMotion?.enabled('decoration')) {
+        window.nkMotion.track(av.animate(
           [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }],
-          { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' }
-        );
+          { duration: window.nkMotion.ms(240), easing: 'cubic-bezier(.22,1,.36,1)' }
+        ));
       }
     });
   })();
   }
-  bindFileMenus()

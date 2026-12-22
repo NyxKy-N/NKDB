@@ -1,3 +1,8 @@
+import {confirmRemoval} from './removal'
+import {render} from 'vue'
+import {effect} from './surface-effect'
+import {springOpen,springClose} from './container-motion'
+import {showDialog,closeDialog} from './dialog-motion'
 import type {Archive} from './project-services'
 type Options={
   id:string,db:()=>Promise<IDBDatabase>,kinds:string[],current:()=>{name:string},
@@ -125,7 +130,11 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
     dialog.setAttribute('aria-label',title.textContent)
     const list=document.createElement('div')
     list.className='nk-draft-list'
-    dialog.append(title,help,list)
+    const output=document.createElement('div')
+    output.className='nk-draft-diff'
+    output.hidden=true
+    let comparing:HTMLElement|undefined,request=0
+    dialog.append(title,help,list,output)
     const keys=await access('readonly',s=>s.getAllKeys(range))
     for(const key of keys){
       if(typeof key!=='string')continue
@@ -148,17 +157,27 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
           if(draft.kind!==k||!draft.data)throw Error('Invalid draft')
           const name=entry.name+t(' (recovered)',' (recuperato)','（已恢复）')
           await create(name,{format:'deepDB/2',database:obj.database,data:{...obj.data,[k]:draft.data}},false)
-          dialog.close()
+          closeDialog(dialog)
           document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'))
         }catch{problem();restore.disabled=false}
       })
       const discard=button(t('Discard','Elimina','丢弃'),async()=>{
-        if(!confirm(t('Discard this recovery copy?','Eliminare questa copia?','丢弃这份恢复草稿？')))return
+        if(!await confirmRemoval(t,t('Discard this recovery copy?','Eliminare questa copia?','丢弃这份恢复草稿？')))return
         try{
           const removed=await transact(await db(),key,null,entry)
           if(removed){
-            row.remove()
-            if(!list.childElementCount)dialog.close()
+            if(comparing===row){
+              request++
+              comparing=undefined
+              render(null,output);output.hidden=true
+            }
+            row.inert=true
+            row.style.overflow='clip'
+            const h=row.getBoundingClientRect().height
+            effect(row,'layout',[{height:h+'px',opacity:1},{height:'0px',opacity:0,paddingBlock:0,marginBlock:0}],150,springClose,()=>{
+              row.remove()
+              if(!list.childElementCount)closeDialog(dialog)
+            })
           }
           else notify(t('Draft changed. Reopen this list.','Bozza modificata. Riapri la lista.','草稿已变更，请重新打开列表。'))
         }catch{problem()}
@@ -170,27 +189,30 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
         try{
           if(await recover(k,entry.raw)){
             await transact(await db(),key,null,entry)
-            dialog.close()
+            closeDialog(dialog)
             location.reload()
           }
         }catch{problem()}finally{apply.disabled=false}
       })
       const compare=button(t('Compare','Confronta','比对'),async()=>{
+        const ticket=++request
+        comparing=row
         try{
           const obj=await readProject(id)
           const {compareView}=window as unknown as Window&{compareView:typeof import('./history-view').compareView}
-          const output=document.createElement('div')
-          list.after(output)
+          if(ticket!==request||row.inert||!dialog.open)return
+          output.hidden=false
           const draft=JSON.parse(entry.raw)
           compareView(output,{[k]:obj.data[k]},{[k]:draft.data},false,t,tool)
+          effect(output,'layout',[{opacity:.2},{opacity:1}],140,springOpen)
         }catch{problem()}
       })
       row.append(restore,apply,compare,discard)
       list.append(row)
     }
-    dialog.append(button(t('Close','Chiudi','关闭'),()=>dialog.close()))
-    dialog.onclose=()=>{dialog.remove();refresh()}
-    document.body.append(dialog);dialog.showModal()
+    dialog.append(button(t('Close','Chiudi','关闭'),()=>closeDialog(dialog)))
+    dialog.onclose=()=>{request++;render(null,output);dialog.remove();refresh()}
+    document.body.append(dialog);showDialog(dialog)
   }
   let last:Element|null=null
   function refresh(){
@@ -215,8 +237,14 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
   }
   const start=()=>{
     const view=document.querySelector('#view')
-    if(view)new MutationObserver(observe).observe(view,{childList:true,subtree:true})
-    observe()
+    const tabs=new MutationObserver(observe)
+    function route(){
+      tabs.disconnect()
+      if(view&&document.body.dataset.route==='projects')tabs.observe(view,{childList:true,subtree:true})
+      observe()
+    }
+    new MutationObserver(route).observe(document.body,{attributes:true,attributeFilter:['data-route']})
+    route()
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true})
   else start()

@@ -2,6 +2,8 @@ html[data-nk-motion] {
   --nk-ease:cubic-bezier(.2,.8,.25,1);
   --nk-quick:calc(120ms * var(--nk-rate));
   --nk-normal:calc(210ms * var(--nk-rate));
+  --nk-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --nk-tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 html[data-nk-motion] :is(button,input,select,summary,a):focus-visible {
   outline:2px solid var(--accent);outline-offset:3px
@@ -17,10 +19,17 @@ html[data-nk-motion] :is(button,input,select,summary,a):focus-visible {
 .nk-option-grid select{width:100%}
 .nk-samples{display:inline-flex;gap:4px;padding:6px}
 .nk-samples b{display:grid;place-items:center;width:25px;height:27px;border-radius:6px;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--panel));font:650 13px monospace}
-html[data-nk-hover] :is(.view-tool,.modal,.app-header,.info-page,.release-page) :is(button,.btn,.seg>a,input,select,summary,.ws-shell>aside>a){
-  transition:color var(--nk-quick),border-color var(--nk-quick),background-color var(--nk-quick),box-shadow var(--nk-quick),scale calc(80ms * var(--nk-rate)) var(--nk-ease)
+html[data-nk-hover] :is(.view-tool,.modal,.app-header,.info-page,.release-page,.ws-dialog,.nk-workspace-tour,.board-toolbox,.cpk-pop,.node-menu,.collab-panel) :is(button,.btn,.seg>a,input,select,summary,.ws-shell>aside>a){
+  transition:color var(--nk-quick),border-color var(--nk-quick),background-color var(--nk-quick),box-shadow var(--nk-quick),scale calc(180ms * var(--nk-rate)) cubic-bezier(.22,1.35,.4,1)
 }
-html[data-nk-hover] :is(.tool-bar,.ws-shell,.modal,.app-header,.release-page) button:active:not(:disabled){scale:.975}
+html[data-nk-hover] :is(.tool-bar,.tool-left,.tool-right,.ws-shell,.ws-dialog,.modal,.app-header,.release-page,.info-page,.nk-workspace-tour,.board-toolbox,.cpk-pop,.node-menu,.collab-panel)
+  :is(button:enabled:not([aria-disabled=true]),summary,.btn:not(:disabled)):active{
+  scale:.96;transition-duration:calc(75ms * var(--nk-rate))
+}
+/* Older .btn rules moved the hit target on hover, and scaled it again on press. */
+html[data-nk-motion] body :is(.btn,.dd-menu-btn,.mini-btn,.ws-shell button):is(:hover,:active){
+  transform:none
+}
 html[data-nk-motion] .toast{touch-action:pan-y}
 html[data-nk-motion] .toast--ok::before{content:'✓';color:var(--ok,var(--accent))}
 html[data-nk-motion] .toast--err::before{content:'!';font-weight:800}
@@ -28,18 +37,17 @@ html[data-nk-motion] .ws-cards>article{transition:box-shadow var(--nk-normal),bo
 @media(hover:hover){
   html[data-nk-hover] .ws-cards>article:hover{translate:0 -2px;box-shadow:0 6px 16px #2111420d;border-color:var(--accent)}
   html[data-nk-hover] .ws-cards>article:has([draggable=true]):active{translate:none}
-  html[data-nk-hover] :is(.tool-bar,.modal) button:enabled:hover{border-color:color-mix(in srgb,var(--accent) 46%,var(--line))}
+  html[data-nk-hover] :is(.tool-bar,.modal) button:enabled:not(.danger,.btn--danger,.nk-discard):hover{border-color:color-mix(in srgb,var(--accent) 46%,var(--line))}
 }
 html[data-nk-details] .release-list details[open] .release-meta{color:var(--accent)}
 html[data-nk-details] .release-list details[open] summary{box-shadow:inset 3px 0 var(--accent)}
-html[data-nk-details] .ws-shell progress{transition:width var(--nk-normal)}
+html[data-nk-details] .nk-progress-fill{transition:transform var(--nk-normal) var(--nk-ease)}
 html[data-nk-motion] .modal .ws-guide progress{width:100%;accent-color:var(--accent)}
 @media(max-width:640px){
   html[data-nk-motion] .modal{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px)}
   html[data-nk-motion] .nk-motion-options .ws-toggle{min-height:36px}
 }
 @media(prefers-reduced-transparency:reduce){html[data-nk-motion] :is(.modal,.toast,.tool-bar){backdrop-filter:none;background:var(--panel)}}
-html[data-nk-motion=reduced] :is(.ws-shell,.tool-bar,.modal,.app-header,.view-tool,.release-page,.info-page) *{transition-duration:0s!important;animation-duration:0s!important}
 @media print{html[data-nk-motion] *{animation:none!important;transition:none!important}.nk-motion-shell,.nk-highlight{display:none!important}}
 
 html[data-nk-motion] .workspace-prefs .nk-option-grid>.ws-toggle{display:flex;align-items:center;justify-content:flex-start;gap:9px;margin:0;padding:4px 2px;min-height:34px}
@@ -51,8 +59,8 @@ html[data-nk-motion] .workspace-prefs .nk-motion-options .nk-option-grid{padding
 .nk-tour:not([hidden]){position:fixed;bottom:calc(40px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:12px 16px;border:1px solid var(--line);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;z-index:42;width:max-content;max-width:92vw}
 .nk-tour output{display:block;font:600 var(--nk-ui-size)/1.5 monospace;overflow-wrap:anywhere;max-width:55ch;margin-bottom:8px}
 .nk-tour>div{display:flex;flex-wrap:wrap;gap:var(--nk-control-gap)}
-.nk-tour-marker{z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:var(--nk-menu);background:color-mix(in srgb,var(--accent) 10%,transparent)}
-@media print{.nk-tour,.nk-tour-marker{display:none!important}}
+:is(.nk-tour-marker,.nk-tour-marker-out){z-index:20;position:absolute;pointer-events:none;outline:3px solid var(--accent);outline-offset:3px;border-radius:var(--nk-menu);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+@media print{.nk-tour,:is(.nk-tour-marker,.nk-tour-marker-out){display:none!important}}
 
 /* Keep hover-paused notices clear of the shared editor switcher. */
 html body:has(.room-switch) #toastHost.toast-host {
@@ -96,3 +104,184 @@ html body :is(.btn--danger,button.danger,button[data-do^="delete:"]):is(:hover,:
   color: white !important;
   box-shadow: none !important;
 }
+
+/* Keep transient artwork separate from text and the pointer target. */
+html[data-nk-hover] :is(.nk-project-options,.nk-export-options,.tr-exports .dd-file-pop){transform-origin:top right}
+html[data-nk-hover] .nk-export-options{transform-origin:top left}
+html[data-nk-hover] :is(.nk-project-menu,.nk-export)>summary::after,
+html[data-nk-hover] .side-toggle .side-glyph::after{
+  transition:transform var(--nk-normal) var(--nk-ease)
+}
+html[data-nk-hover] :is(.tabbar .tab,.tr-out-tab).active[data-nk-slide]{
+  position:relative;isolation:isolate
+}
+html[data-nk-hover] :is(.tabbar .tab,.tr-out-tab).active[data-nk-slide]::before{
+  content:'';pointer-events:none;position:absolute;inset:0;z-index:-1;
+  transform-origin:left center;border-radius:inherit;background:var(--accent);
+  animation:nk-tab-slide calc(265ms * var(--nk-rate)) var(--nk-ease) both
+}
+@keyframes nk-tab-slide{
+  from{transform:translateX(var(--slide-x)) scaleX(var(--slide-width));opacity:.24}
+  68%{opacity:.17}
+  to{transform:none;opacity:0}
+}
+html[data-nk-hover] #nk-save{position:relative;isolation:isolate}
+html[data-nk-hover] #nk-save>span{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+@media (hover:hover) and (pointer:fine){
+  html[data-nk-hover] .ws-shell>aside>a:not(.current){
+    transition:background-color var(--nk-quick),color var(--nk-quick)
+  }
+  html[data-nk-hover] .ws-shell>aside>a:not(.current):is(:hover,:focus-visible){color:var(--accent)}
+  html[data-nk-hover] :is(.nk-project-options,.nk-export-options,.dd-file-pop) :is(a,button):not(:disabled):hover{
+    text-shadow:0 0 .025em currentColor
+  }
+  html[data-nk-details][data-nk-hover] .ws-shell .ws-cards>article:has(summary:focus-visible),
+  html[data-nk-details][data-nk-hover] .ws-shell .ws-cards>article:not(.ws-active):hover{
+    box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 10%,transparent)
+  }
+}
+html[data-nk-motion=off] *,html[data-nk-motion=off] *::before,html[data-nk-motion=off] *::after{
+  animation:none!important;transition:none!important;scroll-behavior:auto!important
+}
+
+.nk-create-label,.nk-turn{display:block;position:relative;pointer-events:none}
+.nk-plus,.nk-operator{display:inline-block;text-align:center;pointer-events:none}
+.nk-plus{width:1.12em}
+html[data-nk-hover] .nk-plus{transition:opacity var(--nk-quick)}
+html[data-nk-hover] .nk-create-label::before{
+  content:'';position:absolute;left:.56em;top:50%;width:1.04em;height:.7em;
+  border:1.5px solid var(--accent);border-radius:3px;box-sizing:border-box;
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+  opacity:0;transform:translate(-50%,-50%) scale(.3) rotate(-35deg);
+  transition:transform calc(310ms * var(--nk-rate)) cubic-bezier(.2,1.52,.38,1),opacity var(--nk-quick)
+}
+html[data-nk-hover] [data-act="add-rel"] .nk-create-label::before{
+  width:.78em;height:.78em;--turn:45deg;border-radius:2px
+}
+html[data-nk-hover] [data-act="add-attr-sel"] .nk-create-label::before{
+  width:.8em;height:.8em;border-radius:50%;
+  background:radial-gradient(circle,var(--accent) 0 25%,transparent 30%)
+}
+html[data-nk-hover] [data-act="add-col"] .nk-create-label::before{
+  width:.88em;height:.86em;border-radius:50% / 25%;box-shadow:inset 0 2px var(--panel),inset 0 3px var(--accent)
+}
+html[data-nk-hover] [data-tr="add-table"] .nk-create-label::before{
+  width:.92em;height:.9em;border-radius:2px;
+  background:linear-gradient(var(--accent),var(--accent)) center/1px 100% no-repeat,
+             linear-gradient(var(--accent),var(--accent)) center/100% 1px no-repeat
+}
+html[data-nk-hover] button:enabled:is(:hover,:focus-visible) .nk-plus{opacity:0}
+html[data-nk-hover] button:enabled:is(:hover,:focus-visible) .nk-create-label::before{
+  opacity:1;transform:translate(-50%,-50%) rotate(var(--turn,0deg))
+}
+html[data-nk-hover] button:enabled:active .nk-create-label::before{transform:translate(-50%,-50%) scale(.8) rotate(var(--turn,0deg))}
+html[data-nk-hover] :is(.nk-turn,.nk-fit-frame){
+  transition:transform calc(340ms * var(--nk-rate)) cubic-bezier(.22,1.6,.34,1),color var(--nk-quick)
+}
+html[data-nk-hover] [data-act=redo]{--turn:43deg}
+html[data-nk-hover] button:enabled:is(:hover,:focus-visible) .nk-turn{
+  transform:rotate(var(--turn,-43deg));color:var(--accent)
+}
+html[data-nk-hover] button:enabled:active .nk-turn{transform:rotate(0deg) scale(.8)}
+html[data-nk-hover] button:is(:hover,:focus-visible) .nk-fit-frame{transform:scale(1.23);color:var(--accent)}
+html[data-nk-hover] button:active .nk-fit-frame{transform:scale(.8)}
+html[data-nk-hover] .zoom-chip>button:active{scale:.97}
+@media(forced-colors:none){
+ html[data-nk-motion] body .dd-file-sum .df-caret{
+  display:inline-block;position:relative;font-size:0!important;width:14px;height:14px;transform:none!important;
+  mask:var(--nk-arrow);background:currentColor
+ }
+ html[data-nk-motion] body .ws-shell .nk-project-actions>.nk-export>summary::after,
+ html[data-nk-motion] body :is(.ws-shell,.nk-info-bar) .nk-project-menu>summary::after,
+ html[data-nk-motion] body .nk-lang-key::after,
+ html[data-nk-motion] body .zoom-chip .zval:has(select)::after{
+  content:'';border:0;width:14px;height:14px;mask:var(--nk-arrow);background:currentColor;transform:none
+ }
+ html[data-nk-motion] body .zoom-chip .zval:has(select)::after{right:1px;transform:translateY(-50%)}
+}
+/* Delay until the clipped menu has revealed its first row. Keep the end
+   inside the 225ms shell flight and leave drill-in timing to file-menus. */
+html[data-nk-details][data-nk-hover]:not([data-room-static]) .dd-file-menu.is-open .dd-file-pop:not(.nk-drilling)>button:not([hidden]){
+  animation:nk-menu-item calc(130ms * var(--nk-rate)) var(--nk-ease) calc(75ms * var(--nk-rate)) backwards
+}
+@keyframes nk-menu-item{from{opacity:.55;translate:0 -2px}}
+@media(forced-colors:active){
+  .nk-create-label::before,.df-caret::before,.df-caret::after{display:none}
+  html[data-nk-hover] button:enabled:is(:hover,:focus-visible) .nk-plus{opacity:1!important}
+  html[data-nk-hover] .nk-plus,
+  html[data-nk-hover] body .dd-file-sum .df-caret{color:ButtonText}
+}
+
+html body:is([data-route=er],[data-route=ra],[data-route=noer],[data-route=translater]) #toastHost.toast-host{
+ inset:calc(18px + env(safe-area-inset-top,0px)) auto auto 50%!important
+}
+html[data-nk-motion=reduced] :is(button,input,select,summary,a,.nk-morph,.nk-tip,#erEdgeMenu,.nk-glide,.nk-menu-body,.side-glyph,.nk-transfer),
+html[data-nk-motion=reduced] :is(button,summary,.side-glyph,.nk-morph,.nk-tip,#erEdgeMenu)::before,
+html[data-nk-motion=reduced] :is(button,summary,.side-glyph,.nk-morph,.nk-tip,#erEdgeMenu)::after{
+ transition-property:color,background-color,border-color,opacity!important;animation:none!important
+}
+
+#erWorld [contenteditable=true]:focus::after{content:'';position:absolute;inset:auto 0 0;height:2px;background:var(--accent);pointer-events:none}
+@media (forced-colors:none){
+ .nk-progress-track{display:block;position:relative;background:var(--accent-soft);border-radius:8px;overflow:hidden}
+ .nk-progress-track progress{position:absolute;opacity:0}
+ .nk-progress-fill{display:block;height:6px;transform-origin:left;background:var(--accent)}
+}
+
+/* The native toggle owns open, focus and keyboard navigation. */
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+ @supports (interpolate-size:allow-keywords) and selector(details::details-content){
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body:not([data-route=home])
+  details:not(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language,.tr-exports)::details-content{
+    interpolate-size:allow-keywords;block-size:0;opacity:0;overflow:clip;overflow-clip-margin:4px;
+    transition:block-size calc(175ms * var(--nk-rate)) cubic-bezier(.35,0,.2,1),
+      opacity calc(115ms * var(--nk-rate)) ease-out,content-visibility calc(175ms * var(--nk-rate)) allow-discrete
+  }
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body:not([data-route=home])
+  details[open]:not(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language,.tr-exports)::details-content{
+    block-size:auto;opacity:1;
+    transition:block-size calc(240ms * var(--nk-rate)) cubic-bezier(.2,.8,.25,1),
+      opacity calc(170ms * var(--nk-rate)) ease-out,content-visibility calc(240ms * var(--nk-rate)) allow-discrete
+  }
+ }
+ @media (min-width:641px) and (max-width:1024px){
+  html[data-nk-fold]:not([data-room-static]) .tool-body:not(.sheet-dragging)>:is(.tool-left,.tool-right){
+   transition:transform calc(235ms * var(--nk-rate)) cubic-bezier(.22,.74,.24,1),visibility calc(235ms * var(--nk-rate)) allow-discrete!important
+  }
+ }
+}
+html body dialog.ws-dialog[open],html body .ws-versions[open]>div{animation:none}
+.participant-top:has(>.ra-locate){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.participant-top:has(>.ra-locate)>span{flex:1 1 7em;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.participant-top>.ra-locate{flex:none;width:auto;min-width:max-content;margin-inline-start:auto}
+
+.ws-dialog>form:has(>label>input){display:grid;grid-template-columns:1fr auto auto;gap:12px 8px}
+.ws-dialog>form:has(>label>input)>label{display:grid;grid-column:1/-1;gap:8px}
+.ws-dialog>form:has(>label>input)>button:first-of-type{grid-column:2}
+
+@media(max-width:640px){
+ html[data-nk-motion] body :is(dialog.ws-dialog[open],.modal-backdrop>.modal){
+   position:fixed;inset:auto 0 var(--nk-bottom,0px) 0;margin:0 auto;width:100%;max-width:100%;
+   box-sizing:border-box;max-height:calc(var(--nk-visible,100dvh) - env(safe-area-inset-top) - 12px);
+   padding-bottom:max(16px,env(safe-area-inset-bottom));overflow:auto;
+   border-radius:22px 22px 0 0
+ }
+ html[data-nk-motion] body dialog.ws-dialog[open]::before{
+   content:'';display:block;width:36px;height:4px;border-radius:99px;margin:-4px auto 12px;
+   background:color-mix(in srgb,var(--ink) 22%,transparent);pointer-events:none
+ }
+ html[data-nk-motion] body :is(.modal-head,dialog.ws-dialog>header){touch-action:pan-x}
+}
+
+html body:not([data-route=home]) #toastHost .toast{position:relative;touch-action:pan-y}
+html body:not([data-route=home]) #toastHost[data-expanded] .toast{isolation:isolate}
+html body:not([data-route=home]) #toastHost[data-expanded]{max-height:calc(100dvh - 94px);overflow-y:auto;overscroll-behavior:contain;pointer-events:auto}
+html body:not([data-route=home]) #toastHost[data-expanded]>.toast{margin-inline:6px}
+
+html body:not([data-route=home]) #toastHost:not([data-expanded])>.toast{
+  grid-area:1/1;align-self:end;transform:translateY(calc(-6px * var(--depth))) scale(calc(1 - .04 * var(--depth)))
+}
+html body:not([data-route=home]) #toastHost:not([data-expanded])>.toast:not([data-front]){pointer-events:none}
+#toastHost:not([data-expanded])>.toast[data-behind]{visibility:hidden}
+#toastHost[data-expanded]>.toast:after{content:'';position:absolute;inset:-5px 0;z-index:-1}
+#toastHost .nk-toast-time{position:absolute;height:2px;inset:auto 16px 1px;background:currentColor;opacity:.5;transform-origin:left}

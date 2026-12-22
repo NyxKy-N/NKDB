@@ -1,4 +1,7 @@
+import {effect} from './surface-effect'
+import {springOpen} from './container-motion'
 import {syncError} from './recovery-policy'
+import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
 /** Recovery copies never overwrite an open project. */
 type Fields = Record<string, unknown>
@@ -90,6 +93,37 @@ export function createBackup({WS,DDB}:Services){
     if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
     return id;
   }
+  function fileChoice(label:string,input:HTMLInputElement){
+    const row=document.createElement('div'),target=document.createElement('label')
+    const name=document.createElement('span'),clear=document.createElement('button')
+    const choose=t('Choose file','Scegli file','选择文件')
+    const empty=t('No file chosen','Nessun file selezionato','未选择文件')
+    row.className='nk-file-choice'
+    target.className='btn'
+    target.textContent=choose
+    input.setAttribute('aria-label',label+' · '+choose)
+    target.append(input)
+    name.setAttribute('role','status')
+    clear.type='button'
+    clear.className='btn'
+    clear.textContent=t('Clear','Rimuovi','清除')
+    clear.setAttribute('aria-label',clear.textContent+' · '+label)
+    function sync(){
+      const file=input.files?.[0]
+      clear.hidden=!file
+      name.title=file?.name||''
+      const size=file&&file.size>=1048576?(file.size/1048576).toFixed(1)+' MiB':file&&file.size>=1024?(file.size/1024).toFixed(1)+' KiB':file?.size+' B'
+      name.textContent=file?file.name+' · '+size:empty
+      if(file)effect(name,'dialog',[{opacity:0,translate:'0 3px'},{}],145,springOpen)
+    }
+    input.onchange=sync
+    clear.onclick=()=>{input.value='';sync();input.focus({preventScroll:true})}
+    sync()
+    const title=document.createElement('strong')
+    title.textContent=label
+    row.append(title,target,name,clear)
+    return row
+  }
   function section(main:HTMLElement,title:string){
     const box=document.createElement('details'),head=document.createElement('summary'),body=document.createElement('div'),status=document.createElement('p');
     box.className='nk-section';head.textContent=title;status.setAttribute('role','status');
@@ -98,6 +132,7 @@ export function createBackup({WS,DDB}:Services){
     function field(label:string,type='text'){
       const row=document.createElement('label'),input=document.createElement('input');
       input.type=type;input.autocomplete=type==='password'?'new-password':'off';
+      if(type==='file'){body.append(fileChoice(label,input));return input}
       row.append(label,input);body.append(row);return input;
     }
     function button(label:string,fn:()=>void|string|Promise<void|string>,container:HTMLElement=body){
@@ -113,7 +148,7 @@ export function createBackup({WS,DDB}:Services){
             t('Operation failed. Check the file, password and permissions.','Operazione non riuscita. Controlla file, password e permessi.','操作失败，请检查文件、密码和访问权限。')+(err.status?' HTTP '+err.status:'');
         }finally{btn.disabled=false}
       };
-      container.append(btn);
+      container.append(btn);return btn;
     }
     return {body,field,button,status,box};
   }
@@ -136,14 +171,14 @@ export function createBackup({WS,DDB}:Services){
       if(new Blob([JSON.stringify(data)]).size>64*1024*1024)
         return t('Over 64 MiB. Exclude history and retry.','Oltre 64 MiB. Escludi la cronologia e riprova.','超过 64 MiB，请取消包含历史后重试。');
       DDB.io.download('NKDB-backup.nkdb',JSON.stringify(data),'application/json');pw.value='';
-    });
+    }).classList.add('btn--primary');
     const input=field(t('Backup file','File di backup','备份文件'),'file');input.accept='.nkdb,.deepdb,.json';
     button(t('Verify and restore a copy','Verifica e ripristina una copia','校验并恢复副本'),async()=>{
       const file=input.files?.[0];if(!file||file.size>64*1024*1024)throw Error();
       const data=await unpack(await readJson(file,2),pw.value);pw.value='';
       await restore(data);
       return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');
-    });
+    }).classList.add('nk-restore');
     button(t('Check ER integrity','Controlla integrità ER','检查 ER 完整性'),async()=>{
       const project=await WS.syncSnapshot();
       WS.check(project.data);
@@ -188,16 +223,28 @@ export function createBackup({WS,DDB}:Services){
       const content:unknown=await readJson(options.files[0],2);
       if(!record(content)||content.format!=='nkdb/preferences-1'||typeof content.prefs!=='object')throw Error();
       applyOptions({...WS.json('prefs',{}),...safePrefs(content.prefs)});
-    });
-    transfer.button(t('Reset display settings','Ripristina visualizzazione','恢复默认显示'),()=>{
-      if(confirm(t('Reset display settings?','Ripristinare la visualizzazione?','确认恢复默认显示？')))applyOptions({});
-    });
+    }).classList.add('btn--primary');
+    transfer.button(t('Reset display settings','Ripristina visualizzazione','恢复默认显示'),async()=>{
+      if(await confirmAction(t,t('Reset display settings?','Ripristinare la visualizzazione?','确认恢复默认显示？')))applyOptions({});
+    }).classList.add('nk-reset-display');
     const search=document.createElement('input');search.type='search';
     search.placeholder=t('Find a setting','Cerca nelle impostazioni','搜索设置');
     search.setAttribute('aria-label',search.placeholder);
+    const folds=new Map<HTMLDetailsElement,boolean>()
     search.oninput=e=>{
       e.stopPropagation();
-      for(const el of main.children)if(el!==search&&el instanceof HTMLElement)el.hidden=!(el.textContent||'').toLowerCase().includes(search.value.trim().toLowerCase());
+      const query=search.value.trim().toLowerCase()
+      const match=(el:Element)=>(el.textContent||'').toLowerCase().includes(query)
+      for(const el of main.children)if(el!==search&&el instanceof HTMLElement)el.hidden=!match(el)
+      for(const el of main.querySelectorAll('.nk-hit'))el.classList.remove('nk-hit')
+      for(const el of main.querySelectorAll('details')){
+        if(query&&!folds.has(el))folds.set(el,el.open)
+        if(folds.has(el))el.open=query&&match(el)?true:folds.get(el)!
+      }
+      if(!query){folds.clear();return}
+      for(const el of main.querySelectorAll('label,li,summary,button,p,.ws-row')){
+        if(match(el)&&!Array.from(el.querySelectorAll('label,button,p')).some(match))el.classList.add('nk-hit')
+      }
     };
     main.prepend(search);
     const diagnostics=section(main,t('Diagnostics','Diagnostica','诊断'));

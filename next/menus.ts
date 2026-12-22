@@ -1,3 +1,6 @@
+declare const WS:{t:Translate}
+const t:Translate=(...args)=>WS.t(...args)
+import {morphEditorMenu} from './editor-micro'
 import {h,render,Fragment,type VNode} from 'vue'
 type Translate=(en:string,it:string,zh:string)=>string
 type Anchor=HTMLElement|DOMRect|SVGElement
@@ -11,12 +14,22 @@ function token(menu:Menu){
   epochs.set(menu,n)
   return ()=>epochs.get(menu)===n
 }
-function hide(menu:Menu,animate:boolean|undefined,ui:UI,options:unknown){
-  if(!menu||menu.hidden)return
+function hide(menu:Menu,animate:boolean|undefined,_ui:UI,_options:unknown){
+  if(!menu||menu.hidden||(animate!==false&&menu.dataset.nkOrigin==='close'))return
   const valid=token(menu)
+  menu.onkeydown=null
+  if(menu.contains(document.activeElement)){
+    const back=menu._popAnchor instanceof HTMLElement?menu._popAnchor:menu._anchor
+    if(back?.isConnected){
+      const temporary=!back.hasAttribute('tabindex')&&back.tabIndex<0
+      if(temporary)back.tabIndex=-1
+      back.focus({preventScroll:true})
+      if(temporary)back.removeAttribute('tabindex')
+    }
+  }
   menu.classList.remove('closing','open')
-  if(animate===false||!ui.popFrom){menu.hidden=true;return}
-  ui.popFrom(menu,menu._popAnchor||menu._anchor||null,'close',()=>{if(valid())menu.hidden=true},options)
+  if(animate===false){menu.hidden=true;return}
+  return morphEditorMenu(menu,menu._popAnchor||menu._anchor||null,true,()=>{if(valid())menu.hidden=true})
 }
 function place(menu:Menu,rect:DOMRect|undefined,canvas?:HTMLElement){
   const box=canvas?.getBoundingClientRect()
@@ -28,14 +41,26 @@ function place(menu:Menu,rect:DOMRect|undefined,canvas?:HTMLElement){
   menu.style.left=Math.round(Math.max(8,Math.min(x,width-w-8)))+'px'
   menu.style.top=Math.round(Math.max(8,Math.min(y+h>height-8&&above>=8?above:y,height-h-8)))+'px'
 }
-function open(menu:Menu,items:VNode[],anchor:Anchor|null,ui:UI,options:unknown,canvas?:HTMLElement){
+function open(menu:Menu,items:VNode[],anchor:Anchor|null,_ui:UI,_options:unknown,canvas?:HTMLElement){
+  if(menu.hidden&&document.activeElement instanceof HTMLElement)menu._anchor=document.activeElement
   token(menu)
   render(h(Fragment,null,items),menu)
   menu._popAnchor=anchor
   menu.hidden=false
   menu.classList.remove('closing','open')
   place(menu,anchor instanceof Element?anchor.getBoundingClientRect():anchor||undefined,canvas)
-  ui.popFrom?.(menu,anchor,'open',null,options)
+  morphEditorMenu(menu,anchor,false)
+  const buttons=()=>Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+  const first=buttons().find(b=>b.matches('.on,.active,.current,[aria-pressed=true],[aria-selected=true]'))||buttons()[0]
+  first?.focus({preventScroll:true})
+  menu.onkeydown=e=>{
+    const items=buttons(),i=items.indexOf(document.activeElement as HTMLButtonElement)
+    if(!['Home','End','ArrowUp','ArrowDown','Escape','Tab'].includes(e.key))return
+    e.preventDefault();e.stopPropagation()
+    if(e.key==='Escape')return hide(menu,true,_ui,_options)
+    const next=e.key==='Home'?0:e.key==='End'?items.length-1:i+(e.key==='ArrowUp'||e.shiftKey?-1:1)
+    items[(next+items.length)%items.length]?.focus()
+  }
 }
 const button=(act:string,text:string,attrs:Record<string,string>,cls='node-menu-item')=>
   h('button',{type:'button',class:cls,'data-act':act,...attrs},text)
@@ -46,10 +71,10 @@ function node(c:Context,kind:string,id:string,anchor:HTMLElement|null,exists:boo
   c.hideEdgeMenu(false)
   Object.assign(menu.dataset,{ntype:kind,node:id})
   const data={'data-ntype':kind,'data-id':id}
-  const items=[button('menu-rename','改名',data)]
-  if(kind==='entity')items.push(button('menu-link-isa','链接（ISA）',{'data-id':id}))
-  if(kind==='relationship')items.push(button('menu-link-part','链接（参与端）',{'data-rel-id':id}))
-  items.push(button('menu-del','删除',data,'node-menu-item danger'))
+  const items=[button('menu-rename',t("Rename","Rinomina","改名"),data)]
+  if(kind==='entity')items.push(button('menu-link-isa',t("Link (ISA)","Collega (ISA)","链接（ISA）"),{'data-id':id}))
+  if(kind==='relationship')items.push(button('menu-link-part',t("Link (participant)","Collega (partecipante)","链接（参与端）"),{'data-rel-id':id}))
+  items.push(button('menu-del',t("Delete","Elimina","删除"),data,'node-menu-item danger'))
   open(menu,items,anchor,c.ui,c.EDGE_POP,c.canvasEl)
 }
 function edge(c:Context,kind:'card'|'isa',key:Record<string,string>,items:VNode[],rect:DOMRect){
@@ -66,9 +91,9 @@ function cardItems(relId:string,pid:string,p:Bounds){
   const row=(field:'min'|'max',label:string,values:string[])=>h('div',{class:'edge-menu-row'},[
     h('span',label),...values.map(v=>button('set-'+field,v,{...data,'data-v':v,'aria-pressed':String(String(p[field])===v)},'edge-menu-opt'+(String(p[field])===v?' on':'')))])
   return [
-    h('div',{class:'edge-menu-head'},['基数 ',h('b','('+p.min+','+p.max+')')]),
-    row('min','最少',['0','1']),row('max','最多',['1','N']),
-    h('div',{class:'edge-menu-foot'},[button('del-part','删除该参与端',data,'node-menu-item danger')])
+    h('div',{class:'edge-menu-head'},[t("Cardinality","Cardinalità","基数")+ ' ',h('b',['(',h('span',String(p.min)),',',h('span',String(p.max)),')'])]),
+    row('min',t("Min","Min","最少"),['0','1']),row('max',t("Max","Max","最多"),['1','N']),
+    h('div',{class:'edge-menu-foot'},[button('del-part',t("Remove participant","Rimuovi partecipante","删除该参与端"),data,'node-menu-item danger')])
   ]
 }
 function card(c:Context,relId:string,pid:string,rect:DOMRect,p?:Bounds){
@@ -76,14 +101,27 @@ function card(c:Context,relId:string,pid:string,rect:DOMRect,p?:Bounds){
 }
 // Patch the open menu without restarting its transition or moving keyboard focus.
 function syncCard(menu:Menu,relId:string,pid:string,p:Bounds){
+  const digits=Array.from(menu.querySelectorAll<HTMLElement>('.edge-menu-head b span'))
+  const old=digits.map(el=>el.textContent)
+  const prior=Array.from(menu.querySelectorAll<HTMLElement>('.edge-menu-opt.on')).map(el=>el.offsetLeft)
   render(h(Fragment,null,cardItems(relId,pid,p)),menu)
+  if(!window.nkMotion?.enabled('hover'))return
+  const selected=menu.querySelectorAll<HTMLElement>('.edge-menu-opt.on')
+  digits.forEach((el,i)=>{
+    if(!el.isConnected||old[i]===el.textContent)return
+    const sign=String(old[i])<String(el.textContent)?1:-1
+    el.getAnimations().forEach(a=>a.cancel())
+    el.animate([{translate:'0 '+sign*8+'px',opacity:.25},{}],window.nkMotion!.ms(175))
+    const target=selected[i]
+    if(target&&Number.isFinite(prior[i]))target.style.setProperty('--from',(prior[i]-target.offsetLeft)+'px')
+  })
 }
 function isa(c:Context,id:string,rect:DOMRect,current:string){
-  const options=[['t,e','全参与 · 排他（t, e）'],['t,o','全参与 · 重叠（t, o）'],['p,e','部分参与 · 排他（p, e）'],['p,o','部分参与 · 重叠（p, o）']]
+  const options=[['t,e',t("Total · disjoint (t, e)","Totale · esclusiva (t, e)","全参与 · 排他（t, e）")],['t,o',t("Total · overlapping (t, o)","Totale · sovrapposta (t, o)","全参与 · 重叠（t, o）")],['p,e',t("Partial · disjoint (p, e)","Parziale · esclusiva (p, e)","部分参与 · 排他（p, e）")],['p,o',t("Partial · overlapping (p, o)","Parziale · sovrapposta (p, o)","部分参与 · 重叠（p, o）")]]
   edge(c,'isa',{id},[
-    h('div',{class:'edge-menu-head'},['泛化类别 ',h('b','('+current+')')]),
+    h('div',{class:'edge-menu-head'},[t("Generalization","Generalizzazione","泛化类别")+ ' ',h('b','('+current+')')]),
     ...options.map(([v,label])=>button('set-isa',label,{'data-v':v,'data-id':id},'node-menu-item'+(current===v?' on':''))),
-    h('div',{class:'edge-menu-foot'},[button('del-isa','删除泛化',{'data-id':id},'node-menu-item danger')])
+    h('div',{class:'edge-menu-foot'},[button('del-isa',t("Remove generalization","Rimuovi generalizzazione","删除泛化"),{'data-id':id},'node-menu-item danger')])
   ],rect)
 }
 type Field={name:string,pk:boolean,fk:boolean,_fkGroup:string}
@@ -115,6 +153,6 @@ function keys(anchor:HTMLElement|import('./hits').LocatedKey,describe:(multi:boo
     h('ul',{class:'cpk-pop-list'},names.map((name,i)=>h('li',[h('span',{class:'cpk-pop-idx'},String(i+1)),h('span',{class:'cpk-pop-name'},String(name))])))],anchor instanceof HTMLElement?anchor:anchor.rect,ui,options)
   return {chip,pop}
 }
-const nkMenus={hide,place,node,card,syncCard,isa,chip,keys}
+const nkMenus={closeKey:(pop:Menu,done:()=>void)=>morphEditorMenu(pop,pop._popAnchor||null,true,done),hide,place,node,card,syncCard,isa,chip,keys}
 export type { nkMenus }
 Object.assign(window,{nkMenus})

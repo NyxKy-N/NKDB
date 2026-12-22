@@ -105,20 +105,80 @@ function lensControls(p){
   effect=mix(manualMode.id,mode,f)
   if(f===1)manualMode=null
  }else effect=mode
- const selected=Math.round(effect)
+ if(modeDrag)effect=modeDrag.value
+ paintModes(effect)
+}
+const thumb=make('i',modes)
+thumb.ariaHidden='true'
+let modeDrag,metrics=[],lastThumb
+const options=['Off|关闭|Off','Flare|光晕|Bagliore','Prism|色散|Prisma','Bend|弯曲|Curva'].map((title,id)=>{
+ const button=make('button',modes,title)
+ button.setAttribute('aria-pressed',String(effect===id))
+ button.onclick=e=>{if(!e.detail)commitMode(id)}
+ button.onkeydown=e=>{
+  const delta={ArrowLeft:-1,ArrowRight:1}[e.key]
+  if(!delta)return
+  e.preventDefault()
+  const next=clamp(id+delta,0,3)
+  options[next].focus({preventScroll:true})
+  commitMode(next)
+ }
+ return button
+})
+function measureModes(){
+ metrics=options.map(b=>({x:b.offsetLeft,w:b.offsetWidth}))
+ paintModes(effect)
+}
+const modeObserver=new ResizeObserver(measureModes)
+options.forEach(b=>modeObserver.observe(b))
+function paintModes(value){
+ const selected=Math.round(value)
  if(selected!==selectedMode){
   selectedMode=selected
-  for(const [index,button] of [...modes.children].entries())button.setAttribute('aria-pressed',String(index===selected))
+  options.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===selected)))
  }
+ if(!metrics[0]?.w)return
+ const i=Math.min(2,Math.floor(value)),f=value-i,a=metrics[i],b=metrics[i+1]
+ const pose='translate3d('+mix(a.x,b.x,f)+'px,0,0) scaleX('+mix(a.w,b.w,f)/60+')'
+ if(pose!==lastThumb)thumb.style.transform=lastThumb=pose
 }
-for(const [id,title] of ['Off|关闭|Off','Flare|光晕|Bagliore','Prism|色散|Prisma','Bend|弯曲|Curva'].entries()){
- const button=make('button',modes,title)
- button.setAttribute('aria-pressed',effect===id)
- button.onclick=()=>{
-  manualMode={p:wallProgress,id};selectedMode=id
-  effect=id
-  for(const item of modes.children)item.setAttribute('aria-pressed',item===button)
+function commitMode(id){
+ const start=motionOK()?getComputedStyle(thumb).transform:null
+ thumb.getAnimations().forEach(a=>a.cancel())
+ manualMode={p:wallProgress,id}
+ effect=id
+ paintModes(id)
+ if(start&&start!=='none')thumb.animate([{transform:start},{transform:lastThumb}],{duration:320,easing:'cubic-bezier(.21,1.34,.4,1)'})
+}
+function scrub(e){
+ if(!modeDrag||e.pointerId!==modeDrag.id)return
+ const x=e.clientX-modeDrag.left
+ const centers=modeDrag.centers
+ let value=0
+ for(let i=0;i<3;i++)value+=clamp((x-centers[i])/(centers[i+1]-centers[i]))
+ modeDrag.value=effect=value
+ paintModes(value)
+}
+modes.onpointerdown=e=>{
+ if(modeDrag||e.button!==0||!e.isPrimary)return
+ const index=options.indexOf(e.target)
+ if(index<0)return
+ options[index].focus({preventScroll:true})
+ modes.setPointerCapture(e.pointerId)
+ modeDrag={id:e.pointerId,index,x:e.clientX,left:modes.getBoundingClientRect().left,centers:metrics.map(m=>m.x+m.w/2),value:effect}
+}
+modes.onpointermove=e=>{
+ if(modeDrag&&Math.abs(e.clientX-modeDrag.x)>3){
+  modeDrag.moved=true
+  thumb.getAnimations().forEach(a=>a.cancel())
  }
+ if(modeDrag?.moved)scrub(e)
+}
+modes.onpointerup=modes.onlostpointercapture=e=>{
+ if(modeDrag?.id!==e.pointerId)return
+ const id=modeDrag.moved?Math.round(modeDrag.value):modeDrag.index
+ modeDrag=null
+ commitMode(id)
 }
 const tablet=make('div',$('#device'))
 tablet.id='tablet'
@@ -150,7 +210,7 @@ for(const item of [monitor,tablet]){
  const camera=make('i',item);camera.className='camera'
 }
 make('div',monitor).className='stand'
-const cursors=all('aside i')
+
 let lens=null
 translate()
 const headline=$('h1:last-of-type')
@@ -164,7 +224,10 @@ function typeHeadline(still){
  const key=lang+':'+index+':'+count
  if(key===wordKey)return
  wordKey=key
- headline.innerHTML=headline.dataset.t.split('|')[lang].replace(words[lang][0],word.slice(0,count))
+ // Keep the line break and styled run stable while the last word changes.
+ const term=headline.querySelector('.accent-word,.hero-term')
+ const part=word.slice(0,count)
+ term.textContent=lang===1?'（'+part+'）':part
 }
 const mix=(a,b,f)=>a+(b-a)*f
 function ease(t){t=clamp(t);return t*t*(3-2*t)}
@@ -521,7 +584,7 @@ function render(t,delta){
  const n=[0,heroSceneEnd,14.7,25.6,28.3,35,42,49,52.4].findLastIndex(s=>sec>=s)
  prepareGrid(n)
  if(n!==current){
-  if(current===6){clearTimeout(timer);timer=0;phase=0;gsap.killTweensOf(cursors)}
+
   scenes.forEach((el,i)=>{el.classList.toggle('active',i===n);el.inert=i!==n})
   current=n;auto=-1
  }
@@ -595,12 +658,12 @@ function render(t,delta){
    }
   }
  }
- if(n===6||(!still&&sec>41.55&&sec<49.5)){
-  if(n===6&&!timer&&!still)play()
-  cursors.forEach((cursor,i)=>{
-   const a=time*.82+2.1*i
-   cursor.style.translate=still?'none':(Math.sin(a)*W*.032)+'px '+(Math.cos(a*1.38)*Math.min(H*.042,W*.037))+'px'
-  })
+ const teamVisible=still?n===6:sec>41.55&&sec<49.5
+ const clickable=teamVisible&&Number(team.style.opacity)>.35
+ team.classList.toggle('active',clickable)
+ if(team.inert===clickable)team.inert=!clickable
+ if(!teamVisible&&demoStep>=0)showDemo(-1)
+ if(teamVisible){
   members.style.transform=still?'none':'translateY('+((1-ramp(42,44))*70)+'vh) scale('+(1-.25*ramp(47,49))+')'
  }
  device.classList.toggle('previewing',sec>46&&sec<53)
@@ -667,6 +730,7 @@ function prepareReel(){
  }
 }
 let burst=0,lastNotch=0,lastDirection=0
+let launching=false
 const lenis=new Lenis({
  lerp:.078,smoothWheel:!reduce.matches,
  virtualScroll(input){
@@ -701,12 +765,14 @@ let motionClock=0
 // Keep running the clock during typing, card motion, collaboration and the reel.
 let lastStage='',stageDpr=devicePixelRatio
 function stageIdle(){
- if(lenis.isScrolling||current<0||sec<29.8||sec>=42&&sec<49.5||sec>=52||
+ if(scrollY>=trackHeight&&!lenis.isScrolling&&stage.classList.contains('released')&&lastStage==='footer')return true
+ if(scrollY>=trackHeight&&!lenis.isScrolling){lastStage='footer';return false}
+ if(lenis.isScrolling||current<0||!reduce.matches&&(sec<29.8||sec>=52)||
     !reduce.matches&&Math.abs(mx-px)+Math.abs(my-py)>.0005||velocity>.0005||Math.abs(impulse)>.0005){
   lastStage=''
   return false
  }
- const stamp=[scrollY,W,H,devicePixelRatio,trackHeight,reduce.matches,effect,slider.value,auto].join('/')
+ const stamp=[scrollY,W,H,devicePixelRatio,trackHeight,reduce.matches,lang,chosen,effect,slider.value,auto].join('/')
  if(lastStage===stamp)return true
  lastStage=stamp
  return false
@@ -717,12 +783,19 @@ function tickGallery(t,dt){
  const step=Math.min(34,Math.max(0,dt))
  motionClock+=step
  lenis.raf(motionClock)
- if(!stageIdle())render(t,step)
+ if(!launching&&!stageIdle())render(t,step)
 }
 gsap.ticker.add(tickGallery)
 // Track actual document movement, including inertia, touch and keyboard scroll.
 // The scene ticker can be idle before the header needs to return.
-let navTimer=0,navLast=0,navY=scrollY
+let navTimer=0,navLast=0,navY=scrollY,highWater=scrollY
+function dockZone(){
+ return scrollY>=trackHeight-1&&dock.getBoundingClientRect().top<=innerHeight+96
+}
+function tuckNav(){
+ clearTimeout(navTimer);navTimer=0
+ navBar.classList.add('hide')
+}
 function showNav(){
  clearTimeout(navTimer)
  navTimer=0
@@ -730,6 +803,7 @@ function showNav(){
 }
 function settleNav(){
  const remaining=1500-(performance.now()-navLast)
+ if(dockZone())return tuckNav()
  if(remaining>0)navTimer=setTimeout(settleNav,remaining)
  else showNav()
 }
@@ -737,10 +811,16 @@ window.addEventListener('scroll',()=>{
  const y=scrollY
  if(y===navY)return
  const up=y<navY
+ highWater=up?Math.max(navY,highWater):y
  navY=y
+ if(dockZone()&&!navBar.classList.contains('open')&&!navBar.matches(':focus-within')){
+  if(up&&highWater-y>36)showNav()
+  else if(!up)tuckNav()
+  return
+ }
  // The hero is pinned. Its bounding rect stays on screen after it has faded.
  if(up||y<=(trackHeight-H)*heroFraction){
-  if(navTimer)showNav()
+  if(navTimer||navBar.classList.contains("hide"))showNav()
   return
  }
  if(navBar.classList.contains('open')||navBar.querySelector(':is(:focus-visible,select:open)'))return
@@ -750,6 +830,9 @@ window.addEventListener('scroll',()=>{
   navTimer=setTimeout(settleNav,1500)
  }
 },{passive:true})
+window.addEventListener('pointermove',e=>{
+ if(e.pointerType==='mouse'&&e.clientY<12&&navBar.classList.contains('hide'))showNav()
+},{passive:true})
 navBar.addEventListener('focusin',showNav)
 window.addEventListener('pagehide',showNav)
 function menu(open){
@@ -758,6 +841,86 @@ function menu(open){
 }
 $('#burger').onclick=()=>menu(!$('header').classList.contains('open'))
 document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)})
+// The dock and direct launch share a single, inert application behind the frame.
+for(const link of [...all('[data-app]'),launch]){
+ link.onclick=e=>openWorkspace(e,link.hash,link===launch?chosen:undefined)
+}
+function openWorkspace(e,path,index){
+ const button=e.currentTarget
+ if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey){
+  if(button.tagName==='BUTTON')window.open(appURL+path,'_blank','noopener')
+  return
+ }
+ e.preventDefault()
+ if(launching)return
+ launching=true
+ lenis.stop()
+ button.setAttribute('aria-busy','true')
+ const animated=motionOK(),flight=index!==undefined
+ const frame=window.frameElement
+ const effects=[]
+ const animate=(node,frames,duration)=>{
+  const animation=node.animate(frames,{duration,easing:'cubic-bezier(.24,.76,.22,1)',fill:'forwards'})
+  effects.push(animation)
+  return animation.finished
+ }
+ let card,timeout
+ async function expand(){
+  const arrow=button.querySelector('.go-arrow')||launch.querySelector('.go-arrow')
+  animate(arrow,[{transform:'none'},{transform:'translateX(6px)'},{transform:'none'}],235)
+  animate(button,[{scale:'.96'},{scale:'1.018',offset:.65},{scale:'1'}],250)
+  if(!flight)return
+  card=document.createElement('img')
+  card.alt=''
+  card.className='launch-shot'
+  card.src=shots[index].src
+  document.body.append(card)
+  const small=mobile.matches
+  const w=Math.min(innerWidth*(small?.74:.39),innerHeight*.66)
+  // Crop the preview to the viewport as it grows, never stretch its pixels.
+  const aspect=shots[index].naturalWidth/shots[index].naturalHeight||1.6
+  const width=Math.max(innerWidth,innerHeight*aspect),height=width/aspect
+  card.style.width=width+'px'
+  card.style.height=height+'px'
+  card.style.left=(innerWidth-width)/2+'px'
+  card.style.top=(innerHeight-height)/2+'px'
+  const crop='inset('+(height-innerHeight)/2+'px '+(width-innerWidth)/2+'px round 0px)'
+  const x=innerWidth*(small?0:.257),y=innerHeight*(small?.22:.01)
+  const pose='translate3d('+x+'px,'+y+'px,0) perspective(1350px) rotateY(-15deg) rotateX(7deg) scale('+w/width+')'
+  for(const node of all('#stage canvas,.tool:not(.hot)')){
+   animate(node,[{translate:'0',opacity:1},{translate:node.matches('canvas')?'6vw':'-5vw',opacity:0}],245)
+  }
+  await animate(card,[{transform:pose,clipPath:'inset(0px 0px round '+24*width/w+'px)',opacity:0},
+   {opacity:1,offset:.12},{transform:'none',clipPath:crop,opacity:1}],340)
+ }
+ async function enter(){
+  try{
+   const ready=hosted?host.prepare(path):Promise.resolve()
+   const limit=new Promise((_,reject)=>{timeout=setTimeout(reject,12000)})
+   await Promise.race([Promise.all([ready,!hosted&&animated&&expand()]),limit])
+   clearTimeout(timeout)
+   if(!hosted){location.assign(appURL+path);return}
+   host.launch(path,button)
+  }catch{
+   clearTimeout(timeout)
+   host?.cancel()
+   effects.forEach(a=>a.cancel())
+   card?.remove()
+   if(frame){frame.style.opacity='';frame.style.transform=''}
+   button.removeAttribute('aria-busy')
+   launching=false
+   lenis.start()
+   loaded=requested=false
+   const retry=make('a',document.body)
+   retry.className='launch-retry pill'
+   retry.textContent=['Retry opening workspace','重试打开工作区','Riprova ad aprire lo spazio'][lang]
+   retry.href=appURL+path
+   retry.target='_top'
+   setTimeout(()=>retry.remove(),6000)
+  }
+ }
+ enter()
+}
 function go(hash,instant=false){
  const index=scenes.findIndex(s=>'#'+s.id===hash)
  const target=index<0?(hash==='#get'?$('footer').offsetTop:0):(mainTrack.offsetHeight-H)*scrollAt(cues[index])/lengthInCues
@@ -785,7 +948,10 @@ startRenderer(cards,canvas,shots,renderer=>{
 const portal=make('a',$('footer'))
 portal.id='portal'
 portal.href=$('header .pill').href
-make('span',portal,'Scroll to enter workspace ↓|继续下滑进入工作区 ↓|Scorri per entrare nello spazio di lavoro ↓')
+make('span',portal,'Scroll to enter workspace\u00a0↓|继续下滑进入工作区\u00a0↓|Scorri per entrare nello spazio di lavoro\u00a0↓')
+const meter=make('i',portal)
+meter.ariaHidden='true'
+new IntersectionObserver(([entry])=>portal.classList.toggle('in-view',entry.isIntersecting)).observe(portal)
 translate()
 const dock=make('div',document.body)
 dock.id='dock'
@@ -800,7 +966,7 @@ back.className='return'
 translate()
 let loaded=false,requested=false,inside=false
 function preload(){
- if(requested)return
+ if(launching||requested)return
  requested=true
  function complete(){
   loaded=true
@@ -817,6 +983,7 @@ if(hosted)new IntersectionObserver(entries=>{
  if(entries[0].isIntersecting)host.preload().catch(()=>{})
 },{rootMargin:'80% 0px'}).observe($('footer'))
 function updatePortal(){
+ if(launching)return
  // No footer position reads while the wheel is animating the gallery.
  if(!inside&&!signature.style.translate&&scrollY<trackHeight-2*H)return
  const rect=dock.getBoundingClientRect()
@@ -826,6 +993,7 @@ function updatePortal(){
  if(hosted&&!requested&&rect.top<innerHeight*1.72)preload()
  if(top>innerHeight){
   if(signature.style.translate)signature.style.translate=""
+  meter.style.removeProperty('--travel')
   if(inside){
    inside=false
    workspace.inert=true
@@ -838,10 +1006,12 @@ function updatePortal(){
  const z=reduce.matches?1:ease(progress)
  const reveal=ease(clamp(1-top/innerHeight))
  if(!reduce.matches)signature.style.translate="0 "+(-24*reveal)+"px"
- const scale=reduce.matches?1:.628+.037*reveal+.335*z
+ const scale=reduce.matches?1:.78+.055*reveal+.165*z
+ meter.style.setProperty('--travel',String(reveal))
  const rise=rect.top>0?-.165*innerHeight*(1-reveal):0
  if(hosted&&loaded){
-  host.reveal(scale,Math.max(0,top)+rise,24*(1-z),reduce.matches?0:(1-reveal)*5)
+  viewport.style.setProperty('--veil',String(1-z))
+  host.reveal(scale,Math.max(0,top)+innerHeight*.065*(1-z),28*(1-z))
   if(progress>.999)host.enter()
   return
  }
@@ -863,7 +1033,7 @@ workspace.addEventListener('load',()=>requestAnimationFrame(updatePortal))
 portal.onclick=e=>{
  if(e.ctrlKey||e.metaKey||e.shiftKey)return
  e.preventDefault();preload()
- lenis.scrollTo('bottom',{duration:2.08,immediate:reduce.matches})
+ lenis.scrollTo('bottom',{duration:1.04*parseFloat(document.documentElement.style.getPropertyValue('--ui-rate')||1),immediate:reduce.matches})
 }
 back.onclick=()=>{
  workspace.blur()
@@ -871,4 +1041,5 @@ back.onclick=()=>{
 }
 lenis.resize()
 updatePortal()
+if(hosted&&host.restoreScroll())lenis.scrollTo(host.restoreScroll(),{immediate:true})
 host?.ready()

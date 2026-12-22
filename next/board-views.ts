@@ -1,3 +1,4 @@
+import {confirmRemoval} from './removal'
 import {defineComponent,h,ref} from 'vue'
 import type {View} from './er-types'
 type Bounds={x:number,y:number,w:number,h:number}
@@ -102,7 +103,7 @@ export function boardViews(options:Options){
         close();visit({x:width/2-x*s,y:height/2-y*s,s})
       }
       const button=(action:string,label:string,onClick:()=>void,disabled=false)=>
-        h('button',{type:'button','data-view-action':action,onClick,disabled},label)
+        h('button',{type:'button','data-view-action':action,onClick,disabled,title:label,'aria-label':label,class:action==='remove'?'danger':''},action==='rename'?'✎':action==='remove'?'×':label)
       return ()=>h('details',{'data-board-views':''},[
         h('summary',t('Saved views','Viste salvate','收藏视角')+' · '+entries.value.length),
         !storage?h('p',{class:'ct-hint'},t('Guest views last for this session.','Le viste ospite durano per la sessione.','访客收藏仅保留在本次会话。')):null,
@@ -115,12 +116,12 @@ export function boardViews(options:Options){
             button('area',t('Save selected area','Salva area selezionata','收藏选中区域'),()=>save(true),!selection.length||!name.value.trim())
         ]),
         notice.value?h('p',{role:'status'},notice.value):null,
-        ...entries.value.map(row=>h('div',{key:row.name,style:{display:'flex',gap:'6px',marginTop:'8px',flexWrap:'wrap'}},[
+        ...entries.value.map(row=>h('div',{key:row.name,class:'nk-view-row'},[
           h('button',{type:'button','data-view-action':'go',style:{flex:'1 1 32%',overflowWrap:'anywhere'},onClick:()=>go(row)},
             row.name+' · '+(row.area?t('Area','Area','区域'):Math.round(row.center.s*100)+'%')),
           button('rename',t('Rename','Rinomina','重命名'),()=>{editing.value=row;name.value=row.name;notice.value=''}),
-          button('remove',t('Remove','Rimuovi','移除'),()=>{
-            if(confirm(t('Remove saved view','Rimuovi vista','移除收藏视角')+' “'+row.name+'”?'))store(entries.value.filter(v=>v!==row))
+          button('remove',t('Remove','Rimuovi','移除'),async()=>{
+            if(await confirmRemoval(t,t('Remove saved view','Rimuovi vista','移除收藏视角')+' “'+row.name+'”?'))store(entries.value.filter(v=>v!==row))
           })
         ]))
       ])

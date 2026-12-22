@@ -14,30 +14,35 @@ export function reviewProjects(projects:Project[],t:Translate,importing:boolean)
     duplicate:t('Duplicate identifier','Identificatore duplicato','标识符重复'),
     cycle:t('Circular ISA hierarchy','Ciclo nella gerarchia ISA','ISA 层次中存在循环')
   }
-  const lines:string[]=[]
+  type Level='error'|'warning'|'ok'
+  const levels={error:t('Error','Errore','错误'),warning:t('Warning','Avviso','警告'),ok:t('Passed','Superato','通过')}
+  const groups:{name:string,lines:{level:Level,text:string}[]}[]=[]
   let warnings=0
   for(const {name,data} of projects){
+    const lines:{level:Level,text:string}[]=[]
+    const add=(level:Level,text:string)=>lines.push({level,text})
     try{
       const {fields,unassigned}=checkSyncGraph(data.er)
       if(!importing){
         const model=data.er?.model
-        lines.push(name,model?
+        add(model?'ok':'warning',model?
           [model.entities!.length+' '+t('entities','entità','个实体'),model.relationships!.length+' '+t('relationships','associazioni','个关系'),fields+' '+t('fields','attributi','个属性')].join(' · '):
           t('No ER diagram in this project.','Nessun diagramma ER in questo progetto.','此项目没有 ER 图。'))
-        if(model)lines.push(t('ER references checked.','Riferimenti ER verificati.','ER 引用检查通过。'))
-        if(unassigned)lines.push(t('Legacy objects without IDs','Oggetti precedenti senza ID','旧格式中缺少标识符的对象')+' · '+unassigned)
+        if(model)add('ok',t('ER references checked.','Riferimenti ER verificati.','ER 引用检查通过。'))
+        if(unassigned)add('warning',t('Legacy objects without IDs','Oggetti precedenti senza ID','旧格式中缺少标识符的对象')+' · '+unassigned)
       }
     }catch(error){
       const {reason,at}=error as {reason?:GraphProblem,at?:string}
       if(!reason)throw error
-      if(++warnings<=8)lines.push([name,messages[reason],typeof at==='string'?at.slice(0,120):''].filter(Boolean).join(' · '))
+      warnings++
+      add('error',[messages[reason],typeof at==='string'?at.slice(0,120):''].filter(Boolean).join(' · '))
     }
+    if(lines.length)groups.push({name,lines})
   }
   if(importing&&!warnings)return true
-  if(warnings>8)lines.push('… +'+(warnings-8))
-  if(warnings)lines.push(t('Keep the original file. Check the indicated objects before automatic sync.',
+  const advice=t('Keep the original file. Check the indicated objects before automatic sync.',
     'Conserva il file originale. Controlla gli elementi indicati prima della sincronizzazione automatica.',
-    '请保留原文件，在自动同步前检查上述对象。'))
+    '请保留原文件，在自动同步前检查上述对象。')
   return new Promise<boolean>(resolve=>{
     let body:HTMLElement|null=null
     const actions:Button[]=[{label:importing?t('Cancel','Annulla','取消'):t('Close','Chiudi','关闭'),onClick:close=>close()}]
@@ -46,7 +51,15 @@ export function reviewProjects(projects:Project[],t:Translate,importing:boolean)
       title:t('ER compatibility','Compatibilità ER','ER 兼容性检查'),actions,
       onMount(panel){
         body=panel.querySelector<HTMLElement>('.modal-body')!
-        render(h('div',{class:'nk-compatibility',style:{overflowWrap:'anywhere'}},lines.map(line=>h('p',line))),body)
+        const multi=groups.length>1
+        render(h('div',{class:'nk-compatibility'},[
+          ...groups.map(({name,lines})=>h(multi?'details':'section',
+            multi?{open:lines.some(l=>l.level==='error')}:{},[
+              h(multi?'summary':'strong',name),
+              ...lines.map(({level,text})=>h('p',[h('span',{'data-level':level},levels[level]),text]))
+            ])),
+          warnings?h('p',advice):null
+        ]),body)
       },
       onDismiss(){if(body)render(null,body);resolve(false)}
     })

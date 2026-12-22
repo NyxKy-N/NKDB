@@ -1,3 +1,6 @@
+import {allows,effect,stopEffect} from './surface-effect'
+import {springClose} from './container-motion'
+import {confirmAction} from './dialog-motion'
 import {h,render,Fragment} from 'vue'
 import type {Translate} from './projects'
 import {evaluate,type Expression,type Relation} from './algebra-engine'
@@ -70,19 +73,58 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     return h('button',{'data-tour':id,type:'button',disabled,onClick:run,
       class:['btn','btn--sm',primary?'btn--primary':'']},name)
   }
-  function close(){
+  const flows=new Set<HTMLElement>()
+  function clearFlows(){
+    for(const dot of flows){stopEffect(dot);dot.remove()}
+    flows.clear()
+  }
+  function inputs(node:HTMLElement,item:Expression){
+    clearFlows()
+    if(!allows('teaching')||!allows('edges')||!item.children.length)return
+    const px=node.offsetLeft+node.offsetWidth/2,py=node.offsetTop+node.offsetHeight
+    for(const child of item.children){
+      const input=root.querySelector<HTMLElement>('#raNodes [data-node="'+CSS.escape(child.id)+'"]')
+      if(!input)continue
+      const x=input.offsetLeft+input.offsetWidth/2,y=input.offsetTop,mid=(py+y)/2
+      const dot=document.createElement('i')
+      dot.className='nk-tour-flow'
+      dot.ariaHidden='true'
+      dot.style.cssText='position:absolute;left:0;top:0;width:7px;height:7px;background:var(--accent);border-radius:50%;pointer-events:none;z-index:18'
+      dot.style.offsetPath='path("M'+x+' '+y+' C'+x+' '+mid+' '+px+' '+mid+' '+px+' '+py+'")'
+      if(!dot.style.offsetPath)continue
+      root.querySelector('#raWorld')!.append(dot)
+      flows.add(dot)
+      effect(dot,'edges',[{offsetDistance:'0%',opacity:.2},{offsetDistance:'50%',opacity:1},{offsetDistance:'100%',opacity:.6}],260,'ease-in-out',()=>{
+        flows.delete(dot);dot.remove()
+      })
+    }
+  }
+  let leaving=false
+  function close(immediate=false){
+    if(controls.hidden||leaving&&!immediate)return
     const focused=controls.contains(document.activeElement)
+    leaving=true
+    clearFlows()
+    controls.inert=true
     running=false
     clearTimeout(timer)
-    controls.hidden=true
     start.setAttribute('aria-expanded','false')
-    steps=[]
-    editing=false
-    draft=''
-    results=undefined
-    marker.remove()
-    render(null,controls)
-    if(focused)start.focus({preventScroll:true})
+    steps=[];editing=false;draft='';results=undefined
+    window.nkMotion?.cancel(controls)
+    window.nkMotion?.cancel(marker)
+    const remove=()=>{
+      leaving=false
+      controls.hidden=true
+      marker.remove()
+      render(null,controls)
+      if(focused)start.focus({preventScroll:true})
+    }
+    if(immediate||!allows('teaching')){
+      stopEffect(marker);stopEffect(controls);remove();return
+    }
+    marker.className='nk-tour-marker-out'
+    effect(marker,'teaching',[{opacity:1},{opacity:0,scale:'.93'}],155,springClose)
+    effect(controls,'teaching',[{opacity:1},{opacity:0,translate:'0 8px',scale:'.96'}],155,springClose,remove)
   }
   function load(){
     error=''
@@ -107,8 +149,8 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
       error?h('div',{class:'qt-error',role:'alert'},error):null,
       h('div',{class:'qt-actions'},[
         button('run',t('Run','Esegui','运行'),load,false,true),
-        button('example',t('Fill sample rows','Inserisci dati di esempio','填入示例数据'),()=>{
-          if(draft.trim()&&!confirm(t('Replace the input rows?','Sostituire le righe inserite?','替换已输入的数据？')))return
+        button('example',t('Fill sample rows','Inserisci dati di esempio','填入示例数据'),async()=>{
+          if(draft.trim()&&!await confirmAction(t,t('Replace the input rows?','Sostituire le righe inserite?','替换已输入的数据？')))return
           draft=template(steps);error='';paint()
         },!names.length||steps.some(n=>n.kind==='relation'&&(!n.name.trim()||!n.cols.trim()))),
         button('cancel',t('Cancel','Annulla','取消'),()=>{editing=false;draft='';show(index)})
@@ -159,7 +201,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     render(h(Fragment,null,[
       h('div',{class:'qt-header'},[
         h('output',{'aria-live':'polite'},label),
-        button('close',t('Close','Chiudi','关闭'),close)
+        button('close',t('Close','Chiudi','关闭'),()=>close())
       ]),
       editing?input():result?table(result):null,
       editing?null:h('div',{class:'qt-actions'},[
@@ -192,6 +234,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     marker.style.height=node.offsetHeight+'px'
     root.querySelector('#raWorld')!.append(marker)
     window.nkMotion?.enter(marker,'lesson')
+    inputs(node,item)
     if(index===steps.length-1)running=false
     paint()
     const result=controls.querySelector<HTMLElement>('.qt-result')
@@ -199,12 +242,16 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     if(running)timer=window.setTimeout(()=>show(index+1),1800/speed)
   }
   function reset(){
-    close()
+    close(true)
     if(current!==tree()){current=tree();source=''}
     start.disabled=tree().kind==='slot'
   }
   start.onclick=()=>{
-    if(!controls.hidden)return close()
+    if(!controls.hidden&&!leaving)return close()
+    leaving=false
+    stopEffect(controls);stopEffect(marker)
+    marker.className='nk-tour-marker'
+    controls.inert=false
     const visit=(node:Expression)=>{for(const child of node.children)visit(child);if(node.kind!=='slot')steps.push(node)}
     visit(tree())
     controls.hidden=false
@@ -215,9 +262,9 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   const abort=new AbortController()
   window.addEventListener('ddb:lang',()=>{
     controls.ariaLabel=start.textContent=title()
-    if(!controls.hidden){error='';paint()}
+    if(!controls.hidden&&!leaving){error='';paint()}
   },{signal:abort.signal})
-  for(const name of ['hashchange','pagehide'])window.addEventListener(name,close,{signal:abort.signal})
+  for(const name of ['hashchange','pagehide'])window.addEventListener(name,()=>close(true),{signal:abort.signal})
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&running){running=false;clearTimeout(timer);paint()}
   },{signal:abort.signal})
@@ -225,5 +272,5 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     if(e.key==='Escape'&&!controls.hidden){e.preventDefault();close()}
   },{signal:abort.signal})
   root.addEventListener('pointerdown',e=>{if((e.target as Element).closest('#raCanvas'))close()},{signal:abort.signal})
-  return {reset,destroy(){close();abort.abort();controls.remove();start.remove();style.remove()}}
+  return {reset,destroy(){close(true);abort.abort();controls.remove();start.remove();style.remove()}}
 }

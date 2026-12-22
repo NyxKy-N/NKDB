@@ -1,3 +1,5 @@
+import {commands,type Command} from './command-palette'
+import {confirmAction,showDialog,noticeDialog} from './dialog-motion'
 import {createSpaceCloud} from './space-cloud'
 import {catalogue,lockedCatalogue,owner} from './workspace-state'
 import {question,saveControls} from './save-controls'
@@ -13,7 +15,7 @@ declare const DDB:{draft:{key:(k:string)=>string,load:(k:string)=>Draft|null,sav
  store:{save:(k:string,name:string,model:Model)=>boolean},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
  ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>void}}
 declare const DDB_BOOT:{theme:(prefs:object)=>void}
-declare const WS:{focusResult:object}
+declare const WS:{focusResult:object,renameProject(pid:string,to:string):void}
 declare const window:Window & typeof globalThis & {
   nkDisk?:Disk&{storage:Storage},WS:object,StudioExtras:unknown,deepdbDesktop?:{platform:string},
   NKStorage?:{isLinked:()=>boolean,syncMode:()=>string,saveAndUpload:()=>Promise<void>,queueVersion:(manual?:boolean)=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
@@ -201,7 +203,7 @@ declare const window:Window & typeof globalThis & {
           return false
         }
       }
-      DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
+      if(document.body.dataset.route!=='projects'||!document.getElementById('nk-save-state'))DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
       if(document.body.dataset.route==='projects')document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'))
       return true
     }
@@ -223,7 +225,7 @@ declare const window:Window & typeof globalThis & {
       const result=await question(t,t('Save changes before leaving?','Salvare le modifiche prima di uscire?','离开前保存当前更改？'))
       if(result===0){
         if(await saveAll())return !hasUnsaved()
-        return !hasUnsaved()&&confirm(t('Saved locally. Leave with upload pending?','Salvato in locale. Uscire senza caricare?','已在本地保存，上传尚未完成，仍要离开吗？'))
+        return !hasUnsaved()&&await confirmAction(t,t('Saved locally. Leave with upload pending?','Salvato in locale. Uscire senza caricare?','已在本地保存，上传尚未完成，仍要离开吗？'))
       }
       if(result!==1||failed.size)return false
       if(isTemporary()){
@@ -350,7 +352,8 @@ declare const window:Window & typeof globalThis & {
     }
     verifyCapturedDrafts()
     const savedData = data();
-    const outgoing=(!label||manual) && window.NKStorage?.queueVersion(manual);
+    let outgoing:{uid:string,id:string}|null|undefined=null
+    try{outgoing=(!label||manual) ? (window.NKStorage?.queueVersion(manual) as {uid:string,id:string}|null|undefined) : null}catch{outgoing=null}
 
     const name=current().name
     saving++
@@ -400,7 +403,8 @@ declare const window:Window & typeof globalThis & {
       if(DDB.room?.active||DDB.room?.guest||hasUnsaved()&&!isTemporary()||staged.size)throw conflictError()
       const v=draftData(raw,t)
       check(v)
-      if(!confirm(t('Restore and save this change?','Ripristinare e salvare la modifica?','恢复并保存这条更改？')))return false
+      if(!await confirmAction(t,t('Restore and save this change?','Ripristinare e salvare la modifica?','恢复并保存这条更改？')))return false
+      if(DDB.room?.active||DDB.room?.guest||hasUnsaved()&&!isTemporary()||staged.size)throw conflictError()
       stage(kind,raw);baseline.set(kind,raw);unconfirmed.set(kind,Symbol())
       await saveLocal(t('Recovered changes','Modifiche recuperate','恢复的更改'))
       return true
@@ -563,6 +567,7 @@ declare const window:Window & typeof globalThis & {
     if (p.auto) p.dark = matchMedia('(prefers-color-scheme: dark)').matches;
     for (const k of ['dark', 'compact', 'contrast', 'grid', 'focus', 'dual'])
       document.documentElement.classList.toggle('ws-' + k, !!p[k]);
+    document.documentElement.style.setProperty('--nk-touch-font', Math.max(16, Number(p.font) || 14) + 'px');
     document.documentElement.style.setProperty('--ws-font', (p.font || 14) + 'px');
     const custom=!p.dark&&!p.contrast&&/^#[a-f0-9]{6}$/i.test(String(p.bg))&&!['#f8f6f0','#fafafc'].includes(String(p.bg));
     document.documentElement.style.setProperty('--ws-bg',custom?String(p.bg):'var(--canvas)');
@@ -577,14 +582,14 @@ declare const window:Window & typeof globalThis & {
   async function install(){
     if(installer){const prompt=installer; installer=null; await prompt.prompt(); return;}
     const cached=!!(await navigator.serviceWorker?.getRegistration())?.active;
-    alert((cached ? t('Offline worker active.','Servizio offline attivo.','离线服务已启动。') :
+    await noticeDialog(t,(cached ? t('Offline worker active.','Servizio offline attivo.','离线服务已启动。') :
       t('Offline mode needs HTTPS or localhost.','Modalità offline con HTTPS o localhost.','离线功能需要 HTTPS 或 localhost。'))+
       '\n'+t('Use Install app in the browser menu. On iOS use Share → Add to Home Screen.',
         'Usa Installa app nel browser. Su iOS usa Condividi → Aggiungi alla schermata Home.',
         '在浏览器菜单中安装应用。iOS 请点分享 → 添加到主屏幕。'));
   }
-  async function ask(label:string,value='',secret=false){
-    if(!window.deepdbDesktop && !secret)return prompt(label,value);
+  async function ask(label:string,value='',secret=false,origin?:DOMRect){
+
     const dialog=document.createElement('dialog');
     dialog.className='ws-dialog';
     dialog.dataset.i18nSkip='';
@@ -601,26 +606,20 @@ declare const window:Window & typeof globalThis & {
     for(const [key,text] of [['ok',t('Confirm','Conferma','确认')],['cancel',t('Cancel','Annulla','取消')]]){
       const b=document.createElement('button');
       b.value=key;
+      b.className=key==='ok'?'btn btn--primary':'btn';
       b.textContent=text;
       form.append(b);
     }
     dialog.append(form);
     document.body.append(dialog);
     return new Promise(resolve=>{
-      dialog.onclose=()=>{resolve(dialog.returnValue==='ok'?field.value:null);dialog.remove();};
-      dialog.showModal();
+      dialog.onclose=()=>dialog.remove()
+      showDialog(dialog,origin,key=>resolve(key==='ok'?field.value:null))
       field.select();
     });
   }
   function palette() {
-    if (document.querySelector('.ws-dialog[open]')) return;
-    const d = document.createElement('dialog');
-    d.className = 'ws-dialog';
-    d.dataset.i18nSkip = '';
-    d.innerHTML = '<input autofocus><div></div>';
-    const q = d.firstChild as HTMLInputElement,results=d.lastChild as HTMLElement;
-    q.placeholder = t('Tools, projects, entities, attributes…','Strumenti, progetti, entità, attributi…','搜索工具、项目、实体、属性…');
-    q.setAttribute('aria-label',q.placeholder);
+    if(document.querySelector('dialog[open]'))return
     const all = {
       er: () => 'designER',
       translater: () => 'translatER',
@@ -630,52 +629,39 @@ declare const window:Window & typeof globalThis & {
     };
     flush();
     const model = DDB.room.active ? DDB.room.currentER() : get('er')?.model;
-    const entries:[string,()=>unknown][] = Object.entries(all).map(([k,f])=>[f(),()=>{location.hash='#/tools/'+k;}]);
-    entries.push([t('Save','Salva','保存'),async()=>{
-      await saveAll()
-    }]);
-    for(const p of registry.projects()) if(!p.deleted) entries.push(['▦ '+p.name,()=>open(p.id)]);
-    for(const kind of ['entity','relationship']) for(const node of model?.[kind==='entity'?'entities':'relationships'] || []){
-      const add=(name:string,attr?:string)=>entries.push([(kind==='entity'?'▭ ':'◇ ')+name,()=>{
-        WS.focusResult={kind,id:node.id,attr};
-        if(document.body.dataset.route==='er') dispatchEvent(new Event('nkdb:focus'));
-        else location.hash='#/tools/er';
-      }]);
-      add(node.name);
+    const entries:Command[]=Object.entries(all).map(([key,f])=>({key,label:f(),group:1,run:()=>{location.hash='#/tools/'+key}}))
+    entries.push({key:'save',group:4,label:t('Save','Salva','保存'),run:()=>saveAll()})
+    for(const p of registry.projects())if(!p.deleted){
+      const key='project:'+p.id,run=()=>open(p.id)
+      entries.push({key,group:2,label:p.name,run,more:[
+        {key,group:4,label:t('Open in designER','Apri in designER','在 designER 中打开'),run},
+        {key:key+':report',group:4,label:modules.report(),run:()=>open(p.id,'report')},
+        {key:key+':rename',group:4,label:t('Rename','Rinomina','重命名'),run:async()=>{
+          const name=await ask(t('Project name','Nome progetto','项目名'),p.name)
+          if(typeof name==='string'&&name.trim()){WS.renameProject(p.id,name);document.querySelector('.ws-shell')?.dispatchEvent(new Event('ws:refresh',{bubbles:true}))}
+        }}
+      ]})
+    }
+    for(const kind of ['entity','relationship'])for(const node of model?.[kind==='entity'?'entities':'relationships']||[]){
+      const add=(name:string,attr?:string)=>{
+        const run=()=>{
+          WS.focusResult={kind,id:node.id,attr}
+          if(document.body.dataset.route==='er')dispatchEvent(new Event('nkdb:focus'))
+          else location.hash='#/tools/er'
+        }
+        const key=kind+':'+node.id+':'+(attr||'')
+        entries.push({key,label:name,group:3,run,more:[
+          {key,group:4,label:t('Locate','Trova','定位'),run},
+          {key:key+':copy',group:4,label:t('Copy name','Copia nome','复制名称'),run:()=>navigator.clipboard.writeText(name)}
+        ]})
+      }
+      add(node.name)
       for(const a of node.attributes||[]){
-        add(node.name+' / '+a.name,a.id);
-        for(const c of a.children||[])add(node.name+' / '+a.name+' / '+c.name,c.id);
+        add(node.name+' / '+a.name,a.id)
+        for(const c of a.children||[])add(node.name+' / '+a.name+' / '+c.name,c.id)
       }
     }
-    let pos=0;
-    function highlight(){
-      Array.from(results.children).forEach((a,i)=>a.classList.toggle('ws-match',i===pos));
-      results.children[pos]?.scrollIntoView({block:'nearest'});
-    }
-    q.oninput = () => {
-      pos=0;
-      results.replaceChildren();
-      const term=q.value.toLowerCase().trim()
-      for (const [label,run] of entries) {
-        if (!label.toLowerCase().includes(term)) continue;
-        const a=document.createElement('a');
-        a.href='#'; a.textContent=label;
-        a.onclick=async e=>{e.preventDefault();d.close();try{await run();}catch(e){DDB.ui.toast(String(e),'err');}};
-        results.append(a);
-        if(results.childElementCount===60)break;
-      }
-      highlight();
-    };
-    q.onkeydown = e => {
-      const n=results.childElementCount;
-      if(!n)return;
-      if(e.key==='Enter')(results.children[pos] as HTMLElement).click();
-      if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();pos=(pos+(e.key==='ArrowDown'?1:-1)+n)%n;highlight();}
-    };
-    q.dispatchEvent(new Event('input'));
-    d.onclose = () => d.remove();
-    document.body.append(d);
-    d.showModal();
+    commands(t,entries,error=>DDB.ui.toast(String(error),'err'))
   }
   window.addEventListener(
     'keydown',

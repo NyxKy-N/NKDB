@@ -1,3 +1,6 @@
+import {confirmRemoval} from './removal'
+import {linkInk} from './link-ink'
+import {beforeDocuments,traceReference} from './tool-feedback'
 import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
 import {cardView} from './card-view'
@@ -278,20 +281,21 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     }
 
     /* ---------------- 视图 ---------------- */
-    const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>state.view);
-    const raster = nkEdges?.(canvasEl,edgesEl,()=>state.view);
+    let camera:ReturnType<typeof cardView>|undefined
+    const cards = nkCardCanvas?.(canvasEl,nodesEl,()=>camera?.visible()??state.view);
+    const raster = nkEdges?.(canvasEl,edgesEl,()=>camera?.visible()??state.view);
     const updateMap = nkMap(canvasEl,worldEl,state,applyView,fitView,'noer');
     const paintConnections=cardEdges(edgesEl,raster,updateMap)
-    const camera=cardView(worldEl,viewRefs.noerZoom,()=>state.view,2.4,()=>{
+    camera=cardView(worldEl,viewRefs.noerZoom,()=>state.view,2.4,()=>{
       raster?.view()
       cards?.view()
       updateMap()
-    })
-    function applyView(){camera.applyView()}
-    function zoomAt(x:number,y:number,factor:number){camera.zoomAt(x,y,factor)}
+    },events.signal,()=>nodesEl.childElementCount>100)
+    function applyView(){camera!.applyView()}
+    function zoomAt(x:number,y:number,factor:number){camera!.zoomAt(x,y,factor)}
     function fitView() {
       const cs = state.model.collections;
-      if (!cs.length) { state.view = { x: 40, y: 30, s: 1 }; applyView(); return; }
+      if (!cs.length) { state.view = { x: 40, y: 30, s: 1 }; camera!.applyView(255); return; }
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       cs.forEach(function (c) {
         const g = geo[c.id];
@@ -305,7 +309,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       state.view.s = s;
       state.view.x = (cw - (maxX - minX) * s) / 2 - minX * s;
       state.view.y = (ch - (maxY - minY) * s) / 2 - minY * s;
-      applyView();
+      camera!.applyView(255);
     }
     function centerCol(id:string) {
       const c = getCol(id);
@@ -315,17 +319,21 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       state.view.s = Math.max(state.view.s, 0.75);
       state.view.x = canvasEl.clientWidth / 2 - (c.x + w / 2) * state.view.s;
       state.view.y = canvasEl.clientHeight / 2 - (c.y + h / 2) * state.view.s;
-      applyView();
+      camera!.applyView(255);
     }
 
     /* ---------------- 渲染：节点 ---------------- */
+    let newRef:string|undefined
     function renderNodes() {
+      const feedback=beforeDocuments(nodesEl)
       const mounted=nkNodes.collections(nodesEl,state.model.collections,state.sel,hasChildren,getRefTarget,WS.t);
       geo=Object.create(null);
       for(const c of state.model.collections){
         const el=mounted.get(c.id)
         if(el)geo[c.id]={x:c.x,y:c.y,...nkSize.card(el)}
       }
+      feedback?.()
+      markTargets()
       hintEl.style.display = state.model.collections.length ? 'none' : '';
     }
 
@@ -375,9 +383,11 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           const tp = rectPoint(ctx2 + px, cty + py, gt.w, gt.h, -dx, -dy);
           const active = state.sel && state.sel.cid === sc.id && state.sel.fid === r.fid;
           paths.push({role:active?'active':'reference',d:'M'+sp.x+','+sp.y+' L'+tp.x+','+tp.y})
+          if(newRef===r.fid)traceReference(worldEl,paths[paths.length-1].d)
           labels.push({ x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2, text: r.name });
         });
       });
+      newRef=undefined
       paintConnections(paths)
       referenceLabels(overlayEl,labels)
     }
@@ -558,8 +568,12 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         state.sel={cid,fid,chid:ch.id};dirty=true;pushNow();refresh()}
     function deleteCollection(cid:string) {const c=getCol(cid);if(!c)return
         const count=allRefs().filter(r=>r.target===cid).length
-        const message='删除集合「'+c.name+'」会同时删除它的 '+c.fields.length+' 个字段。'+(count?'另有 '+count+' 个引用字段指向它，删除后这些引用将失效。':'')
-        ui.confirm({title:'删除集合',message,okLabel:'删除',danger:true}).then(ok=>{
+        const size=c.fields.length
+        const message=WS.t(
+          'Delete “'+c.name+'” and its '+size+' fields?'+(count?' References that will break: '+count+'.':''),
+          'Eliminare “'+c.name+'” e i suoi '+size+' campi?'+(count?' Riferimenti non più validi: '+count+'.':''),
+          '删除集合“'+c.name+'”及其 '+size+' 个字段？'+(count?'另有 '+count+' 个引用字段将失效。':''))
+        confirmRemoval(WS.t,message).then(ok=>{
           if(events.signal.aborted||!ok||getCol(cid)!==c)return
           nkFields.removeCollection(state.model,cid);if(state.sel?.cid===cid)state.sel=null
           dirty=true;pushNow();refresh();ui.toast('已删除集合 '+c.name,'ok')})}
@@ -674,7 +688,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     }
 
     /* ---------------- 导出 / 存档 ---------------- */
-    function exportJSON() {nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model);ui.toast('已导出模型 JSON','ok')}
+    function exportJSON() {nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model)}
     function importJSON() {
       DDB.io.pickFile('.json,application/json').then(function (res) {
         if(events.signal.aborted)return
@@ -722,20 +736,49 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
             ui.toast('已打开：'+rec.name,'ok')
           },
           remove(name,close){
-            return ui.confirm({title:'删除存档',message:'确定删除「'+name+'」？',danger:true,okLabel:'删除'}).then(ok=>{
-              if(events.signal.aborted||!ok)return false
-              DDB.store.remove('noer',name)
-              close()
-              ui.toast('已删除存档')
-              return true
-            })
+            if(events.signal.aborted)return
+            DDB.store.remove('noer',name)
+            close()
+            ui.toast('已删除存档')
           }
         })
       })
     }
+    const ink=linkInk(canvasEl,events.signal)
+    canvasEl.addEventListener('pointermove',e=>{
+      const id=state.refFrom
+      if(!state.refMode||!id||!geo[id])return
+      const b=canvasEl.getBoundingClientRect(),v=camera?.visible()??state.view
+      const p={x:(e.clientX-b.left-v.x)/v.s,y:(e.clientY-b.top-v.y)/v.s}
+      const hit=(e.target as Element).closest<HTMLElement>('.noer-node')?.dataset.col
+      let target=hit&&hit!==id?geo[hit]:undefined
+      if(!target&&state.model.collections.length<=160){
+        let near=6/v.s
+        for(const col of state.model.collections){
+          const r=geo[col.id]
+          if(col.id===id||!r)continue
+          const d=Math.hypot(Math.max(0,r.x-p.x,p.x-r.x-r.w),Math.max(0,r.y-p.y,p.y-r.y-r.h))
+          if(d<=near){near=d;target=r}
+        }
+      }
+      ink.draw(v,geo[id],p,target)
+    },{signal:events.signal})
+    canvasEl.addEventListener('contextmenu',e=>{
+      if(state.refMode){e.preventDefault();e.stopImmediatePropagation();setRefMode(false)}
+    },{capture:true,signal:events.signal})
+    function markTargets(){
+      if(!state.refFrom)ink.clear()
+      if(!state.refFrom&&!nodesEl.hasAttribute("data-ref-active"))return
+      nodesEl.toggleAttribute("data-ref-active",!!state.refFrom)
+      for(const node of nodesEl.children){
+        const source=node.getAttribute('data-col')===state.refFrom
+        node.classList.toggle('nk-ref-source',!!state.refFrom&&source)
+        node.classList.toggle('nk-ref-target',!!state.refFrom&&!source)
+      }
+    }
     function setRefMode(on:boolean) {
       state.refMode = !!on;
-      state.refFrom = null;
+      state.refFrom = null;markTargets();
       updateToolbar();
       renderInspector();
       if (state.refMode) ui.toast('引用模式：先点源集合，再点目标集合', 'info');
@@ -764,7 +807,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         return;
       }
       // 左右侧栏内的点击不改变画布选中
-      if (util.closest(e.target, '.tool-left') || util.closest(e.target, '.tool-right')) return;
+      if (util.closest(e.target, '.tool-left,.tool-right,.side-toggle')) return;
       // 点击画布上的字段 / 集合
       const fldEl = util.closest(e.target, '.noer-field');
       if (fldEl) {
@@ -791,7 +834,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       }
       // 空白：取消选择
       state.sel = null;
-      if (state.refMode) state.refFrom = null;
+      if (state.refMode) {state.refFrom = null;markTargets()}
       refresh();
     });
 
@@ -822,14 +865,14 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     function handleRefClick(targetCid:string) {
       if (!state.refFrom) {
-        state.refFrom = targetCid;
+        state.refFrom = targetCid;markTargets();
         ui.toast('已选择源集合，请点击被引用的集合', 'info');
         return;
       }
       const from = state.refFrom;
-      if (from === targetCid) { state.refFrom = null; ui.toast('已取消引用选择'); return; }
+      if (from === targetCid) { state.refFrom = null;markTargets(); ui.toast('已取消引用选择'); return; }
       const src = getCol(from), tgt = getCol(targetCid);
-      state.refFrom = null;
+      state.refFrom = null;markTargets();
       if (!src || !tgt) return;
       DDB.ui.prompt({
         title: '创建引用字段',
@@ -843,6 +886,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         const f = newField(name, 'ref');
         f.ref = tgt.id;
         src.fields.push(f);
+        newRef=f.id;
         state.sel = { cid: src.id, fid: f.id, chid: null };
         state.refMode = false;
         dirty=true;pushNow();

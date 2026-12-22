@@ -333,7 +333,7 @@ export function createSpaceCloud(){
     await run(sid,()=>synchronize(sid,mode))
   }
   async function connect(sid:string,form:Input,create:boolean){
-    const access=credentials(form,t)
+    const access=await credentials(form,t)
     const {provider,policy,name,history,temporary}=form
     if(!['manual','smart'].includes(policy)||!['private','dav'].includes(provider)||!['local','manual','all'].includes(history))throw problem(400)
     const b:Binding={uid:create?unique():'',provider,name,history,policy,temporary:temporary||!crypto.subtle}

@@ -16,13 +16,16 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
 }
 .ws-shell .ws-cards > article > h2 {
   font-size: var(--nk-ui-heading);
-  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 .ws-shell .ws-cards:not(.ws-list) .ws-preview {
   margin-bottom: 14px;
   border-radius: var(--nk-radius);
-  background-color: color-mix(in srgb,var(--accent) 5%,var(--panel));
+  background: radial-gradient(color-mix(in srgb,var(--accent) 17%,transparent) .8px,transparent 1px) center / 14px 14px, color-mix(in srgb,var(--accent) 4%,var(--panel));
 }
 .ws-shell .ws-preview > span {
   border-color: color-mix(in srgb,var(--accent) 46%,var(--panel));
@@ -48,18 +51,21 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
 html[data-nk-motion] .ws-shell .ws-cards.ws-list { gap: 8px; }
 html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px; }
 @media screen and (min-width: 1040px) {
-  .ws-shell .ws-cards.ws-list article:has([data-do^="open:"]):not(:has([data-order-handle], .ws-fold[open])) {
+  .ws-shell .ws-cards.ws-list article:has([data-do^="open:"]):not(:has([data-order-handle])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(14rem, 42%);
+    grid-template-rows: repeat(4,max-content) 1fr auto;
     column-gap: 18px;
     align-items: center;
   }
   .ws-shell .ws-list article > :is(small,h2,p) { grid-column: 1; }
-  .ws-shell .ws-list article > .ws-row:has([data-do^="open:"]) {
-    grid-area: 1 / 2 / 3 / 3;
+  .ws-shell .ws-list article > .nk-card-actions {
+    grid-area: 1 / 2 / 6 / 3;
+    align-self: start;
     justify-content: flex-end;
   }
   .ws-shell .ws-list article > details { grid-column: 1 / -1; }
+  body:not([data-route=home]) .ws-shell .ws-list article:has(.nk-card-actions):not(:has([data-order-handle])) > details { grid-row: 6; }
 }
 @media screen {
   .workspace-prefs > details > summary {
@@ -92,4 +98,84 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
   .workspace-prefs .ws-toggle { width: 100%; min-height: 40px; }
   .workspace-prefs #nickname { display: block; margin: 8px 0 0; width: 100%; }
   .workspace-prefs :is(button,summary),.ws-cards :is(button,summary) { min-height: 38px; }
+}
+
+/* The disclosure spans both columns. Its summary shares the row with Open. */
+@media screen {
+  body:not([data-route=home]) .ws-shell .nk-card-actions {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+    align-items:start;margin-top:12px;min-width:0
+  }
+  body:not([data-route=home]) .ws-shell .nk-card-actions > button {
+    grid-area:1/1;z-index:1;min-width:0;min-height:var(--nk-control);
+    background:var(--accent);color:var(--accent-ink);border-color:transparent
+  }
+  body:not([data-route=home]) .ws-shell .nk-card-actions > button:hover {background:color-mix(in srgb,var(--accent) 90%,black)}
+  body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage {grid-area:1/1/2/-1;margin:0;padding:0;min-width:0}
+  body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage>summary {
+    min-height:var(--nk-control);margin:0 0 0 calc(50% + 4px);width:calc(50% - 4px);min-width:0;
+    border:1px solid var(--line);background:var(--panel);color:var(--ink);font-weight:550
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage[open]>summary {background:var(--accent-soft);color:var(--accent)}
+  body:not([data-route=home]) .ws-shell .nk-card-group {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;
+    border-bottom:1px solid var(--line);padding-block:6px
+  }
+  body:not([data-route=home]) .ws-shell .nk-card-group:first-of-type {grid-template-columns:1fr 1fr auto}
+  body:not([data-route=home]) .ws-shell .nk-card-group:last-of-type {border:0}
+  body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button {
+    background:transparent;border:0;box-shadow:none;justify-content:flex-start;
+    padding:6px 8px;line-height:1.28;text-align:start;white-space:normal;
+    font-weight:500;min-height:var(--nk-compact);font-size:var(--nk-ui-small);overflow-wrap:anywhere
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button:is(:hover,:focus-visible,[aria-pressed=true]){
+    color:var(--accent);background:var(--accent-soft)
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button[data-do^="star:"]{
+    justify-content:center;font-size:18px;min-width:var(--nk-control)
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button[data-do^="trash:"]{
+    color:color-mix(in srgb,var(--danger) 82%,var(--ink));grid-column:1/-1;background:color-mix(in srgb,var(--danger) 8%,transparent)
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button[data-do^="trash:"]:hover{
+    color:color-mix(in srgb,var(--danger) 82%,var(--ink));background:color-mix(in srgb,var(--danger) 15%,transparent)
+  }
+  body:not([data-route=home]) .ws-shell .ws-cards article>p {font-size:var(--nk-ui-small);line-height:1.55;overflow-wrap:anywhere;color:var(--ink-2)}
+  body:not([data-route=home]) .ws-shell .nk-card-meta {font-variant-numeric:tabular-nums;gap:6px;flex-wrap:wrap}
+  body:not([data-route=home]) .ws-shell .nk-card-meta>small:first-child,.ws-shell .ws-cards article>small.nk-card-tags {
+    display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-inline-end:auto;min-width:0
+  }
+  body:not([data-route=home]) .ws-shell :is(.nk-card-state,.nk-card-tags>span,[data-folder-target]){
+    border-radius:99px;background:var(--accent-soft);padding:3px 8px;font-size:12px;
+    color:var(--ink);max-width:100%;overflow-wrap:anywhere;line-height:1.45
+  }
+  body:not([data-route=home]) .ws-shell .nk-card-state {color:var(--accent)}
+  body:not([data-route=home]) .ws-shell main>h1 {letter-spacing:-.03em;line-height:1.2}
+  body:not([data-route=home]) .ws-shell main :is(.nk-project-actions,.nk-workspace-bar,.nk-paper-actions) {gap:var(--nk-control-gap)}
+  body:not([data-route=home]) .ws-shell main .nk-paper-grid {margin-block:8px;padding-block:12px}
+  @media(pointer:coarse){
+    body:not([data-route=home]) .ws-shell .nk-card-actions > button,body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage>summary,
+    body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button{min-height:44px}
+  }
+  body:not([data-route=home]) .ws-shell main .ws-labeled {font-weight:550;gap:7px}
+  body:not([data-route=home]) .ws-shell .nk-paper-grid {gap:14px}
+  body:not([data-route=home]) .ws-shell .nk-paper-grid :is(input,select),body:not([data-route=home]) .ws-shell #requirements {font-weight:400}
+  html[data-nk-motion] body:not([data-route=home]) .ws-shell main>.ws-er-import {
+    padding:12px 16px;box-sizing:border-box;outline:2px dashed transparent;
+    background:color-mix(in srgb,var(--accent-soft) 46%,var(--panel))
+  }
+  html[data-nk-motion] body:not([data-route=home]) .ws-shell main>.ws-er-import p {margin:0}
+  html[data-nk-motion] body:not([data-route=home]) .ws-shell main.nk-drop-ready>.ws-er-import {
+    outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)
+  }
+  html[data-nk-hover] body:not([data-route=home]) .ws-shell .ws-er-import {transition:background-color var(--nk-normal)}
+  html[data-nk-hover] body:not([data-route=home]) .ws-shell .ws-cards:not(.ws-list) .ws-preview {transition:scale var(--nk-normal) var(--nk-ease)}
+  html[data-nk-hover] body:not([data-route=home]) .ws-shell .ws-cards:not(.ws-list) .ws-preview:hover {scale:1.02}
+  body:not([data-route=home]) .ws-shell #paperBody {transform-origin:center top;line-height:1.6;overflow-wrap:anywhere}
+  body:not([data-route=home]) .ws-shell #paperBody :is(h1,h2,h3) {line-height:1.3;letter-spacing:-.018em}
+  body:not([data-route=home]) .ws-shell #paperBody :is(pre,table,nav) {font-size:.925em;line-height:1.5;font-variant-numeric:tabular-nums}
+  body:not([data-route=home]) .ws-shell #paperBody pre {white-space:pre-wrap;tab-size:2}
+  body:not([data-route=home]) .ws-shell #paperBody :is(td,th) {padding:6px 9px}
+  html[data-theme=dark] body:not([data-route=home]) .ws-shell :is(.nk-project-actions,.nk-workspace-bar,.nk-paper-actions) button,
+  html[data-theme=dark] body:not([data-route=home]) .ws-shell .ws-cards>article[data-card] {box-shadow:inset 0 1px 0 #ffffff0c}
 }

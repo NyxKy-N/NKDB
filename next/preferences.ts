@@ -1,3 +1,4 @@
+import {scrub} from './scrub'
 import {MotionSettings} from './motion-settings'
 import {monitorLabel,openMonitor} from './runtime-monitor'
 import {Keymap} from './keymap'
@@ -107,7 +108,10 @@ const PreferencesPanel=defineComponent({
           h('span',[(step.value+1)+' / '+guide.length]),
           h('button',{onClick:()=>go((step.value+1)%guide.length)},step.value+1===guide.length?t('Replay','Ripeti','重播'):t('Next','Avanti','下一步')),
           h('button',{onClick:()=>go(-1)},t('Show all','Mostra tutto','显示全部'))]),
-        step.value<0?null:h('progress',{value:step.value+1,max:guide.length}),
+        step.value<0?null:h('span',{class:'nk-progress-track'},[
+          h('progress',{value:step.value+1,max:guide.length}),
+          h('i',{class:'nk-progress-fill',style:{transform:'scaleX('+(step.value+1)/guide.length+')'}})
+        ]),
         h('ol',guide.map(([title,text],i)=>h('li',{key:title,value:i+1,hidden:step.value>=0&&step.value!==i},[h('strong',title),h('p',text)])))
       ])),
       h('article',[
@@ -115,7 +119,11 @@ const PreferencesPanel=defineComponent({
         ...toggles.map(([key,label])=>h('label',{key,class:'ws-toggle'},[
           h('input',{type:'checkbox','data-pref':key,checked:!!prefs[key],onInput:(e:Event)=>toggle(key,e)}),label])),
         h('div',{class:'ws-row'},[
-          h('label',{for:'font'},[t('Text size','Dimensione testo','文字大小'),
+          h('label',{for:'font'},[
+          h('span',{onVnodeMounted:node=>{
+            const handle=node.el as HTMLElement
+            scrub(handle,handle.parentElement!.querySelector('input')!)
+          }},t('Text size','Dimensione testo','文字大小')+' · '+(prefs.font||14)+' px'),
           h('input',{id:'font',type:'range',min:12,max:21,value:Number(prefs.font)||14,
             onInput:(e:Event)=>{prefs.font=(e.currentTarget as HTMLInputElement).valueAsNumber;save()}})]),
           h('label',{for:'bg'},[t('Canvas','Tela','画布底色'),

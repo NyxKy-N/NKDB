@@ -1,4 +1,5 @@
 import {profiles,currentProfile,setProfile,type Profile} from './performance-profile'
+import {confirmAction} from './dialog-motion'
 import {defineComponent,h,reactive,ref} from 'vue'
 import {categories,modes,speeds,type Category,type Mode} from './motion-api'
 import {readPreferences} from './motion-policy'
@@ -57,8 +58,8 @@ export const MotionSettings=defineComponent({
       h('div',{class:'ws-row'},[
         h('button',{type:'button',onClick:preview},t('Preview','Anteprima','预览')),
         h('span',{ref:sample,class:'nk-samples','aria-hidden':'true'},['N','K','D','B'].map(k=>h('b',{'data-sample':''},k))),
-        h('button',{type:'button',onClick:()=>{
-          if(!confirm(t('Reset animation settings?','Ripristinare le animazioni?','恢复默认动效设置？')))return
+        h('button',{type:'button',onClick:async()=>{
+          if(!(await confirmAction(t,t('Reset animation settings?','Ripristinare le animazioni?','恢复默认动效设置？'))))return
           Object.assign(config,{mode:'auto',speed:1,disabled:[]})
           save()
         }},t('Reset','Ripristina','重置'))]),

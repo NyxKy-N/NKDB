@@ -1,3 +1,5 @@
+import {removeItem,confirmRemoval} from './removal'
+declare const WS:{t:import('./projects').Translate}
 declare const __EXAM__:boolean
 type Action=(...args:string[])=>void
 type UI={
@@ -5,12 +7,15 @@ type UI={
   confirm:(opts:{title:string,message:string,okLabel:string,danger?:boolean})=>Promise<boolean>
   prompt:(opts:{title:string,label:string,value:string})=>Promise<string|null>
 }
-type IO={copy:(s:string)=>Promise<boolean>,download:(name:string,body:string,mime:string)=>void}
+type IO={copy:(s:string)=>Promise<boolean>,download:(name:string,body:string,mime:string,feedback?:boolean)=>void}
 type Base={ui:UI,history:{reset:()=>void},canvasEl:HTMLElement,undo:Action,redo:Action,fitView:(scale?:number)=>void,refresh:(options?:{keepInspector:boolean})=>void}
 import type {Entity,Relation as Relationship,FK,Isa,Owner,Model as ERModel,State as ERState,Schema,Field} from './er-types'
 type Item={id:string,name:string}
 type Services<K extends string>={[key in K]:Action}
-type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'delNode'|'addAttribute'|'addAttributeFromSelection'|'delAttribute'|'addChild'|'delChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
+type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg'|'exportPng'|'importJson'|'sendToTranslater'|'addRelationship'|'cancelLink'|'renderInspector'|'select'|'commitChange'|'pruneEmptyIsas'|'pushNow'|'autoLayout'|'centerNode'|'addAttribute'|'addAttributeFromSelection'|'addChild'|'addParticipant'|'delParticipant'|'delIsaChild'|'removeIsa'>&{
+  delNode:(type:string,id:string,button:HTMLElement)=>void
+  delAttribute:(kind:string,id:string,attr:string,child:undefined,button:HTMLElement)=>void
+  delChild:(kind:string,id:string,attr:string,child:string,button:HTMLElement)=>void
   state:ERState,drawEdges:()=>void
   live:{toggle:()=>void,active:boolean},applySample?:(model:ERModel)=>void,resetLayout:()=>void
   sampleModel?:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
@@ -41,7 +46,12 @@ type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addO
   issues:{target?:string}[]
 }
 
-function er(act:string,btn:HTMLElement,services:Er){
+function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
+  if(!approved&&['del-fk','unlink-isa','del-part','del-isa-child','del-isa'].includes(act)){
+    const model=services.state.model
+    void removeItem(btn,()=>{if(model===services.state.model)er(act,btn,services,true)})
+    return
+  }
   const {ui, state, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
   const d=(btn?.dataset||{}) as Record<string,string>
   if(!__EXAM__){
@@ -64,6 +74,7 @@ function er(act:string,btn:HTMLElement,services:Er){
         const txt = state.schema && schemaTextOf?.(state.schema);
         if (!txt) { ui.toast('没有可复制的模式', 'warn'); break; }
         io.copy(txt).then(function (ok) {
+          if(ok)btn?.dispatchEvent(new Event('nk:copied',{bubbles:true}))
           ui.toast(ok ? '已复制逻辑模式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
         });
         break;
@@ -72,8 +83,7 @@ function er(act:string,btn:HTMLElement,services:Er){
         if (!DDB.sqlUnlocked()) break;
         const sql = state.schema && schemaSqlOf?.(state.schema);
         if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
-        io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql');
-        ui.toast('已导出 SQL', 'ok');
+        io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql',true);
         break;
       }
     }
@@ -124,7 +134,7 @@ function er(act:string,btn:HTMLElement,services:Er){
     case 'set-max': {
       const rel = getRel(d.relId);
       const part = rel?.participants.find(x=>x.id===d.pid);
-      if (!part) { hideEdgeMenu(false); break; }
+      if (!part) { hideEdgeMenu(true); break; }
       const field = act === 'set-min' ? 'min' : 'max';
       if (String(part[field]) === d.v) break;
       if (field === 'min') part.min = d.v === '1' ? 1 : 0;
@@ -141,7 +151,7 @@ function er(act:string,btn:HTMLElement,services:Er){
       isa.exclusivity = bits[1] === 'o' ? 'o' : 'e';
       commitChange();
       refresh({ keepInspector: true });
-      hideEdgeMenu(false);
+      hideEdgeMenu(true);
       break;
     }
     case 'unlink-isa': {
@@ -175,7 +185,7 @@ function er(act:string,btn:HTMLElement,services:Er){
       select(d.ntype, d.id, d.attrId);
       centerNode(d.ntype, d.id, d.attrId, d.participantId, btn.classList.contains('cgo')?'check':'');
       break;
-    case 'del-node': select(d.ntype, d.id); delNode(d.ntype, d.id); break;
+    case 'del-node': delNode(d.ntype, d.id,btn); break;
     case 'add-attr': addAttribute(d.kind === 'rel' ? 'rel' : 'entity', d.id); break;
     case 'add-attr-sel': addAttributeFromSelection(); break;
     case 'add-fk': {
@@ -243,7 +253,7 @@ function er(act:string,btn:HTMLElement,services:Er){
       });
       break;
     }
-    case 'menu-del': hideNodeMenu(); delNode(d.ntype, d.id); break;
+    case 'menu-del': delNode(d.ntype, d.id,btn); hideNodeMenu(); break;
     case 'menu-link-isa': {
       const ent = getEntity(d.id);
       if (!ent) break;
@@ -256,11 +266,11 @@ function er(act:string,btn:HTMLElement,services:Er){
       startLink('part', rel);
       break;
     }
-    case 'del-attr': delAttribute(d.owner, d.ownerId, d.attrId); break;
+    case 'del-attr': delAttribute(d.owner, d.ownerId, d.attrId,undefined,btn); break;
     case 'add-child': addChild(d.owner, d.ownerId, d.attrId); break;
-    case 'del-child': delChild(d.owner, d.ownerId, d.attrId, d.childId); break;
+    case 'del-child': delChild(d.owner, d.ownerId, d.attrId, d.childId,btn); break;
     case 'add-part': addParticipant(d.relId); break;
-    case 'del-part': hideEdgeMenu(false); delParticipant(d.relId, d.pid); break;
+    case 'del-part': hideEdgeMenu(true); delParticipant(d.relId, d.pid); break;
     case 'del-isa-child': delIsaChild(d.isaId, d.childId); break;
     case 'del-isa': removeIsa(d.id || d.isaId); break;
   }
@@ -319,8 +329,13 @@ function noer(act:string,el:HTMLElement,services:Doc){
     case 'add-col': addCollection(); break;
     case 'add-field': addField((el.dataset.col||'')); break;
     case 'add-child': addChild((el.dataset.col||''), (el.dataset.fid||'')); break;
-    case 'del-field': deleteField((el.dataset.col||''), (el.dataset.fid||'')); break;
-    case 'del-child': deleteField((el.dataset.col||''), (el.dataset.fid||''), (el.dataset.chid||'')); break;
+    case 'del-field':
+    case 'del-child': {
+      const model=state.model
+      return removeItem(el,()=>{
+        if(state.model===model)deleteField(el.dataset.col||'',el.dataset.fid||'',act==='del-child'?el.dataset.chid||'':'')
+      })
+    }
     case 'del-col': deleteCollection((el.dataset.id||'')); break;
     case 'ref-mode': setRefMode(!state.refMode); break;
     case 'layout': autoLayout(); break;
@@ -376,7 +391,10 @@ function ra(act:string,el:HTMLElement,services:Algebra){
       ui.toast('已重新排布', 'ok');
       return;
     case 'add-op': return addOp((el.dataset.kind||''));
-    case 'delete-node': return deleteNode((el.dataset.id||''));
+    case 'delete-node': {
+      const root=state.model.root
+      return removeItem(el,()=>{if(state.model.root===root)deleteNode(el.dataset.id||'')})
+    }
     case 'locate': {
       state.sel = (el.dataset.id||'');
       state.tab = 'insp';
@@ -408,14 +426,17 @@ function translater(target:Element,c:Translator){
   const empty=()=>ui.toast(t('Nothing to export yet','Nessun dato da esportare','暂无可导出的内容'),'warn')
   const download=(text:string,ext:string,mime:string)=>{
     if(!text)return empty()
-    io.download(c.safeFileBase(name)+'schema.'+ext,text+'\n',mime)
+    io.download(c.safeFileBase(name)+'schema.'+ext,text+'\n',mime,true)
   }
   if(!__EXAM__){
     const tab=target.closest<HTMLElement>('[data-tr-out]')
     if(tab){
       const mode=tab.dataset.trOut==='sql'?'sql':'schema'
       if(mode==='sql'&&!c.isSqlUnlocked())return
-      if(mode!==state.outMode){state.outMode=mode;c.renderOut(true)}
+      if(mode!==state.outMode){
+        state.outMode=mode;c.renderOut(true)
+        if(mode==='sql'&&state.tables.length)tab.dispatchEvent(new Event('nk:download',{bubbles:true}))
+      }
       return
     }
     switch(act){
@@ -437,14 +458,20 @@ function translater(target:Element,c:Translator){
         const sql=c.ddlOf(state.tables,name)
         if(!sql)return empty()
         download(sql,'sql','application/sql')
-        ui.toast('SQL DDL exported','ok')
         return
       }
     }
   }
   switch(act){
     case 'new':
-      if(c.active&&!confirm(t('Clear shared tables?','Eliminare le tabelle condivise?','清空共享表结构？')))return
+      if(c.active){
+        ui.confirm({title:t('Clear shared tables?','Eliminare le tabelle condivise?','清空共享表结构？'),
+          message:t('This clears tables for everyone in the room.','Questo svuota le tabelle per tutti nella stanza.','将清空房间内所有成员的表结构。'),
+          okLabel:t('Clear','Svuota','清空'),danger:true}).then(ok=>{
+          if(ok){state.tables=[];c.clear();c.renderTables();c.renderOut();ui.toast('New empty schema','ok')}
+        })
+        return
+      }
       state.tables=[];c.clear();c.renderTables();c.renderOut();ui.toast('New empty schema','ok')
       return
     case 'add-table':
@@ -457,7 +484,11 @@ function translater(target:Element,c:Translator){
       const sql=!__EXAM__&&state.outMode==='sql'&&c.isSqlUnlocked()
       const text=sql?c.ddlOf(state.tables,name):c.textOf(state.tables,name)
       if(!text)return empty()
-      io.copy(text).then(ok=>ui.toast(ok?(sql?'SQL DDL copied':'Schema copied'):'Copy failed',ok?'ok':'err'))
+      const button=target.closest('button')
+      io.copy(text).then(ok=>{
+        if(ok)button?.dispatchEvent(new Event('nk:copied',{bubbles:true}))
+        ui.toast(ok?(sql?'SQL DDL copied':'Schema copied'):'Copy failed',ok?'ok':'err')
+      })
       return
     }
     case 'download':return download(c.textOf(state.tables,name),'txt','text/plain')
@@ -465,7 +496,6 @@ function translater(target:Element,c:Translator){
       const text=c.markdownOf(state.tables,name)
       if(!text)return empty()
       download(text,'md','text/markdown')
-      ui.toast('Markdown exported','ok')
     }
   }
 }
@@ -482,7 +512,7 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   if(!entry||!act)return
   const {a,t}=entry
   const current=()=>c.tableById(t.id)?.attrs.find(field=>field.id===a.id)
-  c.hideMenu()
+  if(act!=='del')c.hideMenu()
   let field=current()
   if(!field)return
   if(act==='pk'||act==='fk'){
@@ -498,8 +528,9 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
       field._fkGroup=group.trim()
     }
   }else if(act==='del'){
-    const ok=await c.ui.confirm({title:'Delete attribute',message:'Delete attribute "'+field.name+'"?',okLabel:'Delete',danger:true})
-    if(!ok||!current())return
+    const prompt=confirmRemoval(WS.t,WS.t('Delete attribute','Elimina attributo','删除属性')+' “'+field.name+'”?')
+    c.hideMenu()
+    if(!await prompt||current()!==field)return
     const owner=c.tableById(t.id)!
     owner.attrs=owner.attrs.filter(x=>x.id!==a.id)
   }else return

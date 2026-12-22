@@ -19,6 +19,8 @@ with sync_playwright() as pw:
     }""")
     p.wait_for_selector('#erEdges[data-raster]',state='attached')
     p.locator('#erZoom select').select_option('100')
+    # Pointerdown interrupts the camera. The pixel-exact drag assertions need 1:1 scale.
+    p.wait_for_function("new DOMMatrixReadOnly(getComputedStyle(document.querySelector('#erWorld')).transform).a === 1")
     p.evaluate("""()=>{
       const el=document.querySelector('#erNodes [data-node=e0]')
       const fire=(type,dx,dy,ctrlKey=false)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:77,button:0,clientX:dx+100,clientY:dy+110,ctrlKey}))

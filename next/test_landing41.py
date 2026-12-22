@@ -14,6 +14,7 @@ with sync_playwright() as pw:
         landing=page.frame_locator('#nk-landing')
         landing.locator('#intro.active').wait_for()
         page.locator('#nk-welcome footer button:last-child').click()
+        page.locator('#nk-welcome').wait_for(state='detached')
         assert len(page.frames)==2
         landing.locator('select').select_option(index=2)
         assert page.evaluate('DDB_I18N.lang')=='it'

@@ -1,3 +1,5 @@
+import {allows} from './surface-effect'
+import {approach} from './scrub'
 import type {Category} from './motion-api'
 import type {View} from './er-types'
 
@@ -5,7 +7,7 @@ import type {View} from './er-types'
 // state out of the model, undo stack, exported geometry and network payloads.
 export function duration(kind:Category,ms:number){
   const motion=window.nkMotion
-  if(!motion||document.hidden||!motion.enabled(kind))return 0
+  if(!motion||((kind==='nodes'||kind==='edges')&&!allows(kind))||document.documentElement.dataset.roomStatic||document.hidden||!motion.enabled(kind))return 0
   return motion.ms(ms)
 }
 export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,paint:(intermediate?:boolean)=>void,large:()=>boolean){
@@ -39,7 +41,7 @@ export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,pain
         commit()
         return
       }
-      const remaining=(1-t)**3
+      const remaining=1-approach(t)
       // Interpolating all three components with the same factor preserves
       // the wheel's world-space anchor throughout the zoom.
       const view=current()
@@ -78,9 +80,33 @@ export function outline(c:CanvasRenderingContext2D,b:Box,inset:number,r:number){
   }else c.roundRect(a+inset,b0+inset,w-2*inset,h-2*inset,r)
 }
 
+// Match Canvas roundRect's top tangent and the diamond's top vertex.
+function inkTip(b:Box,r:number,u:number){
+  const {x,y,w,h}=b
+  if(b.rel){
+    const dx=w*74/160,dy=h/2-6,length=4*Math.hypot(dx,dy)
+    const q=Math.min(3,Math.floor(u*4)),f=u*4-q
+    return {length,x:x+w/2+dx*[f,1-f,-f,f-1][q],y:y+6+dy*[f,1+f,2-f,1-f][q]}
+  }
+  r=Math.max(0,Math.min(w/2,h/2,r))
+  const a=w-2*r,d=h-2*r,arc=r*Math.PI/2,length=2*(a+d)+4*arc
+  let left=u*length
+  for(let i=0;i<4;i++){
+    const run=i%2?d:a
+    if(left<=run)return {length,x:x+[r+left,w,w-r-left,0][i],y:y+[0,r+left,h,h-r-left][i]}
+    left-=run
+    if(left<=arc&&r){
+      const theta=(i-1)*Math.PI/2+left/r
+      return {length,x:x+(i<2?w-r:r)+r*Math.cos(theta),y:y+(i===0||i===3?r:h-r)+r*Math.sin(theta)}
+    }
+    left-=arc
+  }
+  return {length,x:x+r,y}
+}
+
 export function nodeFeedback(){
   type Rect=Box&{r:number,color:string}
-  type Pulse=Rect&{start:number,remove:boolean}
+  type Pulse=Rect&{start:number,remove:boolean,created?:boolean}
   const entering=new Set<string>()
   const stamps=new Map<string,Rect>()
   const pulses=new Map<string,Pulse>()
@@ -100,7 +126,7 @@ export function nodeFeedback(){
     if(lastIds){
       for(const [id,b] of stamps){
         if(next.has(id))continue
-        pulses.set(id,{...b,start,remove:true})
+        if(pulses.size<20)pulses.set(id,{...b,start,remove:true})
         stamps.delete(id)
       }
       for(const id of next)if(!lastIds.has(id)){pulses.delete(id);entering.add(id)}
@@ -111,8 +137,9 @@ export function nodeFeedback(){
     if(!lastIds)return
     const {x,y,w,h,rel}=b
     const stamp={x,y,w,h,rel,r,color}
-    if((entering.delete(id)||chosen&&selected!==id)&&pulses.size<20)
-      pulses.set(id,{...stamp,start:performance.now(),remove:false})
+    const created=entering.delete(id)
+    if((created||chosen&&selected!==id)&&pulses.size<20)
+      pulses.set(id,{...stamp,start:performance.now(),remove:false,created})
     if(chosen)selected=id
     else if(selected===id){
       selected=undefined
@@ -122,17 +149,36 @@ export function nodeFeedback(){
   }
   function paint(c:CanvasRenderingContext2D,now:number,scale:number){
     if(!pulses.size)return false
-    const ms=duration('nodes',170)
+    const ms=duration('nodes',220)
     if(!ms){reset();return false}
     for(const [id,p] of pulses){
-      const t=Math.max(0,(now-p.start)/(p.remove ? .72*ms : ms))
+      const t=Math.max(0,(now-p.start)/(ms*(p.remove ? .75 : p.created ? 1 : 150/220)))
       const b=p.remove?p:stamps.get(id)
       if(!b||t>=1){pulses.delete(id);continue}
       c.save()
+      if(p.created||p.remove){
+        const u=p.remove?1-t*t:1-(1-t)**3
+        const tip=inkTip(b,b.r,u)
+        c.globalAlpha=Math.min(.94,(1-t)*(p.remove?1.4:4))
+        c.lineCap='round';c.lineWidth=2.3/scale
+        c.strokeStyle=c.fillStyle=b.color
+        c.setLineDash([tip.length*u,tip.length+1])
+        outline(c,b,0,b.r)
+        c.stroke()
+        c.beginPath();c.arc(tip.x,tip.y,2.6/scale,0,Math.PI*2);c.fill()
+        c.restore()
+        continue
+      }
       c.globalAlpha=(1-t)*.65
       c.lineWidth=(p.remove?2:3)/scale
       c.strokeStyle=b.color
-      const factor=p.remove?1-.06*t:1-.055*(1-t)**3
+      const factor=1-.055*(1-t)**3
+      {
+        const edge=b.rel?Math.hypot((b.h-12)/2,b.w*74/160):(b.w+b.h)/2
+        const part=edge*(1-(1-t)**3)
+        c.setLineDash([part,Math.max(0,edge-part)])
+        c.lineDashOffset=part/2
+      }
       const cx=b.x+b.w/2,cy=b.y+b.h/2
       c.translate(cx,cy);c.scale(factor,factor);c.translate(-cx,-cy)
       outline(c,b,0,b.r)
@@ -141,5 +187,5 @@ export function nodeFeedback(){
     }
     return !!pulses.size
   }
-  return {update,mark,paint,reset}
+  return {update,mark,paint,reset,interrupt(){pulses.clear();entering.clear()}}
 }

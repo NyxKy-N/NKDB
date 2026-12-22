@@ -1,3 +1,5 @@
+import {effect} from './surface-effect'
+import {springClose} from './container-motion'
 import {DETAIL_REGION,detailKey,type Overview} from '../tools/collab/overview'
 import type {Translate} from './projects'
 
@@ -15,7 +17,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   panel.dataset.i18nSkip=''
   panel.setAttribute('aria-label',title)
   panel.style.cssText='position:fixed;z-index:90;overflow:hidden;background:var(--canvas);color:var(--ink);border:1px solid var(--border);border-radius:12px;display:flex;flex-direction:column'
-  bar.style.cssText='padding:8px 12px;display:flex;gap:6px;align-items:center;background:var(--panel);border-bottom:1px solid var(--border)'
+  bar.className='nk-preview-bar'
   label.style.cssText='flex:1;min-width:0;font:500 13px/1.45 system-ui'
   label.setAttribute('role','status')
   label.textContent=title+' · '+model.nodes.length+' / '+model.total+' '+t('entities','entità','个实体')+' · '+t('Syncing…','Sincronizzazione…','正在同步…')
@@ -27,15 +29,22 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   let x=0,y=0,z=1,scale=1,width=0,height=0,frame=0
   let xs=model.nodes.map(n=>n[0]),ys=model.nodes.map(n=>n[1])
   const left=Math.min(...xs),top=Math.min(...ys),right=Math.max(...xs),bottom=Math.max(...ys)
-  const draw=()=>{
-    frame=0
+  const system=matchMedia('(prefers-color-scheme:dark)')
+  function palette(){
     const style=getComputedStyle(panel)
     const color=(key:string)=>style.getPropertyValue('--'+key).trim()
+    return {accent:color('accent'),bg:color('panel'),ink:color('ink')}
+  }
+  let colors:ReturnType<typeof palette>
+  const refresh=()=>{colors=palette();schedule()}
+  const theme=new MutationObserver(refresh)
+  const draw=()=>{
+    frame=0
     ctx.clearRect(0,0,width,height)
     ctx.save()
     ctx.translate(x,y)
     ctx.scale(z,z)
-    ctx.strokeStyle=color('accent')
+    ctx.strokeStyle=colors.accent
     ctx.lineWidth=1.5/z
     ctx.beginPath()
     for(const [a,b] of model.edges){
@@ -46,7 +55,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     ctx.font='600 18px system-ui'
     ctx.textAlign='center'
     ctx.textBaseline='middle'
-    const bg=color('panel'),ink=color('ink')
+    const {bg,ink}=colors
     for(const [u,v,name] of model.nodes){
       if((u+94)*z+x<0||(u-94)*z+x>width||(v+24)*z+y<0||(v-24)*z+y>height)continue
       ctx.fillStyle=bg
@@ -172,6 +181,11 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     if(u!==width/2||v!==height/2)ask()
     schedule()
   }
+  const navigation=document.createElement('div')
+  navigation.className='nk-preview-nav'
+  navigation.setAttribute('role','group')
+  navigation.ariaLabel=t('Zoom','Zoom','缩放')
+  bar.append(navigation)
   const controls:[string,string,()=>void][]=[
     ['−',t('Zoom out','Riduci','缩小'),()=>zoom(.75)],
     ['+',t('Zoom in','Ingrandisci','放大'),()=>zoom(1.33)],
@@ -185,7 +199,7 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     button.textContent=text
     button.setAttribute('aria-label',hint)
     button.onclick=click
-    bar.append(button)
+    navigation.append(button)
   }
   canvas.onwheel=e=>{
     e.preventDefault()
@@ -224,7 +238,9 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
   const queued:({x:number,y:number}|{id:string,before:string,after:string})[]=[]
   if(allowInsert){
     const row=document.createElement('div')
-    row.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px;background:var(--panel)'
+    row.className='nk-preview-quick'
+    row.setAttribute('role','group')
+    row.ariaLabel=t('Nearby editing','Modifiche locali','附近编辑')
     const add=document.createElement('button'),cancel=document.createElement('button'),count=document.createElement('span')
     count.setAttribute('role','status')
     add.dataset.queueEntity=''
@@ -305,11 +321,8 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
       for(const option of to.options)option.disabled=!!option.value&&(option.value===names.value||sent.has(token(option.value)))
       if(to.selectedOptions[0]?.disabled)to.value=''
       connect.disabled=instant.disabled||!to.value
-      for(const field of [addField,to,connect])field.style.setProperty('display',field.hidden?'none':'inline-block','important')
-      for(const field of [rename,move]){
-        if(field.hidden||detailSelected())field.style.setProperty('display','none','important')
-        else field.style.removeProperty('display')
-      }
+      row.dataset.mode=detailSelected()?'detail':'entity'
+      for(const field of [rename,move])field.classList.toggle('is-hidden',detailSelected())
     }
     to.onchange=selection
     async function insert(link:boolean){
@@ -401,10 +414,13 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
         const relation=document.createElement('optgroup'),fields=document.createElement('optgroup')
         relation.label=t('Relationships','Relazioni','关系')
         fields.label=t('Attributes','Attributi','属性')
-        const paths=new Map(options.map(([id,text])=>[JSON.stringify([0,id]),text]))
+        const paths=new Map(options.map(([id,text])=>['0:'+id.length+':'+id,text]))
         for(const [index,[kind,path,text]] of tile.details.entries()){
-          const prefix=path.length===1?'':(paths.get(JSON.stringify([kind,...path.slice(0,-1)]))||path[0])+' › '
-          paths.set(JSON.stringify([kind,...path]),prefix+text)
+          let keyPath=kind+''
+          for(let i=0;i<path.length-1;i++)keyPath+=':'+path[i].length+':'+path[i]
+          const prefix=path.length===1?'':(paths.get(keyPath)||path[0])+' › '
+          const last=path[path.length-1]
+          paths.set(keyPath+':'+last.length+':'+last,prefix+text)
           const key=detailKey(index)
           options.push([key,text])
           prefixes.push(prefix)
@@ -419,10 +435,6 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
       names.hidden=input.hidden=rename.hidden=!options.length
       instant.hidden=!tile.rename||!options.length
       move.hidden=!tile.move||!options.length
-      for(const field of [names,input,rename,instant,move]){
-        if(field.hidden)field.style.setProperty('display','none','important')
-        else field.style.removeProperty('display')
-      }
       selection()
       nearby.hidden=false
       nearby.textContent=options.length
@@ -469,6 +481,9 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     panel.append(row)
   }
   document.body.append(panel)
+  colors=palette()
+  theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-accent']})
+  system.addEventListener('change',refresh)
   const resize=new ResizeObserver(()=>{
     // Its initial notification must not undo the first pan or zoom.
     const b=area.getBoundingClientRect()
@@ -489,7 +504,10 @@ export function roomOverview(model:Overview,t:Translate,request:(x:number,y:numb
     clearTimeout(retry)
     target=undefined
     resize.disconnect()
+    theme.disconnect()
+    system.removeEventListener('change',refresh)
     cancelAnimationFrame(frame)
-    panel.remove()
+    panel.inert=true
+    effect(panel,'collaboration',[{opacity:1},{opacity:0}],180,springClose,()=>panel.remove())
   },{update,take:()=>queued.splice(0)})
 }

@@ -53,7 +53,7 @@ def exercise(browser, url, lang='en', exam=False):
     name.focus()
     notice.wait_for()
     p.locator('#erTabInsp [data-act=del-node]').click()
-    dialog=p.locator('.modal .nk-impact-list')
+    dialog=p.locator('dialog.nk-removal .nk-impact-list')
     dialog.wait_for()
     assert 'Contains' in dialog.text_content() and 'Lines' in dialog.text_content()
     p.keyboard.press('Escape')
@@ -66,7 +66,7 @@ def exercise(browser, url, lang='en', exam=False):
         p.locator('[data-act=del-attr]').click()
         dialog.wait_for()
         assert 'Foreign keys removed' in dialog.text_content()
-        p.locator('.modal-foot .btn--danger').click()
+        p.locator('dialog.nk-removal .btn--danger').click()
         field.wait_for(state='detached')
         p.wait_for_function("""async()=>{const {entities}= (await WS.pack()).data.er.model
           return entities.length===2&&entities[0].attributes.length===1&&entities[1].fks.length===1&&
@@ -79,7 +79,7 @@ def exercise(browser, url, lang='en', exam=False):
         p.locator('[data-act=del-attr]').click()
         dialog.wait_for()
         assert 'Orders.number' in dialog.text_content() and 'Orders.id' not in dialog.text_content()
-        p.locator('.modal-foot .btn--danger').click()
+        p.locator('dialog.nk-removal .btn--danger').click()
         composite.wait_for(state='detached')
         p.wait_for_function("""async()=>{const {entities}= (await WS.pack()).data.er.model
           return entities[1].fks.length===1&&entities[1].fks[0].refAttrId==='pk'}""")

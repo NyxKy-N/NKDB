@@ -24,8 +24,12 @@ with sync_playwright() as pw:
         box.locator('button').nth(1).click()
     exported=json.loads(download.value.path().read_text())
     assert exported['bindings']=={'er:add-entity':'g','noer:add-col':'g'},exported
-    page.once('dialog',lambda dialog:dialog.accept())
     box.locator('button').nth(2).click()
+    confirm=page.locator('dialog.nk-confirm')
+    confirm.wait_for()
+    assert page.evaluate('WS.json("shortcuts",{})')==exported['bindings']
+    confirm.locator('[value=ok]').click()
+    confirm.wait_for(state='detached')
     assert page.evaluate('WS.json("shortcuts",{})')=={}
     file=box.locator('input[type=file]')
     def upload(config):

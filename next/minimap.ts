@@ -1,3 +1,4 @@
+import {frame as shareFrame} from './shared-frame'
 import {budget} from './frame-budget'
 import {pendingPose} from './marker-position'
 import {currentProfile,economical} from './performance-profile'
@@ -13,7 +14,7 @@ declare const WS:{
   json:(key:string,base:object)=>Partial<Preferences>
   set:(key:string,value:Preferences)=>void
 }
-export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true, moving = () => false) {
+export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true, moving = () => false,fly?:(view:Camera)=>void) {
   const t = WS.t, small = matchMedia('(max-width:640px)').matches;
   const key = 'map:'+kind+(small?':compact':':wide');
   const prefs = {size:1,corner:3,collapsed:small,opacity:95,...WS.json(key,{})};
@@ -23,6 +24,10 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   box.setAttribute('aria-label',title);
   const bar=document.createElement('div'), map=document.createElement('canvas');
   bar.className='nk-map-head';
+  let over=false
+  map.style.cursor='grab'
+  map.onpointerenter=()=>{over=true;paintedView='';schedule()}
+  map.onpointerleave=()=>{over=false;paintedView='';schedule()}
   map.tabIndex=0;
   map.setAttribute('aria-label',title+' · '+t('Arrows to pan, + or − to zoom, Home to fit','Frecce per spostare, + o − per zoom, Home per adattare','方向键平移，加减缩放，Home 适应全图'));
   box.append(bar,map); canvas.append(box);
@@ -81,7 +86,11 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   function button(label:string,text:string,fn:()=>void){
     const b=document.createElement('button');
     b.type='button'; b.title=label;b.setAttribute('aria-label',label);b.textContent=text;
-    b.onclick=()=>{fn();configure();WS.set(key,prefs)};
+    b.onclick=()=>{
+      const start=box.getBoundingClientRect()
+      fn();configure();WS.set(key,prefs)
+      shareFrame(box,start,'minimap')
+    };
     bar.append(b);return b;
   }
   const fold=button(title,title,()=>prefs.collapsed=!prefs.collapsed);
@@ -292,14 +301,15 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     ctx.drawImage(layer,0,0)
     ctx.setTransform(d*a.k,0,0,d*a.k,d*a.x,d*a.y)
     ctx.globalAlpha=.12;ctx.fillStyle=accent;ctx.fillRect(view.x,view.y,view.w,view.h);
-    ctx.globalAlpha=1;ctx.strokeStyle=accent;ctx.lineWidth=1.6/a.k;ctx.strokeRect(view.x,view.y,view.w,view.h);
+    ctx.globalAlpha=1;ctx.strokeStyle=accent;ctx.lineWidth=(drag?2.6:over?2.2:1.6)/a.k;ctx.strokeRect(view.x,view.y,view.w,view.h);
   }
   function point(e:MouseEvent){
     const r=map.getBoundingClientRect(),a=transform!;
     return {x:(e.clientX-r.left-a.x)/a.k,y:(e.clientY-r.top-a.y)/a.k};
   }
-  function center(x:number,y:number){
-    const v=state.view;
+  function center(x:number,y:number,jump=false){
+    const v=state.view
+    if(jump&&fly)return fly({x:canvas.clientWidth/2-x*v.s,y:canvas.clientHeight/2-y*v.s,s:v.s})
     v.x=canvas.clientWidth/2-x*v.s;v.y=canvas.clientHeight/2-y*v.s;
     applyView();schedule();
   }
@@ -311,15 +321,16 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     if(!transform||drag||e.button!==0)return;
     const p=point(e),v=transform.view,inView=p.x>=v.x&&p.x<=v.x+v.w&&p.y>=v.y&&p.y<=v.y+v.h;
     drag={id:e.pointerId,x:inView?v.x+v.w/2-p.x:0,y:inView?v.y+v.h/2-p.y:0};
-    map.setPointerCapture(e.pointerId);
-    if(!inView)center(p.x,p.y);
+    map.setPointerCapture(e.pointerId)
+    map.style.cursor='grabbing';paintedView='';schedule()
+    if(!inView)center(p.x,p.y,true);
   };
   map.onpointermove=e=>{if(drag?.id===e.pointerId){const p=point(e);center(p.x+drag.x,p.y+drag.y)}};
-  map.onlostpointercapture=map.onpointercancel=map.onpointerup=e=>{if(drag?.id===e.pointerId){drag=null;schedule()}};
+  map.onlostpointercapture=map.onpointercancel=map.onpointerup=e=>{if(drag?.id===e.pointerId){drag=null;map.style.cursor='grab';paintedView='';schedule()}};
   map.ondblclick=e=>{
     if(!transform)return
     const p=point(e),n=[...nodes.values()].find(n=>p.x>=n.x&&p.x<=n.x+n.w&&p.y>=n.y&&p.y<=n.y+n.h);
-    if(n)center(n.x+n.w/2,n.y+n.h/2);else fit();
+    if(n)center(n.x+n.w/2,n.y+n.h/2,true);else fit();
   };
   map.onwheel=e=>{e.preventDefault();if(!transform)return;const p=point(e);zoom(p.x,p.y,Math.exp(-Math.max(-120,Math.min(120,e.deltaY))*.002))};
   map.onkeydown=e=>{

@@ -1,3 +1,4 @@
+import {readPreferences} from './motion-policy'
 import {upgradeNotes} from './upgrade-notes'
 
 type Language=keyof typeof upgradeNotes
@@ -61,12 +62,16 @@ export function welcome(language:()=>Language){
         }
         group.append(summary,ul)
         group.ontoggle=update
+        summary.addEventListener('click',()=>group.style.removeProperty('--fold-delay'))
         list.append(group)
         groups.push(group)
       }
       toggle.onclick=()=>{
         const open=!expanded()
-        for(const g of groups)g.open=open
+        for(const [i,g] of groups.entries()){
+          g.style.setProperty('--fold-delay',Math.min(110,i*22)/pref.speed+'ms')
+          g.open=open
+        }
         content.scrollTop=0
         update()
       }
@@ -77,9 +82,14 @@ export function welcome(language:()=>Language){
     // The browser queues the native close event. A fast navigation or locale
     // change can otherwise leave the previous modal mounted for another frame.
     const leave=()=>finish('route')
+    const hidden=()=>{
+      if(document.hidden&&dialog.hasAttribute('data-leaving'))finish('read')
+    }
     const finish=(reason:string)=>{
       dialog.onclose=null
       window.removeEventListener('hashchange',leave)
+      window.removeEventListener('pagehide',leave)
+      document.removeEventListener('visibilitychange',hidden)
       if(dialog.open)dialog.close(reason)
       if(reason!=='route'){
         try{localStorage.setItem(key,'seen')}catch{}
@@ -87,9 +97,30 @@ export function welcome(language:()=>Language){
       dialog.remove()
       if(reason!=='route')document.getElementById('nk-landing')?.focus({preventScroll:true})
     }
-    done.onclick=()=>finish('read')
+    // Landing intentionally does not import the editor motion runtime.
+    const pref=window.nkMotion?.read()??readPreferences()
+    const quiet=matchMedia('(prefers-reduced-motion:reduce),(forced-colors:active)').matches||
+      document.documentElement.hasAttribute('data-nk-economy')||pref.mode==='off'||pref.mode==='reduced'||document.documentElement.hasAttribute('data-room-static')
+    dialog.style.setProperty('--welcome-rate',String(1/pref.speed))
+    dialog.toggleAttribute('data-fold',!quiet&&!pref.disabled.includes('page'))
+    const animate=!quiet&&!pref.disabled.includes('dialog')
+    dialog.toggleAttribute('data-animate',animate)
+    if(!animate)dialog.style.animation='none'
+    function dismiss(){
+      if(!animate||document.hidden)return finish('read')
+      if(dialog.hasAttribute('data-leaving'))return
+      dialog.setAttribute('data-leaving','')
+      const exit=dialog.getAnimations().find(a=>a instanceof CSSAnimation&&a.animationName==='nk-welcome-out')
+      if(!exit)return finish('read')
+      const complete=()=>{if(dialog.open)finish('read')}
+      exit.finished.then(complete,complete)
+    }
+    done.onclick=dismiss
+    dialog.oncancel=e=>{e.preventDefault();dismiss()}
     dialog.onclose=()=>finish(dialog.returnValue)
     window.addEventListener('hashchange',leave)
+    window.addEventListener('pagehide',leave)
+    document.addEventListener('visibilitychange',hidden)
     document.body.append(dialog)
     dialog.showModal()
   },delay)

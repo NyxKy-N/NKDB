@@ -223,11 +223,11 @@ function build({state,board,trace,computeGeo,layoutAttrs,ownerKeyStats,externalI
   parts.push('</svg>');
   return { svg: parts.join('\n'), width: vw, height: vh };
 }
-type IO={download:(filename:string,content:string,mime:string)=>void}
+type IO={download:(filename:string,content:string,mime:string,feedback?:boolean)=>void}
 type UI={toast:(msg:string,kind:string)=>void}
 type Picker=(options:{suggestedName:string,types:{description:string,accept:Record<string,string[]>}[]})=>Promise<FileSystemFileHandle>
 function json(io:IO,name:string,model:unknown){
-  io.download(name+'.json',JSON.stringify(model,null,2),'application/json')
+  io.download(name+'.json',JSON.stringify(model,null,2),'application/json',true)
 }
 async function png(out:Drawing,filename:string,config:{hd:boolean,transparent:boolean}){
   const picker=(window as Window&{showSaveFilePicker?:Picker}).showSaveFilePicker
@@ -270,8 +270,8 @@ async function image(kind:'svg'|'png',name:string,empty:boolean,draw:()=>Drawing
   if(empty)return ui.toast('模型还是空的','warn')
   try{
     const out=draw(),file=name+'.'+kind
-    if(kind==='svg')io.download(file,out.svg,'image/svg+xml')
-    else if(!await png(out,file,{hd:config.hd,transparent:config.transparent}))return
+    if(kind==='svg')return io.download(file,out.svg,'image/svg+xml',true)
+    if(!await png(out,file,{hd:config.hd,transparent:config.transparent}))return
     ui.toast('已导出 '+kind.toUpperCase(),'ok')
   }catch{ui.toast('导出 '+kind.toUpperCase()+' 失败','err')}
 }

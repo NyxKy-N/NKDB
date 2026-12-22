@@ -98,7 +98,7 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     c.setTransform(ratio*s,0,0,ratio*s,x*ratio,y*ratio)
     const now=new Set<HTMLElement>()
     for(const node of nodes.children){
-      if(!(node instanceof HTMLElement)||node.classList.length>1)continue
+      if(!(node instanceof HTMLElement)||node.classList.length>1||node.style.translate||node.hasAttribute('data-nk-entering'))continue
       const left=parseFloat(node.style.left),top=parseFloat(node.style.top)
       if(left*s+x>w||top*s+y>h)continue
       const cached=cache.get(node)

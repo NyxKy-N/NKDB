@@ -21,8 +21,7 @@
   html body :is(.ws-shell,.ws-dialog,.workspace-prefs,.modal,.collab-panel,.nk-section,
     .nk-workspace-tour,.release-page,.nk-room-preview,.nk-tour,.nk-perf)
     :is(button,input:not([type=checkbox],[type=range],[type=radio],[type=color],[type=file]),select,textarea):not(:where(
-      .peer-avatar,.swatch,.icon-x,.icon-btn,.ws-cards h2 input,[data-order-handle],#paperBody *)),
-  html body .info-page .about-actions a{
+      .peer-avatar,.swatch,.icon-x,.icon-btn,.ws-cards h2 input,[data-order-handle],#paperBody *)){
     box-sizing:border-box;min-height:var(--nk-control);max-width:100%;
     font-size:var(--nk-ui-size);line-height:1.35;letter-spacing:normal;
     border-radius:var(--nk-radius)!important;
@@ -96,9 +95,11 @@
   dialog.ws-dialog .nk-confirm{
     background:var(--accent);border-color:transparent;color:var(--accent-ink);font-weight:600;
   }
-  dialog.ws-dialog .nk-confirm:enabled:hover{background:color-mix(in srgb,var(--accent) 87%,black);color:var(--accent-ink)}
   dialog.ws-dialog button.nk-discard{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 32%,var(--panel))}
-  dialog.ws-dialog button.nk-discard:hover{background:var(--danger);border-color:var(--danger);color:white}
+  @media (hover:hover) and (pointer:fine){
+    dialog.ws-dialog .nk-confirm:enabled:hover{background:color-mix(in srgb,var(--accent) 87%,black);color:var(--accent-ink)}
+    dialog.ws-dialog button.nk-discard:hover{background:var(--danger);border-color:var(--danger);color:white}
+  }
 
   /* Draft identity and timestamp stay together, even with long workspace names. */
   dialog.nk-drafts{width:min(94vw,640px)}
@@ -183,7 +184,8 @@
 }
 @media screen{
   /* Keep the same spacing in the standalone settings view and settings modal. */
-  .modal:has(.workspace-prefs){width:min(94vw,640px)}
+  /* Reserve the final frame before the asynchronously mounted settings arrive. */
+  .modal:has(.workspace-prefs){width:min(94vw,640px);height:min(900px,calc(100dvh - 32px));transform-origin:center}
   .modal:has(.workspace-prefs) :is(.modal-head,.modal-foot){padding:15px var(--nk-inset);gap:var(--nk-control-gap)}
   .modal:has(.workspace-prefs) .modal-body{padding:18px var(--nk-inset);scroll-padding:16px}
   .modal:has(.workspace-prefs) .set-block{padding:0 0 16px;margin:0;border-color:var(--border)}
@@ -227,7 +229,9 @@
   .workspace-prefs .nk-option-grid{gap:var(--nk-control-gap) 14px}
   .workspace-prefs :is(button,input,select){max-width:100%;min-width:0}
   .workspace-prefs button{white-space:normal;overflow-wrap:anywhere}
-  .workspace-prefs button:not(:disabled):hover{background-color:var(--accent-soft);color:var(--ink)}
+  @media (hover:hover) and (pointer:fine){
+    .workspace-prefs button:not(:disabled):hover{background-color:var(--accent-soft);color:var(--ink)}
+  }
   .workspace-prefs :is(.nk-section,.nk-option-grid) label:not(.ws-toggle){display:grid;gap:var(--nk-field-gap);min-width:0}
   .workspace-prefs pre{overflow-wrap:anywhere}
   .workspace-prefs>button{justify-self:start}
@@ -293,7 +297,7 @@
   html[data-nk-motion] .ws-shell .nk-project-actions>.nk-export:is([open],:hover)>summary{
     color:var(--accent);border-color:var(--accent);background:var(--accent-soft)
   }
-  .nk-export-options{
+  .nk-export-options,.nk-project-options{
     position:absolute;z-index:80;top:calc(100% + 6px);left:var(--shift,0px);
     display:grid;gap:2px;width:min(210px,calc(100vw - 24px));padding:5px;
     box-sizing:border-box;border:1px solid var(--border);border-radius:var(--nk-menu)
@@ -346,6 +350,10 @@
 [data-save-slot]{margin-inline-start:auto;flex-wrap:wrap}
 html body #nk-save,html body .nk-spaces-dialog button.primary{background:var(--accent);color:var(--accent-ink);border:1px solid transparent;font-size:var(--nk-ui-size);
   white-space:nowrap;min-height:var(--nk-control);border-radius:var(--nk-radius);font-weight:650;padding:8px 15px;cursor:pointer}
+html body #nk-save{position:relative;isolation:isolate;overflow:hidden}
+html body #nk-save .nk-save-result{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:4px;pointer-events:none;white-space:nowrap;font-size:12px;visibility:hidden}
+html body #nk-save .nk-save-result svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
+html body #nk-save[data-upload-pending]{background:color-mix(in srgb,var(--accent) 82%,var(--ink));color:var(--accent-ink)}
 html body :is(#nk-save,.nk-spaces-dialog button.primary):enabled:hover{background:color-mix(in srgb,var(--accent) 87%,black);color:var(--accent-ink)}
 #nk-save-state{font-size:var(--nk-ui-small);color:var(--muted);white-space:nowrap}
 #nk-save-state[data-dirty=true]{color:var(--accent)}
@@ -409,11 +417,63 @@ html body :is(#nk-save,.nk-spaces-dialog button.primary):enabled:hover{backgroun
 .nk-spaces-dialog :is(input:not([type=checkbox]),select,button){min-width:0;box-sizing:border-box;padding:8px 12px;color:var(--ink);background:var(--panel);border:1px solid var(--border-strong,var(--border));border-radius:var(--nk-radius);max-width:100%;cursor:pointer}
 .nk-spaces-dialog input:not([type=checkbox]){cursor:text}
 .nk-spaces-dialog button:enabled:hover{background:var(--accent-soft);color:var(--accent)}
-body[data-route=projects] .app-header #wsGo{display:none!important}
+/* Projects, Report, About and Changelog share the unified workspace menu without the editor bar. */
+html body:is([data-route=projects],[data-route=report],[data-route=about],[data-route=changelog]) .app-header{display:none!important}
+body:is([data-route=projects],[data-route=report],[data-route=about],[data-route=changelog]) #view{--ws-header-height:0px}
+.nk-info-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:16px 6vw 0;position:relative;z-index:20
+}
+.release-page .nk-info-bar{padding:0 0 10px}
+.nk-info-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+html body .nk-info-bar .nk-info-back{
+  display:inline-flex;align-items:center;gap:6px;min-height:var(--nk-control);padding:6px 13px;
+  border-radius:var(--nk-radius);background:var(--panel);border:1px solid var(--border-strong);
+  color:var(--ink);font-size:var(--nk-ui-size);font-weight:550;text-decoration:none;box-sizing:border-box
+}
+html body .nk-info-bar .nk-info-back:is(:hover,:focus-visible){
+  background:var(--accent-soft);color:var(--accent);border-color:var(--accent)
+}
+.nk-info-bar .nk-project-menu{position:relative;margin-inline-start:auto}
+.ws-shell .nk-header-right{
+  float:right;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:12px
+}
+.ws-shell .nk-header-right .nk-project-menu{float:none;margin-inline-start:0}
+.ws-shell .nk-header-right [data-save-slot]{margin-inline-start:0;width:auto}
+.ws-shell .nk-project-menu{position:relative;float:right;margin-inline-start:12px}
+:is(.ws-shell,.nk-info-bar) .nk-project-menu>summary{
+  display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;
+  min-height:var(--nk-control);padding:6px 13px;border-radius:var(--nk-radius);
+  background:var(--panel);border:1px solid var(--border-strong);font-weight:550;font-size:var(--nk-ui-size);color:var(--ink);box-sizing:border-box
+}
+.nk-project-menu>summary::-webkit-details-marker{display:none}
+.nk-project-menu>summary::after{
+  content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:translateY(-2px) rotate(45deg)
+}
+.nk-project-menu[open]>summary::after{transform:translateY(2px) rotate(225deg)}
+:is(.ws-shell,.nk-info-bar) .nk-project-options{
+  right:0;left:auto;max-height:calc(100dvh - 135px);overflow:auto;
+  background:var(--panel);box-shadow:0 12px 36px #16122a1c
+}
+:is(.ws-shell,.nk-info-bar) .nk-project-options a,:is(.ws-shell,.nk-info-bar) .nk-project-options button{
+  display:flex;align-items:center;justify-content:flex-start;min-height:var(--nk-control);
+  font-size:var(--nk-ui-size);font-weight:550;text-decoration:none;color:var(--ink);
+  padding:7px 12px;background:transparent;border:0;border-radius:var(--nk-radius)
+}
+:is(.ws-shell,.nk-info-bar) .nk-project-langs{display:flex;gap:4px;padding-top:4px}
+:is(.ws-shell,.nk-info-bar) .nk-project-langs button{flex:1;justify-content:center}
+:is(.ws-shell,.nk-info-bar) .nk-project-menu:is([open],:hover)>summary,
+:is(.ws-shell,.nk-info-bar) .nk-project-options :is(a,button):is(:hover,:focus-visible,[aria-pressed=true]){
+  background:var(--accent-soft);color:var(--accent)
+}
+body:is([data-route=projects],[data-route=report]) .ws-shell>section>header>small{overflow-wrap:anywhere}
 .app-header #nk-save{flex:none}
 @media(max-width:1000px){.app-header #nk-save-state{display:none}}
 @media(max-width:640px){
   [data-save-slot]{width:100%;justify-content:space-between}
+  .ws-shell .nk-header-right [data-save-slot]{width:auto;justify-content:flex-end}
+  .ws-shell .nk-header-right #nk-save-state{display:none}
   .app-header #nk-save{padding:7px 9px;font-size:12px;max-width:28vw;overflow:hidden;text-overflow:ellipsis}
   .app-header:has(#nk-save) #ws-tab-switch{display:none}
 }
@@ -521,9 +581,15 @@ body[data-route=projects] .app-header #wsGo{display:none!important}
   html body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:is(:checked,:indeterminate){
     border-color:var(--accent);background:var(--accent);color:var(--accent-ink)
   }
-  html body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:checked::before{
+  html body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:not(:indeterminate)::before{
     content:'';width:5px;height:9px;border:solid currentColor;border-width:0 2px 2px 0;
     transform:translateY(-1px) rotate(45deg)
+  }
+  html[data-nk-hover] body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:not(:indeterminate)::before{
+    transition:scale calc(260ms * var(--nk-rate)) cubic-bezier(.15,1.58,.44,1),opacity var(--nk-quick)
+  }
+  html body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:not(:indeterminate,:checked)::before{
+    scale:.25;opacity:0;transition-duration:var(--nk-quick)
   }
   html body :is(.workspace-prefs,.ws-dialog,.nk-workspace-bar,.nk-card-meta) input[type=checkbox]:indeterminate::before{
     content:'';width:10px;height:2px;background:currentColor;transform:none;border:0
@@ -561,4 +627,554 @@ body[data-route=projects] .app-header #wsGo{display:none!important}
     background:var(--accent)!important;color:var(--on-accent,#fff)!important;font-weight:700
   }
   #erEdgeMenu .edge-menu-opt:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
+}
+
+html body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.nk-project-menu,.nk-export)>summary{list-style:none;display:flex;align-items:center;gap:8px}
+html body:is([data-route=projects],[data-route=report]) .ws-shell details>summary::-webkit-details-marker{display:none}
+html body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.nk-project-menu,.nk-export)>summary::after{
+ content:'';flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+ margin-inline:auto 4px;transform:rotate(45deg);rotate:none
+}
+html body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.nk-project-menu,.nk-export)[open]>summary::after{transform:rotate(225deg)}
+html[data-nk-hover] body:is([data-route=projects],[data-route=report]) .ws-shell details>summary::after{transition:transform var(--nk-normal) var(--nk-ease)}
+/* Keep one crisp chevron icon across Latin, CJK, desktop and mobile selects. */
+@supports (appearance: base-select) {
+  @media screen and (forced-colors: none) {
+    html[data-nk-motion] body:not([data-route="home"]) select:not(.zoom-chip select)::picker-icon {
+      content: '' !important;
+      display: inline-block !important;
+      flex: none !important;
+      width: 14px !important;
+      height: 14px !important;
+      min-width: 14px !important;
+      border: 0 !important;
+      font-size: 0 !important;
+      transform: none !important;
+      mask: var(--nk-arrow) center / 14px 14px no-repeat !important;
+      -webkit-mask: var(--nk-arrow) center / 14px 14px no-repeat !important;
+      background: currentColor !important;
+      color: var(--muted) !important;
+    }
+    html[data-nk-motion] body:not([data-route="home"]) select:not(.zoom-chip select):open::picker-icon {
+      transform: rotate(180deg) !important;
+    }
+  }
+}
+
+html body dialog.ws-dialog .nk-close{width:36px!important;min-width:36px;height:36px;padding:0!important;margin-inline-start:auto;border-radius:50%!important;font:20px/1 system-ui;display:grid;place-items:center}
+html body dialog.nk-commands{width:min(590px,94vw);padding:14px;overflow:hidden}
+html body dialog.nk-commands[open]{display:flex;flex-direction:column;max-height:calc(100dvh - 32px)}
+html body dialog.nk-commands :is(input,footer){flex:none}
+html body dialog.nk-commands #nk-results{min-height:0;overscroll-behavior:contain}
+html body dialog.nk-commands #nk-results a:focus-visible{outline-offset:-2px}
+@media screen and (max-width:380px){
+  html[data-theme] body:not([data-route=home]) .app-header{padding-inline:6px!important;gap:4px!important}
+  html[data-theme] body:not([data-route=home]) .app-header :is(#wsGo,#nk-save,.dd-menu-btn,.nk-lang-key){
+    padding-inline:7px!important;min-height:36px;min-width:0!important
+  }
+  html[data-theme] body:not([data-route=home]) .app-header .dd-menu-btn .dd-dots{display:none!important}
+  html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill{gap:0!important;padding:2px!important}
+}
+@media screen and (max-height:580px) and (max-width:1024px){
+  html[data-theme] body:not([data-route=home]) .tool:not(.tr-tool){min-height:0!important;height:calc(100dvh - var(--header-h))!important}
+}
+@media screen and (max-width:640px),screen and (max-height:500px){
+  html[data-theme] body:not([data-route=home]) .tool :is(.canvas-hint,.ra-root-empty){
+    width:min(340px,88%)!important;max-width:none!important;box-sizing:border-box;padding:12px 14px!important;
+    top:40%!important;line-height:1.4
+  }
+  html[data-theme] body:not([data-route=home]) .tool .tool-canvas .m-quick{scroll-snap-type:x proximity}
+  html[data-theme] body:not([data-route=home]) .tool .tool-canvas .m-quick button{scroll-snap-align:start}
+}
+.nk-commands input{width:100%;box-sizing:border-box}
+html body .nk-commands #nk-results{position:relative;isolation:isolate;overflow:auto;max-height:min(56dvh,445px);padding:6px 0}
+html body .nk-commands #nk-results a{display:block;color:var(--ink);padding:9px 12px;border:0;background:transparent;overflow-wrap:anywhere;line-height:1.35}
+.nk-commands [data-more]:after{content:'›';float:right;pointer-events:none}
+.nk-commands small,.nk-commands footer{display:block;font-size:12px;padding:9px 12px;color:var(--ink)}
+.nk-commands footer{border-top:1px solid var(--border)}
+.nk-commands mark{color:inherit;background:var(--accent-soft);text-decoration:underline}
+.nk-key-hud{position:fixed;inset:auto 16px 24px auto;max-width:calc(100% - 32px);pointer-events:none;white-space:pre-wrap;z-index:11000;background:var(--glass-sheet,var(--panel));backdrop-filter:var(--glass-soft);padding:12px 16px;border:1px solid var(--border);border-radius:16px;box-shadow:0 6px 24px #0002;font:13px/1.6 monospace}
+@media (max-width:740px),(pointer:coarse){
+ html[data-theme] body:not([data-route=home]) :is(#view,dialog,.modal,.nk-fly,body) :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea,select){font-size:max(var(--nk-touch-font,16px),1rem)!important}
+ html body:not([data-route=home]) :is(.nk-spaces-dialog,.workspace-prefs){--ws-font:var(--nk-touch-font,16px);--nk-ui-size:var(--ws-font)}
+}
+
+html body:not([data-route=home]) dialog.nk-spaces-dialog.ws-dialog .nk-close{border-radius:var(--nk-radius)!important;width:var(--nk-control)!important;min-width:var(--nk-control);font-size:var(--nk-ui-size)}
+html body dialog.nk-templates{width:min(920px,94vw)}
+.nk-template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));align-items:start;gap:12px}
+.nk-template-grid article{min-width:0;position:relative}
+.nk-template-grid article>button{position:absolute;top:6px;right:6px;min-width:34px}
+html body:not([data-route=home]) .nk-template-grid summary{position:relative;display:grid;gap:8px;cursor:pointer;list-style:none;padding-inline-end:40px!important;overflow-wrap:anywhere}
+html body:not([data-route=home]) :is(.release-list,.nk-template-grid) details>summary::after{
+  content:'';position:absolute;inset:auto 16px auto auto;top:20px;width:16px;height:16px;
+  background:currentColor;mask:var(--nk-arrow) center / contain no-repeat
+}
+html body:not([data-route=home]) .nk-template-grid details>summary::after{top:auto;bottom:16px;right:9px}
+html body:not([data-route=home]) :is(.release-list,.nk-template-grid) details[open]>summary::after{content:'';transform:rotate(180deg)}
+.nk-template-grid summary b{display:inline-block;background:var(--accent-soft);padding:3px 7px;border-radius:12px}
+html body .nk-template-grid .ws-preview{display:flex;flex-wrap:wrap;gap:4px;align-content:center;min-height:60px;height:auto;padding:6px}
+html body .nk-template-grid .ws-preview span{max-width:100%;font-size:11px}
+.nk-hit{background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:8px}
+.ws-shell [data-change]{--diff:var(--amber);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:10px 12px;border-left:3px solid var(--diff);background:color-mix(in srgb,var(--diff) 7%,transparent);border-radius:8px}
+.ws-shell [data-change=add]{--diff:var(--ok)}
+.ws-shell [data-change=remove]{--diff:var(--danger)}
+.ws-shell [data-change] pre{grid-column:1/-1;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.ws-shell [data-change] button{justify-self:end}
+html body dialog.nk-room-pages[open]{display:flex;flex-direction:column;max-height:90dvh;overflow:hidden;gap:10px}
+.nk-room-pages>nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));position:relative;isolation:isolate;background:var(--bg);border-radius:12px}
+.nk-room-pages>nav:before{content:'';position:absolute;inset:0 auto 0 0;width:33.3333%;background:var(--accent-soft);border-radius:12px;transform:translateX(calc(100% * var(--tab)));pointer-events:none;z-index:-1}
+html:not([data-room-static])[data-nk-hover] .nk-room-pages>nav:before{transition:transform var(--nk-quick)}
+html body .nk-room-pages>nav button{background:transparent!important;color:var(--ink);border:0;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:7px}
+.nk-room-pages>nav+div{overflow:auto;min-height:0;overscroll-behavior:contain}
+.nk-room-pages>nav+div>[hidden]{display:none!important}
+.nk-room-pages>footer,.nk-view-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px}
+.nk-room-pages>footer button:last-child{margin-inline-start:auto}
+.nk-view-row>[data-view-action=go]{text-align:left}
+.nk-view-row button:not(:first-child){width:36px;font:18px/1 system-ui}
+.nk-view-row .danger{color:var(--danger)}
+.nk-inspector-head{position:sticky;top:0;z-index:3;background:var(--panel);padding:8px;overflow-wrap:anywhere}
+@media(min-width:1025px){
+ .nk-dock:not(.lb-resizing) .tool-right:not(.nk-floating) .nk-inspector-head{
+  background:var(--glass-sheet,var(--panel));-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft)
+ }
+}
+.nk-inspector-head .insp-actions{margin-top:5px}
+.tool-left .panel-title[data-folded-title]{display:none!important}
+.tool-left .m-acc-head>.hint{margin:0 0 0 auto;font-size:11px;font-weight:500}
+html body .nk-dock .sheet-grip:focus-visible{border-radius:16px;outline-offset:-2px}
+html body .dd-file-pop [data-shortcut]:not([hidden])::after{content:attr(data-shortcut);margin-left:auto;font:11px monospace;color:var(--muted);pointer-events:none}
+@media(max-width:900px){
+ html body:not([data-route=home]) .tool-body.nk-dock>:is(.tool-left,.tool-right){
+  position:fixed!important;inset:auto 0 0!important;max-width:none!important;width:100%!important;
+  height:min(52dvh,100%)!important;max-height:calc(100dvh - var(--nk-sheet-top,0px))!important;overflow-y:auto!important;touch-action:pan-y!important;
+  border-radius:18px 18px 0 0!important;z-index:24;box-sizing:border-box
+ }
+ html body:not([data-route=home]) .tool-body.nk-dock.sheet-expanded>:is(.tool-left,.tool-right){height:88dvh!important}
+ html body:not([data-route=home]) .tool-body.nk-dock>:is(.tool-left,.tool-right):not([inert]){transform:none;translate:0 0}
+ html body:not([data-route=home]) .tool-body.nk-dock>:is(.tool-left,.tool-right)[inert]{transform:translateY(104%)!important;pointer-events:none}
+ html body .nk-dock .sheet-grip{display:grid!important;place-items:center;position:sticky;top:0;height:30px;flex:none;cursor:ns-resize;touch-action:none;z-index:6;background:var(--panel)}
+ html body .nk-dock .sheet-grip i{display:block;width:42px;height:5px;background:var(--muted);border-radius:8px;pointer-events:none}
+ html body .nk-dock .side-toggles .side-toggle[aria-expanded=true]{translate:0 0!important}
+}
+
+.nk-scrub{cursor:ew-resize;touch-action:none;user-select:none;font-variant-numeric:tabular-nums}
+.nk-link-ring{position:absolute;inset:0 auto auto 0;outline:3px solid var(--accent);outline-offset:4px;border-radius:12px;box-shadow:0 0 14px var(--accent-soft);z-index:8;pointer-events:none}
+html[data-theme] body[data-route=er] #erCanvas{
+  background-image:radial-gradient(circle at 1px 1px,var(--grid-dot) 1px,transparent 1.25px),
+    radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--grid-dot) var(--nk-grid-alpha,50%),transparent) 1px,transparent 1.25px)!important;
+  background-size:calc(2 * var(--nk-grid,16px)) calc(2 * var(--nk-grid,16px)),var(--nk-grid,16px) var(--nk-grid,16px)!important;
+  background-position:var(--nk-grid-origin,0 0)!important
+}
+html body :is(.nk-inspector-head strong,.oi-name)[contenteditable=true]{display:inline-block;min-width:5ch;cursor:text;user-select:text;outline:2px solid var(--accent);outline-offset:2px;white-space:pre-wrap}
+
+html body dialog.ws-dialog :is(header,.ws-row):has(>.nk-close){display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media (hover:hover){
+ html body dialog.ws-dialog .nk-close:hover{background:var(--accent-soft)!important;color:var(--ink)!important}
+}
+html body .nk-commands #nk-results [aria-selected=true]{outline:1px solid transparent}
+@media(forced-colors:active){
+ html body .nk-commands #nk-results [aria-selected=true]{outline-color:Highlight;outline-offset:-2px}
+}
+html body:not([data-route=home]) .ws-shell [data-change=move]{--diff:var(--accent)}
+html body:not([data-route=home]) .ws-shell [data-change] [data-jump]{max-width:min(36vw,190px);white-space:normal}
+@media(max-width:640px){
+ html body dialog.ws-dialog>:is(header,h2,.ws-row:first-child){touch-action:pan-x}
+}
+
+@media(max-width:1024px){
+ .tool-left .m-acc .m-acc-body{transition:none;overflow:clip;padding:0}
+ .tool-left .m-acc-head i::after{transition:none}
+ .tool-left .m-acc.open .m-acc-head i{transform:rotate(90deg)}
+}
+
+@media(max-width:900px){
+ html body:not([data-route=home]) .tool-body.nk-dock.sheet-dragging>:is(.tool-left,.tool-right){transition:none!important}
+}
+
+.nk-version-change,.nk-compatibility [data-level]{
+ display:inline-flex;align-items:center;border-radius:999px;padding:.3em .75em;font-weight:650;
+ color:var(--ink);background:color-mix(in srgb,var(--tone,var(--accent)) 12%,var(--panel))
+}
+#nk-desktop-update .nk-version-change{font-family:var(--mono,monospace);font-variant-numeric:tabular-nums;margin:10px 0}
+#nk-desktop-update .ws-row{justify-content:flex-end;gap:10px;margin-top:18px}
+.nk-compatibility{overflow-wrap:anywhere;display:grid;gap:10px}
+.nk-compatibility summary{cursor:pointer;font-weight:650;padding-block:6px}
+.nk-compatibility [data-level]{margin-inline-end:8px;gap:6px;font-size:.92em}
+.nk-compatibility [data-level]::before{content:'';width:.55em;height:.55em;border-radius:50%;background:var(--tone)}
+.nk-compatibility [data-level=error]{--tone:var(--danger,#be3344)}
+.nk-compatibility [data-level=warning]{--tone:var(--amber,#ad6309)}
+.nk-compatibility [data-level=ok]{--tone:var(--ok,#16835d)}
+.nk-room-preview :is(.nk-preview-nav,.nk-preview-bar,.nk-preview-quick){
+ display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%;overflow-wrap:anywhere
+}
+.nk-room-preview :is(.nk-preview-bar,.nk-preview-quick){padding:6px 8px;background:var(--panel);overflow:auto;max-height:34%;flex:none;box-sizing:border-box}
+.nk-room-preview .nk-preview-bar{border-bottom:1px solid var(--border)}
+.nk-room-preview .nk-preview-quick>*{max-width:100%;min-width:0;white-space:normal}
+html body .nk-room-preview .nk-preview-quick>:is([hidden],.is-hidden){display:none!important}
+@media screen and (max-width:700px){
+ /* At 96% depth the canvas becomes the containing block of the fixed dock.
+    Reserve its travel once so the sheet never chases its own drag gesture. */
+ @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+   html:is([data-nk-motion=full],[data-nk-motion=balanced]):not([data-room-static],[data-nk-economy])
+   body:not([data-route=home]) .tool-body.nk-dock{--nk-depth-gap:4dvh}
+ }
+ /* Keep the scrollable inspector clear of the fixed bottom action row. */
+ html body:not([data-route=home]) .tool-body.nk-dock>:is(.tool-left,.tool-right){
+  --nk-dock-gap:calc(64px + var(--nk-depth-gap,0px) + env(safe-area-inset-bottom,0px));
+  bottom:var(--nk-dock-gap)!important;
+  max-height:calc(100dvh - var(--nk-sheet-top,0px) - var(--nk-dock-gap))!important;
+  border-radius:18px!important
+ }
+ html body:not([data-route=home]) .tool-body.nk-dock>:is(.tool-left,.tool-right)[inert]{
+  transform:translateY(calc(104% + var(--nk-dock-gap)))!important
+ }
+}
+/* Compact, single-track filtering keeps the tool hierarchy in one row. */
+@media screen{
+ body:not([data-route=home]) .nk-outline-filter{display:grid;gap:7px;min-width:0;margin-block:4px 12px;container-type:inline-size}
+ body:not([data-route=home]) .nk-outline-filter input{
+   box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--border);border-radius:11px;
+   background:var(--surface-2);color:var(--ink);padding:7px 10px;min-height:34px;font:inherit
+ }
+ body:not([data-route=home]) .nk-outline-filter input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;background:var(--panel)}
+ body:not([data-route=home]) .nk-outline-track{
+   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr) minmax(0,1.93fr) minmax(0,1fr);
+   padding:3px;background:var(--surface-2);border:1px solid var(--border);border-radius:12px
+ }
+ body:not([data-route=home]) .nk-outline-track i{grid-row:1;pointer-events:none;border-radius:9px;background:var(--panel);box-shadow:0 1px 3px #10092c20;transform-origin:left}
+ html body:not([data-route=home]) .nk-outline-track button{
+   grid-row:1;position:relative;font-size:12px;font-weight:550;line-height:1.2;padding:4px 2px;letter-spacing:-.01em;
+   border:none;box-shadow:none;background:transparent;color:var(--ink);border-radius:9px;min-width:0;min-height:30px;
+   cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+ }
+ html body:not([data-route=home]) .nk-outline-track button:is(:hover,[aria-pressed=true]){
+   color:color-mix(in srgb,var(--accent) 70%,var(--ink));background:transparent
+ }
+ @container (max-width:215px){
+   html body:not([data-route=home]) .nk-outline-track button{font-size:11.5px;letter-spacing:-.025em;padding-inline:1px}
+ }
+ @media(forced-colors:active){
+   html body:not([data-route=home]) .nk-outline-track [aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
+ }
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold){margin-block:8px;min-width:0}
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.nk-compatibility details,.nk-spaces-dialog details,.workspace-prefs details,.ws-shell details:not(.nk-export,.nk-project-menu))>summary{
+   list-style:none;display:flex;align-items:center;gap:6px;min-height:34px;cursor:pointer;box-sizing:border-box;line-height:1.35;
+   margin-block:0;border-radius:10px;font-weight:550
+ }
+ html body:not([data-route=home]) :is(.nk-review-fold,.nk-tool-help)>summary{padding:6px 8px;color:var(--ink)}
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.nk-compatibility details,.nk-spaces-dialog details,.workspace-prefs details,.ws-shell details:not(.nk-export,.nk-project-menu))>summary::-webkit-details-marker{display:none}
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.nk-compatibility details,.nk-spaces-dialog details,.workspace-prefs details,.ws-shell details:not(.nk-export,.nk-project-menu))>summary::after{
+   content:'';display:block;position:static;flex:0 0 16px;width:16px;height:16px;border:0;margin-inline:auto 2px;
+   background:currentColor;mask:var(--nk-arrow) center / contain no-repeat;rotate:none;transform:none
+ }
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.nk-compatibility details,.nk-spaces-dialog details,.workspace-prefs details,.ws-shell details:not(.nk-export,.nk-project-menu))[open]>summary::after{transform:rotate(180deg)}
+ html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.workspace-prefs details)>summary:hover{background:var(--surface-2)}
+ html body:not([data-route=home]) .workspace-prefs>details[open]>summary{margin-bottom:0}
+ html body:not([data-route=home]) .workspace-prefs>details>summary+*{padding-top:10px}
+ @media(pointer:coarse){
+   html body:not([data-route=home]) :is(.nk-tool-help,.nk-review-fold,.nk-compatibility details,.nk-spaces-dialog details,.workspace-prefs details,.ws-shell details:not(.nk-export,.nk-project-menu))>summary{min-height:44px}
+   html body:not([data-route=home]) .nk-outline-track button{min-height:38px}
+ }
+ @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+   html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body:not([data-route=home])
+   details:not(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language)>summary::after{
+     transition:transform calc(200ms * var(--nk-rate)) cubic-bezier(.22,1,.36,1)
+   }
+ }
+ body:not([data-route=home]) .nk-file-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;max-width:100%;flex:1 0 100%}
+ body:not([data-route=home]) .nk-file-choice strong{flex-basis:100%;font-weight:550}
+ html body:not([data-route=home]) .nk-section .nk-file-choice label.btn{
+   display:inline-flex;align-items:center;position:relative;overflow:hidden;cursor:pointer;gap:7px;
+   border-radius:var(--nk-radius);padding:8px 12px;min-height:var(--nk-control);box-sizing:border-box
+ }
+ body:not([data-route=home]) .nk-file-choice label::before{
+   content:'';width:16px;height:16px;background:currentColor;flex:none;
+   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M2 6V4h6l2 2h7v3M2 6v10h14l2-7H4l-2 7'/%3E%3C/svg%3E") center/contain
+ }
+ body:not([data-route=home]) .nk-file-choice label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+ html body:not([data-route=home]) .nk-file-choice input[type=file]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;margin:0}
+ body:not([data-route=home]) .nk-file-choice [role=status]{min-width:0;flex:1 1 124px;color:var(--muted);overflow-wrap:anywhere;font-size:.94em}
+ body:not([data-route=home]) .nk-file-choice [role=status]:has(+button:not([hidden])){background:var(--surface-2);border-radius:10px;padding:5px 9px;color:var(--ink);font-variant-numeric:tabular-nums}
+ html body:not([data-route=home]) .nk-file-choice button[hidden]{display:none!important}
+ html body:not([data-route=home]) .nk-section .nk-restore{color:var(--accent);border-color:currentColor}
+ html body:not([data-route=home]) .nk-section .nk-reset-display{
+   color:color-mix(in srgb,var(--danger,#c73545) 73%,var(--ink));border-color:color-mix(in srgb,currentColor 40%,transparent)
+ }
+ html body:not([data-route=home]) .nk-section .nk-reset-display:hover{background:color-mix(in srgb,var(--danger,#c73545) 10%,var(--panel))}
+}
+/* Hub header keeps the same save slot while projects and report change. */
+body[data-route=projects] .ws-shell>section>header {
+ display:grid;grid-template-columns:minmax(124px,1fr) auto;align-items:center;gap:4px 16px
+}
+body[data-route=projects] .ws-shell>section>header>:is(small,h1){grid-column:1;overflow-wrap:anywhere;margin:0}
+body[data-route=projects] .nk-header-right{grid-column:2;grid-row:1/3;min-width:0;margin:0}
+.ws-shell .nk-header-right .nk-workspace-bar>.ws-row{margin:0;justify-content:flex-end}
+.ws-shell .nk-workspace-bar{min-width:0}
+.ws-shell .nk-workspace-bar .nk-space-trigger{max-width:min(210px,45vw)}
+html body .ws-shell .nk-workspace-bar :is(label:has(input),[data-space-cloud]){
+ background:var(--surface-2);border:1px solid transparent;color:var(--ink);border-radius:24px;
+ font-size:13px;font-weight:500;min-height:34px;padding:5px 10px
+}
+@media (hover:hover) and (pointer:fine){
+ html body .ws-shell .nk-workspace-bar [data-space-cloud]:hover{background:var(--accent-soft);color:var(--accent)}
+ .ws-shell .nk-project-actions>button:hover{background:var(--accent-soft);color:var(--ink)}
+}
+@media(max-width:1180px){
+ .ws-shell .nk-header-right .nk-workspace-bar>.ws-row{justify-content:flex-start}
+ body[data-route=projects] .ws-shell>section>header{grid-template-columns:minmax(0,1fr) auto}
+ body[data-route=projects] .ws-shell>section>header .nk-header-right{display:contents}
+ .nk-header-right .nk-workspace-bar{grid-area:3/1/4/-1;margin-top:8px}
+ body[data-route=projects] .nk-header-right .nk-project-menu{grid-area:1/2/3/3}
+ .nk-workspace-bar [data-save-slot]{max-width:100%;flex-wrap:wrap}
+}
+html body[data-route=projects] .ws-shell .nk-project-actions{gap:6px;align-items:center}
+html body[data-route=projects] .ws-shell .nk-project-actions>button:not(:hover,:focus-visible){
+ border-color:transparent!important;box-shadow:none;background:transparent!important;color:var(--ink)!important
+}
+html body[data-route=projects] .ws-shell .nk-project-actions>button[data-do=new]:not(:hover,:focus-visible){
+ background:var(--accent-soft)!important;color:var(--ink)!important
+}
+html body[data-route=projects] .ws-shell .nk-project-actions>button[data-do=new]{padding-inline:11px 14px}
+html body .ws-shell main .ws-tabs>strong{background:var(--surface-2);color:var(--ink);padding:4px 10px;border-radius:20px;font-size:12px}
+.ws-shell .nk-connections,.ws-shell .nk-report-config{
+  margin:24px 0 16px;padding:clamp(14px,1.8vw,24px);background:var(--panel);border:1px solid var(--border);border-radius:18px
+}
+.ws-shell .nk-connections h2{margin:0 0 12px;font-size:16px}
+html body .ws-shell .nk-connections>details{background:transparent;border:0!important;box-shadow:none;border-radius:0!important;padding:8px 0;margin:0;position:relative}
+html body .ws-shell .nk-connections>details+details::before{
+ content:"";position:absolute;top:0;inset-inline:26px 0;height:1px;background:var(--border);pointer-events:none
+}
+html body .ws-shell .nk-connections h2{margin-bottom:4px}
+html body .ws-shell .nk-connections>details:last-child{padding-bottom:0}
+html body .ws-shell .nk-connections>details>summary{display:flex;align-items:center;gap:10px;padding-block:6px;line-height:1.35;overflow-wrap:anywhere}
+html body .ws-shell .nk-connections>details>summary::after{margin-inline-start:0!important;flex-shrink:0}
+.nk-connections summary small{background:var(--surface-2);color:var(--ink);border-radius:20px;margin-inline-start:auto;padding:4px 9px;font-size:12px;font-weight:500}
+.nk-connections summary small[data-linked]{background:var(--accent-soft)}
+.nk-connections summary::before{
+ content:"";width:20px;height:20px;flex-shrink:0;background:var(--accent);
+ mask:var(--symbol) center/contain no-repeat
+}
+.nk-connections>details:first-of-type{--symbol:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Crect x='3' y='4' width='18' height='7' rx='2'/%3E%3Crect x='3' y='13' width='18' height='7' rx='2'/%3E%3Cpath d='M6 7.5h3M6 16.5h3'/%3E%3C/svg%3E")}
+.nk-connections>.nk-section{--symbol:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11.6 2A4 4 0 0 1 18 18Z'/%3E%3C/svg%3E")}
+.nk-connections>details:last-of-type{--symbol:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Crect x='3' y='4' width='18' height='13' rx='2'/%3E%3Cpath d='M12 17v3M7 20h10'/%3E%3C/svg%3E")}
+.ws-shell .nk-report-config{margin-top:0}
+html body .ws-shell .nk-report-config .ws-er-import{padding:0 0 14px;border:none;border-bottom:1px solid var(--border);background:none;border-radius:0;margin:0}
+.nk-report-config .ws-er-import p{margin:0;color:var(--ink)}
+html body .ws-shell main.nk-drop-ready .nk-report-config{outline:2px dashed var(--accent);outline-offset:3px}
+.ws-shell .nk-paper-actions{justify-content:flex-end}
+@media screen{
+ .ws-shell #paperBody{background:var(--panel);color:var(--ink);margin:18px auto;border:1px solid var(--border);border-radius:8px;max-width:850px;box-shadow:0 10px 34px rgb(22 16 54 / .06)}
+ .ws-shell #paperBody[data-stock=A3]{max-width:1050px}
+ .ws-shell #paperBody[data-orientation=landscape]{max-width:1200px}
+ .ws-shell #paperBody h1{letter-spacing:-.04em;text-wrap:balance}
+ .ws-shell #paperBody :is(h2,h3){color:var(--ink);letter-spacing:-.02em}
+}
+@media print{html body #paperBody,html body #paperBody *{color:black!important;background-color:white!important;box-shadow:none!important}}
+
+/* Cross-skill craft polish: emil-design-eng, better-ui, better-layout, better-typography (non-home only). */
+@media screen{
+ html:has(body:not([data-route=home])){scroll-padding-block-start:calc(var(--header-h,52px) + 14px)}
+ body:not([data-route=home]){
+  -webkit-tap-highlight-color:transparent;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+ }
+ body:not([data-route=home]) :is(.tab-panel,.modal-body,dialog.ws-dialog,.nk-spaces-dialog){
+  overscroll-behavior:contain;
+  scroll-padding-block-start:56px;
+ }
+ body:not([data-route=home]) .app-header .brand{
+  display:inline-flex;align-items:center;min-height:28px;
+ }
+ body:not([data-route=home]) .ws-cards input[data-pick]{
+  position:relative;flex-shrink:0;
+ }
+ body:not([data-route=home]) .ws-cards input[data-pick]::after{
+  content:'';position:absolute;inset:-6px;
+ }
+ body:not([data-route=home]) #paperBody :is(nav a,ul a){
+  display:inline-block;padding-block:3px;min-height:24px;line-height:1.4;
+  text-underline-position:from-font;text-decoration-thickness:from-font;
+ }
+ body:not([data-route=home]) :is(#erCount,#erCheckCnt,.ws-cards small,.nk-card-meta small,.kv .v,#paperBody td){
+  font-variant-numeric:tabular-nums;
+ }
+ body:not([data-route=home]) :is(.ws-cards article p,.workspace-prefs p,.ws-dialog p,#paperBody p){
+  text-wrap:pretty;line-height:1.5;
+ }
+ body:not([data-route=home]) .ws-cards>article{border-radius:20px}
+ body:not([data-route=home]) .ws-cards>article .ws-preview{border-radius:12px}
+}
+
+html body [data-nk-removing]{opacity:0!important;transition:none!important}
+html body dialog.nk-removal{
+ position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;
+ width:min(312px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);
+ overflow:auto;overscroll-behavior:contain;color:var(--ink);border:1px solid var(--glass-edge,var(--border));border-radius:17px;
+ box-shadow:var(--nk-menu-shadow);background:var(--panel);font:500 14px/1.45 var(--sans,system-ui);
+ --tone:color-mix(in srgb,var(--danger,#c73545) 80%,var(--ink))
+}
+html body dialog.nk-removal[role=dialog]{--tone:var(--accent)}
+html body dialog.nk-removal[open]{display:flex;flex-direction:column}
+html body dialog.nk-removal::backdrop{background:transparent;backdrop-filter:none}
+@supports(backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)){
+ @media(prefers-reduced-transparency:no-preference){
+  html:not([data-nk-economy]) body dialog.nk-removal{background:var(--nk-menu-glass,var(--panel));-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft)}
+ }
+}
+html body #nk-removal-title{
+ display:flex;align-items:center;text-align:start;gap:12px;flex:none;justify-content:space-between;
+ font:650 14px/1.3 var(--sans,system-ui);letter-spacing:-.01em;color:var(--tone);background:none;
+ cursor:pointer;border:0;border-bottom:1px solid var(--border);border-radius:0;box-shadow:none;
+ padding:9px 6px;margin-inline:11px;outline-offset:-2px
+}
+html body #nk-removal-title::after{content:'';flex:none;width:16px;height:16px;background:currentColor;mask:var(--nk-arrow);transform:rotate(180deg)}
+html body .nk-removal.above #nk-removal-title{order:1;border:0;border-top:1px solid var(--border)}
+html body .nk-removal.above #nk-removal-title::after{transform:none}
+html body #nk-removal-copy{min-height:0;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;white-space:pre-line;padding:14px 17px}
+.nk-removal-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;padding:0 12px 12px}
+html body .nk-removal-actions button.btn{flex:1 0 auto;max-width:100%;height:auto;min-height:36px;border-radius:11px;white-space:normal;line-height:1.28;padding:8px 12px;font-size:13px;font-weight:600}
+html body .nk-removal-actions button.btn--danger{background:var(--tone);border-color:transparent;color:var(--panel)}
+html body .nk-removal-actions button.btn--danger:is(:hover,:active){background:color-mix(in srgb,var(--tone) 82%,var(--ink))}
+html body .nk-removal-actions button:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+@media(pointer:coarse){html body .nk-removal-actions button.btn,html body #nk-removal-title{min-height:44px}}
+@media(forced-colors:active){
+ html body dialog.nk-removal{border:1px solid CanvasText;backdrop-filter:none}
+ html body #nk-removal-title::after{background:ButtonText;forced-color-adjust:none}
+ html body .nk-removal-actions button.btn{border:1px solid ButtonText}
+}
+
+/* Keep help attached to its section, outside the value/count column. */
+#erTabInsp .insp-title:has(.nk-insp-name){justify-content:flex-start;gap:8px}
+#erTabInsp .nk-insp-name~:is(.hint,.badge){margin-inline-start:auto}
+#erTabInsp .nk-compact-section .insp-title{margin:0}
+html body #erTabInsp button.nk-advice-button{
+ display:inline-grid;place-items:center;position:relative;flex:none;width:22px;min-width:22px;height:22px;min-height:22px;
+ padding:0;border-radius:50%;border:1px solid var(--border-strong);color:var(--ink);background:var(--panel);
+ font:700 14px/1 var(--sans);box-shadow:none;letter-spacing:0
+}
+html body #erTabInsp button.nk-advice-button:is(:hover,:focus-visible,[aria-expanded=true]){
+ background:var(--accent-soft);color:var(--accent);border-color:currentColor
+}
+@media(pointer:coarse){html body #erTabInsp button.nk-advice-button{width:36px;height:36px}}
+html body .nk-inspector-help{
+ box-sizing:border-box;position:fixed;inset:auto;margin:0;width:min(280px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
+ overflow:auto;overscroll-behavior:contain;z-index:2100;color:var(--ink);background:var(--nk-menu-glass,var(--panel));
+ border:1px solid var(--glass-edge);box-shadow:var(--nk-menu-shadow);border-radius:16px;padding:13px 16px;
+ font:500 14px/1.5 var(--sans,system-ui)
+}
+.nk-inspector-help p{margin:0;text-wrap:pretty}
+.nk-inspector-help p+p{margin-top:8px}
+.nk-inspector-help{-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft)}
+@media(forced-colors:active){html body .nk-inspector-help{background:Canvas;border-color:CanvasText}}
+
+/* The sheet grows upwards from the cookie button. Keep the rest of the page clickable. */
+.nk-cookie{
+ position:fixed;z-index:1140;left:max(16px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));
+ width:min(366px,calc(100vw - 32px));pointer-events:none;
+ font:500 14px/1.45 "Space Grotesk",var(--sans,system-ui);color:var(--ink,#191820)
+}
+.nk-cookie-sheet{
+ position:relative;overflow:hidden;border-radius:22px;background:var(--glass-sheet,var(--panel,#fff));
+ -webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);
+ clip-path:inset(calc(100% - 44px) calc(100% - 136px) 0 0 round 22px);
+ box-shadow:inset 0 0 0 1px var(--border,#dedee6)
+}
+.nk-cookie[data-open] .nk-cookie-sheet{clip-path:inset(0 round 22px);pointer-events:auto}
+/* The same control travels with the top edge of the opening sheet. */
+/* Move copy and controls together, including during a reversal. */
+.nk-cookie-track{padding-top:7px;transform:translateY(calc(100% - 51px));container-type:inline-size}
+.nk-cookie[data-open] .nk-cookie-track{transform:translateY(0)}
+html body .nk-cookie button{
+ font:600 14px/1.25 "Space Grotesk",var(--sans,system-ui);color:inherit;min-height:42px;padding:8px;cursor:pointer;
+ border:1px solid var(--border-strong,#cbcbd4);border-radius:24px;background:transparent;box-shadow:none
+}
+html body .nk-cookie .nk-cookie-toggle{
+ display:flex;align-items:center;gap:10px;width:136px;height:44px;
+ padding:0 18px;margin:0 0 3px;position:relative;box-sizing:border-box;pointer-events:auto;border:0;background:transparent
+}
+html body .nk-cookie[data-open] .nk-cookie-toggle{width:100%;border-radius:16px}
+.nk-cookie-toggle svg{color:var(--accent,#6239ca);flex:none}
+.nk-cookie-toggle strong{position:absolute;left:48px;white-space:nowrap;opacity:0;transform:translateY(7px);
+ font:650 18px/1.2 "Space Grotesk",var(--sans,system-ui);letter-spacing:-.03em}
+.nk-cookie-toggle i{
+ display:grid;place-items:center;position:absolute;left:99px;width:30px;height:30px;border-radius:50%
+}
+.nk-cookie-toggle i::before{content:"";width:7px;height:7px;border:solid currentColor;border-width:1.6px 1.6px 0 0;transform:translateY(2px) rotate(-45deg)}
+.nk-cookie[data-open] i{transform:translateX(calc(100cqw - 141px)) rotate(180deg);background:var(--surface-2,#f2f1f6)}
+.nk-cookie[data-open] strong{opacity:1;transform:none}
+.nk-cookie[data-open] .nk-cookie-toggle span{opacity:0;transform:translateY(-5px)}
+.nk-cookie-toggle:is(:focus-visible,:hover) i{color:var(--accent);background:var(--accent-soft)}
+#nk-cookie-options{
+ max-height:calc(100dvh - 94px);overflow:auto;overscroll-behavior:contain;padding:0 18px 18px;box-sizing:border-box
+}
+#nk-cookie-options p{font:inherit;margin:0;text-wrap:pretty;color:inherit;line-height:1.55}
+#nk-cookie-options p+p{font-size:13px;margin-top:4px;color:var(--muted)}
+.nk-cookie-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:17px}
+#nk-cookie-options[inert] p,#nk-cookie-options[inert] .nk-cookie-actions{opacity:0;transform:translateY(10px)}
+html body .nk-cookie-actions button[aria-pressed=true]{
+ color:var(--accent,#6239ca);background:var(--accent-soft,#f1ebff);border-color:currentColor
+}
+@media(hover:hover) and (pointer:fine){
+ html body .nk-cookie-actions button:hover{background:var(--surface-2,#f2f1f6);border-color:currentColor}
+}
+html body .nk-cookie button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+.nk-cookie[data-saved]{opacity:0;transform:translateY(5px)}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+ html:not([data-room-static],[data-nk-economy],[data-nk-motion=off],[data-nk-motion=reduced]) .nk-cookie[data-motion]{
+  --duration:calc(215ms * var(--cookie-rate));--ease:cubic-bezier(.36,0,.24,1);
+  transition:opacity calc(120ms * var(--cookie-rate)) ease var(--duration),transform calc(120ms * var(--cookie-rate)) ease var(--duration)
+ }
+ html:not([data-room-static],[data-nk-economy],[data-nk-motion=off],[data-nk-motion=reduced]) .nk-cookie[data-motion][data-open]{
+  --duration:calc(310ms * var(--cookie-rate));--ease:cubic-bezier(.2,.76,.22,1)
+ }
+ .nk-cookie[data-motion] .nk-cookie-sheet{transition:clip-path var(--duration) var(--ease)}
+ .nk-cookie[data-motion] :is(.nk-cookie-track,i,span,strong,p,.nk-cookie-actions){
+  transition:transform var(--duration) var(--ease),opacity calc(var(--duration) * .44)
+ }
+ .nk-cookie[data-open] :is(strong,p){transition-delay:calc(var(--duration) * .22)}
+ .nk-cookie[data-open] .nk-cookie-actions{transition-delay:calc(var(--duration) * .32)}
+ .nk-cookie:not([data-open]) .nk-cookie-toggle span{transition-delay:calc(var(--duration) * .47)}
+}
+@media(forced-colors:active){
+ .nk-cookie{filter:none}
+ .nk-cookie-sheet{outline:1px solid CanvasText;outline-offset:-1px}
+ html body .nk-cookie button[aria-pressed=true]{border:2px solid Highlight}
+}
+
+/* Layout actions share a single sheet in all four tools. */
+html[data-theme] body .tool dialog.nk-layout-menu[open]{
+ width:min(340px,calc(100vw - 32px));padding:10px!important;box-sizing:border-box;
+ border-radius:21px!important;text-align:start;overflow-y:auto
+}
+.nk-layout-header{display:flex;align-items:center;justify-content:space-between;padding:1px 3px 8px 12px}
+.nk-layout-header strong{font:650 16px/1.35 var(--sans);letter-spacing:-.02em}
+html[data-theme] body .tool dialog.nk-layout-menu [data-dock]{
+ display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;margin:0;
+ min-height:42px;padding:8px 12px;box-sizing:border-box;text-align:start;font:550 14px/1.4 var(--sans);
+ border:0!important;border-radius:12px!important;background:transparent!important;box-shadow:none!important;
+ color:var(--ink)!important
+}
+html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=close]{
+ justify-content:center;padding:0;width:34px;min-height:34px;border-radius:50%!important;
+ background:var(--surface-2)!important
+}
+.nk-layout-menu [data-dock] svg{
+ flex:none;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;
+ stroke-linecap:round;stroke-linejoin:round;color:var(--ink-2,var(--ink))
+}
+.nk-layout-menu [data-dock=performance]{position:relative;margin-top:12px!important}
+.nk-layout-menu [data-dock=performance]::before{
+ content:'';position:absolute;inset:-6px 12px auto;height:1px;background:var(--border)
+}
+.nk-layout-menu [data-dock][aria-pressed=true]::after{
+ content:'';margin-inline-start:auto;width:17px;height:17px;background:currentColor;mask:var(--nk-tick)
+}
+html[data-theme] body .tool dialog.nk-layout-menu [data-dock]:is(:hover,:focus-visible,[aria-pressed=true]),
+html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=close]:is(:hover,:focus-visible){
+ color:var(--accent)!important;background:var(--accent-soft)!important
+}
+.nk-layout-menu [data-dock]:is(:hover,:focus-visible,[aria-pressed=true]) svg{color:inherit}
+@media(forced-colors:active){
+ .nk-layout-menu [data-dock][aria-pressed=true]::after{background:Highlight;forced-color-adjust:none}
 }

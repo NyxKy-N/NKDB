@@ -1,4 +1,6 @@
+import {confirmRemoval} from './removal'
 import {connectionOptions,type SyncPrefs} from './recovery-policy'
+import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
 import {boundedBody} from './response-body'
 import {problem,type createRecoveryMerge} from './recovery-merge'
@@ -69,7 +71,7 @@ export function createCloud(env:CloudEnvironment){
   const {WS,DDB,t,section,bytes,b64,restore,fingerprint,bind,stopSync,strong,mergeProject,
     lock,privateSlot,slot,saveTag,showSync,pendingText,channel,sync,list}=env
   return function cloud(main:HTMLElement){
-    const {field,button,body,box}=section(main,t('Add cloud','Aggiungi cloud','添加云盘'));
+    const {field,button,body,box}=section(main.querySelector<HTMLElement>('.nk-connections')||main,t('Add cloud','Aggiungi cloud','添加云盘'));
     const hint=document.createElement('p');
     hint.textContent=t(
       'Nextcloud, ownCloud or WebDAV. HTTPS recommended. HTTP only on trusted networks. Enable CORS for cross-origin access. HTTPS pages may block HTTP.',
@@ -107,9 +109,9 @@ export function createCloud(env:CloudEnvironment){
       if(!user.value||!pw.value)throw Error();
       const target = new URL(base()+path);
       if (target.protocol === 'http:' && approved !== target.origin) {
-        if (!confirm(t('HTTP sends the app password and project without encryption. Continue only on a trusted network.',
+        if (!(await confirmAction(t, t('HTTP sends the app password and project without encryption. Continue only on a trusted network.',
           'HTTP trasmette password per app e progetto in chiaro. Continua solo su una rete fidata.',
-          'HTTP 会明文发送应用密码和项目。仅在可信网络继续。') + '\n' + target.origin))
+          'HTTP 会明文发送应用密码和项目。仅在可信网络继续。') + '\n' + target.origin)))
           throw Object.assign(Error(), {cancelled:true});
         approved = target.origin;
       }
@@ -155,7 +157,7 @@ export function createCloud(env:CloudEnvironment){
               t('Apply this cloud file to the current project? A local recovery version will be saved.',
               'Applicare il file cloud al progetto? Verrà salvata una versione di recupero.',
               '将此云端文件应用到当前项目？替换前会生成本地恢复版本。')
-            if(!confirm(action+'\n'+WS.current().name+' · '+start+file+'\n'+keep))return;
+            if(!(await confirmAction(t, action+'\n'+WS.current().name+' · '+start+file+'\n'+keep)))return;
             const auth='Basic '+b64(bytes(user.value+':'+pw.value));
             dispatchEvent(new Event('nkdb:flush'));
             await WS.saveLocal?.()
@@ -177,8 +179,9 @@ export function createCloud(env:CloudEnvironment){
       WS.set('davProfiles',profiles);refresh();chooser.value=id;
     });
     button(t('Forget profile','Dimentica profilo','移除配置'),async()=>{
-      if(!chooser.value) return
-      profiles=profiles.filter(x=>x.id!==chooser.value);WS.set('davProfiles',profiles);refresh();chooseProfile();
+      const selected=chooser.value
+      if(!selected||!await confirmRemoval(t,t('Forget this profile?','Rimuovere questo profilo?','移除此配置？')+' '+chooser.selectedOptions[0].textContent)||chooser.value!==selected)return
+      profiles=profiles.filter(x=>x.id!==selected);WS.set('davProfiles',profiles);refresh();chooseProfile();
     });
     button(t('Create folder','Crea cartella','创建文件夹'),async()=>{if(!folder.value.trim())throw Error();await request('MKCOL')});
     button(t('Upload new copy','Carica una copia','上传新副本'),async()=>{
@@ -198,8 +201,13 @@ export function createCloud(env:CloudEnvironment){
     const statusBar=document.createElement('div')
     statusBar.className='ws-row'
     connected.append(statusBar)
+    const badge=document.createElement('small')
+    box.querySelector('summary')!.append(badge)
     function refreshControls(){
       const job=env.binding
+      const bound=!!job&&!job.private
+      badge.textContent=bound?t('Linked','Collegato','已关联'):t('Not linked','Non collegato','未关联')
+      badge.toggleAttribute('data-linked',bound)
       connected.hidden=!job
       if(!job)return
       settings.policy.value=job.policy||'smart'
@@ -217,7 +225,7 @@ export function createCloud(env:CloudEnvironment){
       return env.binding?.message
     },statusBar)
     button(t('Stop sync','Ferma sincronizzazione','停止同步'),async()=>{
-      if(!confirm(t('Save locally and disconnect? Both copies will be kept.','Salvare e scollegare? Le due copie verranno mantenute.','保存到本地并断开？本地和云端副本均会保留。')))return
+      if(!(await confirmAction(t, t('Save locally and disconnect? Both copies will be kept.','Salvare e scollegare? Le due copie verranno mantenute.','保存到本地并断开？本地和云端副本均会保留。'))))return
       await WS.saveLocal()
       await stopSync()
       refreshControls()
@@ -331,7 +339,9 @@ export function createCloud(env:CloudEnvironment){
               job.blocked=false;job.pending=true;showSync(pendingText());
               channel?.postMessage('changed');choices.remove()
             });
+            const sender=document.activeElement?.closest('button')
             await env.saveAndUpload()
+            if(sender?.isConnected)sender.dispatchEvent(new Event('nk:download',{bubbles:true}))
           },group);
         }
       }
@@ -339,7 +349,7 @@ export function createCloud(env:CloudEnvironment){
         ['pull',t('Replace local project','Sostituisci progetto locale','替换本机项目')],
         ['push',t('Replace cloud file','Sostituisci file cloud','替换云端文件')]] as const){
         button(question,async()=>{
-          if(env.held?.()||env.binding!==job||!confirm(question+'? '+job.name))return;
+          if(env.held?.()||env.binding!==job||!(await confirmAction(t, question+'? '+job.name)))return;
           dispatchEvent(new Event('nkdb:flush'));
           const base=await fingerprint(await WS.syncSnapshot());
           // A conflict resolution changes the revision, not the authorization.
@@ -366,6 +376,11 @@ export function createCloud(env:CloudEnvironment){
     const access=document.createElement('details');
     const summary=document.createElement('summary');
     summary.textContent=t('Access on this device','Accessi su questo dispositivo','此设备的授权');
+    const count=document.createElement('small')
+    const refreshCount=()=>{count.textContent=String(list().filter(p=>WS.json('dav-active-'+p.id,false)).length)}
+    summary.append(count)
+    refreshCount()
+    state.addEventListener('nkdb:sync-status',refreshCount)
     const rows=document.createElement('div');
     access.append(summary,rows);box.after(access);
     access.ontoggle=()=>{
@@ -376,7 +391,7 @@ export function createCloud(env:CloudEnvironment){
         btn.className='btn';
         btn.textContent=t('Disconnect','Disconnetti','断开授权')+' · '+project.name;
         btn.onclick=async()=>{
-          if(!confirm(btn.textContent+'?'))return;
+          if(!(await confirmAction(t, btn.textContent+'?')))return;
           try{
             if(project.id===WS.id)await stopSync();
             else{

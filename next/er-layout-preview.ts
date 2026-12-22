@@ -1,3 +1,25 @@
+import {scrub,approach} from './scrub'
+// Include nested edits as well as coordinates, without allocating a serialized model.
+function fingerprint(model:unknown){
+  let a=2166136261,b=0
+  function feed(s:string){
+    a=Math.imul(a^s.length,16777619)
+    for(let i=0;i<s.length;i++){
+      a=Math.imul(a^s.charCodeAt(i),16777619)
+      b=Math.imul(b,31)+a|0
+    }
+  }
+  function visit(o:unknown){
+    if(o&&typeof o==='object'){
+      feed(Array.isArray(o)?'[':'{')
+      for(const key in o)if(Object.hasOwn(o,key)){feed(key);visit((o as Record<string,unknown>)[key])}
+      feed('}')
+    }else{feed(typeof o);feed(String(o))}
+  }
+  visit(model)
+  return a+':'+b
+}
+import {showDialog,closeDialog} from './dialog-motion'
 import {currentProfile} from './performance-profile'
 import type {Geometry,Model,Translate} from './er-types'
 import {arrange} from './er-layout'
@@ -34,8 +56,13 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     range.setAttribute('aria-valuetext',percent.textContent)
   }
   showSpacing()
-  range.oninput=showSpacing
+  range.oninput=()=>{
+    showSpacing();ok.disabled=true
+    clearTimeout(timer)
+    if(model.entities.length+model.relationships.length<220)timer=window.setTimeout(calculate,80)
+  }
   label.append(percent)
+  scrub(percent,range)
   summary.setAttribute('role','status')
   summary.id='nk-layout-status'
   dialog.setAttribute('aria-describedby',summary.id)
@@ -48,10 +75,13 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   dialog.append(header,controls,sheet,actions)
   document.body.append(dialog)
   let worker:Worker|undefined,proposal:Position[]=[]
-  const signature=JSON.stringify(model)
-  let frame=0
+  const signature=fingerprint(model)
+  let stopMotion:((settle?:boolean)=>void)|undefined
+  let camera:{x:number,y:number,scale:number}|undefined
+  let displayed=new Map<string,{x:number,y:number}>()
+  let timer=0
   let watchdog=0
-  function stop(){clearTimeout(watchdog);cancelAnimationFrame(frame);frame=0;worker?.terminate();worker=undefined}
+  function stop(){clearTimeout(watchdog);clearTimeout(timer);stopMotion?.(false);stopMotion=undefined;worker?.terminate();worker=undefined}
   function draw(rows:Position[]){
     proposal=rows
     const map=new Map(rows.map(n=>[n.id,n]))
@@ -63,22 +93,25 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     const bounds=nodes.map(n=>({...geo[n.id],x:map.get(n.id)?.x??n.x,y:map.get(n.id)?.y??n.y,id:n.id}))
     let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity
     for(const n of bounds){x1=Math.min(x1,n.x);y1=Math.min(y1,n.y);x2=Math.max(x2,n.x+n.w);y2=Math.max(y2,n.y+n.h)}
-    const scale=Math.min(900/(x2-x1),460/(y2-y1))
+    const goal={x:(x1+x2)/2,y:(y1+y2)/2,scale:Math.min(900/(x2-x1),460/(y2-y1))}
+    if(!Number.isFinite(goal.scale)||!nodes.length)return
+    const origin=camera||goal
+    const start=bounds.map((n,i)=>displayed.get(n.id)||nodes[i])
+    displayed=new Map(bounds.map(n=>[n.id,n]))
     const motion=window.nkMotion
-    const ms=motion?.enabled('layout')&&nodes.length<220?motion.ms(420):0
-    const start=performance.now()
     const style=getComputedStyle(dialog),accent=style.getPropertyValue('--accent')||style.color
     const ink=style.color
-    const tick=(now:number)=>{
-    const remaining=ms&&now-start<ms&&motion?.enabled('layout')?(1-Math.max(0,now-start)/ms)**3:0
+    const tick=(progress:number)=>{
+    const remaining=1-approach(progress)
+    const scale=goal.scale+(origin.scale-goal.scale)*remaining
+    camera={scale,x:goal.x+(origin.x-goal.x)*remaining,y:goal.y+(origin.y-goal.y)*remaining}
     for(let i=0;i<bounds.length;i++){
-      const n=bounds[i],source=nodes[i],target=map.get(n.id)
-      if(!target)continue
+      const n=bounds[i],source=start[i],target=map.get(n.id)||nodes[i]
       n.x=target.x+(source.x-target.x)*remaining
       n.y=target.y+(source.y-target.y)*remaining
     }
     ctx.resetTransform();ctx.clearRect(0,0,940,500)
-    ctx.translate(470,250);ctx.scale(scale,scale);ctx.translate(-(x1+x2)/2,-(y1+y2)/2)
+    ctx.translate(470,250);ctx.scale(scale,scale);ctx.translate(-camera.x,-camera.y)
     const byId=new Map(bounds.map(n=>[n.id,n]))
     ctx.strokeStyle=ink;ctx.globalAlpha=.5;ctx.lineWidth=2/scale
     ctx.beginPath()
@@ -103,9 +136,9 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
         ctx.beginPath();ctx.roundRect(n.x,n.y,w,h,Math.min(w/6,h/5));ctx.fill()
       }else ctx.fillRect(n.x,n.y,w,h)
     }
-    if(remaining&&dialog.open)frame=requestAnimationFrame(tick)
     }
-    tick(start)
+    if(nodes.length<220&&motion?.enabled('shared')&&motion.enabled('layout'))stopMotion=motion.tween('layout',330,tick,true)
+    else tick(1)
   }
   function calculate(){
     stop();showSpacing();ok.disabled=true;summary.textContent=t('Calculating…','Calcolo…','计算中…')
@@ -137,19 +170,19 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     }catch{fallback()}
   }
   mode.onchange=range.onchange=only.onchange=calculate
-  cancel.onclick=()=>dialog.close()
-  const abort=()=>dialog.close()
+  cancel.onclick=()=>closeDialog(dialog)
+  const abort=()=>closeDialog(dialog)
   signal.addEventListener('abort',abort,{once:true})
   dialog.onclose=()=>{stop();signal.removeEventListener('abort',abort);dialog.remove()}
   ok.onclick=()=>{
     if(!proposal.length||ok.disabled||signal.aborted)return
-    if(current()!==model||JSON.stringify(model)!==signature){
+    if(current()!==model||fingerprint(model)!==signature){
       ok.disabled=true;summary.textContent=t('Model changed. Reopen the preview.','Modello modificato. Riapri l’anteprima.','模型已更改，请重新预览。')
       return
     }
     const nodes=new Map([...model.entities,...model.relationships].map(n=>[n.id,n]))
     for(const p of proposal){const n=nodes.get(p.id)!;n.x=p.x;n.y=p.y}
-    dialog.close();apply()
+    closeDialog(dialog);apply()
   }
-  dialog.showModal();calculate()
+  showDialog(dialog);calculate()
 }

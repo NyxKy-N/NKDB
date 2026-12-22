@@ -4,8 +4,10 @@
   --glass-edge:var(--border,#dedee9);
   --glass-float:var(--glass-base);
   --glass-nav:var(--glass-base);
+  --glass-pill:var(--surface-2,var(--glass-base));
   --glass-sheet:var(--glass-base);
   --glass-chip:var(--glass-base);
+  --glass-menu:var(--glass-base);
   --glass-soft:none;
   --glass-blur:none;
   --glass-line:inset 0 0 0 1px var(--glass-edge);
@@ -14,13 +16,15 @@
 @supports (background:color-mix(in srgb,white,transparent)) and ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
   @media screen and (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
     html:not(.ws-contrast,[data-nk-economy],[data-nk-motion="reduced"]) {
-      --glass-nav:color-mix(in srgb,var(--glass-base) 76%,transparent);
-      --glass-float:color-mix(in srgb,var(--glass-base) 84%,transparent);
-      --glass-sheet:color-mix(in srgb,var(--glass-base) 92%,transparent);
-      --glass-chip:color-mix(in srgb,var(--glass-base) 87%,transparent);
+      --glass-pill:color-mix(in srgb,var(--surface-2,var(--glass-base)) 74%,transparent);
+      --glass-nav:color-mix(in srgb,var(--glass-base) 72%,transparent);
+      --glass-float:color-mix(in srgb,var(--glass-base) 80%,transparent);
+      --glass-sheet:color-mix(in srgb,var(--glass-base) 88%,transparent);
+      --glass-chip:color-mix(in srgb,var(--glass-base) 83%,transparent);
+      --glass-menu:color-mix(in srgb,var(--glass-base) 86%,transparent);
       --glass-edge:color-mix(in srgb,var(--border,#d6d3e2) 72%,transparent);
       --glass-line:inset 0 1px 0 rgb(255 255 255 / 27%);
-      --glass-soft:saturate(127%) blur(10px);
+      --glass-soft:saturate(135%) blur(14px);
       --glass-blur:saturate(146%) blur(21px);
     }
   }
@@ -29,7 +33,7 @@ body>header:not(.app-header),html[data-theme] body .app-header {
   --pane:var(--glass-nav);--lift:0 5px 24px -8px #2a1e4a1f
 }
 html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill {
-  background:var(--surface-2)!important;box-shadow:inset 0 0 0 1px var(--glass-edge)!important;
+  background:var(--glass-pill)!important;box-shadow:inset 0 0 0 1px var(--glass-edge)!important;
   border:0!important;border-radius:999px;height:42px;padding:4px 6px;gap:1px;box-sizing:border-box;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important
 }
@@ -43,17 +47,18 @@ html[data-theme] body .app-header .dd-lang {
   background:transparent!important;box-shadow:none!important;border-color:transparent!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important
 }
-html body :is(.modal,.ws-dialog,.collab-panel,.nk-room-preview,#nk-welcome[open],.nk-workspace-tour){
+html body :is(.modal,.ws-dialog,.collab-panel,.nk-room-preview,:where(#nk-welcome)[open],.nk-workspace-tour,.nk-lightbox,.nk-floating,.nk-tour){
   --pane:var(--glass-sheet);--frost:var(--glass-soft)
 }
-html body :is(.zoom-chip,.side-toggle,.nk-map,.nk-perf,.canvas-legend,.board-status,.toast,.er-link-toast,[role=tooltip]){
+html body :is(.zoom-chip,.side-toggle,.nk-map,.nk-perf,.nk-perf-exit,.canvas-legend,.board-status,.toast,.er-link-toast,[role=tooltip]){
   --pane:var(--glass-chip);--frost:var(--glass-soft);--lift:0 4px 16px -4px #2115392b
 }
 html[data-theme] body .tool .tool-canvas :is(.zoom-chip,.canvas-legend,.nk-map,.side-toggle,.board-status),
 html[data-theme] body .app-header .dd-menu-panel,html body #toastHost .toast,
+html[data-theme] body:not([data-route=home]) :is(dialog[open],.modal,.nk-floating,.nk-tour,.nk-info-bar,.m-quick,.nk-key-hud,.nk-workspace-tour,.nk-perf,.nk-perf-exit,.nk-room-preview),
 html body:not([data-route=home]) :is(.app-header,.modal,.ws-dialog,.collab-panel,.nk-room-preview,
   .nk-workspace-tour,.dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,
-  .nk-layout-menu,.nk-export-options,.edge-menu,.er-edge-menu,.nk-perf,.er-link-toast,[role=tooltip]),
+  .nk-layout-menu,.nk-export-options,.nk-project-options,.edge-menu,.er-edge-menu,.nk-perf,.er-link-toast,[role=tooltip]),
 html body #nk-welcome[open],html body>header:not(.app-header),body #effects>:is(div,label) {
   background:var(--pane,var(--glass-float))!important;
   border-color:var(--glass-edge)!important;
@@ -61,8 +66,32 @@ html body #nk-welcome[open],html body>header:not(.app-header),body #effects>:is(
   -webkit-backdrop-filter:var(--frost,var(--glass-blur))!important;
   backdrop-filter:var(--frost,var(--glass-blur))!important
 }
-html body :is(.dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,.nk-layout-menu,.nk-export-options,.edge-menu,.er-edge-menu){
-  --pane:var(--glass-float);--lift:var(--glass-shadow);--frost:var(--glass-blur)
+html body :is(.dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,.nk-layout-menu,.nk-export-options,.nk-project-options,.edge-menu,.er-edge-menu,.nk-removal){
+  --pane:var(--glass-menu);--lift:var(--glass-shadow);--frost:var(--glass-soft)
+}
+/* Blur the surface once. The dim layer below each dialog stays cheap. */
+html[data-theme] body:not([data-route=home]) dialog:is(.ws-dialog,.collab-panel,.nk-lightbox)::backdrop{
+  -webkit-backdrop-filter:none;backdrop-filter:none;background:rgb(21 20 42 / 25%)
+}
+html[data-theme=dark] body:not([data-route=home]) dialog:is(.ws-dialog,.collab-panel,.nk-lightbox)::backdrop{
+  background:rgb(4 5 12 / 52%)
+}
+/* Legacy .btn paints a second glass tile inside each floating surface. */
+html[data-theme] body :is(dialog,.modal,.collab-panel,.nk-floating,.nk-fly,.dd-menu-panel,.node-menu,.er-menu,.edge-menu,.cpk-pop,.tr-chip-menu,.chip-menu,.nk-workspace-tour,.nk-perf,.nk-perf-exit,.m-quick,.zoom-chip) .btn{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important
+}
+html[data-theme] body:not([data-route=home]) .modal .settings-panel{
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important
+}
+html[data-theme] body:not([data-route=home]) .nk-dock:is(.sheet-dragging,.lb-resizing) .nk-floating,
+html[data-theme] body:not([data-route=home]) .nk-dock .nk-floating:has(.nk-grab:active){
+  --pane:var(--glass-base);--frost:none
+}
+@media(max-width:1024px){
+  html[data-theme] body:not([data-route=home]) .nk-dock:not(.sheet-dragging,.lb-resizing)>:is(.tool-left,.tool-right,.tr-src):not([inert]){
+    background:var(--glass-sheet)!important;
+    -webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft)
+  }
 }
 html body #toastHost .toast,html body .er-link-toast,html body [role=tooltip]{color:var(--ink)!important}
 html body #toastHost .toast--err{border-inline-start:3px solid var(--danger)!important}
@@ -74,7 +103,7 @@ html[data-theme] body .tool :is(.dd-file-pop,.nk-layout-menu,.node-menu,.er-menu
 html body :is(.modal-backdrop,.dd-menu-bd,.modal .settings-panel,.ws-dialog .ws-dialog,.canvas-tools:has(.zoom-chip)){
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important
 }
-html body .canvas-tools:has(.zoom-chip),html body .modal .settings-panel {
+html body .canvas-tools:has(.zoom-chip) {
   background:transparent!important;box-shadow:none!important;border-color:transparent!important
 }
 html[data-room-static="1"] body .tool-canvas :is(.nk-map,.zoom-chip,.canvas-legend,.side-toggle),

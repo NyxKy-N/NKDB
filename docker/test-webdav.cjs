@@ -23,6 +23,33 @@ const dav = http.createServer(async (req, res) => {
     return res.writeHead(201).end();
   }
   if (!exists) return res.writeHead(409).end();
+  if (name === 'racing.json' && req.method === 'GET') {
+    return res.writeHead(200, {ETag:'W/"v1-gzip"'}).end(req.headers['if-match'] ? project.replace('test','new') : project);
+  }
+  if (name === 'racing.json' && req.method === 'PROPFIND') {
+    return res.writeHead(207).end('<multistatus xmlns="DAV:"><response><propstat><prop><getetag>"v2"</getetag></prop></propstat></response></multistatus>');
+  }
+  if (name === 'weak_nkdbi.json') {
+    const rawTag = '"v' + (versions.get(name) || 0) + '"';
+    if (req.method === 'GET') {
+      return items.has(name)
+        ? res.writeHead(200, { ETag: 'W/' + rawTag.slice(0, -1) + '-gzip"' }).end(items.get(name))
+        : res.writeHead(404).end();
+    }
+    if (req.method === 'PROPFIND') {
+      assert.equal(req.headers.depth, '0');
+      return res.writeHead(207).end('<d:multistatus xmlns:d="DAV:"><d:response><d:href>' + davPath + name + '</d:href><d:propstat><d:prop><d:getetag>' + rawTag + '</d:getetag></d:prop></d:propstat></d:response></d:multistatus>');
+    }
+    if (req.method === 'PUT') {
+      if ((req.headers['if-none-match'] === '*' && items.has(name)) ||
+          (req.headers['if-match'] && req.headers['if-match'] !== rawTag)) return res.writeHead(412).end();
+      let body = '';
+      for await (const chunk of req.setEncoding('utf8')) body += chunk;
+      items.set(name, body);
+      versions.set(name, (versions.get(name) || 0) + 1);
+      return res.writeHead(204, { ETag: 'W/"v' + versions.get(name) + '"' }).end();
+    }
+  }
   if (req.method === 'PROPFIND') {
     assert.equal(req.headers.depth, '1');
     const names = [...items.keys(), 'ignore.txt', 'sub/bad.json', 'test%2Fbad.json'];
@@ -160,6 +187,20 @@ async function run() {
   assert.equal((await request('sample','PUT',project,{'If-Match':'"v1"'})).status,201);
   assert.equal((await request('sample','PUT',project,{'If-None-Match':'*'})).status,412);
   assert.equal((await request('missing','POST',project,{'If-None-Match':'*'})).headers.get('etag'),'"v1"');
+  // Nextcloud/proxy weak + gzip ETag handling on shared index updates
+  assert.equal((await request('racing')).status, 412);
+  assert.equal((await request('sample','PUT',project,{'If-Match':'W/"v2"'})).status,412);
+  const weakCreate = await request('weak_nkdbi','POST',project,{'If-None-Match':'*'});
+  assert.equal(weakCreate.status, 201);
+  assert.equal(weakCreate.headers.get('etag'), '"v1"');
+  const weakGet = await request('weak_nkdbi');
+  assert.equal(weakGet.status, 200);
+  assert.equal(weakGet.headers.get('etag'), '"v1"');
+  const weakUpdate = await request('weak_nkdbi','POST',project,{'If-Match': weakGet.headers.get('etag')});
+  assert.equal(weakUpdate.status, 201);
+  assert.equal(weakUpdate.headers.get('etag'), '"v2"');
+  const weakBadMatch = await request('weak_nkdbi','POST',project,{'If-Match': '"v1"'});
+  assert.equal(weakBadMatch.status, 412);
   for (const id of ['redirect','invalid','denied']) {
     const err = await request(id);
     assert.equal(err.status,502);

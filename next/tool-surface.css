@@ -69,7 +69,7 @@ html[data-nk-motion] .check-list .cgo:hover{color:var(--accent);border-color:cur
 }
 @media print{.nk-paper-grid,.nk-paper-actions{display:none!important}}
 
-.nk-action-mark{position:fixed;pointer-events:none;height:2px;z-index:90;background:var(--accent);border-radius:8px;opacity:.82}
+.nk-action-mark{position:fixed;pointer-events:none;z-index:90;background:var(--accent);opacity:.075}
 html:not([data-nk-hover]) .nk-action-mark,html:not([data-nk-details]) .nk-action-mark{display:none}
 @media print{.nk-action-mark{display:none}}
 @media (prefers-reduced-transparency:reduce){
@@ -90,14 +90,14 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
   html[data-nk-details] #cloud-state[aria-busy=true]::before{animation:nk-cloud-activity 950ms linear infinite}
 }
 @keyframes nk-cloud-activity{to{transform:rotate(360deg)}}
-.nk-perf{position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;contain:layout paint;border:1px solid var(--border-strong);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:var(--nk-group-gap);font:500 var(--nk-ui-small)/1.5 var(--sans,system-ui)}
+:is(.nk-perf,.nk-perf-exit){position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;overscroll-behavior:contain;contain:layout paint;border:1px solid var(--border-strong);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:var(--nk-group-gap);font:500 var(--nk-ui-small)/1.5 var(--sans,system-ui)}
 .nk-perf-left{right:auto;left:16px}
-.nk-perf header{display:flex;flex-wrap:wrap;align-items:center;gap:var(--nk-control-gap);padding-bottom:10px;border-bottom:1px solid var(--line)}
-.nk-perf header strong{margin-right:auto;font-size:var(--nk-ui-heading)}
-.nk-perf dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:12px 0 0}
-.nk-perf dt{color:var(--ink-2)}
-.nk-perf dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
-@media print{.nk-perf{display:none!important}}
+:is(.nk-perf,.nk-perf-exit) header{display:flex;flex-wrap:wrap;align-items:center;gap:var(--nk-control-gap);padding-bottom:10px;border-bottom:1px solid var(--line)}
+:is(.nk-perf,.nk-perf-exit) header strong{margin-right:auto;font-size:var(--nk-ui-heading)}
+:is(.nk-perf,.nk-perf-exit) dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:12px 0 0}
+:is(.nk-perf,.nk-perf-exit) dt{color:var(--ink-2)}
+:is(.nk-perf,.nk-perf-exit) dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
+@media print{:is(.nk-perf,.nk-perf-exit){display:none!important}}
 @media screen {
   html[data-nk-motion] :is(.tool,.ws-shell,.ws-dialog,.workspace-prefs) :is(button,a[href],summary,select,input,textarea,[role="tab"],[role="menuitem"]):focus-visible {
     outline: 2px solid var(--ink);
@@ -143,7 +143,7 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
     transform:translateY(-50%) rotate(45deg);
   }
   .side-toggle[aria-expanded=false] .side-glyph::after {transform:translate(-3px,-50%) scaleX(-1) rotate(45deg)}
-  .side-toggle[aria-expanded=false] .side-glyph::before {width:2px;background:currentColor}
+  .side-toggle[aria-expanded=false] .side-glyph::before {transform:scaleX(.4);background:currentColor}
   .nk-dock:not(.nk-swapped) .st-right .side-glyph,.nk-swapped .st-left .side-glyph {transform:scaleX(-1)}
   html[data-theme] body .tool .tool-canvas .side-toggles .side-toggle:is([aria-expanded=false],:focus-visible,:active) {
     color:var(--accent)!important;
@@ -194,6 +194,10 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
 }
 @media screen and (prefers-reduced-motion:no-preference) {
   html:is([data-nk-motion=full],[data-nk-motion=balanced]):not([data-room-static="1"]) .side-glyph::before {
-    transition:width var(--nk-normal) var(--nk-ease),background-color var(--nk-quick);
+    transform-origin:left;transition:transform var(--nk-normal) var(--nk-ease),background-color var(--nk-quick);
   }
+}
+
+@media (forced-colors:none){
+ html[data-nk-hover] body .tool-bar [data-nk-marked]:hover:not(:active):not(.primary):not(.btn--primary){background-color:transparent!important}
 }

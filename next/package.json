@@ -1,6 +1,6 @@
 {
   "name": "nkdb-next",
-  "version": "4.0.2",
+  "version": "4.0.3",
   "description": "",
   "scripts": {
     "dev": "npm run build && vite preview --host localhost --port 5173 --strictPort",

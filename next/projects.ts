@@ -16,22 +16,29 @@ function tabs(host:HTMLElement,items:Project[],active:string,summary:string){
 }
 
 function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report:string,manual=false){
+  const folders=new Set(items.map(item=>item.folder).filter(Boolean))
   const card=(p:Project,i:number)=>{
     const cmd=(key:string,label:string)=>button(key+':'+p.id,label)
     const preview=p.preview?.slice(0,6)
-    const manage=h('details',{class:'ws-fold'},[
+    const pinned=t('Pinned','In evidenza','已置顶'),favorite=t('Favorite','Preferito','收藏')
+    const manage=h('details',{class:'ws-fold nk-manage'},[
       h('summary',t('Manage','Gestisci','管理')),
-      h('div',{class:'ws-row'},[
+      h('div',{class:'nk-card-group'},[
         cmd('tab',t('New tab','Nuova scheda','新标签页')),
-        cmd('pin',p.pinned?t('Unpin','Rimuovi fissaggio','取消置顶'):t('Pin','Fissa','置顶')),
+        h('button',{'data-do':'pin:'+p.id,'aria-pressed':!!p.pinned},p.pinned?t('Unpin','Sblocca','取消置顶'):t('Pin','Fissa','置顶')),
+        h('button',{'data-do':'star:'+p.id,'aria-label':favorite,title:favorite,'aria-pressed':!!p.star},p.star?'★':'☆')
+      ]),
+      h('div',{class:'nk-card-group'},[
+        cmd('rename',t('Rename','Rinomina','重命名')),
         cmd('details',t('Tags and description','Tag e descrizione','标签与描述')),
-        cmd('star',p.star?'★':'☆'),cmd('rename',t('Rename','Rinomina','重命名')),
         cmd('folder',t('Folder','Cartella','文件夹')),
-        !p.temporary?cmd('move',t('Move','Sposta','移动')):null,
-        p.id!==active?cmd('single',t('Export','Esporta','导出')):null,
+        !p.temporary?cmd('move',t('Move','Sposta','移动')):null
+      ]),
+      h('div',{class:'nk-card-group'},[
         p.id===active?cmd('snap',t('Name a version','Nomina versione','命名版本')):cmd('report',report),
-        cmd('diagnose',t('Check compatibility','Verifica compatibilità','兼容性检查')),
         cmd('duplicate',t('Duplicate','Duplica','复制')),
+        p.id!==active?cmd('single',t('Export','Esporta','导出')):null,
+        cmd('diagnose',t('Check compatibility','Verifica compatibilità','兼容性检查')),
         p.id===active?null:cmd('trash',t('Trash','Cestino','移入回收站'))
       ])
     ])
@@ -51,14 +58,17 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
           style:{cursor:'grab',padding:'6px',userSelect:'none',color:'var(--accent)'}},'⠿ '+(i+1)),
         step(-1,t('Move up','Sposta su','上移')),step(1,t('Move down','Sposta giù','下移'))
       ]):null,
-      h('div',{class:'ws-preview'},preview?.length?preview.map(n=>h('span',n)):[h('strong','ER')]),
+      h('div',{class:'ws-preview',draggable:!p.deleted&&!p.temporary&&folders.size>Number(folders.has(p.folder))},preview?.length?preview.map(n=>h('span',n)):[h('strong','ER')]),
       h('div',{class:'nk-card-meta'},[
-        h('small',p.temporary?t('Not yet saved','Non ancora salvato','尚未保存'):(p.folder?p.folder+' · ':'')+new Date(p.updated).toLocaleDateString()),
+        h('small',p.temporary?t('Not yet saved','Non ancora salvato','尚未保存'):[p.folder?h('span',{'data-folder-target':p.folder},p.folder):null,new Date(p.updated).toLocaleDateString()]),
+        p.pinned?h('small',{class:'nk-card-state'},pinned):null,
+        p.star?h('span',{class:'nk-card-state',title:favorite,'aria-label':favorite},'★'):null,
         p.deleted||p.temporary?null:h('input',{type:'checkbox',value:p.id,'data-pick':'','aria-label':t('Select','Seleziona','选择')+' '+p.name})
       ]),
-      h('h2',(p.pinned?'● ':'')+p.name),
-      p.tags?h('small',p.tags):null,p.description?h('p',p.description):null,
-      h('div',{class:'ws-row'},actions),
+      h('h2',{title:p.name},p.name),
+      p.tags?h('small',{class:'nk-card-tags'},p.tags.split(/[,，]/).map(s=>s.trim()).filter(Boolean).map(tag=>h('span',tag))):null,
+      p.description?h('p',p.description):null,
+      h('div',{class:p.deleted?'ws-row':'nk-card-actions'},actions),
       // The delegated toggle handler owns the asynchronous history body.
       p.deleted?null:h('details',{class:'ws-versions','data-project':p.id,key:'versions'},[
         h('summary',t('Save history','Cronologia salvataggi','保存历史')),h('div')

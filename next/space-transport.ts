@@ -1,4 +1,5 @@
 import {boundedBody} from './response-body'
+import {confirmAction} from './dialog-motion'
 import {problem} from './recovery-merge'
 import type {HistoryPolicy,Policy} from './recovery-policy'
 import type {Translate} from './projects'
@@ -12,7 +13,7 @@ const utf8=new TextEncoder()
 const keyFor=(uid:string)=>'nkdb:space-access:'+uid
 const aad=(b:Binding,url:string)=>utf8.encode(JSON.stringify([b.uid,b.provider,b.name,url]))
 const validId=(s:unknown):s is string=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s)
-export function credentials(input:Input,t:Translate):Credentials{
+export async function credentials(input:Input,t:Translate):Promise<Credentials>{
   const path=input.url.trim()
   if(!path||!input.password.trim()||!/^[-\w]{1,90}$/.test(input.name))throw problem(400)
   if(input.provider==='dav'&&!/^https?:\/\//i.test(path))throw problem(400)
@@ -20,9 +21,9 @@ export function credentials(input:Input,t:Translate):Credentials{
   if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw problem(400)
   if(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname)){
     if(location.protocol==='https:')throw problem(400)
-    if(!confirm(t('HTTP exposes credentials and projects. Continue only on a trusted network.',
+    if(!(await confirmAction(t, t('HTTP exposes credentials and projects. Continue only on a trusted network.',
       'HTTP espone credenziali e progetti. Continua solo su una rete fidata.',
-      'HTTP 会明文发送凭据和项目，仅在可信网络继续。')+'\n'+url.origin))throw problem(400)
+      'HTTP 会明文发送凭据和项目，仅在可信网络继续。')+'\n'+url.origin)))throw problem(400)
   }
   if(input.provider==='dav'&&(!input.user.trim()||input.user.includes(':')))throw problem(400)
   const auth=input.provider==='private'?'Bearer '+input.password.trim():

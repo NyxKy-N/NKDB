@@ -1,0 +1,70 @@
+#nk-save{position:relative;isolation:isolate}
+#nk-save .nk-save-result,.nk-ack{position:absolute;inset:0;display:flex!important;align-items:center;justify-content:center;gap:4px;pointer-events:none;white-space:nowrap;font-size:12px}
+#nk-save .nk-save-result{visibility:hidden}
+#nk-save:is([data-save-phase=saved],[data-save-phase=saving],[data-retry]) .nk-save-result{visibility:visible}
+#nk-save:is([data-save-phase=saved],[data-save-phase=saving],[data-retry])>span:first-child{visibility:hidden}
+#nk-save .nk-save-result svg,.nk-ack svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#nk-save .nk-save-result svg path:first-child,#nk-save[data-save-phase=saving] svg path:last-child,.nk-ack.compact span,#nk-save[data-retry] svg{display:none}
+#nk-save[data-save-phase=saving] svg path:first-child{display:block}
+#nk-save[data-retry]{background:var(--danger)!important;color:white!important}
+#nk-save[data-dirty]:after{content:'';position:absolute;top:3px;right:4px;width:5px;height:5px;border-radius:50%;background:white}
+
+#nk-save .nk-save-result span{font-size:11px}
+#nk-save:not(.nk-wide) .nk-save-result svg{width:13px;height:13px}
+#nk-save:not(.nk-wide) .nk-save-result span{display:none}
+#nk-save[data-retry] .nk-save-result span{display:inline}
+#nk-save.nk-wide .nk-save-result{gap:4px!important}
+#nk-save[data-save-phase=saved] .nk-save-result,#nk-save[data-save-phase=saving] .nk-save-result{gap:0}
+html body button:is([data-nk-copied],[data-nk-generated]){-webkit-text-fill-color:transparent!important;text-shadow:none!important}
+button:is([data-nk-copied],[data-nk-generated]):not(.code-copy){position:relative}
+.nk-ack{-webkit-text-fill-color:currentColor}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+ html[data-nk-hover]:not([data-room-static="1"],[data-nk-economy]) :is(#nk-save[data-save-phase=saved],.nk-ack) svg path:last-child{animation:nk-stroke calc(200ms * var(--nk-rate,1)) cubic-bezier(.22,1,.36,1) both;stroke-dasharray:1}
+}
+.check-ok svg{vertical-align:middle;margin-inline-end:6px;stroke:currentColor;fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+html[data-nk-hover] #nk-save[data-save-phase=saving] svg{animation:nk-busy .85s linear infinite}
+html[data-nk-hover] #nk-save[data-save-phase=saved] .nk-save-result span{animation:nk-arrive var(--nk-normal) both}
+@keyframes nk-arrive{from{translate:0 5px;opacity:0}}
+@keyframes nk-busy{to{rotate:1turn}}
+@keyframes nk-stroke{from{stroke-dashoffset:1}}
+.nk-track-value{
+ position:fixed;inset:auto;margin:0;z-index:20000;pointer-events:none;transform:translateX(-50%);
+ padding:4px 9px;border-radius:11px;background:var(--glass-menu,var(--panel));color:var(--ink);
+ border:1px solid var(--glass-edge);box-shadow:var(--glass-line),var(--glass-shadow);
+ -webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);
+ font:600 13px/1.35 var(--sans);font-variant-numeric:tabular-nums
+}
+html[data-nk-hover] :is(.workspace-prefs,.ws-dialog) input[type=range]{accent-color:var(--accent)}
+html[data-nk-hover] [data-nk-fill]{position:relative;isolation:isolate}
+html[data-nk-hover] [data-nk-fill]:before{content:'';pointer-events:none;position:absolute;inset:0;border-radius:inherit;z-index:-1;transform-origin:var(--edge,left);background:radial-gradient(circle 48px at var(--nk-spot,center),#ffffff24,transparent),color-mix(in srgb,var(--accent) 17%,transparent);transform:scaleX(0);transition:transform var(--nk-normal) var(--nk-ease)}
+html[data-nk-hover] [data-nk-fill=right]{--edge:right}
+html[data-nk-hover] [data-nk-fill=top]{--edge:top}
+html[data-nk-hover] [data-nk-fill=bottom]{--edge:bottom}
+html[data-nk-hover] :is([data-nk-fill=top],[data-nk-fill=bottom]):before{transform:scaleY(0)}
+@media (hover:hover) and (pointer:fine){
+ html[data-nk-hover] [data-nk-fill]:enabled:hover:before{transform:none}
+ html[data-nk-hover] .ws-cards article:hover .ws-preview{scale:1.02}
+}
+html[data-nk-hover] .ws-cards .ws-preview{transition:scale var(--nk-normal) cubic-bezier(.23,1,.32,1)}
+
+@media (hover:hover) and (pointer:fine) and (forced-colors:none){
+ html[data-nk-details][data-nk-hover]:not([data-room-static]) [data-nk-light]{
+  background-image:radial-gradient(circle 155px at var(--nk-spot),color-mix(in srgb,var(--accent) 8%,transparent),transparent)
+ }
+ @supports(offset-path:inset(0 round 14px)){
+  html[data-nk-details][data-nk-hover]:not([data-room-static]) .nk-project-actions>[data-do=new][data-nk-fill]::before{content:none}
+  html[data-nk-details][data-nk-hover]:not([data-room-static]) .nk-project-actions>[data-do=new][data-nk-fill]:hover::after{
+   content:'';position:absolute;left:0;top:0;pointer-events:none;width:19px;height:1.5px;
+   background:linear-gradient(90deg,transparent,var(--accent),transparent);
+   offset-path:inset(1px round var(--nk-radius));animation:nk-edge-trace calc(430ms * var(--nk-rate)) ease-out both
+  }
+  @keyframes nk-edge-trace{0%{offset-distance:var(--beam-start);opacity:0}18%{opacity:1}100%{offset-distance:calc(var(--beam-start) + 100%);opacity:0}}
+ }
+}
+
+body #nk-save[data-status-only][data-save-phase=saved] .nk-save-result{visibility:hidden}
+body #nk-save[data-status-only][data-save-phase=saved]>span:first-child{visibility:visible}
+
+html body .nk-export>summary[data-nk-generated]{position:relative;-webkit-text-fill-color:transparent!important;text-shadow:none!important}
+html body .nk-export>summary[data-nk-generated]::after{visibility:hidden}
+html body .nk-export>summary[data-nk-generated] .nk-ack{-webkit-text-fill-color:currentColor}

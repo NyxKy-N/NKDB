@@ -1,4 +1,7 @@
+import {confirmRemoval} from './removal'
+import {navigationChord} from './command-palette'
 import {defineComponent,h,ref} from 'vue'
+
 import type {Translate} from './projects'
 type Bindings=Record<string,string>
 declare const WS:{
@@ -118,6 +121,8 @@ window.addEventListener('keydown',e=>{
      !(e.target instanceof Element)||e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),dialog,[role=textbox]'))return
   const tool=document.body.dataset.route||''
   const mod=e.ctrlKey||e.metaKey,key=keyCode(e)
+  if(!mod)navigationChord(e,WS.t)
+  if(e.defaultPrevented)return
   const chord=(e.shiftKey?'shift+':'')+key
   if(!e.altKey){
     const builtin=defaults[tool]?.[(mod?'mod+':'')+chord]
@@ -207,7 +212,7 @@ export const Keymap=defineComponent({
       h('div',{class:'ws-row'},[
         h('button',{class:'btn',onClick:()=>file.value?.click()},t('Import','Importa','导入')),
         h('button',{class:'btn',onClick:download},t('Export','Esporta','导出')),
-        h('button',{class:'btn',onClick:()=>{if(confirm(t('Clear all custom shortcuts?','Rimuovere tutte le scorciatoie personalizzate?','清除全部自定义快捷键？')))save({})}},t('Reset','Ripristina','恢复默认')),
+        h('button',{class:'btn',onClick:async()=>{if(await confirmRemoval(t,t('Clear all custom shortcuts?','Rimuovere tutte le scorciatoie personalizzate?','清除全部自定义快捷键？'),{label:t('Reset','Ripristina','恢复默认')}))save({})}},t('Reset','Ripristina','恢复默认')),
         h('input',{hidden:true,ref:file,type:'file',accept:'.json',onChange:read})
       ]),
       h('small',{role:'status'},notice.value),

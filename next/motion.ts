@@ -1,9 +1,17 @@
+import {springOpen,springClose} from './container-motion'
+import {allows} from './surface-effect'
+import {bindSelects} from './select-popover'
+import {bindLightbox} from './report-lightbox'
+import {bindFileMenus} from './file-menus'
+import {bindHints} from './hints'
 import polish from './workspace-polish.css?inline'
 import {spring as makeSpring,createTimeline,stagger,type Timeline} from 'animejs'
 import {policy} from './motion-policy'
 import type {Category,Entry,Motion} from './motion-api'
 import style from './motion.css?inline'
 import surface from './tool-surface.css?inline'
+import menuSurface from './surface-motion.css?inline'
+import actionStyles from './action-feedback.css?inline'
 import {desktopMotion} from './desktop-motion'
 
 const times={card:280,member:175,menu:175,panel:225,dialog:220,toast:190,node:155,row:145,hint:125,lesson:320}
@@ -12,7 +20,7 @@ const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'d
 const decel='cubic-bezier(.2,.8,.25,1)'
 const spring=makeSpring({mass:1,stiffness:300,damping:26}).ease
 const sheet=document.createElement('style')
-sheet.textContent=style+surface+polish
+sheet.textContent=style+surface+polish+menuSurface+actionStyles
 const running=new Map<HTMLElement,Animation>()
 const ghosts=new Set<HTMLElement>()
 const enteringShell=new WeakMap<HTMLElement,HTMLElement>()
@@ -43,7 +51,38 @@ function cancel(el:HTMLElement){
   if(old){running.delete(el);old.cancel()}
   if(ghosts.delete(el))el.remove()
 }
+const trackedAnimations=new Set<Animation>()
+function track(animation:Animation){
+  trackedAnimations.add(animation)
+  const done=()=>trackedAnimations.delete(animation)
+  animation.finished.then(done,done)
+  return animation
+}
+const interpolators=new Set<()=>void>()
+function tween(kind:Category,time:number,paint:(t:number)=>void,linear=false){
+  if(!enabled(kind)||!ms(time)){paint(1);return ()=>{}}
+  const start=performance.now(),duration=ms(time)
+  let id=0
+  function finish(settle=true){
+    if(!interpolators.delete(finish))return
+    cancelAnimationFrame(id)
+    if(settle)paint(1)
+  }
+  function tick(now:number){
+    const t=Math.max(0,(now-start)/duration)
+    if(t>=1||!enabled(kind))return finish()
+    paint(linear?t:1-(1-t)**3)
+    id=requestAnimationFrame(tick)
+  }
+  interpolators.add(finish)
+  id=requestAnimationFrame(tick)
+  paint(0)
+  return finish
+}
 function stop(){
+  for(const finish of [...interpolators])finish()
+  for(const a of trackedAnimations)a.cancel()
+  trackedAnimations.clear()
   cancelAnimationFrame(frame)
   frame=0
   endTimeline()
@@ -118,7 +157,7 @@ function enter(el:HTMLElement,kind:Entry,origin?:DOMRect|null){
 // Silhouette only. Never copy controls, user content, IDs or a canvas tree.
 function exit(el:HTMLElement,origin?:DOMRect|null){
   const key=el.matches('.toast')?'toast':el.matches('.modal')?'dialog':el.closest('.ws-cards')?'page':'collaboration'
-  if(!enabled(key)||!el.isConnected||ghosts.size>=6||document.documentElement.dataset.motion==='reduced')return
+  if(!allows(key)||!el.isConnected||ghosts.size>=6||document.documentElement.dataset.motion==='reduced')return
   const opening=enteringShell.get(el)
   const b=(opening?.isConnected?opening:el).getBoundingClientRect()
   if(!b.width||b.bottom<0||b.top>innerHeight)return
@@ -133,8 +172,8 @@ function exit(el:HTMLElement,origin?:DOMRect|null){
   if(origin&&origin.width&&origin.height&&origin.bottom>0&&origin.top<innerHeight&&origin.right>0&&origin.left<innerWidth){
     const dx=origin.x+origin.width/2-b.x-b.width/2
     const dy=origin.y+origin.height/2-b.y-b.height/2
-    play(box,[{opacity:.72,transform:'none'},{opacity:0,transform:'translate('+dx+'px,'+dy+'px) scale('+origin.width/b.width+','+origin.height/b.height+')'}],205,'cubic-bezier(.4,0,1,1)')
-  }else play(box,[{opacity:.55},{opacity:0,scale:'.96'}],130,'ease-in')
+    play(box,[{opacity:.94,transform:'none'},{opacity:0,transform:'translate('+dx+'px,'+dy+'px) scale('+origin.width/b.width+','+origin.height/b.height+')'}],205,springClose)
+  }else play(box,[{opacity:.94},{opacity:0,scale:'.96'}],130,springClose)
   if(running.has(box))ghosts.add(box)
   else box.remove()
 }
@@ -164,7 +203,7 @@ function entrance(first:boolean){
   if(!enabled('page')||!active||active==='home')return
   const header=view.querySelector<HTMLElement>('.about-title,.release-page h1,.ws-shell section>header,.tool-bar')
   const rows=Array.from(view.querySelectorAll<HTMLElement>('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')).slice(0,12).filter(visible)
-  const desktop=enabled('decoration')&&matchMedia('(min-width:1025px) and (pointer:fine)').matches
+  const desktop=enabled('decoration')&&matchMedia('(min-width:641px) and (pointer:fine)').matches
   const actions=desktop?Array.from(view.querySelectorAll<HTMLElement>(
     '.tool-bar > button,.tool-bar > details > summary,.nk-project-actions button,.nk-paper-grid > label,.tr-pane-head h2'
   )).slice(0,12).filter(visible):[]
@@ -184,7 +223,9 @@ function entrance(first:boolean){
     if(now-prev>42&&++late===3)queueMicrotask(()=>{if(timeline===line)pref.slow()})
     prev=now
   }})
-  if(actions.length)line.add(actions,{opacity:[.55,1],y:[first?5:3,0],duration:ms(first?290:185),
+  // Toolbars can become interactive before the entrance ends. Stagger light,
+  // never move the buttons under a pointer that is already targeting them.
+  if(actions.length)line.add(actions,{opacity:[.55,1],duration:ms(first?290:185),
     ease:spring,delay:stagger(ms(first?17:9))},0)
   if(rows.length)line.add(rows,{opacity:[.45,1],y:[first?9:4,0],duration:ms(first?275:170),ease:'outCubic',
     delay:stagger(ms(first?22:10))},ms(30))
@@ -213,6 +254,42 @@ function layerSize(id:string){
   for(const page of host.children)size+=page.childElementCount
   return size
 }
+// Native details owns toggling where intrinsic sizes can transition. Older
+// engines need an explicit end height, removed even on interruption.
+function legacyFolds(signal:AbortSignal){
+  if(CSS.supports('interpolate-size:allow-keywords')&&CSS.supports('selector(details::details-content)'))return
+  const flights=new Map<HTMLDetailsElement,{animation:Animation,opening:boolean,content:Animation[]}>()
+  document.addEventListener('click',e=>{
+    if(e.defaultPrevented||!allows('page')||!(e.target instanceof Element)||e.target.closest('button,input,select,a'))return
+    const head=e.target.closest('summary')
+    const box=head?.parentElement
+    if(!head||!(box instanceof HTMLDetailsElement)||box.matches('.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language,.tr-exports'))return
+    e.preventDefault()
+    const old=flights.get(box),opening=old?!old.opening:!box.open
+    const start=box.getBoundingClientRect().height
+    const children=Array.from(box.children).filter(el=>el!==head)
+    const alpha=old?children.map(child=>getComputedStyle(child).opacity):null
+    old?.animation.cancel()
+    old?.content.forEach(a=>a.cancel())
+    box.open=false
+    const small=box.offsetHeight
+    box.open=true
+    const end=opening?box.offsetHeight:small
+    const duration=ms(opening?240:175)
+    const animation=track(box.animate([start,end].map(height=>({height:height+'px',boxSizing:'border-box',overflow:'clip'})),
+      {duration,easing:opening?springOpen:springClose,fill:'both'}))
+    const content=children.map((child,i)=>track(child.animate(
+      [{opacity:alpha?.[i]??(opening?0:1)},{opacity:opening?1:0}],
+      {duration:duration*.72,easing:'ease-out',fill:'both'})))
+    flights.set(box,{animation,opening,content})
+    const finish=()=>{
+      if(flights.get(box)?.animation!==animation)return
+      flights.delete(box);box.open=opening;animation.cancel();content.forEach(a=>a.cancel())
+    }
+    animation.finished.then(finish,finish)
+  },{signal})
+  signal.addEventListener('abort',()=>{for(const {animation} of flights.values())animation.cancel()},{once:true})
+}
 function route(key:string,{entered=false}={}){
   if(key==='home'){
     before()
@@ -230,6 +307,10 @@ function route(key:string,{entered=false}={}){
   pref.mount()
   scope=new AbortController()
   const signal=scope.signal
+  bindFileMenus(signal,track)
+  bindSelects(signal)
+  if(key==='report')bindLightbox(signal)
+  bindHints(signal)
   desktopMotion(view,signal,{enabled,play,cancel})
   const selected=indicator&&enabled('page')?document.querySelector<HTMLElement>(nav):null
   if(indicator&&selected&&enabled('page')&&visible(selected)){
@@ -251,19 +332,8 @@ function route(key:string,{entered=false}={}){
   indicator=undefined
   // Interaction takes precedence over any entrance transform.
   document.addEventListener('pointerdown',()=>{cancelAnimationFrame(frame);frame=0;if(timeline)endTimeline()},{capture:true,signal})
+  legacyFolds(signal)
   // Route-scoped delegation avoids listeners per card or field.
-  document.addEventListener('toggle',event=>{
-    const d=event.target
-    if(d instanceof HTMLDetailsElement&&d.open&&enabled(feature.panel)){
-      const child=d.querySelector<HTMLElement>(':scope > :not(summary)')
-      if(child)enter(child,'panel')
-    }
-  },{capture:true,signal})
-  document.addEventListener('click',event=>{
-    if(!enabled('hover')||!(event.target instanceof Element))return
-    const action=event.target.closest<HTMLElement>('[data-tab],.ws-toggle input,.seg button,.swatch,[aria-pressed],.ws-fold summary')
-    if(action)play(action,[{scale:'.978'},{scale:'1'}],135)
-  },{capture:true,signal})
   document.addEventListener('invalid',e=>{
     if(e.target instanceof HTMLElement&&enabled('dialog'))play(e.target,[{opacity:.55},{opacity:1}],140)
   },{capture:true,signal})
@@ -281,14 +351,31 @@ function route(key:string,{entered=false}={}){
           if(!targets.includes(el)&&enabled('decoration'))enter(el,'card')
         }
       },{threshold:.04})
-      function watch(){
-        if(signal.aborted)return
-        view.querySelectorAll<HTMLElement>('.about-card,.release-list>details,.ws-report section,.ws-report article').forEach(el=>{
-          if(!seen.has(el)){seen.add(el);if(!visible(el))scroll?.observe(el)}
-        })
+      const selector='.about-card,.release-list>details,.ws-report section,.ws-report article'
+      const added=new Set<HTMLElement>()
+      let pending=0
+      function observe(el:HTMLElement){
+        if(!seen.has(el)){seen.add(el);if(!visible(el))scroll?.observe(el)}
       }
-      watch()
-      changes=new MutationObserver(watch)
+      function flush(){
+        pending=0
+        for(const node of added){
+          if(!view.contains(node))continue
+          if(node.matches(selector))observe(node)
+          if(node.childElementCount)node.querySelectorAll<HTMLElement>(selector).forEach(observe)
+        }
+        added.clear()
+      }
+      view.querySelectorAll<HTMLElement>(selector).forEach(observe)
+      changes=new MutationObserver(records=>{
+        for(const r of records){
+          // Inputs only rewrite paper content, never the outer surface we track.
+          if(r.target instanceof Element&&r.target.closest('#paperBody'))continue
+          for(const n of r.addedNodes)if(n instanceof HTMLElement)added.add(n)
+        }
+        if(added.size&&!pending)pending=requestAnimationFrame(flush)
+      })
+      signal.addEventListener('abort',()=>{cancelAnimationFrame(pending);added.clear()},{once:true})
       changes.observe(view,{subtree:true,childList:true})
     }
   }
@@ -307,7 +394,8 @@ function route(key:string,{entered=false}={}){
   if(!entered&&enabled('page'))frame=requestAnimationFrame(begin)
 }
 function theme(update:()=>void,el:HTMLElement){
-  if(!enabled('decoration')||!document.startViewTransition||document.querySelector('.view-tool #erCanvas'))return update()
+  if(!allows('decoration')||!document.startViewTransition||
+    (active==='er'&&layerSize('erNodes')+layerSize('erAttrNodes')>120))return update()
   const b=el.getBoundingClientRect()
   const x=b.left+b.width/2,y=b.top+b.height/2
   themeTransition?.skipTransition()
@@ -318,8 +406,8 @@ function theme(update:()=>void,el:HTMLElement){
     vt.ready.then(()=>{
       if(themeTransition!==vt)return
       const circle='px at '+x+'px '+y+'px)'
-      document.documentElement.animate({clipPath:['circle(0'+circle,'circle('+Math.hypot(innerWidth,innerHeight)+circle]},
-        {duration:ms(290),easing:decel,pseudoElement:'::view-transition-new(root)'})
+      track(document.documentElement.animate({clipPath:['circle(0'+circle,'circle('+Math.hypot(innerWidth,innerHeight)+circle]},
+        {duration:ms(290),easing:decel,pseudoElement:'::view-transition-new(root)'}))
     }).catch(()=>{})
     vt.finished.catch(commit).finally(()=>{if(themeTransition===vt)themeTransition=undefined})
   }catch{commit()}
@@ -328,5 +416,5 @@ const motion:Motion={...pref,prepare(key){
   if(!sheet.isConnected)document.head.append(sheet)
   pref.mount()
   if(key!=='er')pref.reset()
-},enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>running.size+Number(!!timeline)}
+},track,tween,signal:()=>scope?.signal,enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>interpolators.size+trackedAnimations.size+running.size+Number(!!timeline)}
 window.nkMotion=motion

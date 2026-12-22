@@ -1,3 +1,5 @@
+import {allows,effect,stopEffect} from './surface-effect'
+import {springClose,springOpen} from './container-motion'
 import {createApp,h,shallowRef} from 'vue'
 import type {Translate} from './projects'
 declare const WS:{t:Translate}
@@ -86,36 +88,55 @@ export function openMonitor(trigger:HTMLElement){
       interval=window.setInterval(report,650)
     }
   }
-  function close(){
+  function swap(){
+    const left=host.getBoundingClientRect().left
+    stopEffect(host)
+    host.classList.toggle('nk-perf-left')
+    const dx=left-host.getBoundingClientRect().left
+    effect(host,'layout',[{translate:dx+'px 0'},{translate:'0 0'}],240,springOpen)
+  }
+  function close(animate=false){
     if(signal.aborted)return
     abort.abort()
     cancelAnimationFrame(frame)
     clearInterval(interval)
     const restore=host.contains(document.activeElement)
-    app.unmount()
-    host.remove()
     delete window.nkRenderSample
     closeCurrent=undefined
-    if(restore&&trigger.isConnected)trigger.focus({preventScroll:true})
+    const destroy=()=>{
+      stopEffect(host)
+      app.unmount()
+      host.remove()
+      if(closeCurrent===destroy)closeCurrent=undefined
+      if(restore&&trigger.isConnected&&document.activeElement===document.body)trigger.focus({preventScroll:true})
+    }
+    if(!animate||!allows('dialog'))return destroy()
+    closeCurrent=destroy
+    const pos=getComputedStyle(host).translate
+    host.inert=true
+    host.classList.replace('nk-perf','nk-perf-exit')
+    effect(host,'dialog',[{opacity:1,translate:pos},{opacity:0,scale:'.96',translate:pos,transform:'translateY(8px)'}],150,springClose,destroy)
   }
   const action=(label:string,run:()=>void,icon:string)=>h('button',{type:'button',class:'btn btn--sm',
     title:label,'aria-label':label,onClick:run},icon)
   const app=createApp(()=>[
     h('header',[h('strong',monitorLabel()),
-      action(t('Switch side','Cambia lato','切换位置'),()=>host.classList.toggle('nk-perf-left'),'⇄'),
-      action(t('Close','Chiudi','关闭'),close,'×')]),
+      action(t('Switch side','Cambia lato','切换位置'),swap,'⇄'),
+      action(t('Close','Chiudi','关闭'),()=>close(true),'×')]),
     h('dl',rows.value.flatMap(([label,value])=>[h('dt',label),h('dd',value)])),
     longReport.value?h('small',longReport.value):null
   ])
   closeCurrent=close
   window.nkRenderSample=start=>{lastPaint=performance.now()-start}
   app.mount(host)
+  host.style.transformOrigin='right bottom'
+  effect(host,'dialog',[{scale:'.91',translate:'0 10px',opacity:0},{}],210,springOpen)
   host.querySelector('button')?.focus({preventScroll:true})
   host.addEventListener('keydown',e=>{
-    if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close()}
+    if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close(true)}
   },{signal})
   document.addEventListener('visibilitychange',visibility,{signal})
-  for(const name of ['pagehide','hashchange','ddb:lang'])window.addEventListener(name,close,{signal})
-  document.addEventListener('fullscreenchange',close,{signal})
+  for(const name of ['pagehide','hashchange','ddb:lang'])window.addEventListener(name,()=>close(),{signal})
+  document.addEventListener('fullscreenchange',()=>close(),{signal})
   visibility()
 }

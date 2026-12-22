@@ -1,3 +1,13 @@
+import {approach} from './scrub'
+function same(a:unknown,b:unknown):boolean{
+  if(a===b)return true
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false
+  const x=a as Record<string,unknown>,y=b as Record<string,unknown>
+  for(const k in x)if(Object.hasOwn(x,k)&&(!Object.hasOwn(y,k)||!same(x[k],y[k])))return false
+  for(const k in y)if(Object.hasOwn(y,k)&&!Object.hasOwn(x,k))return false
+  return true
+}
+import {showDialog,closeDialog} from './dialog-motion'
 import type {Translate} from './projects'
 type Node={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Node[],children?:Node[]}
 type Model={entities?:Node[],relationships?:Node[]}
@@ -13,7 +23,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   const changes:string[]=[]
   for(const id of overlay.keys()){
     const a=left.get(id),b=right.get(id)
-    const k=!a?0:!b?1:JSON.stringify(a)!==JSON.stringify(b)?2:3
+    const k=!a?0:!b?1:!same(a,b)?2:3
     state.set(id,k)
     if(k!==3)changes.push(id)
   }
@@ -27,12 +37,13 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   }
   const header=el('header',dlg)
   el('b',header,title)
-  el('button',header,t('Close','Chiudi','关闭')).onclick=()=>dlg.close()
+  const close=el('button',header,'×')
+  close.className='nk-close';close.type='button';close.ariaLabel=t('Close','Chiudi','关闭');close.onclick=()=>closeDialog(dlg)
   const tools=el('div',dlg)
   tools.className='ws-row'
   function control(label:string,fn:()=>void){
-    const button=el('input',tools)
-    button.type='button';button.value=label;button.className='btn';button.onclick=fn
+    const button=el('button',tools)
+    button.type='button';button.textContent=label;button.className='btn';button.onclick=fn
     return button
   }
   const mode=el('select',tools)
@@ -84,7 +95,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   function paint(){
     frame=0
     const style=getComputedStyle(dlg)
-    const colors=['--success','--danger','--accent','--muted'].map((key,i)=>style.getPropertyValue(key).trim()||['#16835d','#c73545','#7042d9',style.color][i])
+    const colors=['--ok','--danger','--amber','--muted'].map((key,i)=>style.getPropertyValue(key).trim()||['#16835d','#c73545','#a86008',style.color][i])
     panes.forEach((canvas,i)=>{
       if(!split()&&i)return
       const w=canvas.clientWidth,h=canvas.clientHeight,r=Math.min(devicePixelRatio,2)
@@ -118,12 +129,15 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
         const p=point(n),k=state.get(id)!
         if(Math.abs(p.x-x)>w/2/z+110||Math.abs(p.y-y)>h/2/z+50)continue
         c.save();c.translate(p.x,p.y);c.beginPath()
-        if(k===1&&!split()){c.globalAlpha=.68;c.setLineDash([6,4])}
+        if(k===1){c.globalAlpha=.68;c.setLineDash([6,4])}
         if(n.participants){
           c.moveTo(-98,0);c.lineTo(0,-42);c.lineTo(98,0);c.lineTo(0,42);c.closePath()
         }else c.rect(-89,-30,178,60)
         c.fillStyle=style.getPropertyValue('--panel').trim()||style.backgroundColor;c.fill()
         c.strokeStyle=colors[k];c.lineWidth=id===selected?6:2.5;c.stroke()
+        if(id===selected&&pulse){
+          c.save();c.globalAlpha=.22*pulse;c.lineWidth=6+14*pulse;c.stroke();c.restore()
+        }
         c.fillStyle=style.color;c.font='14px system-ui';c.textAlign='center'
         c.fillText(marks[k]+' '+(n.name||id),0,5,n.participants?135:164)
         c.restore();drawn++
@@ -134,7 +148,10 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     })
   }
   function invalidate(){if(!frame)frame=requestAnimationFrame(paint)}
+  let cancel:((settle?:boolean)=>void)|undefined,pulse=0,ready=false
+  function interrupt(){cancel?.(false);pulse=0}
   function fit(id=''){
+    interrupt()
     let l=Infinity,r=-Infinity,u=Infinity,b=-Infinity
     for(const nodes of [left,right])for(const [key,n] of nodes){
       if(id?key!==id:only.checked&&state.get(key)===3)continue
@@ -144,12 +161,23 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     selected=id
     if(position)position.textContent=(selected?String(changes.indexOf(selected)+1):'–')+' / '+changes.length
     if(l!==Infinity){
-      x=(l+r)/2;y=(u+b)/2
-      z=Math.min(1.5,panes[0].clientWidth/(r-l+240),graph.clientHeight/(b-u+140))
+      const ax=x,ay=y,az=z,tx=(l+r)/2,ty=(u+b)/2
+      const tz=Math.min(1.5,panes[0].clientWidth/(r-l+240),graph.clientHeight/(b-u+140))
+      const render=(t:number)=>{
+        const k=approach(t)
+        x=ax+(tx-ax)*k;y=ay+(ty-ay)*k;z=az+(tz-az)*k
+        pulse=id&&t<1?Math.sin(t*Math.PI):0
+        invalidate()
+      }
+      const m=window.nkMotion
+      if(ready&&m?.enabled('shared')&&m.enabled('camera')&&state.size<600)cancel=m.tween('camera',220,render,true)
+      else render(1)
+      ready=true
     }
     invalidate()
   }
   function zoom(factor:number,dx=0,dy=0){
+    interrupt()
     const old=z
     z=Math.min(5,Math.max(.00001,z*factor))
     x+=dx*(1/old-1/z);y+=dy*(1/old-1/z);invalidate()
@@ -178,6 +206,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?.85:1/.85,e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2)}
     canvas.onpointerdown=e=>{
       if(!e.isPrimary||e.button!==0)return
+      interrupt()
       canvas.setPointerCapture(e.pointerId);pan={x:e.clientX,y:e.clientY}
     }
     canvas.onpointermove=e=>{
@@ -189,13 +218,13 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   }
   const list=el('ul',dlg)
   let count=0
-  const more=el('input',dlg)
-  more.type='button';more.value=t('Show more','Mostra altro','显示更多')
+  const more=el('button',dlg)
+  more.type='button';more.className='btn';more.textContent=t('Show more','Mostra altro','显示更多')
   function page(){
     for(const id of changes.slice(count,count+60)){
       const a=left.get(id),b=right.get(id),k=state.get(id)!
-      const row=el('li',list),focus=el('input',row)
-      focus.type='button';focus.value=marks[k]+' '+labels[k]
+      const row=el('li',list),focus=el('button',row)
+      focus.type='button';focus.className='btn';focus.textContent=marks[k]+' '+labels[k]
       focus.onclick=()=>{fit(id);graph.scrollIntoView({block:'nearest'})}
       row.append(' '+[describe(a),describe(b)].filter(Boolean).join(' → '))
       if(a&&b&&(a.x!==b.x||a.y!==b.y))row.append(' · '+t('Moved','Spostato','移动')+' ('+a.x+', '+a.y+') → ('+b.x+', '+b.y+')')
@@ -205,8 +234,8 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   more.onclick=page;page()
   if(!changes.length)el('p',dlg,t('No ER changes','Nessuna modifica ER','ER 图无变化'))
   const resize=new ResizeObserver(()=>fit(selected))
-  dlg.onclose=()=>{resize.disconnect();cancelAnimationFrame(frame);dlg.remove()}
-  document.body.append(dlg);dlg.showModal()
+  dlg.onclose=()=>{interrupt();resize.disconnect();cancelAnimationFrame(frame);dlg.remove()}
+  document.body.append(dlg);showDialog(dlg)
   if(overlay.size){layout();resize.observe(graph);cancelAnimationFrame(frame);paint()}
   else{graph.style.display='none';tools.style.display='none'}
 }

@@ -14,6 +14,7 @@ export type Motion={
   exit(el:HTMLElement,origin?:DOMRect|null):void
   move(el:HTMLElement,dx:number,dy:number):void
   cancel(el:HTMLElement):void
+  tween(kind:Category,time:number,paint:(t:number)=>void,linear?:boolean):(settle?:boolean)=>void
   count():number
   configure(pref:Preferences):void
   read():Preferences
@@ -22,6 +23,8 @@ export type Motion={
   before():void
   route(key:string,options?:{entered?:boolean}):void
   theme(update:()=>void,el:HTMLElement):void
+  track(animation:Animation):Animation
+  signal():AbortSignal|undefined
   stop():void
 }
 declare global {interface Window {nkMotion?:Motion}}

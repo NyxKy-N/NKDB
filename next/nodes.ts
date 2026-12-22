@@ -183,12 +183,12 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
   return cards(host,items.map(c=>{
     const current=sel?.cid===c.id
     const rows:VNode[]=[]
-    function field(f:Field,child?:Field){
+    function field(f:Field,child?:Field,depth=0){
       const d=child||f
       const selected=current&&sel?.fid===f.id&&(child?child.id===sel.chid:!sel.chid)
       const target=d.type==='ref'?(child?byId.get(d.ref||''):ref(c.id,f.id)):null
       const type=d.type==='array'?'array<'+(d.itemType||'mixed')+'>':d.type
-      rows.push(h('div',{key:d.id,onVnodeMounted:fieldFeedback,class:['noer-field',child?'nested':'',selected?'f-sel':''],
+      rows.push(h('div',{key:d.id,style:depth>1?{paddingInlineStart:Math.min(8,depth)*12+'px'}:undefined,onVnodeMounted:fieldFeedback,class:['noer-field',child?'nested':'',selected?'f-sel':''],
         'data-col':c.id,'data-field':f.id,'data-child':child?.id||''},[
         d.required?h('span',{class:'flag',title:t('Required','Obbligatorio','必填')}):null,
         d.unique?h('span',{class:'flag uniq',title:t('Unique','Unico','唯一')}):null,
@@ -198,7 +198,12 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
     }
     for(const f of c.fields){
       field(f)
-      if(nested(f))for(const child of f.children||[])field(f,child)
+      const stack=nested(f)?(f.children||[]).map(d=>({d,depth:1})).reverse():[]
+      while(stack.length){
+        const {d,depth}=stack.pop()!
+        field(f,d,depth)
+        if(nested(d)&&d.children)for(let i=d.children.length-1;i>=0;i--)stack.push({d:d.children[i],depth:depth+1})
+      }
     }
     const count=rows.length-c.fields.length
     if(!rows.length)rows.push(h('div',{class:'noer-empty'},t('Add your first field','Aggiungi il primo campo','请添加字段')))

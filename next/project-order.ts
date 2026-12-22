@@ -1,3 +1,4 @@
+import {flip,stopFlip} from './shared-frame'
 import type {Project, Translate} from './projects'
 
 const cardSelector='article[data-card]'
@@ -14,7 +15,9 @@ export function rearrange(host:HTMLElement,ids:Set<string>,update:()=>void){
     if(visible(rect))before.set(el,rect)
     if(rect.top>innerHeight)break
   }
+  const byId=new Map(Array.from(before,([el,r])=>[el.dataset.card!,r]))
   for(const el of before.keys()){
+    stopFlip(el)
     motion.cancel(el)
     if(!ids.has(el.dataset.card!))motion.exit(el)
   }
@@ -27,10 +30,9 @@ export function rearrange(host:HTMLElement,ids:Set<string>,update:()=>void){
     if(rect.top>innerHeight)break
   }
   for(const [el,rect] of after){
-    const from=before.get(el)
+    const from=byId.get(el.dataset.card!)
     if(!from)motion.enter(el,'card')
-    else if(Math.abs(from.left-rect.left)+Math.abs(from.top-rect.top)>1)
-      motion.move(el,from.left-rect.left,from.top-rect.top)
+    else flip(el,from,rect,'cards')
   }
 }
 

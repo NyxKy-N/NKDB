@@ -1,3 +1,6 @@
+import {attachToast} from './toast-stack'
+import {confirmRemoval,rememberRemovalSource} from './removal-dialog'
+import {capture,dialogFlight,modalPose,resting,sheet,visibleBox} from './container-motion'
 import {loadRoomTransport} from './room-transport'
 import {createHistory} from './editor-history'
 import {store,draft} from './model-store'
@@ -97,17 +100,19 @@ const toastHost = function () { return document.getElementById('toastHost'); };
 
 /* 记住最近一次按下的按钮：所有弹窗默认从它里面长出来 */
 let lastTrigger:WeakRef<Element>|undefined;
-let triggerTime=0;
+let triggerTime=0
+let menuOrigin:ReturnType<typeof capture>|undefined;
 function rememberTrigger(e:Event) {
   const button=e.target instanceof Element?e.target.closest('button,a,[role="button"]'):null
   if(!button)return
   if(typeof WeakRef==='undefined')return
+  menuOrigin=button.matches('[data-project-settings],[data-hdr-settings]')?capture(button):undefined
   lastTrigger=new WeakRef(button)
   triggerTime=performance.now()
 }
 document.addEventListener('pointerdown',rememberTrigger,true)
 // Keyboard or programmatic activation does not have a preceding pointerdown.
-document.addEventListener('click',e=>{if(!e.detail)rememberTrigger(e)},true)
+document.addEventListener('click',e=>{rememberRemovalSource(e);if(!e.detail)rememberTrigger(e)},true)
 function dialogOrigin(){
   const active=document.activeElement
   const recent=lastTrigger?.deref()
@@ -118,54 +123,23 @@ function dialogOrigin(){
 
 type DialogFrame={back:HTMLElement,close:()=>void}
 const dialogs:DialogFrame[]=[]
+const exiting=new Set<()=>void>()
+function finishExits(){for(const finish of exiting)finish()}
 function closeDialogs(){
   for(const entry of dialogs.slice().reverse())entry.close()
 }
-window.addEventListener('hashchange',()=>{if(dialogs.length)closeDialogs()})
+window.addEventListener('hashchange',()=>{if(dialogs.length)closeDialogs();finishExits()})
 const ui = {
-  popFrom,switchPanel,
+  popFrom,switchPanel,confirmRemoval,
   toast(msg:string, type?:string, ms?:number) {
     const host = toastHost();
     if (!host) return;
-    const existing=Array.from(host.children).find(el=>el.classList.contains('toast--'+(type||'info'))&&el.querySelector('span')?.textContent===msg)
-    if(existing){existing.dispatchEvent(new Event('nk:renew'));return}
+    const existing=Array.from(host.children).find(el=>!el.hasAttribute('data-exiting')&&el.classList.contains('toast--'+(type||'info'))&&el.querySelector('span')?.textContent===msg)
+    if(existing){existing.dispatchEvent(new CustomEvent('nk:renew',{detail:ms||2600}));return}
     const el = document.createElement('div');
     el.className = 'toast toast--' + (type || 'info');
     el.innerHTML = '<span>' + util.esc(msg) + '</span><button type="button" class="x" aria-label="'+closeLabel()+'" >✕</button>';
-    host.appendChild(el);
-    window.nkMotion?.enter(el,'toast')
-    let timer=0,remaining=ms||2600,started=0,hold=false,swipe:number|undefined
-    function dismiss(){
-      if(!el.isConnected)return
-      clearTimeout(timer)
-      const other=Array.from(el.parentElement!.children).filter((n):n is HTMLElement=>n!==el&&n instanceof HTMLElement)
-      const tops=other.map(n=>n.getBoundingClientRect().top)
-      window.nkMotion?.cancel(el)
-      window.nkMotion?.exit(el)
-      el.remove()
-      other.forEach((n,i)=>window.nkMotion?.move(n,0,tops[i]-n.getBoundingClientRect().top))
-    }
-    function resume(){
-      hold=false
-      clearTimeout(timer)
-      started=performance.now()
-      timer=window.setTimeout(dismiss,remaining)
-    }
-    function pause(){
-      if(!hold)remaining=Math.max(0,remaining-performance.now()+started)
-      hold=true
-      clearTimeout(timer)
-    }
-    el.addEventListener('nk:renew',()=>{remaining=ms||2600;if(!hold)resume()})
-    el.addEventListener('mouseenter',pause)
-    el.addEventListener('mouseleave',resume)
-    el.addEventListener('focusin',pause)
-    el.addEventListener('focusout',resume)
-    el.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'){swipe=e.clientX;el.setPointerCapture(e.pointerId)}})
-    el.addEventListener('pointerup',e=>{if(swipe!==undefined&&Math.abs(e.clientX-swipe)>45)dismiss();swipe=undefined})
-    el.addEventListener('pointercancel',()=>{swipe=undefined})
-    el.querySelector('.x')!.addEventListener('click',dismiss)
-    resume()
+    attachToast(host,el,ms||2600)
   },
 
   confirm(opts?:Dialog) {
@@ -220,6 +194,7 @@ const ui = {
     const top=dialogs.at(-1)
     const parent=top&&trigger&&top.back.contains(trigger)?top:undefined
     if(!parent)closeDialogs()
+    finishExits()
     const host=parent?document.createElement('div'):root
     if(parent){
       host.style.display='contents'
@@ -245,9 +220,11 @@ const ui = {
     }
 
     /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
-    let originRect:DOMRect|null = null;
-    if (trigger && trigger.getBoundingClientRect) originRect = trigger.getBoundingClientRect();
-
+    const origin=menuOrigin&&visibleBox(menuOrigin.rect)&&performance.now()-triggerTime<1200&&trigger?.matches('summary')
+      ?menuOrigin:trigger?capture(trigger):undefined
+    menuOrigin=undefined
+    const life=new AbortController()
+    let opening:Animation|undefined,veil:Animation|undefined,shown=false
     const panel = back.querySelector<HTMLElement>('.modal')!;
     if(parent){
       parent.back.inert=true
@@ -259,6 +236,8 @@ const ui = {
     }
     let closed = false;
 
+    const playable=()=>window.nkMotion?.enabled('dialog')&&!document.documentElement.hasAttribute('data-nk-economy')&&
+      !matchMedia('(forced-colors:active),(prefers-reduced-motion:reduce)').matches
     function close(){
       if(closed)return
       closed=true
@@ -269,15 +248,44 @@ const ui = {
       }
       if(parent)parent.back.inert=false
       document.removeEventListener('keydown',onKey)
-      const destination=trigger?.isConnected?trigger.getBoundingClientRect():null
-      window.nkMotion?.exit(panel,destination)
-      window.nkMotion?.cancel(panel)
-      if(back.parentNode===host){
-        if(vue)vue.dismiss(host)
-        else back.remove()
+      restoreDepth()
+      life.abort()
+      const m=window.nkMotion
+      const cleanup=()=>{
+        exiting.delete(cleanup)
+        if(back.parentNode===host){
+          if(vue)vue.dismiss(host)
+          else back.remove()
+        }
+        if(parent)host.remove()
       }
-      if(parent)host.remove()
-      if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true})
+      // A settled or interrupted WAAPI animation can have null currentTime.
+      // Whether the user has seen the dialog is independent of that handle.
+      if(m&&playable()&&shown&&panel.isConnected){
+        const rawTarget=trigger?.isConnected?capture(trigger):undefined
+        const fallbackSummary=trigger?.closest('details')?.querySelector<HTMLElement>('summary')
+        const summaryTarget=fallbackSummary?.isConnected?capture(fallbackSummary):undefined
+        const dest=rawTarget&&visibleBox(rawTarget.rect)?rawTarget:summaryTarget&&visibleBox(summaryTarget.rect)?summaryTarget:undefined
+        const current=getComputedStyle(panel)
+        const start={opacity:current.opacity,transform:current.transform,clipPath:current.clipPath==='none'?resting.clipPath:current.clipPath}
+        opening?.cancel()
+        const box=panel.getBoundingClientRect()
+        const alpha=getComputedStyle(back).opacity
+        veil?.cancel()
+        back.inert=true
+        back.style.pointerEvents='none'
+        back.classList.add('nk-modal-exit')
+        exiting.add(cleanup)
+        const exit=dialogFlight(panel,start,modalPose(box,dest||origin),true)
+        const fade=m.track(back.animate([{opacity:alpha},{opacity:0}],{duration:Number(exit.effect!.getTiming().duration),easing:'cubic-bezier(.62,0,.86,.4)',fill:'forwards'}))
+        const done=()=>{if(exiting.has(cleanup))cleanup();fade.cancel();exit.cancel()}
+        exit.finished.then(done,done)
+      }else{
+        opening?.cancel();veil?.cancel();cleanup()
+      }
+      const restoreFocus=trigger instanceof HTMLElement&&trigger.isConnected&&trigger.offsetWidth?trigger:
+        trigger?.closest('details')?.querySelector<HTMLElement>('summary')
+      if(restoreFocus?.isConnected&&restoreFocus.offsetWidth)restoreFocus.focus({preventScroll:true})
       o.onDismiss?.()
       document.dispatchEvent(new CustomEvent('ddb:modal-close'))
     }
@@ -296,12 +304,7 @@ const ui = {
         els[e.shiftKey?els.length-1:0].focus()
       }
     }
-    let y:number|undefined
-    panel.addEventListener('pointerdown',e=>{
-      if(e.pointerType==='touch'&&(e.target as Element).closest('.modal-head')&&innerWidth<=640)y=e.clientY
-    })
-    panel.addEventListener('pointerup',e=>{if(y!==undefined&&e.clientY-y>70)close();y=undefined})
-    panel.addEventListener('pointercancel',()=>{y=undefined})
+    const restoreDepth=sheet(panel,life.signal,close)
     document.addEventListener('keydown', onKey);
     back.addEventListener('mousedown', function (e) { if (e.target === back) close(); });
     const closeBtn = back.querySelector('[data-close]');
@@ -310,7 +313,22 @@ const ui = {
       const btn = back.querySelector('[data-act="' + i + '"]');
       if (btn) btn.addEventListener('click', function () { a.onClick(close, back); });
     });
-    window.nkMotion?.enter(panel,'dialog',originRect)
+    if(window.nkMotion&&playable()){
+      const motion=window.nkMotion
+      veil=motion.track(back.animate([{opacity:0},{opacity:1}],{duration:motion.ms(190),easing:'ease-out'}))
+      for(const [i,el] of Array.from(panel.querySelectorAll(':scope > .modal-head,:scope > .modal-body')).entries())
+        motion.track(el.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:motion.ms(155),delay:motion.ms(24+i*24),easing:'ease-out',fill:'backwards'}))
+      opening=dialogFlight(panel,modalPose(panel.getBoundingClientRect(),origin),resting)
+      const firstFrame=requestAnimationFrame(()=>{shown=true})
+      life.signal.addEventListener('abort',()=>cancelAnimationFrame(firstFrame),{once:true})
+      const stop=(event:Event)=>{
+        if((event as KeyboardEvent).key==='Escape'||event.target instanceof Element&&event.target.closest('[data-close],.modal-foot'))return
+        if(opening?.playState==='running')opening.cancel()
+      }
+      for(const name of ['pointerdown','keydown','wheel','resize','orientationchange'])
+        window.addEventListener(name,stop,{signal:life.signal,capture:true})
+      window.visualViewport?.addEventListener('resize',stop,{signal:life.signal})
+    }
     if(closeBtn instanceof HTMLElement)closeBtn.focus({preventScroll:true})
     if (o.onMount) o.onMount(panel, close);
     return panel;
@@ -396,37 +414,49 @@ function switchPanel(panels:Animated[], activeEl:Animated|null) {
 
 /* ---------------- io ---------------- */
 const io = {
-  download(filename:string, text:BlobPart, mime?:string) {
-    const type = (mime || 'text/plain') + ';charset=utf-8';
-    const blob = new Blob([text], { type: type });
-    const ext = (String(filename).split('.').pop() || 'txt').toLowerCase();
-    const save = function () {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 300);
-    };
-
-    if (window.showSaveFilePicker) {
-      try {
-        window.showSaveFilePicker({
-          suggestedName: filename,
-          types: [{ description: ext.toUpperCase() + ' file', accept: (function () { const m:Record<string,string[]> = {}; m[(mime || 'text/plain')] = ['.' + ext]; return m; })() }]
-        }).then(function (handle) {
-          return handle.createWritable().then(function (w) {
-            return w.write(blob).then(function () { return w.close(); });
-          });
-        }).catch(function (err) {
-          if (err && err.name === 'AbortError') return;
-          save();
-        });
-        return;
-      } catch (e) { /* fall through to the classic download */ }
+  async download(filename:string,text:BlobPart,mime='text/plain',feedback=false) {
+    const button=document.activeElement?.closest<HTMLButtonElement>('button[data-tr^=download],button[data-act^=export]')
+    const blob=new Blob([text],{type:mime+';charset=utf-8'})
+    const ext=(filename.split('.').pop()||'txt').toLowerCase()
+    const route=location.hash
+    const lang=document.documentElement.lang.split('-')[0]
+    let handle:FileSystemFileHandle|undefined
+    if(window.showSaveFilePicker){
+      try{
+        handle=await window.showSaveFilePicker({
+          suggestedName:filename,types:[{description:ext.toUpperCase()+' file',accept:{[mime]:['.'+ext]}}]
+        })
+      }catch(error){
+        if((error as Error)?.name==='AbortError')return false
+        // Unsupported picker or MIME filter. Use the browser download path.
+      }
     }
-    save();
+    try{
+      if(handle){
+        const stream=await handle.createWritable()
+        try{await stream.write(blob);await stream.close()}
+        catch(error){await stream.abort?.().catch(()=>{});throw error}
+      }else{
+        const a=document.createElement('a')
+        const url=URL.createObjectURL(blob)
+        a.href=url;a.download=filename
+        document.body.appendChild(a)
+        try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+      }
+    }catch(error){
+      if(route===location.hash&&(error as Error)?.name!=='AbortError')
+        ui.toast(lang==='it'?'Salvataggio non riuscito':lang==='zh'?'文件保存失败':'File save failed','err')
+      return false
+    }
+    if(route===location.hash){
+      if(button?.isConnected&&button.offsetWidth)button.dispatchEvent(new Event('nk:download',{bubbles:true}))
+      else if(feedback){
+        const message=handle?(lang==='it'?'File salvato':lang==='zh'?'文件已保存':'File saved')
+          :(lang==='it'?'Download avviato':lang==='zh'?'已开始下载':'Download started')
+        ui.toast(message+' · '+ext.toUpperCase(),'ok')
+      }
+    }
+    return true
   },
   pickFile(accept?:string) {
     return new Promise<{name:string,text:string}|null>(function (resolve) {
@@ -484,7 +514,10 @@ document.addEventListener('click', function (e) {
   const wrap = btn.closest('.code-wrap');
   const pre = wrap ? wrap.querySelector('pre.code, pre') : null;
   if (!pre) return;
-  io.copy(pre.textContent||'').then(function (ok) { ui.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择', ok ? 'ok' : 'err'); });
+  io.copy(pre.textContent||'').then(function (ok) {
+    if(ok)btn.dispatchEvent(new Event('nk:copied',{bubbles:true}))
+    ui.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择', ok ? 'ok' : 'err')
+  });
 });
 
 const SQL_UNLOCK_KEY = 'designerdb:v1:devsql';

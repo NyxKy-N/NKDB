@@ -1,6 +1,7 @@
 import {loadRoomTransport} from './room-transport'
 import {roomOverview} from './room-overview'
 import {createRoom} from './room-controller'
+import {confirmAction,noticeDialog} from './dialog-motion'
 import {peerColor,type App,type Cursor,type Entry,type HostEditor,type Room,type Runtime,type Workspace} from './room-types'
 declare const window:Runtime, WS:Workspace
 const DDB=(window as Runtime & {DDB:App & {room:ReturnType<typeof createRoom>}}).DDB
@@ -50,6 +51,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     for(const id of erCursors)editor.cursor(id,null);
     erCursors.clear();
   }
+  let refreshPanel:(()=>void)|undefined
   let closePanel:(()=>void)|undefined;
   let closeOverview:ReturnType<typeof roomOverview>;
   function dismiss(){
@@ -59,6 +61,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     dialog=undefined;
   }
   function recordPresence(what:string,author=''){
+    refreshPanel?.()
     presence.unshift({at:Date.now(),author,what});
     if(presence.length>100)presence.pop();
   }
@@ -116,7 +119,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       const b = document.createElement('button');
       b.className = 'btn btn--sm';
       b.textContent = label;
-      b.onclick = fn;
+      b.onclick = async ()=>{
+        if(b.ariaBusy==='true')return
+        b.ariaBusy='true'
+        try{await fn()}finally{b.removeAttribute('aria-busy')}
+      };
       actions.append(b);
       return b;
     }
@@ -124,10 +131,12 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       input.select();
       try {
         await navigator.clipboard.writeText(input.value);
-        copy.textContent = t('已复制', 'Copied', 'Copiato');
       } catch {
-        document.execCommand('copy');
+        let ok=false
+        try{ok=document.execCommand('copy')}catch{/* Clipboard access denied. */}
+        if(!ok){input.select();DDB.ui.toast(t('复制失败，请手动复制','Copy failed. Copy manually.','Copia non riuscita. Copia manualmente.'));return}
       }
+      copy.dispatchEvent(new Event('nk:copied',{bubbles:true}))
     });
     action(t('离开协作', 'Leave room', 'Esci'), () => {
       previous = invite;
@@ -227,9 +236,10 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           };
           remove.textContent = WS.t('Disconnect', 'Disconnetti', '断开');
           remove.title = WS.t('Disconnect', 'Disconnetti', '断开连接');
-          remove.onclick = () => {
+          remove.onclick = async () => {
             if (
-              confirm(
+              await confirmAction(
+                WS.t,
                 WS.t(
                   'Disconnect this session? Start a new room to invalidate access to future edits.',
                   'Disconnettere? Crea una nuova stanza per escludere accessi futuri.',
@@ -270,7 +280,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           '只读观看 · 请保持本页在线',
         );
       } catch (e) {
-        alert(e instanceof Error?e.message:String(e));
+        void noticeDialog(WS.t, e instanceof Error?e.message:String(e));
       }
     });
     action(
@@ -314,16 +324,17 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       else sessionStorage.removeItem('ddb:vault');
     });
     if (room.host)
-      action(WS.t('Rotate invitation', 'Nuovo invito', '更换邀请链接'), () => {
+      action(WS.t('Rotate invitation', 'Nuovo invito', '更换邀请链接'), async () => {
         if (
           !room.host ||
-          !confirm(
+          !(await confirmAction(
+            WS.t,
             WS.t(
               'Start a separate room with this model? Send the new link to trusted editors. Previous participants retain their old copy.',
               'Creare una nuova stanza? Condividi il nuovo link. La copia precedente rimane ai partecipanti.',
               '用当前模型创建新房间？请把新链接发给可信编辑者，旧房间只保留原副本。',
             ),
-          )
+          ))
         )
           return;
         panel.remove();
@@ -434,7 +445,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             b.onclick=async()=>{
               b.disabled=true;
               try {await fn();}
-              catch { alert(t('操作失败，请检查版本和房主状态','Check the version and host status','Controlla versione e ruolo host')); }
+              catch { void noticeDialog(WS.t, t('操作失败，请检查版本和房主状态','Check the version and host status','Controlla versione e ruolo host')); }
               finally {b.disabled=false;}
             };
             row.append(' ',b);
@@ -442,7 +453,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           control('compare',t('图形对比','Compare ER','Confronta ER'),()=>WS.compareER(room.versionData(entry.id).er,room.currentER(),entry.author));
           if(room.host) control('restore',t('恢复','Restore','Ripristina'),async()=>{
             if(restoringVersion)return;
-            if(!confirm(t('为所有人恢复四个工具？将保留恢复点。','Restore all four tools for everyone? A recovery point will be kept.','Ripristinare i quattro strumenti per tutti? Verrà salvato un punto di recupero.')))return;
+            if(!(await confirmAction(WS.t, t('为所有人恢复四个工具？将保留恢复点。','Restore all four tools for everyone? A recovery point will be kept.','Ripristinare i quattro strumenti per tutti? Verrà salvato un punto di recupero.'))))return;
             restoringVersion=true;
             for(const button of versions.querySelectorAll<HTMLButtonElement>('[data-version-action=restore]'))button.disabled=true;
             try {
@@ -456,20 +467,49 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         }
       }
     }
-    panel.append(title, shared, note, input, actions, versions, timeline, members, diagnostic, roster, more);
+    const tabs=document.createElement('nav'),pages=document.createElement('div'),footer=document.createElement('footer')
+    panel.classList.add('nk-room-pages')
+    const groups=[[note,input,actions,members,roster],[versions],[diagnostic,timeline,more]]
+    const labels=[WS.t('Share & members','Condividi e membri','分享与成员'),WS.t('Versions','Versioni','共享版本'),WS.t('Status','Stato','状态诊断')]
+    const select=(index:number)=>{
+      Array.from(pages.children).forEach((el,i)=>{
+        ;(el as HTMLElement).hidden=i!==index
+        tabs.children[i].setAttribute('aria-pressed',String(i===index))
+      })
+      tabs.style.setProperty('--tab',String(index))
+      pages.scrollTop=0
+      if(index===1)versions.open=true
+      if(index>0)logs()
+    }
+    groups.forEach((items,i)=>{
+      const section=document.createElement('div'),button=document.createElement('button')
+      section.append(...items);pages.append(section)
+      button.type='button';button.textContent=labels[i];button.onclick=()=>select(i)
+      tabs.append(button)
+    })
+    panel.append(title,shared,tabs,pages,footer)
+    select(0)
 
     const close = action(t('关闭', 'Close', 'Chiudi'), () => panel.close());
-    panel.append(close);
+    footer.append(copy,saveRoom,close);
     document.body.append(panel);
     panel.showModal();
     room.ping();
     list();
-    const poll = setInterval(() => {
-      if (!roster.isConnected || !panel.open) clearInterval(poll);
-      else if(!document.hidden){list();logs();}
-    }, 900);
+    let frame=0
+    const refresh=()=>{
+      if(frame||document.hidden||!panel.open)return
+      frame=requestAnimationFrame(()=>{
+        frame=0
+        if(panel.open&&active===room){list();logs()}
+      })
+    }
+    document.addEventListener('visibilitychange',refresh)
+    refreshPanel=refresh
     closePanel=()=>{
-      clearInterval(poll);
+      refreshPanel=undefined
+      document.removeEventListener('visibilitychange',refresh)
+      cancelAnimationFrame(frame)
       for(const row of rows.values())window.nkMotion?.cancel(row);
       rows.clear();
     };
@@ -480,13 +520,15 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     presence.length=0;
     if (!crypto.subtle) {
       stop();
-      return alert(
+      void noticeDialog(
+        WS.t,
         t(
           '协作需要 HTTPS 或 localhost',
           'Use HTTPS or localhost to collaborate',
           'Usa HTTPS o localhost per collaborare',
         ),
       );
+      return;
     }
     let previousCount:number|null = null,
       previousConnection:boolean|undefined, previousStatus:string|undefined;
@@ -497,7 +539,8 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     const fail = () => {
       if (token !== generation) return;
       stop();
-      alert(
+      void noticeDialog(
+        WS.t,
         t(
           '无法连接协作项目，请检查网络或邀请链接。',
           'Cannot join. Check your network and invitation.',
@@ -568,10 +611,11 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           removed() {
             if (token === generation) {
               stop();
-              alert(WS.t('Disconnected by host', 'Disconnesso dal proprietario', '房主已断开此会话'));
+              void noticeDialog(WS.t, WS.t('Disconnected by host', 'Disconnesso dal proprietario', '房主已断开此会话'));
             }
           },
           vault(ok) {
+            refreshPanel?.()
             if(token!==generation)return;
             button.dataset.vault = ok ? 'Backup ✓' : 'Backup ×';
           },
@@ -582,6 +626,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
             return guest || await DDB.room.localVersion(active,WS.t('Shared save','Salva per tutti','全员保存')+' · '+name);
           },
           saved(name, ok) {
+            refreshPanel?.()
             if (token !== generation) return;
             DDB.ui.toast(name + ' · ' + (ok
               ? t('全员保存 · 本机已保存', 'Shared save · Saved locally', 'Salva per tutti · Salvato in locale')
@@ -589,6 +634,7 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
               ok ? 'ok' : 'err', 5000);
           },
           status(ready, count, direct, relay, isHost, turns, syncing) {
+            refreshPanel?.()
             if (token !== generation) return;
             if (ready) {
               const queued=closeOverview?.take()
@@ -709,7 +755,8 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
       const room = previous;
       previous = null;
       if (
-        confirm(
+        await confirmAction(
+          WS.t,
           t(
             '重新加入上次协作并同步最新改动？',
             'Rejoin the last room and sync changes?',
@@ -732,10 +779,8 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
     );
     const promptGeneration=generation
     const value = WS.json('nickname', '');
-    const name = window.deepdbDesktop
-      ? await DDB.ui.prompt({ title:t('创建房间','Create room','Crea stanza'),
-          label:t('显示名称','Display name','Nome visibile'), hint:question, value:value || 'Host' })
-      : prompt(question, value);
+    const name = await DDB.ui.prompt({ title:t('创建房间','Create room','Crea stanza'),
+      label:t('显示名称','Display name','Nome visibile'), hint:question, value:value || 'Host' });
     if (name == null || active || joining || generation!==promptGeneration) return;
     try { WS.set('nickname', name.trim().slice(0, 28)); } catch {}
     start();
@@ -764,11 +809,9 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
         'Entrare nei quattro editor condivisi? Apri solo link fidati. Nome visibile (facoltativo):'
       );
       const defaultName = WS.json('nickname', '');
-      const nickname = window.deepdbDesktop
-        ? await DDB.ui.prompt({ title: t('加入协作', 'Join room', 'Entra nella stanza'),
-            label: t('显示名称', 'Display name', 'Nome visibile'), hint: question,
-            value: defaultName || 'Guest-' + suffix.slice(1) })
-        : prompt(question, defaultName);
+      const nickname = await DDB.ui.prompt({ title: t('加入协作', 'Join room', 'Entra nella stanza'),
+        label: t('显示名称', 'Display name', 'Nome visibile'), hint: question,
+        value: defaultName || 'Guest-' + suffix.slice(1) });
       if (next !== invite || generation!==promptGeneration) return;
       if (nickname === null) return stop();
       try { WS.set('nickname', nickname.trim().slice(0, 28)); } catch {}

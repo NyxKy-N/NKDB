@@ -1,8 +1,9 @@
+import {connectionFeedback} from './er-connection-feedback'
 import {budget} from './frame-budget'
 import {textWidth} from './dimensions'
 import {nodePass,paintCard,type Item} from './node-pass'
 import {currentProfile} from './performance-profile'
-import {nodeFeedback} from './er-motion'
+import {nodeFeedback,outline} from './er-motion'
 import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
 import {attach} from './hits'
@@ -25,7 +26,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   host.append(fallback)
   const skipField=(_el:HTMLElement,_x:number,_y:number,_w:number,_h:number,_translationOnly=false)=>{}
   if(!ctx||!ctx.roundRect){
-    return {visible:()=>false,mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
+    return {connections:undefined,visible:()=>false,mark:skipField,view:grid.rebuild,setNodes:(_rows:NodeShape[])=>{},destroy(){fallback.remove();grid.destroy()},
       setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);grid.rebuild()}}
   }
   sheet.setAttribute('aria-hidden','true')
@@ -63,6 +64,28 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   const attrs=attrHost?attributes(attrHost,schedule):undefined
   const index=new ViewportIndex<HTMLElement,Shape>()
   const feedback=nodeFeedback()
+  const traces=connectionFeedback(host)
+  let small=false
+  let linked=new Set<string>(),accent=''
+  const neighbors=(e:Event)=>{
+    linked=new Set((e as CustomEvent<string[]>).detail)
+    if(linked.size)accent=getComputedStyle(host).getPropertyValue('--accent').trim()
+    schedule()
+  }
+  host.addEventListener('nk:er-neighbors',neighbors)
+  // Only painted coordinates interpolate. The spatial index always uses committed geometry.
+  let previous=new Map<string,{x:number,y:number}>(),requested=false,remaining=0
+  let finishLayout:(()=>void)|undefined
+  const offsets=new Map<string,{x:number,y:number}>()
+  function beginLayout(){requested=true}
+  host.addEventListener('nk:layout-start',beginLayout)
+  function interrupt(){
+    finishLayout?.();requested=false
+    traces.interrupt()
+    feedback.interrupt()
+  }
+  host.addEventListener('pointerdown',interrupt,true)
+  host.addEventListener('wheel',interrupt,{capture:true,passive:true})
   // Resolving a font on an attached canvas can synchronously flush
   // styles for every native editor anchor. Keep the dense drawing surface
   // detached, with one visible layer for input and presentation.
@@ -74,6 +97,24 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     brush=null
   }
   function setNodes(rows:Shape[]){
+    if(rows.length<=80){
+      if(requested){
+        finishLayout?.()
+        for(const row of rows){
+          const p=previous.get(row.model.id)
+          if(p&&(p.x!==row.x||p.y!==row.y))offsets.set(row.model.id,{x:p.x-row.x,y:p.y-row.y})
+        }
+        if(offsets.size)finishLayout=window.nkMotion?.tween('layout',285,t=>{
+          remaining=1-t
+          if(!remaining)offsets.clear()
+          schedule()
+        })
+      }
+      previous=new Map(rows.map(row=>[row.model.id,{x:row.x,y:row.y}]))
+    }else{finishLayout?.();previous.clear()}
+    requested=false
+    small=rows.length<=160
+    if(!small)traces.reset()
     dense=rows.length>1000
     if(!dense&&brush)discardBuffer()
     if(rows.length<=160)feedback.update(rows.map(row=>row.model.id))
@@ -84,7 +125,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   }
   function clear(){
     host.removeAttribute("data-zooming")
-    feedback.reset()
+    feedback.reset();traces.reset()
     for(const n of painted)n.removeAttribute('data-raster')
     painted.clear()
     grid.clear()
@@ -93,7 +134,14 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   // Geometry-only moves do not change the palette or viewport. Avoid
   // synchronous style and layout queries after each pointer translation.
   const styles=new Map<string,{bg:string,line:string,lw:number,r:number,font:string,ink:string}>()
-  let width=0,height=0
+  let width=0,height=0,resizeEnd=0,capacity=0
+  // The host clips the sheet. Reserve a little extra horizontal room while
+  // its splitters move so the browser can reuse the same backing store.
+  function settleWidth(){
+    resizeEnd=0
+    capacity=width
+    invalidate()
+  }
   let lost=false
   let pass:ReturnType<typeof nodePass>|undefined
   let profile=currentProfile()
@@ -123,19 +171,22 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     if(!width||!height)return clear()
     const {x,y,s}=view()
     const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
-    const w=Math.ceil(width*ratio),h=Math.ceil(height*ratio)
-    if(sheet.width!==w||sheet.height!==h){sheet.width=w;sheet.height=h}
-    if(width!==lastW||height!==lastH){
-      sheet.style.width=width+'px'
+    const span=Math.max(width,Math.min(capacity,Math.floor(4096/ratio)))
+    const w=Math.ceil(span*ratio),h=Math.ceil(height*ratio)
+    if(sheet.width!==w)sheet.width=w
+    if(sheet.height!==h)sheet.height=h
+    if(span!==lastW||height!==lastH){
+      sheet.style.width=span+'px'
       sheet.style.height=height+'px'
-      lastW=width;lastH=height
+      lastW=span;lastH=height
     }
     if(x!==lastX||y!==lastY||s!==lastScale){
       sheet.style.transform='translate('+(-x/s)+'px,'+(-y/s)+'px) scale('+1/s+')'
       lastX=x;lastY=y;lastScale=s
     }
     if(dense){
-      if(buffer.width!==w||buffer.height!==h){buffer.width=w;buffer.height=h}
+      if(buffer.width!==w)buffer.width=w
+      if(buffer.height!==h)buffer.height=h
       brush??=buffer.getContext('2d')
     }
     const c=brush&&!brush.isContextLost?.()?brush:ctx!
@@ -148,6 +199,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     const next=new Set<HTMLElement>()
 
     const fast=host.hasAttribute('data-zooming')
+    if(fast)interrupt()
+    if(small&&traces.paint(c,s))schedule()
     const visible:Shape[]=[],active:Shape[]=[]
     for(const shape of index.near(-x/s-340,-y/s-92,(width-x)/s,(height-y)/s)){
       const {node:n,x:a,y:b,w,h}=shape
@@ -191,8 +244,15 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
       const weak=n.classList.contains('weak')
       if(batch)batch.push({card:shape,style:p,weak})
       else{
-        paintCard(c,shape,p,weak,fast,previousFont)
+        const delta=remaining&&offsets.get(shape.model.id)
+        paintCard(c,delta?{...shape,x:a+delta.x*remaining,y:b+delta.y*remaining}:shape,p,weak,fast,previousFont)
         previousFont=p.font
+        if(small&&linked.has(shape.model.id)&&!n.matches('.selected,.dragging,.ws-selected')){
+          c.save()
+          c.globalAlpha=.72;c.strokeStyle=accent;c.lineWidth=1.8/s
+          outline(c,shape,0,p.r);c.stroke()
+          c.restore()
+        }
       }
       grid.add({el:n,x:a,y:b,w,h,kind:rel?'diamond':'box'})
       next.add(n)
@@ -265,19 +325,32 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   const size=new ResizeObserver(()=>{
     const w=host.clientWidth,h=host.clientHeight
     if(width===w&&height===h)return
+    clearTimeout(resizeEnd)
+    if(width&&w&&height===h){
+      if(!resizeEnd)capacity=width
+      if(w>capacity||capacity-w>512)capacity=Math.ceil(w/256)*256
+      resizeEnd=window.setTimeout(settleWidth,140)
+    }else{capacity=w;resizeEnd=0}
     width=w;height=h
-    invalidate()
+    if(resizeEnd)schedule()
+    else invalidate()
   })
   size.observe(host)
   document.fonts.addEventListener('loadingdone',fontsChanged)
   host.addEventListener('transitionend',invalidate)
   for(const event of ['pointerover','pointerout','focusin','focusout'])nodes.addEventListener(event,schedule)
-  return {visible:()=>!sheet.hidden,mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
+  function connections(...args:Parameters<typeof traces.update>){if(small)traces.update(...args)}
+  return {connections,visible:()=>!sheet.hidden,mark:attrs?.mark??skipField,view:schedule,setNodes,setScene:(...args:Parameters<typeof grid.setScene>)=>{grid.setScene(...args);schedule()},destroy(){
     release()
+    host.removeEventListener('nk:layout-start',beginLayout);finishLayout?.()
+    host.removeEventListener('nk:er-neighbors',neighbors)
+    host.removeEventListener('pointerdown',interrupt,true)
+    host.removeEventListener('wheel',interrupt,true)
     document.removeEventListener('visibilitychange',dropHidden)
     window.removeEventListener('nk:performance',configure)
     window.removeEventListener('storage',storage)
     host.removeEventListener('nk:zoom-settled',schedule)
+    clearTimeout(resizeEnd)
     attrs?.destroy();observer.disconnect();size.disconnect();budget.cancel(frame)
     document.fonts.removeEventListener('loadingdone',fontsChanged)
     host.removeEventListener('transitionend',invalidate)

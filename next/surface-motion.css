@@ -1,0 +1,288 @@
+html[data-nk-motion]{--nk-fast:calc(140ms * var(--nk-rate));--nk-smooth:calc(320ms * var(--nk-rate));--nk-pop:cubic-bezier(.22,1.35,.36,1)}
+.app-header .dd-nav-pill details{margin:0;padding:0;border:none;background:none;display:block}
+.app-header .dd-nav-pill details>summary{cursor:pointer;display:flex;align-items:center;justify-content:center;list-style:none;padding:0 10px;height:34px;gap:8px;font-size:13px;font-weight:600;white-space:nowrap;color:var(--ink)}
+/* A single shared capsule, with separate keyboard and hover targets. */
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details>summary:is(.dd-menu-btn,.nk-lang-key){
+ border:0;border-radius:999px;box-shadow:none;
+ gap:7px;outline-offset:-2px
+}
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details:not([open])>summary:is(:hover,:focus-visible){
+ background:var(--panel)!important;color:var(--accent)!important
+}
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details>summary:focus-visible{
+ outline:2px solid currentColor!important
+}
+.app-header .dd-nav-pill:not(:has(details[open],details.is-closing)) .nk-navigation{position:relative}
+.app-header .dd-nav-pill:not(:has(details[open],details.is-closing)) .nk-navigation::before{
+ content:'';position:absolute;inset-inline-start:-1px;top:calc(50% - 7px);height:14px;width:1px;
+ background:var(--border-strong);pointer-events:none
+}
+.dd-nav-pill summary::-webkit-details-marker{display:none}
+.nk-lang-key{min-width:52px;box-sizing:border-box}
+.nk-lang-key:after{content:'';border:solid currentColor;border-width:0 1.5px 1.5px 0;width:5px;height:5px;transform:translateY(-1px) rotate(45deg)}
+html body .dd-nav-pill details:not([open])>:not(summary){display:none!important}
+html body .dd-nav-pill details>summary:hover{color:var(--accent)}
+html body .dd-nav-pill .dd-menu-btn:hover .dd-dots b:first-child{translate:1px -2px}
+html body .dd-nav-pill .dd-menu-btn:hover .dd-dots b:last-child{translate:-1px 2px}
+html[data-nk-hover] .dd-dots b{transition:translate var(--nk-normal)}
+html body .nk-morph,html[data-theme] body .nk-morph{
+  position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;pointer-events:none;overflow:hidden;
+  max-width:none;max-height:none;z-index:10020;color:var(--ink);border-radius:17px;
+  background:var(--nk-menu-glass);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);
+  border:1px solid var(--glass-edge);box-shadow:var(--nk-menu-shadow)
+}
+html[data-nk-motion]{
+  --nk-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --nk-tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --nk-menu-glass:var(--glass-menu,var(--panel));
+  --nk-menu-shadow:inset 0 1px 0 #ffffff35,0 3px 8px #170e370b,0 15px 38px #170e371e;
+}
+html body .nk-morph>span{display:flex;align-items:center;position:absolute;inset-inline:17px;white-space:nowrap;gap:9px;font:650 14px/1.3 var(--sans,system-ui);color:var(--accent)}
+html body .nk-flight-caption{
+ position:fixed;inset:auto;z-index:10022;pointer-events:none;display:flex;align-items:center;
+ color:var(--accent);font:650 14px/1.3 var(--sans,system-ui);height:28px;width:max-content;
+ border:none;margin:0;padding:0 4px;box-sizing:border-box;white-space:nowrap;background:var(--panel);border-radius:8px
+}
+.nk-morph>span::before{content:'';position:absolute;bottom:0;left:-6px;right:-6px;height:1px;background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.nk-morph.above>span::before{top:0}
+.nk-morph-arrow{position:absolute;right:17px;width:16px;height:16px;background:var(--accent);mask:var(--nk-arrow);transform:rotate(180deg)}
+html[data-theme] body:not([data-route=home]) :is(.app-header,.ws-shell,.tool,.info-page,.release-page) details[open]>.nk-fly{
+  position:fixed!important;inset:auto!important;margin:0!important;left:var(--sx)!important;top:var(--sy)!important;
+  width:var(--sw)!important;min-width:0!important;max-width:none!important;max-height:var(--sh)!important;height:auto!important;
+  display:flex!important;flex-direction:column;align-items:stretch;gap:1px!important;padding:5px 7px!important;box-sizing:border-box;
+  background:transparent!important;box-shadow:none!important;border:0!important;border-radius:12px!important;
+  overflow:auto;overscroll-behavior:contain;opacity:1;visibility:visible;pointer-events:auto;
+  z-index:10021;backdrop-filter:none!important;transform:none!important;transition:none!important;animation:none!important;
+  isolation:isolate
+}
+html[data-theme] body:not([data-route=home]) :is(.app-header,.ws-shell,.tool,.info-page,.release-page) details>.nk-fly>:is(button,a):not([hidden]),
+html body .nk-morph>.nk-morph-exit>:is(button,a):not([hidden]){
+  display:flex!important;align-items:center;justify-content:flex-start;box-sizing:border-box;flex:none;
+  min-height:33px;height:auto;width:100%;max-width:none;min-width:0;opacity:1;visibility:visible;pointer-events:auto;
+  font:550 14px/1.35 var(--sans,system-ui);text-align:left;color:var(--ink);padding:6px 11px;gap:7px;
+  border:none!important;border-radius:10px;background:transparent!important;box-shadow:none!important;
+  transform:none;white-space:normal;text-decoration:none;overflow-wrap:anywhere;position:relative
+}
+html body .nk-morph>.nk-morph-exit>[hidden]{display:none!important}
+html body .nk-morph>.nk-morph-exit>.nk-project-langs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:var(--surface-2);border-radius:18px;padding:3px;margin-block:10px 2px}
+html body .nk-morph>.nk-morph-exit>.nk-project-langs>button{border:none!important;background:transparent!important;color:var(--ink);min-height:33px;font:550 14px/1.35 var(--sans,system-ui);border-radius:16px}
+html body .nk-morph>.nk-morph-exit>.nk-project-langs>button[aria-pressed=true]{background:var(--accent)!important;color:var(--accent-ink)!important}
+html body .nk-fly .ddq span{opacity:1;transform:none}
+.nk-glide{position:absolute;transform-origin:0 0;width:100px;height:36px;top:0;left:0;z-index:-1;pointer-events:none;background:var(--accent-soft,#eee9fc);border-radius:10px}
+.nk-glide.danger{background:color-mix(in srgb,var(--danger) 14%,transparent)}
+html[data-nk-hover] .nk-glide{transition:transform var(--nk-quick) var(--nk-ease),opacity var(--nk-fast)}
+html body .nk-fly :is(a,button):focus-visible{outline-offset:-2px}
+@media(pointer:coarse){html body details[open]>.nk-fly>:is(button,a){min-height:44px!important}}
+@media(forced-colors:active){html body .nk-morph{background:Canvas;border:1px solid CanvasText}}
+
+html[data-theme] body:not([data-route=home]) :is(.app-header,.ws-shell,.tool,.info-page,.release-page) details[open]>.nk-fly>[hidden]{display:none!important}
+html[data-theme] body:is([data-route=er],[data-route=translater],[data-route=noer],[data-route=ra]):has(.room-switch:not([hidden])) .app-header .dd-nav-pill details[open]>.nk-fly>a.ddq-tool,
+html[data-room-static][data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details[open]>.nk-fly>a.ddq-tool{display:none!important}
+html body .nk-tip{position:fixed;pointer-events:none;z-index:11000;background:var(--glass-sheet);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);border-radius:11px;border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);padding:7px 11px;font-size:13px;line-height:1.45;max-width:min(290px,calc(100vw - 24px));color:var(--ink);overflow-wrap:anywhere}
+
+/* The live summary keeps its hit area and accessibility while its label is in the shell. */
+html body:not([data-route=home]) details:is(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language).is-open>summary{
+  opacity:0!important;transition:none!important
+}
+html body .nk-morph.key-focus{outline:2px solid var(--accent);outline-offset:2px}
+html body .nk-morph>span{font-size:14px;letter-spacing:-.01em;gap:10px}
+html body .nk-morph-arrow{flex:none}
+html body .nk-glide{background:color-mix(in srgb,var(--accent) 11%,transparent)}
+html[data-nk-hover] body .nk-fly>:is(button:enabled,a[href]):active{scale:.98;transition-duration:var(--nk-fast)}
+html[data-theme] body:not([data-route=home]) :is(.app-header,.ws-shell,.tool,.info-page,.release-page) details>.nk-fly>.nk-drill{
+  display:flex;justify-content:flex-start;gap:10px
+}
+html body .nk-fly>.nk-drill::before{
+ content:'';width:16px;height:16px;background:currentColor;mask:var(--nk-arrow);transform:rotate(-90deg);order:1;margin-inline:auto 0
+}
+html body .nk-fly>.nk-drill[aria-expanded=true]::before{transform:rotate(90deg);order:-1;margin-inline:0}
+html[data-nk-hover] body .nk-fly>.nk-drill::before{transition:translate var(--nk-fast) var(--nk-ease)}
+@media (hover:hover) and (pointer:fine){
+ html[data-nk-hover] body .nk-fly>.nk-drill:hover::before{translate:2px 0}
+ html[data-nk-hover] body .nk-fly>.nk-drill[aria-expanded=true]:hover::before{translate:-2px 0}
+}
+
+html body .nk-select-list[popover]{
+  position:fixed;inset:auto;margin:0;padding:5px 7px;isolation:isolate;box-sizing:border-box;
+  background:var(--nk-menu-glass);color:var(--ink);border:1px solid var(--glass-edge);border-radius:17px;
+  box-shadow:var(--nk-menu-shadow);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);overflow:auto;overscroll-behavior:contain;
+  max-width:calc(100vw - 16px);scrollbar-width:thin;transition:none;animation:none
+}
+.nk-select-list [role=option]{position:relative;display:flex;align-items:center;gap:8px;min-height:33px;padding:6px 11px;box-sizing:border-box;cursor:pointer;font:550 14px/1.35 var(--sans,system-ui);border-radius:10px;overflow-wrap:anywhere}
+.nk-select-list small{display:block;color:var(--muted);padding:6px 11px}
+.nk-select-list [aria-disabled=true]{opacity:.5;cursor:default}
+html body .nk-select-list [aria-selected=true],
+html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details[open]>.nk-fly>:is([aria-pressed=true],a[aria-current=page]){
+  color:var(--accent)!important;background:color-mix(in srgb,var(--accent) 10%,transparent)!important
+}
+html body .nk-select-list [aria-selected=true]::after,
+html[data-theme] body .app-header .dd-nav-pill details[open]>.nk-fly>:is([aria-pressed=true],[aria-current=page])::after{
+  content:''!important;display:block!important;position:static!important;flex:none;width:16px!important;height:16px!important;
+  mask:var(--nk-tick);background:currentColor!important;color:var(--accent);margin-left:auto;opacity:1!important;transform:none!important
+}
+html body .nk-fly>.nk-drill[aria-expanded=false],html body .nk-fly>[data-hdr-settings],html body .nk-fly>.nk-project-langs{
+  margin-top:7px;position:relative
+}
+html body .nk-fly>.nk-drill[aria-expanded=false]::after,html body .nk-fly>[data-hdr-settings]::before,html body .nk-fly>.nk-project-langs::after{
+  content:'';position:absolute;inset:-4px 5px auto;height:1px;background:color-mix(in srgb,var(--ink) 14%,transparent);pointer-events:none
+}
+html body :is(.ws-shell,.info-page,.release-page) .nk-fly .nk-project-langs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;isolation:isolate;background:var(--surface-2);border-radius:18px;padding:3px;margin-block:10px 2px}
+html body :is(.ws-shell,.info-page,.release-page) .nk-fly .nk-project-langs::before{content:'';position:absolute;left:3px;top:3px;bottom:3px;width:calc((100% - 6px)/3);background:var(--accent);border-radius:16px;z-index:-1}
+html[data-nk-hover] .nk-fly .nk-project-langs::before{transition:transform calc(160ms * var(--nk-rate)) var(--nk-ease)}
+.nk-project-langs:has([lang=zh][aria-pressed=true])::before{transform:translateX(100%)}
+.nk-project-langs:has([lang=it][aria-pressed=true])::before{transform:translateX(200%)}
+html body .ws-shell .nk-fly .nk-project-langs button{padding:0!important;width:100%;min-width:0;height:30px;min-height:30px;background:transparent!important;box-shadow:none!important;border:none;color:var(--ink);justify-content:center;text-align:center;border-radius:16px}
+html body .ws-shell .nk-fly .nk-project-langs button[aria-pressed=true]{color:white!important}
+html body .nk-project-langs button::after{content:none!important}
+html[data-theme] body .app-header .dd-nav-pill:has(details:is(.is-open,.is-closing)){background:transparent!important;backdrop-filter:none!important;border-color:transparent!important;box-shadow:none!important}
+html body details:is(.is-open,.is-closing):is(.dd-file-menu,.nk-project-menu,.nk-export){background:transparent!important;box-shadow:none!important;border-color:transparent!important}
+html body .zoom-chip .zval select:focus-visible,html body .zoom-chip .zval select[aria-expanded=true]{outline:2px solid var(--accent)!important;outline-offset:-3px!important;border-radius:11px}
+.nk-shared-frame{position:fixed;z-index:101;pointer-events:none;border:1px solid var(--accent);border-radius:14px;box-sizing:border-box;background:color-mix(in srgb,var(--accent) 6%,transparent);box-shadow:0 6px 24px #15103a14}
+html body .nk-lightbox{width:min(90vw,1320px);max-height:90vh;padding:14px;border:1px solid var(--glass-edge);border-radius:18px;background:var(--panel);color:var(--ink)}
+.nk-lightbox::backdrop{background:#12102270}
+.nk-lightbox :is(img,svg){display:block;width:100%;height:auto;max-height:78vh;object-fit:contain}
+.nk-lightbox button{display:block;margin-left:auto}
+#paperBody :is(img[alt=designER],svg[role=img]){cursor:zoom-in}
+@media(forced-colors:active){
+ html body .nk-select-list,.nk-morph{background:Canvas!important;border-color:CanvasText!important}
+ html body .nk-fly [aria-pressed=true],html body .nk-fly [aria-current=page]{outline:1px solid Highlight!important;outline-offset:-2px}
+ html body .nk-morph-arrow,html body .nk-fly>.nk-drill::before,html body .nk-fly>[aria-pressed=true]::after,html body .nk-fly>[aria-current]::after{forced-color-adjust:none;background:CanvasText!important}
+}
+
+.nk-nav-flight{position:absolute;z-index:-1;pointer-events:none;transform-origin:0 0;background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:11px}
+html body .ws-shell>aside.nk-nav-arrival{position:relative;isolation:isolate}
+html body .ws-shell>aside.nk-nav-arrival>a.current{background:transparent!important;color:var(--accent)!important}
+html body .ws-shell>aside.nk-nav-arrival>a.current small{color:inherit!important}
+#paperBody>svg{cursor:zoom-in}
+
+html body .nk-select-list[popover]:focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent)!important;outline-offset:-2px!important}
+html body .nk-select-list[popover][data-pointer]:focus{outline:none!important}
+html body .nk-select-list [role=option][data-pointed]{color:var(--accent)}
+html body .nk-select-list [role=option][aria-selected=true][data-pointed]{background:transparent!important}
+html body .nk-fly>.nk-drill[aria-expanded=false],html body .nk-fly>[data-hdr-settings]{overflow:visible!important}
+html body .nk-fly>[data-hdr-settings]::before,html body .nk-fly>.nk-drill[aria-expanded=false]::after{display:block!important;width:auto!important;opacity:1!important;transform:none!important}
+html body .nk-morph>span::before{display:block}
+
+
+html[data-theme] body:not([data-route=home]) :is(.app-header .dd-nav-pill,#view) details[open]>.nk-fly>:is(button,a):is(:focus-visible,[aria-pressed=true],[aria-current=page]),
+html[data-theme] body .nk-select-list [role=option]:is(:focus-visible,[data-pointed],[aria-selected=true]){
+ color:color-mix(in srgb,var(--ink) 75%,var(--accent))!important
+}
+html[data-theme] body:not([data-route=home]) :is(.app-header .dd-nav-pill,#view) details[open]>.nk-fly>:is(button,a):is(.danger,.btn--danger,[data-do^=delete],[data-do^=purge],[data-do^=trash],[data-do^=removeVersion]){color:var(--danger)!important}
+html[data-theme] body #view .dd-file-menu[open]>.nk-fly>button.btn:not([hidden]):focus-visible{
+ background:transparent!important;color:color-mix(in srgb,var(--ink) 75%,var(--accent))!important
+}
+html[data-theme] body #view .dd-file-menu[open]>.nk-fly>button.btn:is(.danger,.btn--danger):focus-visible{color:var(--danger)!important}
+@media (hover:hover) and (pointer:fine){
+ html[data-theme] body:not([data-route=home]) :is(.app-header .dd-nav-pill,#view) details[open]>.nk-fly>:is(button,a):hover,
+ html[data-theme] body .nk-select-list [role=option]:hover{
+  color:color-mix(in srgb,var(--ink) 75%,var(--accent))!important
+ }
+ html[data-theme] body #view .dd-file-menu[open]>.nk-fly>button.btn:not([hidden]):hover{
+  background:transparent!important;color:color-mix(in srgb,var(--ink) 75%,var(--accent))!important
+ }
+ html[data-theme] body #view .dd-file-menu[open]>.nk-fly>button.btn:is(.danger,.btn--danger):hover{color:var(--danger)!important}
+}
+html[data-theme] body .ws-shell .nk-fly .nk-project-langs button:focus-visible{outline:2px solid var(--accent)!important;outline-offset:-2px!important}
+html[data-theme] body .ws-shell .nk-fly .nk-project-langs button[aria-pressed=true]:focus-visible{outline-color:var(--panel)!important;box-shadow:0 0 0 2px var(--accent)!important}
+html[data-theme] body .ws-shell .nk-fly .nk-project-langs::before{background:color-mix(in srgb,var(--preferred,#6337c7) 68%,#130927)}
+@media(max-width:640px),(pointer:coarse){
+ html body .nk-select-list [role=option],html body .ws-shell .nk-project-langs button,html body details[open]>.nk-fly>:is(button,a){min-height:44px!important}
+}
+
+html[data-theme] body .app-header .dd-nav-pill:has(details.is-closing),
+html body details.is-closing:is(.dd-file-menu,.nk-project-menu,.nk-export){
+  background:transparent!important;box-shadow:none!important;border-color:transparent!important
+}
+
+html[data-nk-economy] body:not([data-route=home]){
+  --glass-soft:none;--glass-blur:none;--glass-sheet:var(--panel);--nk-menu-glass:var(--panel);
+  --nk-menu-shadow:0 3px 9px #1112
+}
+html[data-nk-economy] body:not([data-route=home]) :is(.nk-morph,.nk-select-list[popover],.nk-menu-body,.nk-tip,.nk-fly,.dd-file-pop,.node-menu,.edge-menu,.tr-chip-menu,.ws-dialog,.collab-panel,.nk-layout-menu,.cpk-pop){
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--panel)!important;box-shadow:0 3px 9px #1112!important
+}
+html[data-nk-economy] body:not([data-route=home]) dialog::backdrop{backdrop-filter:none!important}
+/* One trigger metric across workspace, info pages, settings and inspectors.
+   Compact zoom is a transparent native select over the live readout. */
+@media screen and (forced-colors:none){
+ html[data-nk-motion] body:not([data-route=home]){
+   --nk-dropdown-h:36px;--nk-dropdown-font:13.5px
+ }
+ html[data-nk-motion] body:not([data-route=home]) :is(#sort,#card-view,select:not([multiple],.zoom-chip select,[size]),.nk-space-trigger,
+ .nk-project-menu>summary,.nk-language>summary,.nk-navigation>summary,.nk-export>summary,.dd-file-menu>summary){
+   font:550 var(--nk-dropdown-font)/1.3 var(--type-ui,var(--sans,system-ui))!important;
+   letter-spacing:normal;min-height:var(--nk-dropdown-h)!important;height:var(--nk-dropdown-h)!important;
+   padding:0 12px!important;box-sizing:border-box
+ }
+ html[data-nk-motion] body:not([data-route=home]) :is(#sort,#card-view,select:not([multiple],.zoom-chip select,[size]),.nk-space-trigger,
+ .nk-project-menu>summary,.nk-export>summary,.dd-file-menu>summary){
+   border-radius:var(--nk-radius)!important;border:1px solid var(--border-strong)!important
+ }
+ html[data-nk-motion] body:not([data-route=home]) :is(#sort,select,.nk-space-trigger,.nk-project-menu>summary,.nk-export>summary):is(:focus-visible,[aria-expanded=true]):not(:disabled,.zoom-chip select){
+   border-color:color-mix(in srgb,var(--accent) 58%,var(--border))!important
+ }
+ @media (hover:hover) and (pointer:fine){
+  html[data-nk-motion] body:not([data-route=home]) :is(#sort,select,.nk-space-trigger,.nk-project-menu>summary,.nk-export>summary):hover:not(:disabled,.zoom-chip select){
+    border-color:color-mix(in srgb,var(--accent) 58%,var(--border))!important
+  }
+ }
+ html[data-nk-motion] body .nk-space-trigger::after,html[data-nk-motion] body .nk-navigation summary::after{
+   content:"";display:inline-block;width:14px;height:14px;vertical-align:middle;mask:var(--nk-arrow);background:currentColor;flex:none
+ }
+ .nk-space-trigger::after{margin-inline-start:6px}
+ html[data-nk-hover]:not([data-room-static],[data-nk-economy]) .nk-space-trigger::after{transition:transform calc(200ms * var(--nk-rate)) var(--nk-ease)}
+ html body .nk-space-trigger[aria-expanded=true]::after{transform:rotate(180deg)}
+ html[data-nk-motion] body .nk-navigation summary .dd-dots{display:none!important}
+ html[data-nk-motion] body:not([data-route=home]) :is(#sort,select):not(.zoom-chip select):is([aria-expanded=true],:open)::picker-icon{transform:rotate(180deg)!important}
+ html[data-nk-motion] body .zoom-chip .zval:has(select[aria-expanded=true])::after{rotate:180deg;translate:0 -100%}
+ html[data-nk-motion] body details:is(.nk-project-menu,.nk-navigation,.nk-export,.nk-language)[open]>summary:after{transform:rotate(180deg)}
+ html[data-nk-hover]:not([data-room-static],[data-nk-economy]) body:not([data-route=home]) select::picker-icon{
+   transition:transform calc(200ms * var(--nk-rate)) var(--nk-ease)
+ }
+}
+@media (pointer:coarse){
+ html[data-nk-motion] body:not([data-route=home]){--nk-dropdown-h:44px}
+}
+@media (max-width:640px){
+ html[data-nk-motion] body:not([data-route=home]) .app-header details:is(.nk-language,.nk-navigation)>summary{padding:0 5px!important;gap:3px}
+}
+html[data-nk-motion] body[data-route=projects] .ws-shell .nk-project-actions>button[data-do]{
+  font:550 var(--nk-dropdown-font)/1.3 var(--type-ui,var(--sans,system-ui))!important;
+  padding:0 12px!important;height:var(--nk-dropdown-h)!important;min-height:var(--nk-dropdown-h)!important
+}
+/* Respect the adjustable workspace scale and touch minimum in forms. */
+html[data-nk-motion] body:not([data-route=home]) :is(.nk-spaces-dialog,.workspace-prefs){
+ --nk-dropdown-h:max(36px,var(--nk-control));--nk-dropdown-font:var(--ws-font,14px)
+}
+@media (pointer:coarse),(max-width:740px){
+ html[data-nk-motion] body:not([data-route=home]) :is(.nk-spaces-dialog,.workspace-prefs){--nk-dropdown-h:44px}
+}
+
+/* The native field and the title occupy one anchor, as in Export. */
+html body select[data-nk-covered]{opacity:0!important;transition:none!important}
+html body .nk-select-list.joined[popover]{padding-block:0 6px}
+html body .nk-select-list.joined.above[popover]{padding-block:6px 0}
+.nk-select-head{
+ position:sticky;top:0;z-index:1;margin:0 -7px 5px;padding:0 17px;display:flex;align-items:center;
+ gap:8px;color:var(--accent);font:650 14px/1.3 var(--sans,system-ui);letter-spacing:-.01em;cursor:pointer;
+ background:transparent;box-sizing:border-box
+}
+/* Only a sticky title with options moving underneath needs an opaque backing. */
+.nk-select-list.scrollable .nk-select-head{background:var(--panel)}
+.above .nk-select-head{top:auto;bottom:0;margin-block:5px 0}
+.nk-select-head::after{content:'';position:absolute;inset:auto 11px 0;height:1px;background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.above .nk-select-head::after{top:0;bottom:auto}
+.nk-select-head span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nk-select-head i{width:16px;height:16px;flex:none;margin-inline-start:auto;mask:var(--nk-arrow);background:currentColor;transform:rotate(180deg)}
+
+/* Keep the query under the pointer while a filter changes the result count. */
+@media(min-width:641px){
+ html body dialog.nk-commands[open]{margin-block-start:min(14dvh,124px);max-height:calc(100dvh - min(14dvh,124px) - 16px)}
+}
+html body dialog.nk-commands #nk-results{scrollbar-gutter:stable;overflow-x:hidden}
+html body dialog.nk-commands #nk-results a[aria-selected=true]{color:var(--accent)}
+html body dialog.nk-commands #nk-results mark{color:inherit;text-decoration:none;background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:3px}
+html body dialog.nk-commands #nk-results button{margin:8px 0;width:100%}
+
+html body .nk-select-list.nk-zoom-options[popover]{padding-block:6px;scroll-padding-block:6px;font-variant-numeric:tabular-nums}

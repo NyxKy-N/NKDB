@@ -2,6 +2,29 @@
 
 GitHub Releases · UTC
 
+## [v4.0.3](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.3) · 2026-12-22
+
+### EN · Menus, motion and workspace controls
+
+- Dropdowns, settings and floating panels now share a lighter glass finish. The layout menu groups actions and marks active modes.
+- Switch tools, open a dialog or search with Ctrl+K with smoother transitions. Keyboard controls and touch pickers remain available.
+- Review a deletion before confirming it. Open contextual hints from the inspector and adjust cookie preferences in About.
+- Smoother About cards, feedback when dragging sliders and clearer menus on compact screens. Shared rooms keep motion off.
+
+### 中文 · 菜单、动效与工作区操作优化
+
+- 统一下拉菜单、设置和浮动面板的毛玻璃效果。布局菜单按用途分组，标出当前开启的选项。
+- 优化工具切换、弹窗开合和 Ctrl+K 搜索动效，保留键盘导航和触屏原生选择器。
+- 删除前可就地确认，在检查器按需查看提示，在「关于」中更改 Cookie 偏好。
+- 优化关于页卡片、滑块数值反馈和窄屏菜单。协作房间内继续关闭动效。
+
+### IT · Menu, animazioni e comandi dell’area di lavoro
+
+- Menu, impostazioni e pannelli mobili hanno uno sfondo traslucido più leggero. Il menu del layout raggruppa i comandi e indica le modalità attive.
+- Transizioni più fluide tra strumenti, finestre e ricerca con Ctrl+K. Restano disponibili la tastiera e i selettori nativi sui dispositivi touch.
+- Conferma le eliminazioni accanto al comando, consulta i suggerimenti nel pannello delle proprietà e cambia le preferenze dei cookie in Informazioni.
+- Migliorate le schede di Informazioni, la lettura dei valori dei cursori e i menu su schermi piccoli. Le animazioni restano disattivate nelle stanze condivise.
+
 ## [v4.0.2](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.2) · 2026-12-21
 
 ### EN · Workspace sync and continuous cardinality editing

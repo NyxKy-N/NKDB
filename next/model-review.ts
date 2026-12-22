@@ -91,14 +91,14 @@ export function review(model:Model,t:Translate,options:Options){
   }
   function controls(){
     return h('div',[
-      h('details',[h('summary',t('Optional checks','Controlli facoltativi','可选检查')),
+      h('details',{class:'nk-review-fold'},[h('summary',t('Optional checks','Controlli facoltativi','可选检查')),
         ...Object.entries(labels).map(([id,label])=>h('label',{class:'ws-row'},[
           h('input',{type:'checkbox',checked:!ignored.has(id),'data-check-rule':id,onChange:(e:Event)=>{
             if((e.target as HTMLInputElement).checked)ignored.delete(id)
             else ignored.add(id)
             options.save([...ignored])
           }}),label]))]),
-      renames.length?h('details',{'data-review-renames':''},[
+      renames.length?h('details',{class:'nk-review-fold','data-review-renames':''},[
         h('summary',t('Preview name cleanup','Anteprima pulizia dei nomi','预览名称清理')+' · '+renames.length),
         ...renames.map(({before,after})=>h('p',{style:{whiteSpace:'pre-wrap'},'data-i18n-skip':''},'“'+before+'” → “'+after+'”')),
         h('button',{class:'btn',type:'button',onClick:()=>{

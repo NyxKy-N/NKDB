@@ -38,12 +38,17 @@ with sync_playwright() as pw:
     order.select_option('manual')
     assert history.locator('[data-diff] pre').first.is_visible()
     history.locator('summary').first.click()
+    if page.evaluate("nkMotion.enabled('page') && CSS.supports('selector(::details-content)') && CSS.supports('transition-behavior: allow-discrete')"):
+        assert history.evaluate('''box=>!box.open && !!box.querySelector('[data-diff] pre')''')
     page.fill('#query','team')
     cards.first.locator('[data-order-handle]').press('ArrowDown')
     assert names() == ['team B','team A']
     page.fill('#query','')
     assert names() == [start[0],'team B','other','team A']
     page.select_option('#card-view','cards')
+    # Chrome's native drag snapshots its drop point. Wait for the list-to-grid
+    # transform to finish before measuring it, without relaxing the order checks.
+    page.wait_for_function("!document.getAnimations().some(a=>a.id==='nk-cards')")
     cards.nth(1).locator('[data-order-handle]').drag_to(cards.nth(2).locator('h2'))
     assert names() == [start[0],'other','team B','team A']
     cards.last.locator('[data-order-step="-1"]').click()
@@ -54,17 +59,16 @@ with sync_playwright() as pw:
     history.locator('summary').first.click()
     page.evaluate("""()=>{
       const replace=WS.replaceVersion
-      window.confirm=message=>{
-        window.summary=message
-        WS.save('notes',{text:'concurrent edit'})
-        return true
-      }
       WS.replaceVersion=async(...args)=>{
         try{await replace(...args);window.statusCode=200}
         catch(e){window.statusCode=e.status||500;throw e}
       }
     }""")
     history.locator('[data-do^="restore:"]').first.click()
+    dialog=page.locator('dialog.nk-confirm[open]')
+    dialog.wait_for()
+    page.evaluate("window.summary=document.querySelector('dialog.nk-confirm p').textContent;WS.save('notes',{text:'concurrent edit'})")
+    dialog.locator('button[value=ok]').click()
     page.wait_for_function('window.statusCode!==undefined')
     assert page.evaluate('statusCode===412 && summary.includes("notes")')
     assert page.evaluate("""async()=>{

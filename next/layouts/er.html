@@ -15,12 +15,12 @@
     </details>
     <button class="btn btn--sm" data-act="live" :ref="el=>capture('live',el)">P2P</button>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('undo',el)" title="撤销 (Ctrl+Z)">↶</button>
-    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('redo',el)" title="重做 (Ctrl+Y)">↷</button>
+    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('undo',el)" title="撤销 (Ctrl+Z)"><span class="nk-turn">↶</span></button>
+    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('redo',el)" title="重做 (Ctrl+Y)"><span class="nk-turn">↷</span></button>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="add-entity">＋ 实体</button>
-    <button class="btn btn--sm" data-act="add-rel">＋ 关系</button>
-    <button class="btn btn--sm" data-act="add-attr-sel" title="给选中的实体 / 关系添加属性">＋ 属性</button>
+    <button class="btn btn--sm" data-act="add-entity"><span class="nk-create-label" data-i18n-skip><span class="nk-plus">+</span> {{ t('Entity','Entità','实体') }}</span></button>
+    <button class="btn btn--sm" data-act="add-rel"><span class="nk-create-label" data-i18n-skip><span class="nk-plus">+</span> {{ t('Relationship','Relazione','关系') }}</span></button>
+    <button class="btn btn--sm" data-act="add-attr-sel" title="给选中的实体 / 关系添加属性"><span class="nk-create-label" data-i18n-skip><span class="nk-plus">+</span> {{ t('Attribute','Attributo','属性') }}</span></button>
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="layout" title="重新排布所有元素">自动布局</button>
   </div>
