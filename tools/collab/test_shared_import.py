@@ -49,8 +49,6 @@ def exercise(browser, port):
     def tab(url):
         page = browser.new_page(viewport=dict(width=1366, height=920), service_workers='block')
         page.on('pageerror', lambda error: errors.append(str(error)))
-        page.on('dialog', lambda d: d.accept('Peer' if '?join=' in url else 'Owner')
-                if d.type == 'prompt' else d.accept())
         page.set_default_timeout(12000)
         page.add_init_script("""window.RTCPeerConnection=undefined
           window.WebSocket=class extends WebSocket {
@@ -68,9 +66,13 @@ def exercise(browser, port):
     host = tab(base + '#/tools/er')
     host.locator('[data-act=add-entity]').first.click()
     host.locator('[data-act=live]').click()
+    host.locator('.modal input').fill('Owner')
+    host.locator('.modal .btn--primary').click()
     link = host.locator('.collab-panel input[readonly]').input_value()
     host.locator('.collab-panel button').last.click()
     guest = tab(link)
+    guest.locator('.modal input').fill('Peer')
+    guest.locator('.modal .btn--primary').click()
     guest.wait_for_selector('[data-edit-name]')
     for page in [host, guest]:
         ready(page)

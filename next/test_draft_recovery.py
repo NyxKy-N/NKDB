@@ -26,8 +26,8 @@ with sync_playwright() as pw:
     q.evaluate("WS.snapshot('confirm only this window')")
     q.wait_for_function("document.querySelector('[data-recover-drafts]')?.textContent.endsWith('(1)')")
     q.locator('[data-recover-drafts]').click()
-    q.once('dialog',lambda d:d.accept())
-    q.locator('dialog p button').last.click()
+    q.locator('dialog .nk-discard').click()
+    q.locator('dialog.nk-removal .btn--danger').click()
     q.wait_for_function("!document.querySelector('dialog p button')")
     assert q.evaluate("WS.get('er').model.name")=='newer'
     assert q.evaluate("WS.save('er',{model:{name:'unconfirmed',entities:[],relationships:[],isas:[]}})")

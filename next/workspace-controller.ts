@@ -828,8 +828,10 @@ declare const window:Window & typeof globalThis & {
   const startControls=()=>document.querySelector('#view')&&saveControls({t,save:saveAll,leave,dirty:hasUnsaved,room:()=>!!DDB.room?.active,
     busy:()=>!!(committing||dispatching||saving),linked,failed:()=>!!(failed.size||disk?.failed||unconfirmed.has('checkpoint')),
     name:()=>current().name})
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startControls,{once:true})
-  else startControls()
+  // Register before the router. A cached route can render synchronously on
+  // window.hashchange and overwrite the source URL before the leave guard runs.
+  if(document.querySelector('#view'))startControls()
+  else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startControls,{once:true})
   const words = [
     ['Entity', 'Entità', '实体'],
     ['Relationship', 'Associazione', '联系'],

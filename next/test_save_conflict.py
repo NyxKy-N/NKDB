@@ -11,7 +11,6 @@ with sync_playwright() as pw:
         p.set_default_timeout(10000)
         errors=[]
         p.on("pageerror",lambda e: errors.append(str(e)))
-        p.on("dialog",lambda d:d.accept())
         calls=[]
         bodies=[]
         def fixture(route):
@@ -46,6 +45,10 @@ with sync_playwright() as pw:
         panel.locator('select:has(option[value=smart])').first.select_option(mode)
         panel.get_by_text("Connect and list",exact=True).click()
         panel.get_by_text("Link local project · class.nkdb",exact=True).click()
+        confirm=p.locator('dialog.nk-confirm[open]')
+        assert 'class.nkdb' in confirm.inner_text()
+        assert not calls
+        confirm.locator('button[value=ok]').click()
         p.wait_for_function("document.querySelector('[data-sync-state]').textContent.includes('Synced')")
         assert p.get_by_role('button',name="Save and upload",exact=True).count()==1
         p.evaluate("WS.save('notes',{text:'changed'})")

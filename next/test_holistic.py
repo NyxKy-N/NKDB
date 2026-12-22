@@ -206,7 +206,10 @@ def run(browser,w,h,lang,dark,hc):
           delete document.documentElement.dataset.roomStatic
           window.dispatchEvent(new Event('nk:room-motion'))
         }''')
-    assert all(r[2]=='550' and r[4]=='14px' and r[5]>=36 for r in metrics),metrics
+    # Only the two halves of the unified toolbar pill have fully rounded ends.
+    for name, _, weight, _, radius, height in metrics:
+        expected = '999px' if name in ('nk-lang-key', 'dd-menu-btn') else '14px'
+        assert weight == '550' and radius == expected and height >= 36, metrics
     print(w,'close',sampled,'controls',metrics,'errors',errors,flush=True)
     p.locator('.nk-project-menu summary').click()
     p.locator('.nk-project-options a[href="#/"]').click()
