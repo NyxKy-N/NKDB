@@ -1,4 +1,5 @@
 [package]
+license = "PolyForm-Noncommercial-1.0.0"
 name = "app"
 version = "4.0.3"
 description = "NKDB database design tools"

@@ -1,1 +1,2 @@
-{"name":"nkdb-docker-storage","private":true,"dependencies":{"saxes":"6.0.0"}}
+{"license": "PolyForm-Noncommercial-1.0.0",
+  "name":"nkdb-docker-storage","private":true,"dependencies":{"saxes":"6.0.0"}}

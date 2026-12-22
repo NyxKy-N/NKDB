@@ -6,6 +6,19 @@ A **pure-static** database-design teaching site, modelled on the tool set of [de
 ER modelling, NoSQL document modelling, relational-algebra expressions and an ER → relational-schema translator.
 The interface is available in **English, 中文 and Italiano**, with light, dark and high-contrast palettes.
 
+## License
+
+NKDB's original code is available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+You can study, modify and share it for permitted purposes, including personal study
+and classroom use. The license also covers the organizations listed in its
+“Noncommercial Organizations” section. For commercial use outside those grants,
+obtain separate permission from the rights holders.
+
+When sharing copies or modifications, include the license or its URL and retain
+any required notices. The license does not claim ownership of your own diagrams
+or project data. Third-party components, fonts and other externally owned assets
+retain their own terms. See [Third-party notices and source links](THIRD_PARTY_NOTICES.txt).
+
 ## NKDB 4.0
 
 Open the [web app](https://nkdbweb.vercel.app/#/) or [download the 4.0.3 release](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.3). Export your projects in 3.x first. Keep your original data until you have verified the imported workspace, history and attachments. Use the same browser profile and site address for a web upgrade. Close 3.x before opening the new desktop app. Install 4.0 manually. The older Electron updater does not install Tauri packages.

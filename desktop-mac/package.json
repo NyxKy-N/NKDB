@@ -5,7 +5,7 @@
   "description": "deepDB — database design teaching tools, packaged as a standalone macOS app.",
   "main": "main.js",
   "author": "NyxKy",
-  "license": "UNLICENSED",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "scripts": {
     "prepare:web": "node build/prepare.mjs",

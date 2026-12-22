@@ -1,1 +1,2 @@
-{"private":true,"type":"module","scripts":{"build":"esbuild export.js --bundle --platform=browser --minify --legal-comments=linked --outfile=../../assets/vendor/word.js"},"dependencies":{"buffer":"6.0.3","docx":"9.5.1","esbuild":"0.28.2"}}
+{"license": "PolyForm-Noncommercial-1.0.0",
+  "private":true,"type":"module","scripts":{"build":"esbuild export.js --bundle --platform=browser --minify --legal-comments=linked --outfile=../../assets/vendor/word.js"},"dependencies":{"buffer":"6.0.3","docx":"9.5.1","esbuild":"0.28.2"}}

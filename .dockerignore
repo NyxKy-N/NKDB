@@ -1,6 +1,8 @@
 **
 !index.html
 !README.md
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
 !assets/
 !assets/**
 !docker/
