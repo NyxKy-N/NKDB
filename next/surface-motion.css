@@ -4,7 +4,7 @@ html[data-nk-motion]{--nk-fast:calc(140ms * var(--nk-rate));--nk-smooth:calc(320
 /* A single shared capsule, with separate keyboard and hover targets. */
 html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details>summary:is(.dd-menu-btn,.nk-lang-key){
  border:0;border-radius:999px;box-shadow:none;
- gap:7px;outline-offset:-2px
+ gap:var(--nk-space-sm);outline-offset:-2px
 }
 html[data-theme] body:not([data-route=home]) .app-header .dd-nav-pill details:not([open])>summary:is(:hover,:focus-visible){
  background:var(--panel)!important;color:var(--accent)!important
@@ -59,7 +59,7 @@ html[data-theme] body:not([data-route=home]) :is(.app-header,.ws-shell,.tool,.in
 html body .nk-morph>.nk-morph-exit>:is(button,a):not([hidden]){
   display:flex!important;align-items:center;justify-content:flex-start;box-sizing:border-box;flex:none;
   min-height:33px;height:auto;width:100%;max-width:none;min-width:0;opacity:1;visibility:visible;pointer-events:auto;
-  font:550 14px/1.35 var(--sans,system-ui);text-align:left;color:var(--ink);padding:6px 11px;gap:7px;
+  font:550 14px/1.35 var(--sans,system-ui);text-align:left;color:var(--ink);padding:6px 11px;gap:var(--nk-space-sm);
   border:none!important;border-radius:10px;background:transparent!important;box-shadow:none!important;
   transform:none;white-space:normal;text-decoration:none;overflow-wrap:anywhere;position:relative
 }
@@ -160,6 +160,12 @@ html body .nk-select-list[popover][data-pointer]:focus{outline:none!important}
 html body .nk-select-list [role=option][data-pointed]{color:var(--accent)}
 html body .nk-select-list [role=option][aria-selected=true][data-pointed]{background:transparent!important}
 html body .nk-fly>.nk-drill[aria-expanded=false],html body .nk-fly>[data-hdr-settings]{overflow:visible!important}
+/* Keep workspace destinations together before the four editors. */
+html body .nk-fly>[data-device-account]+.ddq-tool{position:relative;margin-top:7px;overflow:visible!important}
+html body .nk-fly>[data-device-account]+.ddq-tool::before{
+  content:'';position:absolute;inset:-4px 5px auto;height:1px;
+  background:color-mix(in srgb,var(--ink) 14%,transparent);pointer-events:none
+}
 html body .nk-fly>[data-hdr-settings]::before,html body .nk-fly>.nk-drill[aria-expanded=false]::after{display:block!important;width:auto!important;opacity:1!important;transform:none!important}
 html body .nk-morph>span::before{display:block}
 
@@ -205,10 +211,12 @@ html[data-nk-economy] body:not([data-route=home]) :is(.nk-morph,.nk-select-list[
 html[data-nk-economy] body:not([data-route=home]) dialog::backdrop{backdrop-filter:none!important}
 /* One trigger metric across workspace, info pages, settings and inspectors.
    Compact zoom is a transparent native select over the live readout. */
-@media screen and (forced-colors:none){
+@media screen{
  html[data-nk-motion] body:not([data-route=home]){
-   --nk-dropdown-h:36px;--nk-dropdown-font:13.5px
+   --nk-dropdown-h:max(36px,var(--nk-control));--nk-dropdown-font:var(--nk-body,14px)
  }
+}
+@media screen and (forced-colors:none){
  html[data-nk-motion] body:not([data-route=home]) :is(#sort,#card-view,select:not([multiple],.zoom-chip select,[size]),.nk-space-trigger,
  .nk-project-menu>summary,.nk-language>summary,.nk-navigation>summary,.nk-export>summary,.dd-file-menu>summary){
    font:550 var(--nk-dropdown-font)/1.3 var(--type-ui,var(--sans,system-ui))!important;
@@ -249,7 +257,7 @@ html[data-nk-economy] body:not([data-route=home]) dialog::backdrop{backdrop-filt
 }
 html[data-nk-motion] body[data-route=projects] .ws-shell .nk-project-actions>button[data-do]{
   font:550 var(--nk-dropdown-font)/1.3 var(--type-ui,var(--sans,system-ui))!important;
-  padding:0 12px!important;height:var(--nk-dropdown-h)!important;min-height:var(--nk-dropdown-h)!important
+  padding:0 var(--project-action-pad,12px)!important;height:var(--nk-dropdown-h)!important;min-height:var(--nk-dropdown-h)!important
 }
 /* Respect the adjustable workspace scale and touch minimum in forms. */
 html[data-nk-motion] body:not([data-route=home]) :is(.nk-spaces-dialog,.workspace-prefs){

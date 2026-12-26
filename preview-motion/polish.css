@@ -149,7 +149,7 @@ main{position:relative}
 #stage{position:fixed;inset:0 0 auto;overflow:clip;overflow-anchor:none}
 #stage.released{position:absolute;top:auto;bottom:0}
 footer .end:is(:hover,:focus-visible){color:inherit}
-footer .end em{color:#7142db}
+footer .end em{color:#7546de}
 html:has(body.hosted),body.hosted,.hosted #dock,.hosted #viewport{background:transparent}
 .hosted #dock{background:#f6f5fa}
 .hosted #dock:has(.ready){background:transparent}
@@ -233,18 +233,18 @@ body>header, .pill, #reset, #effects, aside i {
   letter-spacing:-.018em;
   line-height:1.3;
 }
-body>header .logo {font-weight:700;letter-spacing:-.06em}
-body>header .logo b {letter-spacing:-.055em}
+@media(min-width:761px){.logo .nk-brand-mark{display:block;width:26px;height:26px;flex:none;object-fit:contain;margin-right:5px}}
+body>header .logo {display:inline-flex;align-items:center;white-space:nowrap;font-weight:700;letter-spacing:-.06em}
 body>header select.nk-language {font-family:var(--type-ui)}
 h1, h2, .tool, #wallTitle, #bridge h2 {
   font-weight:560;
-  letter-spacing:-.062em;
+  letter-spacing:var(--nk-display-track);
   line-height:1;
 }
 #intro h1 {
   font-weight:620;
   line-height:.97;
-  letter-spacing:-.066em;
+  letter-spacing:var(--nk-display-track);
 }
 #intro h1, #team h2, #lib h2, #export h2 {white-space:nowrap}
 :is(h1,h2) .accent-word {
@@ -256,18 +256,18 @@ h1, h2, .tool, #wallTitle, #bridge h2 {
   line-height:0;
   letter-spacing:-.025em;
 }
-#intro .notes {font-weight:520;line-height:1.32;letter-spacing:-.015em;-webkit-text-stroke:0}
+#intro .notes {font-weight:520;line-height:1.4;letter-spacing:-.01em;-webkit-text-stroke:0}
 .notes span, p {text-wrap:pretty}
-p {line-height:1.46;letter-spacing:-.008em}
+p {line-height:var(--nk-reading);letter-spacing:-.008em}
 #steps b,#screen::before {font-weight:570;letter-spacing:-.046em}
 #steps small, #export p {font-weight:550;letter-spacing:.045em;font-variant-numeric:tabular-nums}
 #steps p {line-height:1.35}
-#downloads a,summary {font-weight:500;letter-spacing:-.035em;line-height:1.2}
+#downloads a,summary {font-weight:500;letter-spacing:var(--nk-title-track);line-height:1.3}
 footer .end {font-weight:650;letter-spacing:-.082em;line-height:1.14;white-space:nowrap}
 footer small {font-size:clamp(13px,1vw,17px)}
 html:lang(zh) body {letter-spacing:normal}
 html:lang(zh) :is(#intro h1,h2,#wallTitle,#bridge h2) {
-  font-weight:600;line-height:1.13;letter-spacing:-.034em
+  font-weight:600;line-height:1.13;letter-spacing:var(--nk-display-track)
 }
 html:lang(zh) :is(.notes,p,summary,header nav,.pill,#reset) {letter-spacing:.01em}
 html:lang(zh) #intro .notes {letter-spacing:.01em;line-height:1.5;font-weight:500}

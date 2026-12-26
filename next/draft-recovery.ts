@@ -1,9 +1,14 @@
 import {confirmRemoval} from './removal'
-import {render} from 'vue'
 import {effect} from './surface-effect'
 import {springOpen,springClose} from './container-motion'
 import {showDialog,closeDialog} from './dialog-motion'
 import type {Archive} from './project-services'
+
+function unmountDiff(el:Element){
+  const vue=(window as unknown as {nkVue?:{render?:(v:null,container:Element)=>void}}).nkVue
+  try{vue?.render?.(null,el)}catch{}
+  el.replaceChildren()
+}
 type Options={
   id:string,db:()=>Promise<IDBDatabase>,kinds:string[],current:()=>{name:string},
   t:(a:string,b:string,c:string)=>string,notify:(message:string)=>void,
@@ -52,7 +57,17 @@ function transact(db:IDBDatabase,key:string,value?:Entry|null,expected?:Entry){
     snapshot.onsuccess=()=>{
       try{
         const base:Base|undefined=snapshot.result
-        const current=decode(main.result,base)
+        if(value===null&&!expected){
+          store.delete(key);store.delete(baseKey)
+          try{result=decode(main.result,base)}catch{result=undefined}
+          return
+        }
+        let current:Entry|undefined
+        if(value&&!expected){
+          try{current=decode(main.result,base)}catch{current=undefined}
+        }else{
+          current=decode(main.result,base)
+        }
         if(value===undefined){result=current;return}
         if(expected&&(!current||current.raw!==expected.raw||current.at!==expected.at||current.revision!==expected.revision))return
         if(!value){store.delete(key);store.delete(baseKey);result=current;return}
@@ -108,7 +123,8 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
     if(!kinds.includes(k))return
     if(value)value.revision=++revision
     const write=db().then(d=>transact(d,writer+k,value??null))
-    void write.then(()=>{if(last)refresh()}).catch(()=>{
+    void write.then(()=>{if(last)refresh()}).catch((err)=>{
+      if(err instanceof Error&&err.message==='Stale recovery update')return
       if(!warned){warned=true;problem()}
     })
   }
@@ -169,7 +185,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
             if(comparing===row){
               request++
               comparing=undefined
-              render(null,output);output.hidden=true
+              unmountDiff(output);output.hidden=true
             }
             row.inert=true
             row.style.overflow='clip'
@@ -207,11 +223,24 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
           effect(output,'layout',[{opacity:.2},{opacity:1}],140,springOpen)
         }catch{problem()}
       })
-      row.append(restore,apply,compare,discard)
+      const download=button(t('Export draft','Esporta bozza','导出草稿'),()=>{
+        try{
+          const draft=JSON.parse(entry.raw)
+          if(draft.kind!==k||!draft.data)throw Error('Invalid draft')
+          const archive={format:'deepDB/2',name:entry.name,data:{[k]:draft.data}}
+          const url=URL.createObjectURL(new Blob([JSON.stringify(archive)],{type:'application/json'}))
+          const link=document.createElement('a')
+          link.download='NKDB-'+k+'-'+entry.at+'.nkdb'
+          link.href=url
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(url),30000)
+        }catch{problem()}
+      })
+      row.append(restore,apply,compare,download,discard)
       list.append(row)
     }
     dialog.append(button(t('Close','Chiudi','关闭'),()=>closeDialog(dialog)))
-    dialog.onclose=()=>{request++;render(null,output);dialog.remove();refresh()}
+    dialog.onclose=()=>{request++;unmountDiff(output);dialog.remove();refresh()}
     document.body.append(dialog);showDialog(dialog)
   }
   let last:Element|null=null
@@ -239,7 +268,7 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
     const view=document.querySelector('#view')
     const tabs=new MutationObserver(observe)
     function route(){
-      tabs.disconnect()
+      tabs.disconnect?.()
       if(view&&document.body.dataset.route==='projects')tabs.observe(view,{childList:true,subtree:true})
       observe()
     }

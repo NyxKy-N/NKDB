@@ -1,4 +1,8 @@
 import {approach} from './scrub'
+import {showDialog,closeDialog} from './dialog-motion'
+import {semanticDiff,formatMarkdownChangelog,type DiffTool,type SemanticChange} from './semantic-diff'
+import type {Translate} from './projects'
+
 function same(a:unknown,b:unknown):boolean{
   if(a===b)return true
   if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false
@@ -7,18 +11,132 @@ function same(a:unknown,b:unknown):boolean{
   for(const k in y)if(Object.hasOwn(y,k)&&!Object.hasOwn(x,k))return false
   return true
 }
-import {showDialog,closeDialog} from './dialog-motion'
-import type {Translate} from './projects'
+
 type Node={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Node[],children?:Node[]}
 type Model={entities?:Node[],relationships?:Node[]}
+type ProjectData=Record<string,unknown>
+type CompareInput=Model|ProjectData|null|undefined
 type Position={x:number,y:number}
-const index=(m:Model)=>new Map([...(m?.entities||[]),...(m?.relationships||[])].map(n=>[n.id,n]))
+
+const isRecord=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
+
+function unwrapSnapshot(input:CompareInput):Record<string,unknown>{
+  if(!isRecord(input))return {}
+  const rec:Record<string,unknown>=input
+  if(isRecord(rec.data)&&!('er' in rec)&&!('translater' in rec)&&!('noer' in rec)&&!('ra' in rec)){
+    return rec.data
+  }
+  return rec
+}
+
+function isProjectSnapshot(input:CompareInput):boolean{
+  const root=unwrapSnapshot(input)
+  return 'er' in root||'translater' in root||'noer' in root||'ra' in root
+}
+
+function extractErModel(input:CompareInput):Model{
+  const root=unwrapSnapshot(input)
+  if(isRecord(root.er)){
+    if(isRecord(root.er.model))return root.er.model as Model
+    if(Array.isArray(root.er.entities)||Array.isArray(root.er.relationships))return root.er as Model
+  }
+  if(Array.isArray(root.entities)||Array.isArray(root.relationships))return root as Model
+  return {}
+}
+
+const index=(m:Model)=>new Map([
+  ...(Array.isArray(m?.entities)?m.entities:[]),
+  ...(Array.isArray(m?.relationships)?m.relationships:[])
+].filter((n):n is Node=>!!n&&typeof n==='object'&&typeof n.id==='string').map(n=>[n.id,n]))
 const point=(n:Node)=>({x:(Number.isFinite(+n.x)?+n.x:0)+85,y:(Number.isFinite(+n.y)?+n.y:0)+32})
 function describe(n?:Node):string{
   return n?[n.name,...(n.attributes||n.children||[]).map(describe)].join(' · '):''
 }
-export function compareDiagram(before:Model,after:Model,title:string,t:Translate){
-  const left=index(before),right=index(after),overlay=new Map([...left,...right])
+
+function severityLabel(sev:SemanticChange['severity'],t:Translate):string{
+  if(sev==='breaking')return t('Breaking','Critica','破坏性')
+  if(sev==='caution')return t('Caution','Attenzione','注意')
+  return t('Safe','Sicura','安全')
+}
+
+function renderSemanticPane(
+  container:HTMLElement,
+  changes:SemanticChange[],
+  emptyText:string,
+  t:Translate
+){
+  container.replaceChildren()
+  if(!changes.length){
+    const p=document.createElement('p')
+    p.textContent=emptyText
+    container.append(p)
+    return
+  }
+  const counts={
+    breaking:changes.filter(c=>c.severity==='breaking').length,
+    caution:changes.filter(c=>c.severity==='caution').length,
+    safe:changes.filter(c=>c.severity==='safe').length
+  }
+  const summary=document.createElement('p')
+  summary.style.cssText='margin:4px 0 8px;font-size:13px'
+  summary.textContent=`${t('Breaking','Critiche','破坏性')}: ${counts.breaking} · ${t('Caution','Attenzione','注意')}: ${counts.caution} · ${t('Safe','Sicure','安全')}: ${counts.safe}`
+  container.append(summary)
+
+  const table=document.createElement('div')
+  table.style.cssText='display:grid;gap:8px;max-height:min(42vh,440px);overflow:auto;padding-inline-end:4px'
+
+  const ordered=[
+    ...changes.filter(c=>c.severity==='breaking'),
+    ...changes.filter(c=>c.severity==='caution'),
+    ...changes.filter(c=>c.severity==='safe')
+  ]
+  for(const item of ordered){
+    const card=document.createElement('section')
+    const borderColor=item.severity==='breaking'?'var(--danger)':item.severity==='caution'?'var(--amber)':'var(--ok)'
+    card.style.cssText=`display:grid;gap:4px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);border-inline-start:3px solid ${borderColor}`
+
+    const head=document.createElement('div')
+    head.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;font-size:13px'
+    const title=document.createElement('b')
+    title.textContent=item.summary
+    const badge=document.createElement('small')
+    badge.style.cssText=`font-weight:600;color:${borderColor}`
+    badge.textContent=`[${severityLabel(item.severity,t)} · ${item.entityType}]`
+    head.append(title,badge)
+    card.append(head)
+
+    if(item.before!==undefined||item.after!==undefined){
+      const cols=document.createElement('div')
+      cols.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:12px'
+      const leftBox=document.createElement('pre')
+      leftBox.style.cssText='margin:0;white-space:pre-wrap;overflow-wrap:anywhere;opacity:.85'
+      leftBox.textContent=`${t('Before','Prima','之前')}: ${item.before??'—'}`
+      const rightBox=document.createElement('pre')
+      rightBox.style.cssText='margin:0;white-space:pre-wrap;overflow-wrap:anywhere'
+      rightBox.textContent=`${t('After','Dopo','之后')}: ${item.after??'—'}`
+      cols.append(leftBox,rightBox)
+      card.append(cols)
+    }
+    if(item.reason){
+      const note=document.createElement('small')
+      note.style.opacity='.8'
+      note.textContent=item.reason
+      card.append(note)
+    }
+    table.append(card)
+  }
+  container.append(table)
+}
+
+export function compareDiagram(before:CompareInput,after:CompareInput,title:string,t:Translate){
+  const fullProject=isProjectSnapshot(before)||isProjectSnapshot(after)
+  const erBefore=extractErModel(before)
+  const erAfter=extractErModel(after)
+  const beforeData=fullProject?unwrapSnapshot(before):{er:{model:erBefore}}
+  const afterData=fullProject?unwrapSnapshot(after):{er:{model:erAfter}}
+  const sem=semanticDiff(beforeData,afterData,t)
+
+  const left=index(erBefore),right=index(erAfter),overlay=new Map([...left,...right])
   const state=new Map<string,number>()
   const changes:string[]=[]
   for(const id of overlay.keys()){
@@ -37,9 +155,47 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   }
   const header=el('header',dlg)
   el('b',header,title)
+  const copyMdBtn=el('button',header,t('Copy Markdown Changelog','Copia changelog Markdown','复制 Markdown 变更日志'))
+  copyMdBtn.className='btn btn--sm'
+  copyMdBtn.type='button'
+  copyMdBtn.style.marginInlineStart='auto'
+  copyMdBtn.onclick=async()=>{
+    const md=formatMarkdownChangelog(sem,{title,date:new Date().toISOString().slice(0,10)},t)
+    try{
+      await navigator.clipboard.writeText(md)
+      const prev=copyMdBtn.textContent
+      copyMdBtn.textContent=t('Copied','Copiato','已复制')
+      setTimeout(()=>{if(copyMdBtn.isConnected)copyMdBtn.textContent=prev},1400)
+    }catch{
+      const area=document.createElement('textarea')
+      area.value=md
+      area.style.cssText='position:fixed;opacity:0'
+      document.body.append(area);area.select()
+      try{document.execCommand('copy')}finally{area.remove()}
+    }
+  }
   const close=el('button',header,'×')
   close.className='nk-close';close.type='button';close.ariaLabel=t('Close','Chiudi','关闭');close.onclick=()=>closeDialog(dlg)
-  const tools=el('div',dlg)
+
+  const toolNames:Record<DiffTool,string>={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
+  const hasOtherTools=fullProject&&(
+    'translater' in beforeData||'translater' in afterData||
+    'noer' in beforeData||'noer' in afterData||
+    'ra' in beforeData||'ra' in afterData||
+    sem.counts.byTool.translater>0||sem.counts.byTool.noer>0||sem.counts.byTool.ra>0
+  )
+
+  let activeTab:DiffTool='er'
+  const tabRow=el('div',dlg)
+  tabRow.className='ws-row'
+  tabRow.hidden=!hasOtherTools
+  const tabButtons=new Map<DiffTool,HTMLButtonElement>()
+
+  const erPane=el('div',dlg)
+  const semanticPane=el('div',dlg)
+  semanticPane.hidden=true
+
+  const tools=el('div',erPane)
   tools.className='ws-row'
   function control(label:string,fn:()=>void){
     const button=el('button',tools)
@@ -54,7 +210,7 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
   const check=el('label',tools),only=el('input',check)
   only.type='checkbox'
   check.append(t('Changes only','Solo modifiche','仅变更'))
-  const graph=el('div',dlg)
+  const graph=el('div',erPane)
   graph.className='ws-graph'
   graph.style.cssText='display:flex;overflow:hidden;height:min(42vh,440px)'
   const panes=[t('Before','Prima','之前'),t('After','Dopo','之后')].map(label=>{
@@ -216,9 +372,17 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     }
     canvas.onlostpointercapture=()=>{pan=undefined}
   }
-  const list=el('ul',dlg)
+
+  if(sem.byTool.er.length){
+    const semInfo=el('small',erPane)
+    semInfo.style.cssText='display:block;margin:6px 0 2px;opacity:.85'
+    const erBreaking=sem.byTool.er.filter(c=>c.severity==='breaking').length
+    semInfo.textContent=`${t('Semantic ER changes','Modifiche semantiche ER','ER 语义变更')}: ${sem.byTool.er.length}${erBreaking?` (${erBreaking} ${t('breaking','critiche','破坏性')})`:''}`
+  }
+
+  const list=el('ul',erPane)
   let count=0
-  const more=el('button',dlg)
+  const more=el('button',erPane)
   more.type='button';more.className='btn';more.textContent=t('Show more','Mostra altro','显示更多')
   function page(){
     for(const id of changes.slice(count,count+60)){
@@ -232,10 +396,50 @@ export function compareDiagram(before:Model,after:Model,title:string,t:Translate
     count+=60;more.hidden=count>=changes.length
   }
   more.onclick=page;page()
-  if(!changes.length)el('p',dlg,t('No ER changes','Nessuna modifica ER','ER 图无变化'))
-  const resize=new ResizeObserver(()=>fit(selected))
+  if(!changes.length&&!sem.byTool.er.length)el('p',erPane,t('No ER changes','Nessuna modifica ER','ER 图无变化'))
+
+  function selectTab(tool:DiffTool){
+    activeTab=tool
+    for(const [k,btn] of tabButtons){
+      btn.classList.toggle('btn--primary',k===tool)
+      btn.setAttribute('aria-pressed',k===tool?'true':'false')
+    }
+    erPane.hidden=tool!=='er'
+    semanticPane.hidden=tool==='er'
+    if(tool!=='er'){
+      renderSemanticPane(
+        semanticPane,
+        sem.byTool[tool],
+        t(`No ${toolNames[tool]} changes`,`Nessuna modifica ${toolNames[tool]}`,`${toolNames[tool]} 无变化`),
+        t
+      )
+    }else if(overlay.size){
+      layout()
+    }
+  }
+
+  if(hasOtherTools){
+    for(const tool of ['er','translater','noer','ra'] as const){
+      const n=sem.counts.byTool[tool]
+      const btn=el('button',tabRow,`${toolNames[tool]} (${n})`)
+      btn.type='button'
+      btn.className='btn btn--sm'
+      btn.dataset.compareTool=tool
+      btn.onclick=()=>selectTab(tool)
+      tabButtons.set(tool,btn)
+    }
+    const firstWithChanges=(['er','translater','noer','ra'] as const).find(k=>sem.counts.byTool[k]>0)||'er'
+    activeTab=overlay.size?'er':firstWithChanges
+  }
+
+  const resize=new ResizeObserver(()=>{if(activeTab==='er'&&overlay.size)fit(selected)})
   dlg.onclose=()=>{interrupt();resize.disconnect();cancelAnimationFrame(frame);dlg.remove()}
   document.body.append(dlg);showDialog(dlg)
   if(overlay.size){layout();resize.observe(graph);cancelAnimationFrame(frame);paint()}
   else{graph.style.display='none';tools.style.display='none'}
+  if(hasOtherTools)selectTab(activeTab)
+}
+
+export function compareProjectSnapshots(beforeData:ProjectData,afterData:ProjectData,title:string,t:Translate){
+  compareDiagram(beforeData,afterData,title,t)
 }

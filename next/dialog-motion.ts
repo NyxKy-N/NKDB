@@ -4,7 +4,7 @@ import {capture,dialogFlight,modalPose,resting,sheet,visibleBox} from './contain
 type DialogSession={finish:(value?:string)=>void,dispose:()=>void,previous:Element|null}
 const states=new WeakMap<HTMLDialogElement,DialogSession>()
 let lastClicked:WeakRef<HTMLElement>|undefined,lastClickAt=0
-document.addEventListener('pointerdown',e=>{
+if(typeof document!=='undefined')document.addEventListener('pointerdown',e=>{
   const el=e.target instanceof Element?e.target.closest<HTMLElement>('button,a,summary,[role=option]'):null
   if(el){lastClicked=new WeakRef(el);lastClickAt=performance.now()}
 },{capture:true,passive:true})

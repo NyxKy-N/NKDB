@@ -35,7 +35,7 @@ export function rasterWorker(target?:HTMLCanvasElement,createPass?:typeof stemPa
         const j=patch[i]
         if(region){
           // Include both stroke footprints, with rounded device-pixel edges.
-          const pad=2+2*s*ratio
+          const pad=2+(data.pairedRoutes?4:2)*s*ratio
           x0=Math.min(x0,Math.floor((x+s*Math.min(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio-pad))
           y0=Math.min(y0,Math.floor((y+s*Math.min(lines[j+1],lines[j+3],patch[i+2],patch[i+4]))*ratio-pad))
           x1=Math.max(x1,Math.ceil((x+s*Math.max(lines[j],lines[j+2],patch[i+1],patch[i+3]))*ratio+pad))
@@ -98,11 +98,20 @@ export function rasterWorker(target?:HTMLCanvasElement,createPass?:typeof stemPa
     const minX=region?(x0/ratio-x)/s-4:left,maxX=region?(x1/ratio-x)/s+4:right
     const minY=region?(y0/ratio-y)/s-4:top,maxY=region?(y1/ratio-y)/s+4:bottom
     for(const i of visible){
-      const group=batches?.[lines[i+4]]
+      // One transport slot per relation. Only expand visible double strokes.
+      const total=data.pairedRoutes&&(lines[i+4]===3||lines[i+4]===5)
+      const group=total?null:batches?.[lines[i+4]]
       if(group){group.add(i);continue}
       const a=lines[i],b=lines[i+1],c=lines[i+2],d=lines[i+3]
       if(region&&(Math.max(a,c)<minX||Math.min(a,c)>maxX||Math.max(b,d)<minY||Math.min(b,d)>maxY))continue
       const path=paths[lines[i+4]]
+      if(total){
+        const len=Math.hypot(c-a,d-b)||1
+        const ox=2*(b-d)/len,oy=2*(c-a)/len
+        path.moveTo(a-ox,b-oy);path.lineTo(c-ox,d-oy)
+        path.moveTo(a+ox,b+oy);path.lineTo(c+ox,d+oy)
+        continue
+      }
       path.moveTo(a,b)
       path.lineTo(c,d)
     }

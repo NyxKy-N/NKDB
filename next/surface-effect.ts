@@ -1,6 +1,6 @@
 import type {Category} from './motion-api'
 
-const quiet=matchMedia('(prefers-reduced-motion:reduce),(forced-colors:active)')
+const quiet=typeof matchMedia==='undefined'?{matches:true}:matchMedia('(prefers-reduced-motion:reduce),(forced-colors:active)')
 export function allows(kind:Category){
   return !document.hidden&&!document.documentElement.matches('[data-room-static="1"],[data-nk-economy],[data-nk-motion=reduced]')&&
     !quiet.matches&&!!window.nkMotion?.enabled(kind)

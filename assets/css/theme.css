@@ -177,7 +177,7 @@ html[data-theme]
 html[data-theme]
   body
   :is(
-    .btn--primary,
+    .btn--primary:not(:where(.nk-provider)),
     .ws-shell button.primary,
     .ws-shell button:hover:not(:where(.nk-fly button, .danger, .btn--danger, .nk-discard, [data-do^='delete'], [data-do^='purge'], [data-do^='removeVersion'])),
     .tabbar .tab.active,
@@ -223,10 +223,10 @@ html[data-theme]
   color: var(--danger) !important;
   border-color: var(--danger) !important;
 }
-html[data-theme] body :is(.btn--primary, .ws-shell button.primary):hover {
+html[data-theme] body :is(.btn--primary:not(:where(.nk-provider)), .ws-shell button.primary):hover {
   background: var(--brand-hover) !important;
 }
-html[data-theme] body :is(.btn:not(.btn--primary, .btn--danger), #wsGo, .room-switch button):hover {
+html[data-theme] body :is(.btn:not(.btn--primary, .btn--danger, :where(.nk-provider)), #wsGo, .room-switch button):hover {
   background: var(--accent-soft) !important;
   color: var(--primary-dark) !important;
   border-color: var(--accent) !important;

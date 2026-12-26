@@ -8,6 +8,9 @@
         <button class="btn btn--sm" data-act="save" data-i18n-skip>{{ t('Save to library','Salva in libreria','存入模型库') }}</button>
         <button class="btn btn--sm" data-act="open" data-i18n-skip>{{ t('Open library','Apri libreria','打开模型库') }}</button>
         <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>
+        <button class="btn btn--sm" data-act="export-svg" data-i18n-skip>{{ t('Export SVG','Esporta SVG','导出 SVG') }}</button>
+        <button v-for="mode in ['KV','Wide-column','Graph']" :key="mode" class="btn btn--sm" data-act="paradigm" :data-mode="mode" data-i18n-skip>{{ mode }}</button>
+        <button class="btn btn--sm" data-act="export-mongosh" data-i18n-skip>{{ t('Export mongosh (.js)','Esporta mongosh (.js)','导出 mongosh (.js)') }}</button>
         <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>
       </div>
     </details>
@@ -26,7 +29,7 @@
         <div class="panel-title">集合列表 <span class="hint" id="noerCount" :ref="el=>capture('noerCount',el)"></span></div>
         <div class="outline-list" id="noerOutline" :ref="el=>capture('noerOutline',el)"></div>
       </div>
-      <details class="nk-tool-help"><summary>文档模型要点</summary><div class="hint">每个集合自带 _id<br>嵌套 = 内嵌 object<br>一对多放在「多」侧<br>unique 字段自动建索引</div></details>
+      <details class="nk-tool-help"><summary>文档模型要点</summary><div class="hint">每个集合自带 _id<br>嵌套 = 内嵌 object<br>一对多放在「多」侧<br><span data-i18n-skip data-noer-uniq-hint>{{ t('unique marks fields needing a unique index','unique indica i campi che richiedono un indice univoco','unique 标记需要单独建唯一索引的字段') }}</span></div></details>
     </aside>
     <div class="tool-canvas">
       <div class="canvas" id="noerCanvas" :ref="el=>capture('noerCanvas',el)">
@@ -41,10 +44,10 @@
       </div>
       <div class="canvas-tools">
         <div class="zoom-chip">
-          <button data-act="zoom-out" title="缩小">−</button>
+          <button data-act="zoom-out" :aria-label="t('Zoom out','Riduci','缩小')" title="缩小">−</button>
           <span class="zval" id="noerZoom" :ref="el=>capture('noerZoom',el)">100%</span>
-          <button data-act="zoom-in" title="放大">＋</button>
-          <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
+          <button data-act="zoom-in" :aria-label="t('Zoom in','Ingrandisci','放大')" title="放大">＋</button>
+          <button data-act="zoom-fit" :aria-label="t('Fit diagram','Mostra tutto','适应画布')" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
       </div>
       <div class="canvas-legend">

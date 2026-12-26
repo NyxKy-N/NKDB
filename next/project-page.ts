@@ -1,9 +1,13 @@
+import {reviewBranch} from './branch-review'
+import {removableAuto} from './history-policy'
 import {restoreChange} from './restore-change'
+import {inspectDesign} from './design-inspector'
+import {browseObjects} from './object-browser'
 import {dictionary} from './dictionary'
 import {confirmRemoval} from './removal'
 import {allows,effect,stopEffect} from './surface-effect'
 import {springOpen} from './container-motion'
-import {confirmAction} from './dialog-motion'
+import {confirmAction,showDialog} from './dialog-motion'
 import {receipt,folderDrops} from './project-feedback'
 import {connectionOptions,syncError} from './recovery-policy'
 import {boundedBody} from './response-body'
@@ -11,17 +15,20 @@ import {problem} from './recovery-merge'
 import {manager} from './space-manager'
 import {readJson} from './json-reader'
 import {reviewProjects} from './compatibility'
-import {templates} from './templates'
+import {templates,copyModelSet,type Archive} from './templates'
+import {assembleProjectFromFiles,canonicalJson,splitProjectToFiles,type ProjectArchive} from './canonical-json'
+import {generateMigrationSql} from './migration-diff'
+import type {Table as SchemaTable} from './schema-export'
 declare const __EXAM__:boolean
 import {render as mountView} from 'vue'
-import {historyView,compareView} from './history-view'
+import {historyView,compareView,cancelComparison} from './history-view'
 import {tabs as projectTabs,cards,type Project,type Translate} from './projects'
 import {projects} from './workspace'
 import {manualOrder,projectOrder,rearrange} from './project-order'
-type Archive={name:string,format:string,data:Record<string,{model?:{entities?:unknown[],relationships?:unknown[]}}>,database?:string}
-type Version={at:number,author:string,label:string,manual?:boolean,recovery?:boolean,obj:Archive}
+type Version={pinned?:boolean,milestone?:string,revisionId?:string,at:number,author:string,label:string,manual?:boolean,recovery?:boolean,obj:Archive}
 type Task=(...args:never[])=>unknown
-type Page={signal:AbortSignal,main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,Task>,draw:()=>void}
+type ProjectState={picked:Set<string>,last?:string,undo?:{ids:string[],at:number},beforeTrash:{sort:string,query:string}}
+type Page={projectState:ProjectState,signal:AbortSignal,main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,Task>,draw:()=>void}
 type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules:{report:()=>string},
  file:(name:string)=>Promise<Version[]>,meta:(p:Omit<Partial<Project>,'deletedAt'>&{deletedAt?:number|null},id:string)=>void,
  canLeave:()=>Promise<boolean|undefined>,navigate:(id:string,page:string)=>Promise<void>,
@@ -29,9 +36,9 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  set:(name:string,value:unknown)=>void,json:(name:string,fallback:string)=>string,pack:()=>Promise<Archive>,snapshot:(name:string)=>Promise<void>,
  toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
- dl:(name:string,data:unknown)=>void,go:(k:string)=>void,desktop:boolean}
+ dl:(name:string,data:unknown)=>void|Promise<boolean>,go:(k:string)=>void,desktop:boolean}
 declare const WS:{workspaceProjects:()=>Project[],workspaceId:string,renameProject:(pid:string,name:string)=>void,saveAll:(label?:string)=>Promise<boolean>,focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
- cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string,secret?:boolean,origin?:DOMRect)=>Promise<string|null>,
+ branchBase:(pid:string,row:Version)=>Promise<string|undefined>,cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string,secret?:boolean,origin?:DOMRect)=>Promise<string|null>,
  purge:(id:string)=>Promise<void>,syncSnapshot:()=>Promise<Archive>,header:()=>void,install:Task,kinds:string[],
  replaceVersion:(pid:string,o:Archive,expected:Archive,valid:()=>boolean,manual:true)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
 declare const NKStorage:{boundProject:(pid:string)=>boolean,restore:(o:unknown)=>Promise<void>,unpack:(o:unknown)=>Promise<unknown>,
@@ -39,8 +46,104 @@ declare const NKStorage:{boundProject:(pid:string)=>boolean,restore:(o:unknown)=
  download:()=>Promise<void>,privateMessage:()=>string,disconnectPrivate:()=>Promise<void>,syncPrivate:()=>Promise<void>,canPublish:()=>boolean,
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
-async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
+async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
  {id,t,list,current,modules,file,meta,open,canLeave,navigate,create,set,json,pack,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
+    async function migrationPreview(previous:Archive,currentProject:Archive,projectName:string,caption:string){
+      if(__EXAM__||signal.aborted)return false
+      const prevTr = (previous.data?.translater || {}) as { tables?: SchemaTable[] };
+      const currTr = (currentProject.data?.translater || {}) as { tables?: SchemaTable[], dialect?: string };
+      const dialect = typeof currTr.dialect === 'string' && currTr.dialect.trim() ? currTr.dialect.trim() : 'PostgreSQL';
+      const result = generateMigrationSql(prevTr.tables || [], currTr.tables || [], dialect);
+      if (!result.statements.length) {
+        toast(t('No relational schema changes since the previous snapshot.', 'Nessuna modifica allo schema relazionale rispetto allo snapshot precedente.', '与上一快照相比，关系模式无变更。'));
+        return false;
+      }
+      const review=result.manual.length>0
+      const reverse=generateMigrationSql(currTr.tables||[],prevTr.tables||[],dialect)
+      const dialog=document.createElement('dialog')
+      dialog.className='ws-dialog nk-confirm'
+      dialog.dataset.i18nSkip=''
+      dialog.style.cssText='width:min(720px,94vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere'
+      const form=document.createElement('form')
+      form.method='dialog'
+      const title=document.createElement('h2')
+      title.textContent=t('Migration preview','Anteprima migrazione','迁移预览')+' · '+result.dialect
+      dialog.setAttribute('aria-label',title.textContent)
+      const summary=document.createElement('p')
+      const {created,altered,dropped}=result.summary
+      summary.textContent=caption+' · '+
+        t(`Tables: ${created} new, ${altered} changed, ${dropped} removed`,`Tabelle: ${created} nuove, ${altered} modificate, ${dropped} eliminate`,`新增 ${created} 张表，修改 ${altered} 张，删除 ${dropped} 张`)
+      form.append(title,summary)
+      const note=(message:string)=>{
+        const p=document.createElement('p')
+        p.textContent=message
+        form.append(p)
+      }
+      if(review)note(t('Manual changes required. All SQL is commented out.','Modifiche manuali necessarie. Tutto il codice SQL è commentato.','需手动处理以下变更，整份 SQL 已注释。')+' '+result.manual.join(' · '))
+      if(result.statements.some(s=>s.kind==='sqlite-rebuild'))
+        note(t('SQLite rebuild. Back up first and check external triggers and views.','Ricostruzione SQLite. Esegui un backup e verifica trigger e viste esterni.','SQLite 将重建表。请先备份并核对模型外的触发器和视图。'))
+      if(result.destructive.length)
+        note(t('Review risks before use','Verifica i rischi prima dell’uso','使用前请核对风险')+' · '+result.destructive.map(w=>w.message).join(' · '))
+      if(result.destructive.length||reverse.destructive.length||reverse.manual.length)
+        note(t('Reversing the schema cannot restore lost data. Keep a backup.','La migrazione inversa non ripristina i dati persi. Conserva un backup.','反向迁移无法找回已删除的数据，请保留备份。'))
+      const sql=document.createElement('pre')
+      sql.style.cssText='max-height:38dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
+      sql.tabIndex=0
+      sql.textContent=result.sql
+      const buttons=document.createElement('div')
+      buttons.className='ws-row'
+      for(const [value,label] of [['cancel',t('Cancel','Annulla','取消')],['export',review?t('Save draft','Salva bozza','保存审阅稿'):t('Export SQL','Esporta SQL','导出 SQL')]]){
+        const button=document.createElement('button')
+        button.value=value
+        button.className=value==='export'?'btn btn--primary':'btn'
+        button.textContent=label
+        buttons.append(button)
+      }
+      const report=document.createElement('button')
+      report.type='button'
+      report.className='btn'
+      report.textContent=t('Export report','Esporta rapporto','导出报告')
+      report.onclick=()=>void Promise.resolve(dl(projectName+'-migration.txt',[
+        projectName,title.textContent,summary.textContent,
+        ...Array.from(form.querySelectorAll('p')).slice(1).map(p=>p.textContent),
+        '',result.sql
+      ].join('\n'))).catch(fail)
+      buttons.insertBefore(report,buttons.lastChild)
+      form.append(sql)
+      if(reverse.statements.length){
+        const fold=document.createElement('details')
+        const heading=document.createElement('summary')
+        heading.textContent=t('Reverse schema preview','Anteprima schema inverso','反向结构预览')
+        const code=document.createElement('code')
+        code.style.whiteSpace='pre-wrap'
+        code.textContent=reverse.sql
+        fold.append(heading,code)
+        form.append(fold)
+      }
+      form.append(buttons)
+      dialog.append(form)
+      document.body.append(dialog)
+      const cancel=()=>dialog.close()
+      signal.addEventListener('abort',cancel,{once:true})
+      dialog.onclose=()=>{signal.removeEventListener('abort',cancel);dialog.remove()}
+      dialog.onclick=e=>{if(e.target===dialog)cancel()}
+      const confirmed=await new Promise<boolean>(resolve=>showDialog(dialog,undefined,v=>resolve(v==='export')))
+      if(!confirmed||signal.aborted)return false
+      const saved=await dl(projectName + (review?'-migration-review.txt':'-migration.sql'), result.sql)
+      if(saved===false||signal.aborted)return false
+      if(review){
+        toast(t('Review draft saved','Bozza salvata','已保存迁移审阅稿'))
+        return true
+      }
+      const warnNote = result.destructive.length
+        ? ' · ' + result.destructive.length + ' ' + t('warning(s)', 'avvisi', '项破坏性警告')
+        : '';
+      toast(
+        t('Migration SQL exported', 'SQL di migrazione esportato', '迁移 SQL 已导出') +
+        ` (${result.dialect}: +${result.summary.created} / -${result.summary.dropped} / ~${result.summary.altered}${warnNote})`
+      );
+      return true;
+    }
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
@@ -53,14 +156,17 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       const target=grid.querySelector<HTMLElement>('[data-card="'+CSS.escape(pid)+'"] h2')
       if(target)window.nkMotion?.enter(target,'row')
     }
-    async function clean(pid:string,selected:Version[]){
-      if(!await confirmRemoval(t,t('Delete local versions only? Pending uploads are kept.','Eliminare solo le versioni locali? Gli invii in attesa restano.','仅删除本地版本？待上传版本将保留。')+' · '+selected.length))return;
+    async function clean(pid:string,selected:Version[],protectedCount?:number){
+      const pinned=selected.find(v=>v.pinned)
+      if(pinned&&!await confirmRemoval(t,find(pid).name+' · '+(pinned.milestone||pinned.label)+' · '+t('Delete this pinned milestone permanently?','Eliminare definitivamente questa milestone fissata?','永久删除这个置顶里程碑？')))return
+      if(!selected.length){toast(t('No removable autosaves','Nessun salvataggio automatico eliminabile','没有可清理的自动版本'));return}
+      if(!pinned&&!await confirmRemoval(t,t('Delete local versions only? Pending uploads are kept.','Eliminare solo le versioni locali? Gli invii in attesa restano.','仅删除本地版本？待上传版本将保留。')+' · '+selected.length+(protectedCount===undefined?'':' · '+t('Protected','Protette','受保护')+' '+protectedCount)))return;
       const n=await WS.cleanLocal(pid,selected);
       toast(t('Deleted locally','Eliminate in locale','已从本地删除')+' · '+n+' / '+selected.length);
       draw();
     }
     const tabs=()=>WS.tabs();
-    const active = current();
+    let active = current();
     const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
     const validate = (o:Archive) => {
       if (o?.format !== 'deepDB/2' || typeof o.name !== 'string' || !o.name.trim() ||
@@ -78,6 +184,14 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         return;
       }
       if(o?.format==='nkdb/locked-1')throw Error(t('Use Settings · Storage and recovery to enter the password.','Inserisci la password in Impostazioni · Archiviazione e ripristino.','请在设置的存储与恢复中输入密码。'));
+      if (o?.format === 'nkdb/split-1' && o.files && typeof o.files === 'object') {
+        const assembled = assembleProjectFromFiles(o.files as Record<string, string>) as unknown as Archive;
+        validate(assembled);
+        if(!await reviewProjects([assembled],t,true)||!main.isConnected)return
+        const pid=await NKStorage.migrate(assembled,0);
+        open(pid);
+        return;
+      }
       if (o?.format === 'deepDB/batch' && Array.isArray(o.projects)) {
         o.projects.forEach(validate);
         if(!await reviewProjects(o.projects,t,true)||!main.isConnected)return
@@ -93,12 +207,44 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
     };
     Object.assign(window,{compareView})
     projects(main,t,endpoint,dockerDAV,!!desktop);
-    let beforeTrash={sort:'recent',query:''}
+    const exportMenu=main.querySelector<HTMLElement>('.nk-export-options')
+    if(exportMenu){
+      // Move the existing actions so delegated handlers and file pickers
+      // retain their identity across rotation and split-screen resizing.
+      const narrow=matchMedia('(max-width:600px)')
+      const menu=exportMenu.closest('details')!
+      const summary=menu.querySelector('summary')!
+      const label=summary.querySelector('span')!
+      const group=main.querySelector<HTMLElement>('.nk-project-actions')!
+      const items=Array.from(group.querySelectorAll<HTMLButtonElement>('[data-do=import],[data-do=erReport],[data-do=install]'))
+      const layout=()=>{
+        const focused=menu.contains(document.activeElement)||items.some(item=>item===document.activeElement)
+        menu.open=false
+        label.textContent=narrow.matches?t('Files','File','文件'):t('Export','Esporta','导出')
+        if(narrow.matches)exportMenu.prepend(...items)
+        else for(const item of items){
+          if(item.dataset.do==='install')group.append(item)
+          else group.insertBefore(item,menu)
+        }
+        if(focused)summary.focus({preventScroll:true})
+      }
+      layout()
+      narrow.addEventListener('change',layout,{signal})
+      const addExportItem=(act:string,label:string)=>{
+        const b=document.createElement('button')
+        b.dataset.do=act
+        b.textContent=label
+        exportMenu.append(b)
+      }
+      addExportItem('exportCanonical',t('Export Canonical JSON (Git)','Esporta JSON canonico (Git)','导出规范 JSON (Git)'))
+      addExportItem('exportSplit',t('Export Split Folder Bundle','Esporta bundle a cartelle (Git)','导出分目录包 (Git)'))
+      if(!__EXAM__)addExportItem('migrationSql',t('Migration SQL (from previous snapshot)','SQL di migrazione (da snapshot precedente)','迁移 SQL（对比上一快照）'))
+    }
     const grid=$('.ws-cards'),sort=$('#sort'),view=$('#card-view'),orderStatus=$('[data-order-status]')
     const orderKey=WS.workspaceId==='local'?'projectOrder':'projectOrder:'+WS.workspaceId
     const order=():unknown=>json(orderKey,'')
     const applyView=()=>grid.classList.toggle('ws-list',view.value==='list')
-    const management=manager(main,{draw,fail,dl,refresh:()=>render()})
+    const management=manager(main,{selection:projectState,draw,fail,dl,refresh:()=>render()})
     const render = () => {
       if(!main.isConnected)return
       const mode=v('sort'),query=v('query').trim().toLowerCase(),all=WS.workspaceProjects()
@@ -121,7 +267,7 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
             [p.name, p.folder,p.tags,p.description].join(' ').toLowerCase().includes(query),
         )
       const count=items.length
-      projectTabs($('.ws-tabs'),tabs(),id,t(count+' project'+(count===1?'':'s'),count+(count===1?' progetto':' progetti'),count+' 个项目'))
+      projectTabs($('.ws-tabs'),tabs(),id,t(count+' project'+(count===1?'':'s'),count+(count===1?' progetto':' progetti'),count+' 个项目'),t)
       const visible=new Set(items.map(item=>item.id))
       const patch=()=>{
         applyView()
@@ -136,8 +282,22 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         versions.delete(pid)
       }
     };
-    main.addEventListener('toggle', async e => {
-      const box = e.target as HTMLDetailsElement;
+    // A checkpoint changes the catalogue and history, not the page shell.
+    // Keep filters, focus, selection, disclosure state and scroll anchors.
+    main.addEventListener('ws:committed',()=>{
+      active=current()
+      const title=main.parentElement?.querySelector('header>small')
+      if(title&&title.textContent!==active.name)title.textContent=active.name
+      render()
+      const box=grid.querySelector<HTMLDetailsElement>('.ws-active .ws-versions[open]')
+      if(box)void refreshHistory(box,true)
+    },{signal})
+    main.addEventListener('toggle',e=>void refreshHistory(e.target as HTMLDetailsElement),true)
+    main.addEventListener('nk:history-updated',e=>{
+      const box=(e.target as HTMLElement).closest<HTMLDetailsElement>('.ws-versions')
+      if(box?.open)void refreshHistory(box,true)
+    },{signal})
+    async function refreshHistory(box:HTMLDetailsElement,keep=false){
       if(box.matches('.nk-manage')){
         box.querySelectorAll('.nk-card-group').forEach((group,i)=>{
           stopEffect(group)
@@ -171,27 +331,37 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         }else clear()
         return
       }
-      mountView(null,body)
-      body.textContent = '…';
+      if(!keep){
+        mountView(null,body)
+        body.textContent = '…'
+      }
       try {
         const history = await file(pid + '/history') || [];
         if (!box.open || !box.isConnected || reads.get(box)!==token) return;
         const before=allows('page')?body.offsetHeight:0
         versions.set(pid, {history,body});
-        body.replaceChildren()
+        if(!keep)body.replaceChildren()
+        else{
+          for(const node of body.querySelectorAll(':scope > .ws-milestones,:scope > .ws-remote-history'))node.remove()
+          // These compare against the mutable current project, unlike saved pairs.
+          for(const node of body.querySelectorAll<HTMLElement>('[data-diff]'))cancelComparison(node)
+        }
         historyView(body,pid,history,t,(a,b,graph,output)=>{
           const left=history[a],right=history[b]
           const title='− '+left.label+' / + '+right.label
-          if(graph)WS.compareER(left.obj.data.er?.model,right.obj.data.er?.model,title)
+          if(graph==='migration'){
+            if(!__EXAM__)void migrationPreview(left.obj,right.obj,find(pid).name,title).catch(fail)
+          }else if(graph)WS.compareER(left.obj.data,right.obj.data,title)
           else compareView(output,left.obj.data,right.obj.data,(left.obj.database||'')!==(right.obj.database||''),t,title)
         })
         if(pid===id)NKStorage.remoteHistory(body,history);
+        if(keep)return
         if(before&&history.length<=60){
           effect(body,'page',[{height:before+'px',opacity:.25,overflow:'clip'},
             {height:body.offsetHeight+'px',opacity:1,overflow:'clip'}],190,springOpen)
         }else window.nkMotion?.enter(body,'panel')
-      } catch(err) { if(reads.get(box)===token&&box.isConnected){body.textContent='—';fail(err)} }
-    }, true);
+      } catch(err) { if(reads.get(box)===token&&box.isConnected){if(!keep)body.textContent='—';fail(err)} }
+    }
     NKStorage.cloud(main);
     view.value=json('projectView','cards')==='list'?'list':'cards';
     if(json('projectSort','recent')==='manual')sort.value='manual'
@@ -416,7 +586,50 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       }finally{clearTimeout(timeout);request=null;controls();}
     };
     // A pointer activation need not focus its button. Capture before opening any dialog.
+    async function branchReview(pid:string,combine:boolean){
+      const child=find(pid),link=child.branch
+      if(!link||child.deleted||__EXAM__)return
+      const parent=find(link.parent)
+      if(parent.deleted||parent.id===pid)return
+      const [history,main,branch]=await Promise.all([file(parent.id+'/history'),WS.readProject(parent.id,false),WS.readProject(pid,false)])
+      const bases=history.filter(row=>row.revisionId===link.revisionId&&row.pinned)
+      if(signal.aborted)return
+      if(bases.length!==1)throw Error(t('Original milestone unavailable','Milestone originale non disponibile','原始里程碑不可用'))
+      const caption=parent.name+' ↔ '+child.name
+      if(!combine)return WS.compareER(main.data,branch.data,caption)
+      if(JSON.stringify(bases[0].obj.data)===JSON.stringify(branch.data)&&bases[0].obj.database===branch.database){
+        toast(t('No branch changes','Nessuna modifica nel ramo','分支没有改动'))
+        return
+      }
+      const merged=await reviewBranch(bases[0].obj,main,branch,caption,t,WS.kinds,v=>cloudWS.check(v),signal)
+      if(!merged)return
+      const name=await WS.ask(t('Merged project name','Nome progetto unito','合并后的项目名称'),caption)
+      if(!name?.trim()||signal.aborted)return
+      const latest=await Promise.all([WS.readProject(parent.id,false),WS.readProject(pid,false)])
+      const same=(a:Archive,b:Archive)=>a.name===b.name&&a.database===b.database&&JSON.stringify(a.data)===JSON.stringify(b.data)
+      if(!same(main,latest[0])||!same(branch,latest[1]))throw Error(t('Projects changed. Review again.','Progetti modificati. Ricontrolla.','项目已变化，请重新核对。'))
+      if(!signal.aborted&&await create(name.trim(),{...merged,format:'deepDB/2',name:name.trim()},null))draw()
+    }
     const actionRect=(command:string)=>main.querySelector<HTMLElement>('[data-do="'+CSS.escape(command)+'"]')?.getBoundingClientRect()
+    const launchTab=(pid:string,kind='er')=>{
+        if(!['er','translater','noer','ra'].includes(kind)||!WS.workspaceProjects().some(p=>p.id===pid&&!p.deleted))return
+        set('tabs',[...new Set([...tabs().map(p=>p.id),pid])]);
+        WS.header();
+        render()
+        if(desktop){
+          const host=window as Window&{nkDisk?:{flush():Promise<void>},__TAURI_INTERNALS__?:{invoke(cmd:string,args:object):Promise<unknown>}}
+          const native=host.__TAURI_INTERNALS__
+          if(__EXAM__||!native)return open(pid,kind)
+          return (async()=>{
+            await host.nkDisk?.flush()
+            if(!signal.aborted)await native.invoke('open_editor_window',{project:pid,tool:kind})
+          })().catch(fail)
+        }
+        const url = new URL(location.href);
+        url.searchParams.set('project', pid);
+        url.hash = '/tools/'+kind;
+        window.open(url.href, '_blank', 'noopener');
+      }
     Object.assign(a, {
       dictionary:async (pid:string)=>{
         if(__EXAM__)return
@@ -458,12 +671,12 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       },
       showtrash: async ()=>{
         if(sort.value==='trash'){
-          sort.value=beforeTrash.sort
-          $('#query').value=beforeTrash.query
+          sort.value=projectState.beforeTrash.sort
+          $('#query').value=projectState.beforeTrash.query
           render()
           return
         }
-        beforeTrash={sort:sort.value,query:v('query')}
+        projectState.beforeTrash={sort:sort.value,query:v('query')}
         const count=WS.workspaceProjects().filter(p=>p.deleted).length
         const msg=count?t('Projects','Progetti','项目')+' · '+count:t('Trash is empty.','Il cestino è vuoto.','回收站为空。')
         if(!await confirmRemoval(t,msg,{browse:true}))return
@@ -547,16 +760,23 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       },
       install: WS.install,
       untab:(pid:string)=>{set('tabs',tabs().map(p=>p.id).filter(k=>k!==pid)); WS.header();draw();},
-      tab: (pid:string) => {
-        set('tabs',[...new Set([...tabs().map(p=>p.id),pid])]);
-        WS.header();
+      recoveredDiff:management.recoveredDiff,
+      ...(__EXAM__?{}:{models:()=>management.models(launchTab,async(pid,keys)=>{
+        const source=find(pid)
+        if(!source||source.deleted)return
+        const name=await WS.ask(t('New model set','Nuovo gruppo di modelli','新模型集名称'),source.name+' · '+keys.join(' + '))
+        if(!name?.trim()||signal.aborted)return
+        const archive=pid===id?await WS.syncSnapshot():await WS.readProject(pid,false)
+        if(signal.aborted||find(pid)?.deleted||!WS.workspaceProjects().some(p=>p.id===pid))return
+        const project=copyModelSet(archive,keys,t)
+        await create(name.trim(),project,null)
+        if(signal.aborted)return
+        sort.value='recent'
+        $('#query').value=''
         render()
-        if(desktop) return open(pid);
-        const url = new URL(location.href);
-        url.searchParams.set('project', pid);
-        url.hash = '/tools/er';
-        window.open(url.href, '_blank', 'noopener');
-      },
+        toast(t('Model set created','Gruppo di modelli creato','已创建独立模型集'))
+      })}),
+      tab:launchTab,
       batch: async () =>
         dl('workspace.nkdb', {
           format: 'deepDB/batch',
@@ -571,6 +791,59 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
       report: (pid:string) => pid === id ? go('report') : open(pid, 'report'),
       import: () => pick('.er,.nkdb,.deepdb,.json', importOne),
       export: async () => dl(active.name + '.nkdb', await pack()),
+      exportCanonical: async () => {
+        const archived = await pack();
+        dl(active.name + '.canonical.json', canonicalJson(archived, { indent: 2, stripVolatileCoords: true }));
+      },
+      exportSplit: async () => {
+        const archived = (await pack()) as unknown as ProjectArchive;
+        const files = splitProjectToFiles(archived, { stripVolatileCoords: true });
+        dl(active.name + '.split.json', { format: 'nkdb/split-1', name: active.name, files });
+      },
+      ...(__EXAM__ ? {} : {
+        inspectDesign:async(pid:string)=>{
+          const project=await WS.readProject(pid,false)
+          if(signal.aborted||!main.isConnected)return
+          inspectDesign(project.data,t,signal,pid===id?target=>{WS.focusResult=target;go('er')}:undefined)
+        },
+        browseObjects:()=>browseObjects(WS.workspaceProjects(),pid=>WS.readProject(pid,false),t,signal),
+        decision:async(pid:string)=>{
+          if(pid!==id)return
+          const label=t('Design decision','Decisione progettuale','设计决策')
+          const reason=await WS.ask(t('Decision and rationale · save as version','Decisione e motivazione · salva versione','决策与理由 · 保存为版本'),'')
+          if(reason?.trim()&&!signal.aborted&&main.isConnected&&current().id===pid)
+            await WS.saveAll(label+' · '+reason.trim())
+        },
+        branchDiff:(pid:string)=>branchReview(pid,false),
+        branchMerge:(pid:string)=>branchReview(pid,true),
+        branchFrom:async(i:number,pid:string)=>{
+          const revision=versions.get(pid)?.history[i]
+          if(__EXAM__||!revision)return
+          const name=await WS.ask(t('Branch name','Nome ramo','分支名称'),find(pid).name+' · '+revision.label)
+          if(!name?.trim()||signal.aborted)return
+          const revisionId=await WS.branchBase(pid,revision)
+          if(!revisionId||signal.aborted)return
+          const bases=(await file(pid+'/history')).filter(r=>r.revisionId===revisionId&&r.pinned)
+          if(bases.length!==1||signal.aborted)throw Error(t('Milestone changed','Milestone modificata','里程碑已变化'))
+          const {data,database}=bases[0].obj
+          const copy=await create(name.trim(),{format:'deepDB/2',name:name.trim(),data,database},null)
+          if(copy){meta({branch:{parent:pid,revisionId}},copy);draw()}
+        },
+        migrationSql: async () => {
+          const history = (await file(id + '/history')) || [];
+          const currentProject = await WS.readProject(id, false);
+          if(signal.aborted)return false
+          const latest=history[0]
+          const baseline=latest && JSON.stringify(latest.obj.data?.translater)===JSON.stringify(currentProject.data?.translater)
+            ? history[1] : latest
+          const previous = baseline?.obj;
+          if (!previous) {
+            toast(t('No previous snapshot found. Save a version first.', 'Nessuno snapshot precedente trovato. Salva prima una versione.', '未找到上一快照，请先保存一个版本。'));
+            return false;
+          }
+          return migrationPreview(previous,currentProject,active.name,new Date(baseline.at).toLocaleString())
+        }
+      }),
       snap: async () => {
         const label = t('Version name', 'Nome versione', '版本名');
         const name = await WS.ask(label,new Date().toLocaleString());
@@ -579,7 +852,32 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         }
       },
       removeVersion: (i:number,pid:string)=>clean(pid,[versions.get(pid)!.history[i]]),
-      trimVersions: (pid:string)=>clean(pid,versions.get(pid)!.history.filter((v:Version)=>!v.recovery && !(v.manual??v.label!=='Auto'))),
+      trimVersions: (pid:string)=>{
+        const history=versions.get(pid)!.history
+        const selected=history.filter(removableAuto)
+        return clean(pid,selected,history.length-selected.length)
+      },
+      versionExport: async (i:number,pid:string)=>{
+        const revision=versions.get(pid)?.history[i]
+        if(!revision)return
+        const {data,database,name}=revision.obj
+        await dl(find(pid).name+'-'+revision.at+'.nkdb',{format:'deepDB/2',name,data,database})
+      },
+      versionCopy: async (i:number,pid:string) => {
+        const entry=versions.get(pid)
+        const revision=entry?.history[i]
+        if(!entry||!revision||!entry.body.isConnected)return
+        const title=t('Restore as copy','Ripristina come copia','恢复为副本')
+        const name=await WS.ask(title,find(pid).name+' · '+revision.label,false,actionRect('versionCopy:'+i+':'+pid))
+        if(!name?.trim()||signal.aborted||versions.get(pid)!==entry||!entry.body.isConnected||entry.history[i]!==revision)return
+        // Never switch the active draft, or copy a binding, sync identity or revision log.
+        const {format,data,database}=revision.obj
+        const copyId=await create(name.trim(),{format,name:name.trim(),data,database},null)
+        if(copyId&&!signal.aborted){
+          toast(t('Copy created','Copia creata','已创建副本')+' · '+name.trim())
+          draw()
+        }
+      },
       restore: async (i:number,pid:string) => {
         const entry=versions.get(pid)
         if(!entry)return
@@ -611,19 +909,21 @@ async function mount({signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
         if(!entry)return
         const version=entry.history[i],now=await WS.readProject(pid,false)
         if(entry.body.isConnected&&versions.get(pid)===entry)
-          WS.compareER(version.obj.data.er?.model,now.data.er?.model,version.label)
+          WS.compareER(version.obj.data,now.data,version.label)
       },
       diff: async (i:number,pid:string) => {
         const {history,body} = versions.get(pid)!;
         const box = body.querySelector('[data-diff="' + i + '"]')!;
-        if (box.childElementCount) return mountView(null,box);
+        if (box.childElementCount) return cancelComparison(box);
         const old = history[i].obj, now = await WS.readProject(pid,false);
         if(box.isConnected&&versions.get(pid)?.history===history)
           compareView(box,old.data,now.data,(old.database||'')!==(now.database||''),t,undefined,
-            pid===id?target=>{WS.focusResult=target;go('er')}:undefined,async row=>{
+            pid===id?target=>{WS.focusResult=target;go('er')}:undefined,async (row,others=[])=>{
               try{
-                const data=restoreChange(now.data,row,t)
-                if(!await confirmAction(t,t('Restore only this item? Related objects will not be restored. A recovery point will be kept.',
+                const data=restoreChange(now.data,row,t,undefined,others)
+                if(!await confirmAction(t,others.length?
+                  t('Restore these changes together? A recovery point will be kept.','Ripristinare queste modifiche insieme? Verrà salvato un punto di ripristino.','一起恢复下列变更？将保留恢复点。')+'\n'+
+                  [row,...others].map(r=>r.tool+' · '+r.path).join('\n'):t('Restore only this item? Related objects will not be restored. A recovery point will be kept.',
                   'Ripristinare solo questa voce? Gli oggetti correlati restano invariati. Verrà salvato un punto di ripristino.',
                   '仅恢复此项？关联对象不会一起恢复。将保留恢复点。')+'\n'+row.path))return
                 await WS.replaceVersion(pid,{...now,data},now,()=>box.isConnected&&versions.get(pid)?.history===history,true)

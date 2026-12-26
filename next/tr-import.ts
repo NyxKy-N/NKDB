@@ -1,370 +1,141 @@
+import {planDdl,type MergePolicy} from './ddl-merge'
+import type {Table as ModelTable} from './tables'
 import {h,ref,render,defineComponent} from 'vue'
 import {showDialog,closeDialog} from './dialog-motion'
-import {actions,checkReferences,type Reference} from './tr-reference'
+import {primaryFields} from './tr-reference'
+import {parseDDL,same,type Table,type T,type UID,type UnsupportedStatement,type ImportDdlMode} from './ddl-parser'
+import {runCompute} from './compute-worker-client'
+export {parseDDL,type UnsupportedStatement,type ImportDdlMode}
 
-type Field={id:string,name:string,pk:boolean,fk:boolean,_type:string,_nn:boolean,_uniq:boolean,_fk?:Reference,_default?:string,_check?:string,_auto?:boolean,_comment?:string}
-type Table={id:string,name:string,attrs:Field[],_uniqueGroups:string[][],_indexes:{name:string,columns:string[],unique:boolean}[],_checks:string[],_ddl?:string}
-export type UnsupportedStatement={line:number,col:number,sql:string,reason:string}
-type T=(en:string,it:string,zh:string)=>string
-type UID=(kind:string)=>string
-type Tok={text:string,line:number,col:number,start:number,end:number}
-
-const unquote=(s:string)=>{
- if(/^["`]/.test(s))return s.slice(1,-1).replaceAll(s[0]+s[0],s[0])
- if(s.startsWith('[')&&s.endsWith(']'))return s.slice(1,-1).replaceAll(']]',']')
- return s
-}
-const unquoteLiteral=(s:string)=>s.startsWith("'")&&s.endsWith("'")?s.slice(1,-1).replaceAll("''","'"):s
-const same=(a:string,b:string)=>a.toUpperCase()===b.toUpperCase()
-
-function splitTokens(tokens:Tok[]){
- let depth=0
- const rows:Tok[][]=[[]]
- for(const token of tokens){
-  if(token.text==='(')depth++
-  if(token.text===')')depth--
-  if(depth<0||depth>32)throw Error('L'+token.line+':'+token.col+' · ()')
-  if(!depth&&token.text===',')rows.push([])
-  else rows[rows.length-1].push(token)
- }
- if(depth)throw Error('()')
- return rows.filter(r=>r.length>0)
-}
-
-function cursor(tokens:Tok[]){
- let i=0
- const cur=()=>tokens[i]
- const peek=()=>tokens[i]?.text.toUpperCase()
- const peekAt=(offset:number)=>tokens[i+offset]?.text.toUpperCase()
- const read=()=>{if(!tokens[i])throw Error('…');return tokens[i++]}
- const eat=(s:string)=>peek()===s&&!!read()
- const need=(s:string)=>{if(!eat(s)){const tk=cur();throw Error((tk?'L'+tk.line+':'+tk.col+' · ':'')+s)}}
- const id=()=>{
-  const token=read()
-  if(!/^(?:["`\[]|[\p{L}_])/u.test(token.text)||!unquote(token.text).trim())
-   throw Error('L'+token.line+':'+token.col+' · '+token.text)
-  return unquote(token.text)
- }
- const qualifiedId=()=>{
-  let name=id()
-  while(eat('.'))name=id()
-  return name
- }
- const group=()=>{
-  need('(')
-  const start=i
-  let depth=1
-  while(depth){const token=read();if(token.text==='(')depth++;if(token.text===')')depth--}
-  return tokens.slice(start,i-1)
- }
- const list=()=>splitTokens(group()).map(a=>{
-  // Allow optional ASC/DESC in PK/UNIQUE/INDEX column lists
-  const cols=a.length===2&&['ASC','DESC'].includes(a[1].text.toUpperCase())?[a[0]]:a
-  if(cols.length!==1)throw Error('L'+a[0].line+':'+a[0].col+' · '+a.map(t=>t.text).join(' '))
-  return unquote(cols[0].text)
- })
- const end=()=>{if(peek()){const tk=read();throw Error('L'+tk.line+':'+tk.col+' · '+tk.text)}}
- const rest=()=>tokens.slice(i)
- return {cur,peek,peekAt,read,eat,need,id,qualifiedId,group,list,end,rest}
-}
-
-function readDefaultExpr(r:ReturnType<typeof cursor>){
- const stopWords=new Set(['NOT','NULL','PRIMARY','UNIQUE','CHECK','REFERENCES','CONSTRAINT','COMMENT','AUTO_INCREMENT','AUTOINCREMENT','IDENTITY','GENERATED','COLLATE','ON'])
- if(r.peek()==='(')return '('+r.group().map(t=>t.text).join(' ')+')'
- const parts:string[]=[]
- if(r.peek()==='-'||r.peek()==='+')parts.push(r.read().text)
- const first=r.read().text
- parts.push(first)
- // Handle function calls like NOW(), CURRENT_TIMESTAMP(), COALESCE(a, 0)
- if(r.peek()==='(')parts.push('('+r.group().map(t=>t.text).join(' ')+')')
- // Handle Postgres type casts like 'active'::text
- while(r.peek()==='::'){
-  parts.push(r.read().text)
-  if(r.peek()&&!stopWords.has(r.peek()!))parts.push(r.read().text)
- }
- return parts.join('')
-}
-
-/** Static-only SQL DDL parser. Never executes SQL against any engine. */
-export function parseDDL(sql:string,existing:{name:string}[],uid:UID,tr:T){
- if(sql.length>120000)throw Error('120 KB')
- const statements:{line:number,col:number,start:number,end:number,raw:string,tokens:Tok[]}[]=[]
- let line=1,col=1,tokens:Tok[]=[],stmtStart=-1,stmtLine=1,stmtCol=1
- const lexer=/\s+|--[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|'(?:[^']|'')*'|[\p{L}\p{M}\d_$]+|>=|<=|<>|!=|::|\|\||[^'"`\[\]]/guy
- while(lexer.lastIndex<sql.length){
-  const start=lexer.lastIndex
-  // Detect unclosed block comment before regex falls through to '/'
-  if(sql[start]==='/'&&sql[start+1]==='*'&&sql.indexOf('*/',start+2)<0){
-   throw Error('L'+line+':'+col+' · '+tr('Unclosed block comment','Commento di blocco non chiuso','块注释未闭合'))
-  }
-  const match=lexer.exec(sql)
-  const text=match?.[0]
-  if(!text)throw Error('L'+line+':'+col+' · '+tr('Unclosed quote or identifier','Virgolette o identificatore non chiuso','引号或标识符未闭合'))
-  const end=lexer.lastIndex
-  const tokLine=line,tokCol=col
-  const lines=text.split('\n')
-  if(lines.length>1){line+=lines.length-1;col=lines[lines.length-1].length+1}
-  else col+=text.length
-
-  if(text===';'){
-   if(tokens.length){
-    statements.push({line:stmtLine,col:stmtCol,start:stmtStart,end:start,raw:sql.slice(stmtStart,start).trim(),tokens})
-    tokens=[];stmtStart=-1
-   }
-  }else if(!/^\s|^--|^\/\*/.test(text)){
-   if(!tokens.length){stmtStart=start;stmtLine=tokLine;stmtCol=tokCol}
-   tokens.push({text,line:tokLine,col:tokCol,start,end})
-  }
- }
- if(tokens.length){
-  statements.push({line:stmtLine,col:stmtCol,start:stmtStart,end:sql.length,raw:sql.slice(stmtStart).trim(),tokens})
- }
-
- const tables:Table[]=[],warnings:string[]=[],unsupported:UnsupportedStatement[]=[],later:(()=>void)[]=[]
- const table=(n:string)=>{const t=tables.find(t=>same(t.name,n));if(!t)throw Error(n);return t}
- const columns=(t:Table,names:string[])=>names.map(n=>{const a=t.attrs.find(a=>same(a.name,n));if(!a)throw Error(n);return a})
- const addUnsupported=(s:{line:number,col:number,raw:string},reason:string)=>{
-  unsupported.push({line:s.line,col:s.col,sql:s.raw,reason})
-  warnings.push('L'+s.line+':'+s.col+' · '+s.raw)
- }
-
- const constraint=(t:Table,c:ReturnType<typeof cursor>,field?:Field)=>{
-  const name=c.eat('CONSTRAINT')?c.id():''
-  if(c.eat('CHECK')){
-   const expr=c.group().map(tk=>tk.text).join(' ')
-   if(field)field._check=expr
-   else t._checks.push(expr)
-   warnings.push('CHECK · '+expr);return
-  }
-  if(c.eat('PRIMARY')){
-   c.need('KEY')
-   if(field){
-    field.pk=true;field._nn=true
-    if(c.eat('AUTOINCREMENT')||c.eat('AUTO_INCREMENT'))field._auto=true
-    else if(c.peek()==='ASC'||c.peek()==='DESC')c.read()
-   }else{
-    const keys=c.list()
-    later.push(()=>{
-     const attrs=columns(t,keys)
-     attrs.forEach(a=>{a.pk=true;a._nn=true})
-     t.attrs=[...attrs,...t.attrs.filter(a=>!attrs.includes(a))]
-    })
-   }
-   return
-  }
-  if(c.eat('UNIQUE')){
-   if(field)field._uniq=true
-   else{
-    c.eat('KEY')||c.eat('INDEX')
-    if(c.peek()!=='(')c.id()
-    const names=c.list()
-    later.push(()=>t._uniqueGroups.push(columns(t,names).map(a=>a.name)))
-   }
-   return
-  }
-  if(!field){c.need('FOREIGN');c.need('KEY')}
-  const from=field?[field.name]:c.list()
-  c.need('REFERENCES')
-  const target=c.qualifiedId()
-  const refs=c.peek()==='('?c.list():null
-  const group=uid('fk')
-  if(refs&&from.length!==refs.length)throw Error('FK')
-  const rules:Partial<Reference>={}
-  while(c.eat('ON')){
-   const op=c.read().text.toUpperCase()
-   if(op!=='DELETE'&&op!=='UPDATE')throw Error(op)
-   let action=c.read().text.toUpperCase()
-   if(action==='SET'||action==='NO')action+=' '+c.read().text.toUpperCase()
-   if(!actions.includes(action))throw Error(action)
-   rules[op==='DELETE'?'onDelete':'onUpdate']=action
-  }
-  later.push(()=>{
-   const dest=table(target)
-   const targetCols=refs?columns(dest,refs):dest.attrs.filter(a=>a.pk)
-   const sources=columns(t,from)
-   if(!targetCols.length||sources.length!==targetCols.length)throw Error('FK · '+t.name)
-   if(sources.some(a=>a.fk)||new Set(sources).size!==sources.length)throw Error('FK · '+t.name)
-   sources.forEach((a,i)=>{
-    a.fk=true
-    a._fk={id:group,name,group,table:dest.name,column:targetCols[i].name,tableId:dest.id,columnId:targetCols[i].id,...rules}
-   })
-  })
- }
-
- for(const s of statements){
-  const c=cursor(s.tokens)
-  try{
-   if(c.eat('COMMENT')){
-    if(c.eat('ON')&&c.eat('COLUMN')){
-     const tblName=c.id()
-     c.need('.')
-     const colName=c.id()
-     c.need('IS')
-     const text=unquoteLiteral(c.read().text)
-     c.end()
-     later.push(()=>{
-      const t=tables.find(x=>same(x.name,tblName))
-      const a=t?.attrs.find(x=>same(x.name,colName))
-      if(a)a._comment=text
-     })
-     continue
-    }
-    addUnsupported(s,'COMMENT')
-    continue
-   }
-   if(c.eat('ALTER')){
-    c.need('TABLE')
-    if(c.eat('IF'))c.need('EXISTS')
-    const n=c.qualifiedId()
-    if(!c.eat('ADD')){addUnsupported(s,'ALTER TABLE');continue}
-    const nextKw=c.peek()
-    if(!['CONSTRAINT','FOREIGN','PRIMARY','UNIQUE','CHECK'].includes(nextKw||'')){
-     addUnsupported(s,'ALTER TABLE ADD')
-     continue
-    }
-    constraint(table(n),c)
-    c.end()
-    continue
-   }
-   if(!c.eat('CREATE')){
-    addUnsupported(s,s.tokens[0]?.text.toUpperCase()||'STATEMENT')
-    continue
-   }
-   const unique=c.eat('UNIQUE')
-   if(c.eat('INDEX')){
-    if(c.eat('IF')){c.need('NOT');c.need('EXISTS')}
-    const name=c.id()
-    c.need('ON')
-    const t=table(c.qualifiedId())
-    const cols=columns(t,c.list()).map(a=>a.name)
-    if(c.peek()){
-     // Trailing WHERE/USING clauses preserved as warning while keeping index columns
-     addUnsupported(s,'INDEX CLAUSE')
-    }
-    t._indexes.push({name,columns:cols,unique})
-    if(unique)t._uniqueGroups.push(cols)
-    warnings.push('INDEX · '+name)
-    continue
-   }
-   if(!c.eat('TABLE')){
-    addUnsupported(s,'CREATE '+(c.peek()||''))
-    continue
-   }
-   if(c.eat('IF')){c.need('NOT');c.need('EXISTS')}
-   const name=c.qualifiedId()
-   if([...existing,...tables].some(t=>same(t.name,name)))throw Error(tr('Name in use','Nome in uso','重名')+' · '+name)
-   const t:Table={id:uid('t'),name,attrs:[],_checks:[],_uniqueGroups:[],_indexes:[]}
-   for(const row of splitTokens(c.group())){
-    const r=cursor(row)
-    const head=r.peek()
-    if(['CONSTRAINT','FOREIGN','PRIMARY','UNIQUE','CHECK'].includes(head||'')){
-     constraint(t,r);r.end();continue
-    }
-    if(head==='INDEX'||head==='KEY'){
-     r.read()
-     const idxName=r.peek()==='('?'idx_'+t.name.toLowerCase()+'_'+(t._indexes.length+1):r.id()
-     const idxCols=r.list()
-     r.end()
-     later.push(()=>{
-      const cols=columns(t,idxCols).map(a=>a.name)
-      t._indexes.push({name:idxName,columns:cols,unique:false})
-     })
-     warnings.push('INDEX · '+idxName)
-     continue
-    }
-    const col=r.id()
-    if(t.attrs.some(a=>same(a.name,col)))throw Error(col)
-    let type=r.id().toUpperCase()
-    if(r.peek()==='PRECISION'||r.peek()==='VARYING')type+=' '+r.read().text.toUpperCase()
-    if(r.peek()==='('){
-     const args=r.group().map(tk=>tk.text).join('')
-     type+='('+args+')'
-    }
-    if((r.peek()==='WITH'||r.peek()==='WITHOUT')&&r.peekAt(1)==='TIME'&&r.peekAt(2)==='ZONE'){
-     r.read();r.read();r.read()
-    }
-    if(r.eat('UNSIGNED'))type+=' UNSIGNED'
-    if(!/^[A-Z][A-Z0-9_ ]*(?:\(\s*(?:\d{1,5}(?:,\s*\d{1,5})?|MAX)\s*\))?(?:\s+UNSIGNED)?$/i.test(type))throw Error(type)
-    const a:Field={id:uid('a'),name:col,pk:false,fk:false,_uniq:false,_nn:false,_type:type}
-    while(r.peek()){
-     if(r.eat('NOT')){r.need('NULL');a._nn=true}
-     else if(r.eat('NULL'))a._nn=false
-     else if(r.eat('AUTO_INCREMENT')||r.eat('AUTOINCREMENT')){a._auto=true}
-     else if(r.eat('IDENTITY')){
-      a._auto=true
-      if(r.peek()==='(')r.group()
-     }else if(r.eat('GENERATED')){
-      if(r.eat('BY'))r.need('DEFAULT')
-      else r.need('ALWAYS')
-      r.need('AS')
-      if(r.eat('IDENTITY'))a._auto=true
-      else throw Error('GENERATED')
-     }else if(r.eat('DEFAULT')){
-      a._default=readDefaultExpr(r)
-      warnings.push('DEFAULT · '+col)
-     }else if(r.eat('COMMENT')){
-      a._comment=unquoteLiteral(r.read().text)
-     }else if(r.eat('COLLATE')){
-      r.read()
-     }else constraint(t,r,a)
-    }
-    t.attrs.push(a)
-   }
-   // Trailing table options (e.g. ENGINE=InnoDB, WITHOUT ROWID): preserve as warning instead of failing
-   if(c.peek()){
-    const trailing=c.rest()
-    const first=trailing[0]
-    addUnsupported({line:first.line,col:first.col,raw:sql.slice(first.start,s.end).trim()},'TABLE OPTIONS')
-   }
-   tables.push(t)
-  }catch(e){
-   const msg=(e as Error).message
-   throw Error(/^L\d+/.test(msg)?msg:'L'+s.line+':'+s.col+' · '+msg)
-  }
- }
- for(const fn of later)fn()
- if(!tables.length)throw Error('CREATE TABLE')
- const errors=checkReferences(tables,tr)
- if(errors.length)throw Error(errors.join('\n'))
- if(warnings.length||unsupported.length)tables[0]._ddl=sql
- return {tables,warnings,unsupported}
-}
-
-export function importDDL(current:()=>{name:string}[],uid:UID,tr:T,signal:AbortSignal,commit:(tables:Table[])=>boolean){
+export function importDDL(
+ current:()=>ModelTable[],
+ uid:UID,
+ tr:T,
+ signal:AbortSignal,
+ commit:(tables:ModelTable[],mode:ImportDdlMode)=>boolean
+){
  const dialog=document.createElement('dialog')
- dialog.className='ws-dialog'
+ dialog.className='ws-dialog tr-import-dialog'
  const text=ref(''),status=ref(''),err=ref('')
- const parsedTables=ref<Table[]>([]),parsedWarnings=ref<string[]>([]),parsedUnsupported=ref<UnsupportedStatement[]>([])
- let pending:Table[]|undefined,revision=0
+ const mode=ref<ImportDdlMode>('append')
+ const parsedTables=ref<Table[]>([]),parsedWarnings=ref<string[]>([]),parsedUnsupported=ref<UnsupportedStatement[]>([]),parsedDirectives=ref<string[]>([])
+ const decision=ref<MergePolicy|''>(''),conflict=ref(false)
+ const items=ref<ReturnType<typeof planDdl>['conflicts']>([])
+ const overrides=ref<Record<string,MergePolicy>>({})
+ const reviewCount=ref(0)
+ const selected=(policy:MergePolicy)=>items.value.every(item=>(overrides.value[item.id]??decision.value)===policy)
+ const clearChoices=()=>{reviewCount.value=0;items.value=[];overrides.value={};decision.value='';conflict.value=false}
+ let stamp='',pending:Table[]|undefined,revision=0
+ let task:AbortController|undefined
  const reset=(s:string)=>{
-  revision++;text.value=s;status.value='';err.value='';pending=undefined
-  parsedTables.value=[];parsedWarnings.value=[];parsedUnsupported.value=[]
+  task?.abort()
+  clearChoices();revision++;text.value=s;status.value='';err.value='';pending=undefined
+  parsedTables.value=[];parsedWarnings.value=[];parsedUnsupported.value=[];parsedDirectives.value=[]
  }
- const preview=()=>{
+ const preview=async()=>{
+  task?.abort()
+  const token=++revision
+  task=new AbortController()
+  pending=undefined
+  clearChoices()
   try{
-   const {tables,warnings,unsupported}=parseDDL(text.value,current(),uid,tr)
+   stamp=JSON.stringify(current())
+   const existingForCheck=mode.value==='append'?current():[]
+   const large=text.value.length>=65536
+   if(large)status.value=tr('Parsing…','Analisi…','正在解析…')
+   const parsed=large?await runCompute<ReturnType<typeof parseDDL>>('parse-ddl',{
+     sql:text.value,existing:existingForCheck.map(t=>({name:t.name})),idPrefix:uid('ddl'),lang:tr('en','it','zh')
+   },{signal:task.signal,noCache:true}):parseDDL(text.value,existingForCheck,uid,tr)
+   if(token!==revision||signal.aborted)return
+   const {tables,warnings,unsupported,directives}=parsed
    pending=tables
    err.value=''
    parsedTables.value=tables
    parsedWarnings.value=warnings
    parsedUnsupported.value=unsupported
+   parsedDirectives.value=directives
+   const existingNames=new Set(current().map(t=>t.name.toUpperCase()).filter(Boolean))
+   const summaryHeader:string[]=[]
+   if(mode.value==='merge'){
+    const updated=tables.filter(t=>existingNames.has(t.name.toUpperCase())).length
+    const added=tables.length-updated
+    summaryHeader.push(tr(
+     `Merge preview: ${updated} existing table(s) merged, ${added} new table(s) added.`,
+     `Anteprima unione: ${updated} tabelle esistenti unite, ${added} nuove aggiunte.`,
+     `合并预览：合并 ${updated} 张已有表，新增 ${added} 张表。`
+    ))
+   }else if(mode.value==='replace'&&existingNames.size){
+    summaryHeader.push(tr(
+     `Replace preview: ${existingNames.size} existing table(s) will be replaced by ${tables.length} imported table(s).`,
+     `Anteprima sostituzione: ${existingNames.size} tabelle esistenti saranno sostituite da ${tables.length} importate.`,
+     `替换预览：现有 ${existingNames.size} 张表将被导入的 ${tables.length} 张表完整替换。`
+    ))
+   }
+   const plan=planDdl(current(),tables,mode.value,tr)
+   items.value=plan.conflicts
+   conflict.value=plan.conflict
+   if(plan.conflict)summaryHeader.push('! '+tr('Conflicting definitions. Review before merging.','Definizioni in conflitto. Verifica prima di unire.','定义存在冲突，请核对后选择合并方式。'))
+   if(mode.value==='replace')summaryHeader.push('! '+tr('Unlisted objects will be removed','Gli oggetti non elencati saranno rimossi','未列出的对象将被移除'))
+   summaryHeader.push(...plan.lines,...plan.errors)
    status.value=[
-    ...tables.map(t=>t.name+' ('+t.attrs.map(a=>a.name+' '+a._type+(a.pk?' PK':'')+(a._auto?' AI':'')+(a._default?' DEFAULT '+a._default:'')+(a._fk?' → '+a._fk.table+'.'+a._fk.column+(a._fk.onDelete?' ON DELETE '+a._fk.onDelete:''):'')).join(', ')+')'),
+    ...summaryHeader,
+    ...tables.map(t=>{
+     const cols=t.attrs.map(a=>
+      a.name+(a._type?' '+a._type:'')+(a.pk?' PK':'')+(a._auto?' AI':'')+(a._generated?' GEN':'')+(a._default?' DEFAULT '+a._default:'')+(a._fk?' → '+a._fk.table+'.'+a._fk.column+(a._fk.onDelete?' ON DELETE '+a._fk.onDelete:''):'')
+     ).join(', ')
+     const extra:string[]=[]
+     const pk=primaryFields(t.attrs)
+     if(pk.length>1)extra.push('PRIMARY KEY ('+pk.map(a=>a.name).join(', ')+')')
+     if(t._comment)extra.push('/* '+t._comment+' */')
+     if(t.foreignKeys?.length)extra.push(t.foreignKeys.map(fk=>`FK(${fk.columns.join(',')})→${fk.refTable}(${fk.refColumns.join(',')})`).join('; '))
+     if(t._indexes.length)extra.push(`${t._indexes.length} idx`)
+     if(t._checks.length)extra.push(`${t._checks.length} check`)
+     return t.name+' ('+cols+')'+(extra.length?' · '+extra.join(' · '):'')
+    }),
     ...(warnings.length?[tr('Review manually · preserved as source only where unsupported','Verificare · le clausole non supportate sono conservate solo come sorgente','请手动复核 · 未支持语句仅保留原文及行列号，不会执行'),...warnings]:[])
    ].join('\n')
   }catch(e){
-   pending=undefined;parsedTables.value=[];parsedWarnings.value=[];parsedUnsupported.value=[]
+   if(token!==revision||signal.aborted)return
+   pending=undefined;parsedTables.value=[];parsedWarnings.value=[];parsedUnsupported.value=[];parsedDirectives.value=[]
    err.value=(e as Error).message
    status.value=err.value
   }
  }
- const app=defineComponent(()=>()=>h('div',{style:'display:grid;gap:12px;min-width:min(540px,88vw)'},[
+ const setMode=(nextMode:ImportDdlMode)=>{
+  if(mode.value===nextMode)return
+  task?.abort();revision++
+  mode.value=nextMode
+  if(text.value.trim()&&(pending||err.value))preview()
+  else{pending=undefined;status.value='';err.value=''}
+ }
+ const modeOption=(value:ImportDdlMode,label:string,hint:string)=>h('label',{class:['tr-import-mode',mode.value===value?'is-active':'']},[
+  h('input',{
+   type:'radio',
+   name:'tr-ddl-import-mode',
+   value,
+   checked:mode.value===value,
+   onChange:()=>setMode(value)
+  }),
+  h('span',{class:'tr-import-mode-body'},[h('b',label),h('small',hint)])
+ ])
+ const submitLabel=()=>mode.value==='merge'
+  ?tr('Merge tables','Unisci tabelle','合并表')
+  :mode.value==='replace'
+   ?tr('Replace all','Sostituisci tutto','全部替换')
+   :tr('Add tables','Aggiungi tabelle','追加表')
+ const app=defineComponent(()=>()=>h('div',{class:'tr-import-content'},[
   h('h2',tr('Import SQL DDL (Static Reverse Modeling)','Importa DDL SQL (Analisi statica)','导入 SQL DDL（静态逆向建模）')),
   h('p',{style:'margin:0;font-size:13px;opacity:.8'},tr(
-   'Parsed statically only — SQL is never executed. Supports CREATE TABLE, ALTER TABLE ADD, CREATE INDEX, DEFAULT, CHECK, and quoted identifiers ("", ``, []).',
-   'Analisi esclusivamente statica: l’SQL non viene mai eseguito. Supporta CREATE TABLE, ALTER TABLE ADD, CREATE INDEX, DEFAULT, CHECK e identificatori delimitati ("", ``, []).',
-   '仅静态解析预览，绝不执行 SQL。支持 CREATE TABLE、ALTER TABLE ADD、CREATE INDEX、DEFAULT、CHECK 及引号标识符（""、``、[]）。'
+   'Parsed statically only — SQL is never executed. Supports all 6 dialects (CREATE TABLE, ALTER TABLE ADD, composite & overlapping FKs, CREATE INDEX, GENERATED, CHECK, comments).',
+   'Analisi esclusivamente statica: l’SQL non viene mai eseguito. Supporta tutti e 6 i dialetti (CREATE TABLE, ALTER TABLE ADD, FK composte/sovrapposte, CREATE INDEX, GENERATED, CHECK, commenti).',
+   '仅静态解析预览，绝不执行 SQL。支持 6 种方言的常用语法（CREATE TABLE、ALTER TABLE ADD、复合/重叠外键、CREATE INDEX、GENERATED、CHECK 与注释）。'
   )),
+  h('fieldset',{class:'tr-import-modes'},[
+   h('legend',tr('Import mode','Modalità di importazione','导入模式')),
+   modeOption('append',tr('Append new','Aggiungi nuove','追加新表'),tr('Keep existing tables; reject duplicate names','Mantieni esistenti; blocca duplicati','保留现有表，重名时报错')),
+   modeOption('merge',tr('Merge by table name','Unisci per nome tabella','按表名合并'),tr('Update matching tables and add new ones','Aggiorna tabelle corrispondenti e aggiungi nuove','同名表合并列与约束，新表直接追加')),
+   modeOption('replace',tr('Replace all','Sostituisci tutto','全部替换'),tr('Replace entire schema with imported DDL','Sostituisci intero schema con DDL importato','用导入的 DDL 完整替换当前模式'))
+  ]),
   h('input',{type:'file',accept:'.sql,.txt',onChange:async(e:Event)=>{
    const file=(e.target as HTMLInputElement).files?.[0]
    if(!file)return
@@ -375,22 +146,57 @@ export function importDDL(current:()=>{name:string}[],uid:UID,tr:T,signal:AbortS
    catch{if(id===revision){err.value=tr('Read failed','Lettura fallita','读取失败');status.value=err.value}}
   }}),
   h('textarea',{rows:8,placeholder:'CREATE TABLE "Users" (id INT PRIMARY KEY, email VARCHAR(255) UNIQUE);',value:text.value,onInput:(e:Event)=>reset((e.target as HTMLTextAreaElement).value)}),
+  parsedDirectives.value.length?h('div',{style:'border:1px solid var(--border);border-radius:10px;padding:8px 10px;font-size:12px;display:grid;gap:4px'},[
+   h('b',tr('Recognized directives','Direttive riconosciute','已识别指令')),
+   ...parsedDirectives.value.map(d=>h('div',{style:'font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'},d))
+  ]):null,
   parsedUnsupported.value.length?h('div',{style:'border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:10px;padding:8px 10px;font-size:12px;display:grid;gap:4px'},[
    h('b',tr('Preserved unsupported statements','Istruzioni non supportate conservate','已保留未支持语句（附行列号）')),
    ...parsedUnsupported.value.map(u=>h('div',{style:'font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'},`L${u.line}:${u.col} · ${u.sql}`))
   ]):null,
-  h('div',{role:'status',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:28vh;overflow:auto;font-size:13px;'+(err.value?'color:var(--danger)':'')},status.value),
+  conflict.value?h('fieldset',{class:'tr-import-modes tr-import-policy'},[
+   h('legend',tr('Existing definitions','Definizioni esistenti','已有定义')),
+   ...(['keep','incoming'] as const).map(v=>h('label',{class:['tr-import-mode',selected(v)?'is-active':'']},[
+    h('input',{type:'radio',name:'ddl-policy',value:v,checked:selected(v),onChange:()=>{decision.value=v;overrides.value={}}}),
+    v==='keep'?tr('Keep existing','Mantieni esistenti','保留已有定义'):tr('Use imported','Usa importate','采用导入定义')
+   ]))
+  ]):null,
+  items.value.length>1?h('details',{class:'tr-merge-items',key:revision,onToggle:(event:Event)=>{
+   reviewCount.value=(event.currentTarget as HTMLDetailsElement).open?40:0
+  }},[
+   h('summary',tr('Review individually','Verifica singolarmente','逐项选择')+' · '+items.value.length),
+   ...items.value.slice(0,reviewCount.value).map(item=>h('label',{key:item.id},[
+    h('span',[h('strong',item.label),h('small',item.from+' → '+item.to)]),
+    h('select',{'aria-label':item.label,'data-merge-choice':'',value:overrides.value[item.id]||decision.value,
+     onChange:(e:Event)=>{
+      const value=(e.target as HTMLSelectElement).value
+      if(value==='incoming'||value==='keep')overrides.value[item.id]=value
+     }},[
+     h('option',{value:'',disabled:true},tr('Choose','Scegli','请选择')),
+     h('option',{value:'keep'},tr('Keep existing','Mantieni esistenti','保留已有定义')),
+     h('option',{value:'incoming'},tr('Use imported','Usa importate','采用导入定义'))
+    ])
+   ])),
+   reviewCount.value&&items.value.length>reviewCount.value?h('button',{type:'button',class:'btn btn--sm',
+    onClick:()=>{reviewCount.value+=40}},tr('Show more','Mostra altro','显示更多')):null
+  ]):null,
+  h('div',{role:'status',class:['tr-import-review',{'is-error':err.value}],tabindex:status.value?0:undefined},status.value),
   h('div',{class:'ws-row',style:'justify-content:flex-end'},[
-   h('button',{class:'btn',onClick:()=>closeDialog(dialog)},tr('Cancel','Annulla','取消')),
-   h('button',{class:'btn',onClick:preview},tr('Preview','Anteprima','预览')),
-   h('button',{class:'btn btn--primary',disabled:!pending,onClick:()=>{
+   h('button',{type:'button',class:'btn',onClick:()=>closeDialog(dialog)},tr('Cancel','Annulla','取消')),
+   h('button',{type:'button',class:'btn',onClick:preview},tr('Preview','Anteprima','预览')),
+   h('button',{type:'button',class:['btn',mode.value==='replace'?'btn--danger':'btn--primary'],disabled:!pending||(!decision.value&&items.value.some(i=>!overrides.value[i.id])),onClick:()=>{
     if(!pending)return
-    if(pending.some(t=>current().some(u=>same(u.name,t.name)))){preview();return}
-    if(commit(pending)){pending=undefined;closeDialog(dialog)}
-   }},tr('Add tables','Aggiungi tabelle','追加表'))
+    if(mode.value==='append'&&pending.some(t=>current().some(u=>same(u.name,t.name)))){preview();return}
+    if(stamp!==JSON.stringify(current())){preview();status.value=tr('Schema changed. Review again.','Schema modificato. Ricontrolla.','模式已变化，请重新核对。')+'\n'+status.value;return}
+    try{
+      const plan=planDdl(current(),pending,mode.value,tr,decision.value||'incoming',overrides.value)
+      if(plan.errors.length)throw Error(plan.errors.join('\n'))
+      if(commit(plan.tables,mode.value)){pending=undefined;closeDialog(dialog)}
+    }catch(error){err.value=status.value=(error as Error).message}
+   }},submitLabel())
   ])
  ]))
- const destroy=()=>{revision++;signal.removeEventListener('abort',destroy);render(null,dialog);dialog.remove()}
+ const destroy=()=>{task?.abort();revision++;signal.removeEventListener('abort',destroy);render(null,dialog);dialog.remove()}
  dialog.onclose=destroy;signal.addEventListener('abort',destroy,{once:true})
  document.body.append(dialog);render(h(app),dialog);showDialog(dialog)
 }

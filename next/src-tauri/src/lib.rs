@@ -2,10 +2,15 @@ mod storage;
 mod workspace;
 mod electron;
 mod update;
+#[cfg(nk_standard)]
+mod device;
+#[cfg(nk_standard)]
+mod editors;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
+    macro_rules! commands {
+        ($($extra:path),*) => { tauri::generate_handler![
+            $($extra,)*
             storage::store_project,
             storage::read_project,
             storage::list_projects,
@@ -14,8 +19,15 @@ pub fn run() {
             update::desktop_update_info,
             update::desktop_open_update,
             workspace::workspace_patch,
-            workspace::workspace_commit
-        ])
+            workspace::workspace_commit,
+            workspace::verify_workspace_integrity
+        ] };
+    }
+    #[cfg(nk_standard)]
+    let builder=tauri::Builder::default().plugin(tauri_plugin_autostart::Builder::new().build()).invoke_handler(commands!(editors::open_editor_window,device::device_startup,device::device_lan,device::device_authorize,device::device_cancel_authorize,device::device_hide));
+    #[cfg(not(nk_standard))]
+    let builder=tauri::Builder::default().invoke_handler(commands!());
+    builder
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -32,9 +44,10 @@ pub fn run() {
             use tauri::Manager;
             // System Quit can arrive without a prior window close (notably
             // Command-Q). Route it through the same asynchronous save dialog.
-            // After destroy there is no main window and exit proceeds normally.
+            // Editors may outlive main. Each must run its own save guard.
             if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
-                if let Some(window) = app.get_webview_window("main") {
+                for (label, window) in app.webview_windows() {
+                    if label != "main" && !label.starts_with("editor-") { continue; }
                     api.prevent_exit();
                     let _ = window.close();
                 }

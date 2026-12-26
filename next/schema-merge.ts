@@ -10,11 +10,32 @@ export type FkRef={
   onDelete?:string
   onUpdate?:string
   description?:string
+  deferrable?:boolean
+  initiallyDeferred?:boolean
+  match?:'SIMPLE'|'FULL'
+  notValid?:boolean
+}
+export type TableFk={
+  id:string
+  name?:string
+  columns:string[]
+  columnIds?:string[]
+  refTable:string
+  refTableId?:string
+  refColumns:string[]
+  refColumnIds?:string[]
+  onDelete?:string
+  onUpdate?:string
+  deferrable?:boolean
+  initiallyDeferred?:boolean
+  match?:'SIMPLE'|'FULL'
+  notValid?:boolean
 }
 export type Named={name:string,id:string,sources?:SourceRef[]}
 export type Field=Named&{
   pk?:boolean
   fk?:boolean
+  domainId?:string
   _type?:string
   _nn?:boolean
   _uniq?:boolean
@@ -25,13 +46,18 @@ export type Field=Named&{
   _check?:string
   _auto?:boolean
   _comment?:string
+  _generated?:{expr:string,stored:boolean}
   [key:string]:unknown
 }
 export type Table=Named&{
   attrs:Field[]
+  dependencies?:{left:string[],right:string[]}[]
   _uniqueGroups?:string[][]
-  _indexes?:{name?:string,columns:string[],unique?:boolean}[]
-  _checks?:string[]
+  _indexes?:{name?:string,columns:string[],directions?:('ASC'|'DESC')[],unique?:boolean,method?:'BTREE'|'HASH'|'GIN'|'GIST',where?:string,include?:string[]}[]
+  _checks?:(string|{name?:string,expr:string})[]
+  _comment?:string
+  _options?:{engine?:string,charset?:string,collate?:string}
+  foreignKeys?:TableFk[]
   _ddl?:string
   [key:string]:unknown
 }
@@ -72,12 +98,25 @@ type MatchResult<T>={
   used:Set<T>
 }
 
+export type MergeWarning={
+  code:'dangling-fk'
+  tableId:string
+  tableName:string
+  columnId:string
+  columnName:string
+  targetTable:string
+  targetColumn:string
+  reason:'removed-table'|'removed-column'
+  message:string
+}
+
 export type MergeAnalysis={
   items:MergeItem[]
   safe:MergeItem[]
   conflicts:MergeItem[]
   hasChanges:boolean
   hasConflicts:boolean
+  warnings:MergeWarning[]
 }
 
 export type MergeResult<T extends Table=Table>={
@@ -85,13 +124,14 @@ export type MergeResult<T extends Table=Table>={
   nextBaseline:T[]
   applied:number
   unresolved:number
+  warnings:MergeWarning[]
 }
 
 function stableRole(group?:string){
   if(!group)return ''
   const parts=group.split(':')
   if(parts[0]==='rel'&&parts.length>=4)return parts.slice(0,3).join(':')
-  if((parts[0]==='weak'||parts[0]==='isa'||parts[0]==='mv')&&parts.length>=3)return parts.slice(0,2).join(':')
+  if((parts[0]==='weak'||parts[0]==='isa'||parts[0]==='mv'||parts[0]==='fkpk')&&parts.length>=3)return parts.slice(0,2).join(':')
   return group
 }
 
@@ -134,7 +174,8 @@ function hasManualFieldEdits(b:Field,c:Field){
 function hasManualTableEdits(b:Table,c:Table){
   if(b.name!==c.name)return true
   if(!sameUniqueGroups(b._uniqueGroups,c._uniqueGroups))return true
-  if((c._indexes?.length||0)!==(b._indexes?.length||0)||(c._checks?.length||0)!==(b._checks?.length||0))return true
+  if((c._comment||'')!==(b._comment||''))return true
+  if((c._indexes?.length||0)!==(b._indexes?.length||0)||(c._checks?.length||0)!==(b._checks?.length||0)||(c.foreignKeys?.length||0)!==(b.foreignKeys?.length||0))return true
   if(c.attrs.length!==b.attrs.length)return true
   const aligned=alignItems(b.attrs,c.attrs,false)
   if(aligned.ambiguous.size>0||aligned.matched.size!==b.attrs.length)return true
@@ -274,7 +315,8 @@ function decisionOf(decisions:Record<string,MergeDecision>|undefined,item:MergeI
   return {choice:raw.choice||item.defaultChoice,targetId:raw.targetId}
 }
 
-function applyTrackedFieldUpdate(dest:Field,src:Field,fields:string[]){
+function applyTrackedFieldUpdate(dest:Field,src:Field,fields:string[],owner?:Table){
+  const oldName=dest.name
   for(const f of fields){
     if(f==='name')dest.name=src.name
     else if(f==='pk')dest.pk=!!src.pk
@@ -287,7 +329,7 @@ function applyTrackedFieldUpdate(dest:Field,src:Field,fields:string[]){
     else if(f==='_fk'){
       if(src._fk){
         dest.fk=true
-        dest._fk={
+        const nextFk:FkRef={
           ...(dest._fk||{}),
           table:src._fk.table,
           column:src._fk.column,
@@ -295,13 +337,151 @@ function applyTrackedFieldUpdate(dest:Field,src:Field,fields:string[]){
           tableId:src._fk.tableId,
           columnId:src._fk.columnId
         }
+        if(src._fk.onDelete&&!dest._fk?.onDelete)nextFk.onDelete=src._fk.onDelete
+        if(src._fk.onUpdate&&!dest._fk?.onUpdate)nextFk.onUpdate=src._fk.onUpdate
+        dest._fk=nextFk
       }else{
         dest.fk=false
         dest._fk=null
       }
+    }else if(f==='_fk.onDelete'){
+      if(dest._fk&&src._fk?.onDelete)dest._fk.onDelete=src._fk.onDelete
+    }else if(f==='_fk.onUpdate'){
+      if(dest._fk&&src._fk?.onUpdate)dest._fk.onUpdate=src._fk.onUpdate
+    }
+  }
+  if(fields.includes('name')&&oldName&&dest.name!==oldName&&owner){
+    if(Array.isArray(owner._uniqueGroups)){
+      owner._uniqueGroups=owner._uniqueGroups.map(g=>g.map(c=>c===oldName?dest.name:c))
+    }
+    if(Array.isArray(owner._indexes)){
+      for(const ix of owner._indexes){
+        if(Array.isArray(ix.columns))ix.columns=ix.columns.map(c=>c===oldName?dest.name:c)
+        if(Array.isArray(ix.include))ix.include=ix.include.map(c=>c===oldName?dest.name:c)
+      }
+    }
+    if(Array.isArray(owner.foreignKeys)){
+      for(const tfk of owner.foreignKeys){
+        if(Array.isArray(tfk.columns)){
+          tfk.columns=tfk.columns.map((c,i)=>(tfk.columnIds?.[i]?tfk.columnIds[i]===dest.id:c===oldName)?dest.name:c)
+        }
+      }
+    }
+    if(Array.isArray(owner.dependencies)){
+      const colIds=new Set(owner.attrs.map(a=>a.id).filter(Boolean))
+      for(const dep of owner.dependencies){
+        if(Array.isArray(dep.left))dep.left=dep.left.map(v=>!colIds.has(v)&&v===oldName?dest.name:v)
+        if(Array.isArray(dep.right))dep.right=dep.right.map(v=>!colIds.has(v)&&v===oldName?dest.name:v)
+      }
     }
   }
   if(src.sources?.length)dest.sources=structuredClone(src.sources)
+}
+
+function scanDanglingFks(
+  survivingTables:Table[],
+  removedTableIds:Set<string>,
+  removedTableNames:Set<string>,
+  removedColsByTable:Map<string,Set<string>>,
+  removedColNamesByTable:Map<string,Set<string>>
+):MergeWarning[]{
+  if(!removedTableIds.size&&!removedColsByTable.size)return []
+  const warnings:MergeWarning[]=[]
+  const byId=new Map(survivingTables.map(t=>[t.id,t]))
+  const byLowerName=new Map(survivingTables.map(t=>[lowerName(t.name),t]))
+  for(const t of survivingTables){
+    const removedHere=removedColsByTable.get(t.id)
+    for(const a of t.attrs){
+      if(removedHere?.has(a.id))continue
+      if(!a.fk||!a._fk)continue
+      const fk=a._fk
+      const tableRemoved=(!!fk.tableId&&removedTableIds.has(fk.tableId))
+        ||(!fk.tableId&&removedTableNames.has(lowerName(fk.table))&&!byLowerName.has(lowerName(fk.table)))
+      if(tableRemoved){
+        warnings.push({
+          code:'dangling-fk',
+          tableId:t.id,
+          tableName:t.name,
+          columnId:a.id,
+          columnName:a.name,
+          targetTable:fk.table,
+          targetColumn:fk.column,
+          reason:'removed-table',
+          message:`${t.name}.${a.name} → ${fk.table}.${fk.column} (table removed)`
+        })
+        continue
+      }
+      const targetTable=(fk.tableId?byId.get(fk.tableId):undefined)||byLowerName.get(lowerName(fk.table))
+      if(!targetTable)continue
+      const removedTargetIds=removedColsByTable.get(targetTable.id)
+      const removedTargetNames=removedColNamesByTable.get(targetTable.id)
+      const colRemoved=(!!fk.columnId&&!!removedTargetIds?.has(fk.columnId))
+        ||(!fk.columnId&&!!removedTargetNames?.has(lowerName(fk.column))
+          &&!targetTable.attrs.some(c=>!removedTargetIds?.has(c.id)&&lowerName(c.name)===lowerName(fk.column)))
+      if(colRemoved){
+        warnings.push({
+          code:'dangling-fk',
+          tableId:t.id,
+          tableName:t.name,
+          columnId:a.id,
+          columnName:a.name,
+          targetTable:targetTable.name,
+          targetColumn:fk.column,
+          reason:'removed-column',
+          message:`${t.name}.${a.name} → ${targetTable.name}.${fk.column} (column removed)`
+        })
+      }
+    }
+    for(const tfk of t.foreignKeys||[]){
+      if(!tfk.columns?.length||!tfk.refColumns?.length)continue
+      // Skip if any source column of this table-level FK is itself being removed on t
+      const srcRemoved=tfk.columns.some((c,i)=>{
+        const cid=tfk.columnIds?.[i]
+        return (cid&&removedHere?.has(cid))||(!cid&&removedColNamesByTable.get(t.id)?.has(lowerName(c)))
+      })
+      if(srcRemoved)continue
+      const tableRemoved=(!!tfk.refTableId&&removedTableIds.has(tfk.refTableId))
+        ||(!tfk.refTableId&&removedTableNames.has(lowerName(tfk.refTable))&&!byLowerName.has(lowerName(tfk.refTable)))
+      if(tableRemoved){
+        warnings.push({
+          code:'dangling-fk',
+          tableId:t.id,
+          tableName:t.name,
+          columnId:tfk.columnIds?.[0]||tfk.id,
+          columnName:tfk.columns.join(', '),
+          targetTable:tfk.refTable,
+          targetColumn:tfk.refColumns.join(', '),
+          reason:'removed-table',
+          message:`${t.name} (${tfk.columns.join(', ')}) → ${tfk.refTable} (${tfk.refColumns.join(', ')}) (table removed)`
+        })
+        continue
+      }
+      const targetTable=(tfk.refTableId?byId.get(tfk.refTableId):undefined)||byLowerName.get(lowerName(tfk.refTable))
+      if(!targetTable)continue
+      const removedTargetIds=removedColsByTable.get(targetTable.id)
+      const removedTargetNames=removedColNamesByTable.get(targetTable.id)
+      const removedRef=tfk.refColumns.find((rc,i)=>{
+        const rcid=tfk.refColumnIds?.[i]
+        return (!!rcid&&!!removedTargetIds?.has(rcid))
+          ||(!rcid&&!!removedTargetNames?.has(lowerName(rc))
+            &&!targetTable.attrs.some(c=>!removedTargetIds?.has(c.id)&&lowerName(c.name)===lowerName(rc)))
+      })
+      if(removedRef){
+        warnings.push({
+          code:'dangling-fk',
+          tableId:t.id,
+          tableName:t.name,
+          columnId:tfk.columnIds?.[0]||tfk.id,
+          columnName:tfk.columns.join(', '),
+          targetTable:targetTable.name,
+          targetColumn:removedRef,
+          reason:'removed-column',
+          message:`${t.name} (${tfk.columns.join(', ')}) → ${targetTable.name}.${removedRef} (column removed)`
+        })
+      }
+    }
+  }
+  return warnings
 }
 
 function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentInput:T[],generatedInput:T[]){
@@ -373,6 +553,7 @@ function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentI
     }
   })
 
+  const colAlignByGen=new Map<number,ReturnType<typeof alignItems<Field>>>()
   const items:MergeItem[]=[]
   const matchedCurTables=new Set<T>()
 
@@ -546,6 +727,7 @@ function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentI
         gaToCa.used.add(ca)
       }
     })
+    colAlignByGen.set(gi,gaToCa)
 
     const matchedCurAttrs=new Set<Field>()
     gt.attrs.forEach((ga,ci)=>{
@@ -635,10 +817,33 @@ function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentI
           })
         }
         const diffs:FieldDiff[]=[]
+        const autoAdds:FieldDiff[]=[]
         for(const prop of ['_type','pk','fk','_nn','_uniq','_fk']){
           const cv=readField(ca,prop,curTableIdMap,curColIdMap)
           const gv=readField(ga,prop,genTableIdMap,genColIdMap)
           if(cv!==gv)diffs.push({field:prop,current:cv,generated:gv,conflict:true})
+        }
+        for(const action of ['onDelete','onUpdate'] as const){
+          const gv=(ga._fk?.[action]||'').trim()
+          if(!gv)continue
+          const cv=(ca._fk?.[action]||'').trim()
+          if(!cv&&ca.fk&&ca._fk)autoAdds.push({field:'_fk.'+action,current:cv,generated:gv,conflict:false})
+          else if(cv&&cv!==gv)diffs.push({field:'_fk.'+action,current:cv,generated:gv,conflict:true})
+        }
+        if(autoAdds.length){
+          items.push({
+            id:`col:${tableKey}:${colKey}:update`,
+            scope:'column',
+            kind:'auto-update',
+            tableId:ct.id,
+            tableName:ct.name,
+            columnId:ca.id,
+            columnName:ca.name,
+            generatedTableIndex:gi,
+            generatedColumnIndex:ci,
+            fields:autoAdds,
+            defaultChoice:'accept-er'
+          })
         }
         if(diffs.length){
           items.push({
@@ -703,6 +908,20 @@ function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentI
           conflictFields.push({field:prop,baseline:bv,current:cv,generated:gv,conflict:true})
         }else if(srcChanged&&!manChanged&&cv!==gv){
           autoFields.push({field:prop,baseline:bv,current:cv,generated:gv,conflict:false})
+        }
+      }
+      for(const action of ['onDelete','onUpdate'] as const){
+        const gv=(ga._fk?.[action]||'').trim()
+        // Never overwrite or conflict manual FK actions when ER specifies none
+        if(!gv)continue
+        const bv=(ba._fk?.[action]||'').trim()
+        const cv=(ca._fk?.[action]||'').trim()
+        const srcChanged=bv!==gv
+        const manChanged=bv!==cv
+        if(srcChanged&&manChanged&&cv!==gv){
+          conflictFields.push({field:'_fk.'+action,baseline:bv,current:cv,generated:gv,conflict:true})
+        }else if(srcChanged&&!manChanged&&cv!==gv){
+          autoFields.push({field:'_fk.'+action,baseline:bv,current:cv,generated:gv,conflict:false})
         }
       }
       if(autoFields.length){
@@ -776,15 +995,40 @@ function evaluate3Way<T extends Table>(baselineInput:T[]|null|undefined,currentI
 
   const safe=items.filter(i=>i.kind.startsWith('auto-'))
   const conflicts=items.filter(i=>i.kind.startsWith('conflict-'))
+
+  // Preview dangling FKs that default auto-remove items would create
+  const previewRemovedTableIds=new Set<string>()
+  const previewRemovedTableNames=new Set<string>()
+  const previewRemovedCols=new Map<string,Set<string>>()
+  const previewRemovedColNames=new Map<string,Set<string>>()
+  for(const item of items){
+    if(item.kind!=='auto-remove')continue
+    if(item.scope==='table'&&item.tableId){
+      previewRemovedTableIds.add(item.tableId)
+      previewRemovedTableNames.add(lowerName(item.tableName))
+    }else if(item.scope==='column'&&item.tableId&&item.columnId){
+      let idSet=previewRemovedCols.get(item.tableId)
+      if(!idSet){idSet=new Set();previewRemovedCols.set(item.tableId,idSet)}
+      idSet.add(item.columnId)
+      let nameSet=previewRemovedColNames.get(item.tableId)
+      if(!nameSet){nameSet=new Set();previewRemovedColNames.set(item.tableId,nameSet)}
+      if(item.columnName)nameSet.add(lowerName(item.columnName))
+    }
+  }
+  const previewSurviving=currentInput.filter(t=>!previewRemovedTableIds.has(t.id))
+  const warnings=scanDanglingFks(previewSurviving,previewRemovedTableIds,previewRemovedTableNames,previewRemovedCols,previewRemovedColNames)
+
   return {
     analysis:{
       items,
       safe,
       conflicts,
       hasChanges:items.length>0,
-      hasConflicts:conflicts.length>0
+      hasConflicts:conflicts.length>0,
+      warnings
     } as MergeAnalysis,
-    gToC
+    gToC,
+    colAlignByGen
   }
 }
 
@@ -821,7 +1065,7 @@ export function applyMerge3Way<T extends Table>(
 ):MergeResult<T>{
   const curCopy=structuredClone(current)
   const genCopy=structuredClone(generated)
-  const {analysis,gToC}=evaluate3Way(baseline,curCopy,genCopy)
+  const {analysis,gToC,colAlignByGen}=evaluate3Way(baseline,curCopy,genCopy)
   const nextBaseline=structuredClone(genCopy)
 
   // Map generated table index -> live destination table in curCopy (if any)
@@ -833,13 +1077,14 @@ export function applyMerge3Way<T extends Table>(
     if(genCopy[gi].sources?.length&&!ct.sources?.length){
       ct.sources=structuredClone(genCopy[gi].sources)
     }
-    const baseTable=Array.isArray(baseline)?baseline.find(b=>b.id===ct.id):undefined
-    const colAlign=alignItems(genCopy[gi].attrs,ct.attrs,!!baseTable,baseTable?new Set(baseTable.attrs.map(a=>a.id)):undefined)
-    for(const [ci,ca] of colAlign.matched){
-      destColByGen.set(`${gi}:${ci}`,ca)
-      nextBaseline[gi].attrs[ci].id=ca.id
-      if(genCopy[gi].attrs[ci].sources?.length&&!ca.sources?.length){
-        ca.sources=structuredClone(genCopy[gi].attrs[ci].sources)
+    const colAlign=colAlignByGen.get(gi)
+    if(colAlign){
+      for(const [ci,ca] of colAlign.matched){
+        destColByGen.set(`${gi}:${ci}`,ca)
+        nextBaseline[gi].attrs[ci].id=ca.id
+        if(genCopy[gi].attrs[ci].sources?.length&&!ca.sources?.length){
+          ca.sources=structuredClone(genCopy[gi].attrs[ci].sources)
+        }
       }
     }
   }
@@ -1008,17 +1253,54 @@ export function applyMerge3Way<T extends Table>(
     if(!ca||!ga)continue
     if(choice==='accept-er'){
       const propNames=(item.fields||[]).map(f=>f.field)
-      applyTrackedFieldUpdate(ca,ga,propNames)
+      applyTrackedFieldUpdate(ca,ga,propNames,ct)
       if(propNames.includes('_fk')&&ca._fk)pendingFkFields.push(ca)
       applied++
     }
+  }
+
+  // Record removed table & column names before filtering so we can detect dangling FKs accurately
+  const removedTableNames=new Set<string>()
+  for(const t of curCopy){
+    if(removedTableIds.has(t.id))removedTableNames.add(lowerName(t.name))
+  }
+  const removedColNamesByTable=new Map<string,Set<string>>()
+  for(const t of curCopy){
+    const removedCols=removedColsByTable.get(t.id)
+    if(!removedCols?.size)continue
+    const nameSet=new Set<string>()
+    for(const a of t.attrs)if(removedCols.has(a.id))nameSet.add(lowerName(a.name))
+    removedColNamesByTable.set(t.id,nameSet)
   }
 
   // Apply deletions cleanly
   const finalTables=curCopy.filter(t=>!removedTableIds.has(t.id))
   for(const t of finalTables){
     const removedCols=removedColsByTable.get(t.id)
-    if(removedCols?.size)t.attrs=t.attrs.filter(a=>!removedCols.has(a.id))
+    if(removedCols?.size){
+      const removedExact=new Set(t.attrs.filter(a=>removedCols.has(a.id)).map(a=>a.name))
+      t.attrs=t.attrs.filter(a=>!removedCols.has(a.id))
+      if(Array.isArray(t._uniqueGroups)){
+        t._uniqueGroups=t._uniqueGroups.filter(g=>g.length>0&&!g.some(c=>removedExact.has(c)))
+      }
+      if(Array.isArray(t._indexes)){
+        t._indexes=t._indexes
+          .filter(ix=>ix.columns.length>0&&!ix.columns.some(c=>removedExact.has(c)))
+          .map(ix=>ix.include?{...ix,include:ix.include.filter(c=>!removedExact.has(c))}:ix)
+      }
+      if(Array.isArray(t.foreignKeys)){
+        t.foreignKeys=t.foreignKeys.filter(tfk=>
+          tfk.columns.length>0&&!tfk.columns.some((c,i)=>(tfk.columnIds?.[i]?removedCols.has(tfk.columnIds[i]):removedExact.has(c)))
+        )
+      }
+      if(Array.isArray(t.dependencies)){
+        t.dependencies=t.dependencies.filter(dep=>
+          dep&&Array.isArray(dep.left)&&Array.isArray(dep.right)&&
+          !dep.left.some(x=>removedCols.has(x)||removedExact.has(x))&&
+          !dep.right.some(x=>removedCols.has(x)||removedExact.has(x))
+        )
+      }
+    }
   }
 
   // Build FK target resolution map (generated name -> live destination table & column)
@@ -1067,6 +1349,18 @@ export function applyMerge3Way<T extends Table>(
         a._fk.column=targetCol.name
       }
     }
+    for(const tfk of t.foreignKeys||[]){
+      if(tfk.columnIds?.length){
+        tfk.columns=tfk.columns.map((c,i)=>t.attrs.find(a=>a.id===tfk.columnIds![i])?.name||c)
+      }
+      const targetTable=tfk.refTableId?liveTableById.get(tfk.refTableId):undefined
+      if(targetTable){
+        tfk.refTable=targetTable.name
+        if(tfk.refColumnIds?.length){
+          tfk.refColumns=tfk.refColumns.map((rc,i)=>targetTable.attrs.find(c=>c.id===tfk.refColumnIds![i])?.name||rc)
+        }
+      }
+    }
   }
 
   // Remap FK names in nextBaseline to carry stable tableId/columnId for future 3-way checks
@@ -1081,7 +1375,10 @@ export function applyMerge3Way<T extends Table>(
     })
   })
 
-  return {tables:finalTables,nextBaseline,applied,unresolved}
+  // Scan surviving tables for dangling FKs referencing removed tables or columns
+  const warnings=scanDanglingFks(finalTables,removedTableIds,removedTableNames,removedColsByTable,removedColNamesByTable)
+
+  return {tables:finalTables,nextBaseline,applied,unresolved,warnings}
 }
 
 // Backward-compatible matcher & mergeSchema (kept intact for legacy callers and tests)

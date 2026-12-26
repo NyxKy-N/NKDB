@@ -6,13 +6,15 @@ from pathlib import Path
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome')
     page = browser.new_page(viewport={'width':1440,'height':900},service_workers='block')
+    page.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     page.set_default_timeout(6000)
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
     page.goto(os.environ['TEST_URL']+'#/tools/er')
     page.wait_for_selector('#erCanvas')
     page.evaluate('location.hash="#/about"')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-page h1')
+    assert page.url.endswith('#/changelog')
     page.evaluate("""()=>{
       let i=0
       const uid=()=>String(++i)
@@ -29,7 +31,7 @@ with sync_playwright() as pw:
         {id:'tb',name:'B',attrs:[{id:'fb',name:'Code',fk:true,_fk:{tableId:'ta',columnId:'fa',table:'A',column:'Code'}},{id:'desc',name:'Title'}]}]})
       location.hash='#/tools/projects'
     }""")
-    page.locator('.ws-cards .ws-fold summary').first.click()
+    page.locator('.ws-cards .nk-manage > summary').first.click()
     page.locator('[data-do^="dictionary:"]').first.click()
     sheet=page.locator('dialog[open]').last
     sheet.get_by_text('Rename',exact=True).first.click()

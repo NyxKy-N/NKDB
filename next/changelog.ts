@@ -153,7 +153,11 @@ declare const window:Window & {mountChangelog:(view:HTMLElement)=>Promise<void>,
       };
       draw();
     }
-    root.addEventListener('localize',render);
+    root.addEventListener('localize',()=>{
+      const restore=root.querySelector('.nk-project-menu')?.contains(document.activeElement)
+      render()
+      if(restore)root.querySelector<HTMLElement>('.nk-project-menu summary')?.focus({preventScroll:true})
+    });
     render();
     window.scrollTo(0,0);
     if (selected) list.querySelector('summary')?.focus({preventScroll:true});

@@ -37,8 +37,8 @@ export function expression(host:HTMLElement,text:string,names:string[]|null|unde
       action('export-json',t('Export JSON','Esporta JSON','导出 JSON')),
       action('import-json',t('Import JSON','Importa JSON','导入 JSON'))])),
     section(t('Operators','Operatori','运算符说明'),h('div',{class:'hint'},t(
-      'σ Selection · π Projection · ρ Rename · ⋈ Join · × Product · ∪ Union · ∩ Intersection · − Difference · γ Aggregate · ÷ Division',
-      'σ Selezione · π Proiezione · ρ Rinomina · ⋈ Join · × Prodotto · ∪ Unione · ∩ Intersezione · − Differenza · γ Aggregazione · ÷ Divisione',
-      'σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ 并 · ∩ 交 · − 差 · γ 聚合 · ÷ 除。')))
+      'σ Selection · π Projection · ρ Rename · ⋈ Join / Natural join · ⟕ Left outer · ⟖ Right outer · ⟗ Full outer · ⋉ Left semi · ⋊ Right semi · ▷ Anti-join · × Product · ∪ Union · ∩ Intersection · − Difference · γ Aggregate · ÷ Division · τ Sort · δ Distinct',
+      'σ Selezione · π Proiezione · ρ Rinomina · ⋈ Join / Join naturale · ⟕ Left outer · ⟖ Right outer · ⟗ Full outer · ⋉ Semi-join sinistro · ⋊ Semi-join destro · ▷ Anti-join · × Prodotto · ∪ Unione · ∩ Intersezione · − Differenza · γ Aggregazione · ÷ Divisione · τ Ordinamento · δ Distinti',
+      'σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 / 自然连接 · ⟕ 左外连接 · ⟖ 右外连接 · ⟗ 全外连接 · ⋉ 左半连接 · ⋊ 右半连接 · ▷ 反连接 · × 积 · ∪ 并 · ∩ 交 · − 差 · γ 聚合 · ÷ 除 · τ 排序 · δ 去重。')))
   ]),host)
 }

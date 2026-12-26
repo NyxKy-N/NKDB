@@ -5,11 +5,12 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome')
     p = browser.new_page(service_workers='block', viewport={'width': 1600, 'height': 900})
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.set_default_timeout(6000)
     errors = []
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.goto(os.environ['TEST_URL'] + '#/about')
-    p.wait_for_selector('.info-page')
+    p.wait_for_selector('.release-list summary')
     p.evaluate("""()=>{
       const attributes=[{id:'a',name:'A',composite:true,children:[
         {id:'b',name:'B',composite:true,children:[{id:'c',name:'C'}]}]}]

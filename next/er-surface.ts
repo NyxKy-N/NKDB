@@ -12,7 +12,9 @@ declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
 import {camera} from './er-motion'
 import {review} from './model-review'
 import {bindDraft} from './draft-lifecycle'
-import {h,render,Fragment} from 'vue'
+import {h,render,Fragment,ref,defineComponent} from 'vue'
+import {showDialog,closeDialog} from './dialog-motion'
+import {exportErNotationSvg,svgToPngBlob,downloadBlob,type ErNotation} from './vector-export'
 import {createPlacement,type Cache} from './er-placement'
 import {createConnections} from './er-connections'
 import {arrange} from './er-layout'
@@ -21,12 +23,12 @@ import {attributeLayer} from './attribute-layer'
 import type {Bind,Draft,Entity,Entry,External,Field,FK,Geometry,Isa,IsaStrategy,IsaStrategyAnalysis,Issue,Model,Owner,Point,Refresh,Relation,Runtime,Schema,State,Translate} from './er-types'
 import type {ShapeDrag,FieldDrag,Pan,Pin} from './interaction'
 declare const DDB:Runtime
-declare const WS:{check(o:unknown):void,t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
+declare const WS:{id:string,check(o:unknown):void,t:Translate,json:<T>(key:string,fallback:T)=>T,set:(key:string,value:unknown)=>void,beginModel:(key:string,m:Model)=>void,focusResult?:{kind:string,id:string,attr?:string},reportSvg?:{signature:string,src:string}}
 declare const ERSCHEMA:{checks:(m:Model)=>Issue[],build:(m:Model,linked?:boolean)=>Schema,analyzeIsaStrategy?:(m:Model,isa:Isa,strategy:IsaStrategy,t?:Translate)=>IsaStrategyAnalysis}
 declare const __EXAM__:boolean
 declare const nkModels:{er:(v:unknown,uid:(p:string)=>string)=>Model}
 declare const nkLayout:(root:HTMLElement,kind:string,full:boolean)=>Record<'erCanvas'|'erWorld'|'erNodes'|'erAttrNodes'|'erOverlay'|'erHint'|'erMenu'|'erEdgeMenu'|'erZoom'|'erCount'|'erOutline'|'erCheckCnt'|'erTabInsp'|'erTabChecks'|'erTabSchema'|'tab_insp'|'tab_checks'|'tab_schema',HTMLElement>&{erEdges:SVGSVGElement;live:HTMLButtonElement;undo:HTMLButtonElement;redo:HTMLButtonElement}
-declare const nkSchema:(host:HTMLElement,schema:Schema|null,t:Translate)=>void
+declare const nkSchema:(host:HTMLElement,schema:Schema|null,t:Translate,dialect?:string)=>void
 declare const nkInteraction:typeof import("./interaction").nkInteraction
 declare const nkPointer:typeof import("./interaction").nkPointer
 declare const nkRecords:typeof import("./records").nkRecords
@@ -41,7 +43,7 @@ declare const nkInspector:typeof import("./inspector").nkInspector
 declare const nkCommands:typeof import("./commands").nkCommands
 declare const nkExport:typeof import("./export").nkExport
 declare const nkNodes:typeof import("./nodes").nkNodes
-declare const nkSchemaExport:{schemaTextOf:(s:Schema)=>string,schemaSqlOf:(s:Schema)=>string}
+declare const nkSchemaExport:{schemaTextOf:(s:Schema)=>string,schemaSqlOf:(s:Schema,dialect?:string)=>string}
 declare const boardTools:typeof import('./board').boardTools
 declare const nkZoom:typeof import('./main').mountZoom
 declare const nkPanels:typeof import('./panels').mountPanels
@@ -140,6 +142,21 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     /* ---------- DOM ---------- */
     const refs=nkLayout(root,'er',isFull)
+    let exportNotationBtn:HTMLButtonElement|undefined
+    {
+      const filePop=root.querySelector('.dd-file-pop')
+      if(filePop&&!filePop.querySelector('[data-act="export-notation-svg"]')){
+        exportNotationBtn=document.createElement('button')
+        exportNotationBtn.type='button'
+        exportNotationBtn.className='btn btn--sm'
+        exportNotationBtn.dataset.act='export-notation-svg'
+        exportNotationBtn.dataset.i18nSkip=''
+        exportNotationBtn.textContent=WS.t('Export Notation SVG…','Esporta SVG notazione…','导出其他记法 SVG…')
+        const pngBtn=filePop.querySelector('[data-act="export-png"]')
+        if(pngBtn)pngBtn.after(exportNotationBtn)
+        else filePop.append(exportNotationBtn)
+      }
+    }
     const inputs:HTMLInputElement[]=[]
     const editing=()=>root.contains(document.activeElement)&&document.activeElement instanceof HTMLElement&&document.activeElement.isContentEditable
     let linkToast:HTMLElement|undefined
@@ -567,15 +584,46 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       });
       return found;
     }
+    function findEffectiveAttrById(ent:Entity|undefined,attrId:string,seen=new Set<string>()):Field|null {
+      if (!ent || seen.has(ent.id)) return null;
+      seen.add(ent.id);
+      const direct = findAttrById(ent, attrId);
+      if (direct) return direct;
+      if (ent.weak) {
+        for (const rel of state.model.relationships) {
+          const mine = rel.participants.find(p => p.entityId === ent.id);
+          if (!mine || mine.max !== '1') continue;
+          const others = rel.participants.filter(p => p.entityId !== ent.id);
+          if (others.length !== 1) continue;
+          const owner = getEntity(others[0].entityId);
+          if (!owner || owner.id === ent.id) continue;
+          const hit = findEffectiveAttrById(owner, attrId, seen);
+          if (hit) return hit;
+        }
+      } else {
+        const isa = state.model.isas.find(i => i.parentId && i.childIds.includes(ent.id));
+        if (isa?.parentId) {
+          const par = getEntity(isa.parentId);
+          const hit = findEffectiveAttrById(par, attrId, seen);
+          if (hit) return hit;
+        }
+      }
+      for (const f of ent.fks || []) {
+        const refEnt = getEntity(f.refEntityId);
+        const hit = findEffectiveAttrById(refEnt, attrId, seen);
+        if (hit) return hit;
+      }
+      return null;
+    }
     function keyAttrList(entity:Entity) {
       const out:Field[] = [];
       (entity.attributes || []).forEach(function (a) {
         if (a.children?.length || a.composite) {
           const kids = fields(a.children || []).filter(c => !c.children?.length && !c.composite && !c.multi);
-          const keyed = kids.filter(c => c.key);
+          const keyed = kids.filter(c => c.key && !(c.derived && !c.derived.stored));
           if (keyed.length) out.push(...keyed);
           else if (a.key) out.push(...kids.filter(c => !(c.derived && !c.derived.stored)));
-        } else if (a.key && !a.multi) {
+        } else if (a.key && !a.multi && !(a.derived && !a.derived.stored)) {
           out.push(a);
         }
       });
@@ -585,7 +633,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const out:Entry[] = [];
       (ent.fks || []).forEach(function (f) {
         const target = getEntity(f.refEntityId);
-        const ref = findAttrById(target, f.refAttrId);
+        const ref = findEffectiveAttrById(target, f.refAttrId);
         const rel = f.relId ? getRel(f.relId) : null;
         if (!target || !ref || !ref.key) return;
         out.push({ fk: f, target: target, ref: ref, rel: rel });
@@ -619,23 +667,42 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         byRel[e.rel.id].labels.push(fkLabel(e));
       });
       if (ent.weak) {
-        let best = null;
-        for (let i = 0; i < state.model.relationships.length; i += 1) {
-          const rel = state.model.relationships[i];
-          const mine = rel.participants.find(function (p) { return p.entityId === ent.id; });
-          if (!mine || mine.max !== '1') continue;
-          const others = rel.participants.filter(function (p) { return p.entityId !== ent.id; });
-          if (others.length !== 1) continue;
-          const owner = getEntity(others[0].entityId);
-          if (!owner || owner.id === ent.id) continue;
-          if (mine.min === 1) { best = { rel: rel, owner: owner }; break; }
-          if (!best) best = { rel: rel, owner: owner };
-        }
-        if (best && !byRel[best.rel.id]) {
-          const ownerKeys = keyNamesOf(best.owner);
-          const lbl = best.owner.name + '.' + (ownerKeys[0] || 'id');
-          byRel[best.rel.id] = { relId: best.rel.id, rel: best.rel, labels: [lbl] };
-          order.push(byRel[best.rel.id]);
+        const explicitRels = state.model.relationships.filter(r => r.identifying === true && r.participants.some(p => p.entityId === ent.id));
+        if (explicitRels.length) {
+          explicitRels.forEach(rel => {
+            const labels:string[] = [];
+            rel.participants.forEach(p => {
+              if (p.entityId === ent.id) return;
+              const owner = getEntity(p.entityId);
+              if (!owner || owner.id === ent.id) return;
+              const ownerKeys = keyNamesOf(owner);
+              labels.push(owner.name + '.' + (ownerKeys[0] || 'id'));
+            });
+            if (labels.length && !byRel[rel.id]) {
+              byRel[rel.id] = { relId: rel.id, rel, labels };
+              order.push(byRel[rel.id]);
+            }
+          });
+        } else {
+          let best = null;
+          for (let i = 0; i < state.model.relationships.length; i += 1) {
+            const rel = state.model.relationships[i];
+            if (rel.identifying === false) continue;
+            const mine = rel.participants.find(function (p) { return p.entityId === ent.id; });
+            if (!mine || mine.max !== '1') continue;
+            const others = rel.participants.filter(function (p) { return p.entityId !== ent.id; });
+            if (others.length !== 1) continue;
+            const owner = getEntity(others[0].entityId);
+            if (!owner || owner.id === ent.id) continue;
+            if (mine.min >= 1) { best = { rel: rel, owner: owner }; break; }
+            if (!best) best = { rel: rel, owner: owner };
+          }
+          if (best && !byRel[best.rel.id]) {
+            const ownerKeys = keyNamesOf(best.owner);
+            const lbl = best.owner.name + '.' + (ownerKeys[0] || 'id');
+            byRel[best.rel.id] = { relId: best.rel.id, rel: best.rel, labels: [lbl] };
+            order.push(byRel[best.rel.id]);
+          }
         }
       }
       return order;
@@ -731,7 +798,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         if(!ent.fks.length)return
         const next = ent.fks.filter(function (f) {
           const target = getEntity(f.refEntityId);
-          const ref = findAttrById(target, f.refAttrId);
+          const ref = findEffectiveAttrById(target, f.refAttrId);
           const rel = f.relId ? getRel(f.relId) : null;
           return !!(target && ref && (!f.relId || rel));
         });
@@ -866,14 +933,38 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const from = state.linkFrom;
       if (!from) return;
       if (from.id === id) { ui.toast('不能链接到自身', 'err'); return; }
-      if (state.linking === 'isa') {
+      if (state.linking === 'isa-new' || (typeof state.linking === 'string' && state.linking.startsWith('isa-group:'))) {
+        if (from.ntype !== 'entity' || ntype !== 'entity') { ui.toast(WS.t('ISA link requires two entities', 'Il collegamento ISA richiede due entità', 'ISA 链接需要两个实体'), 'err'); return; }
+        const parent = getEntity(from.id), child = getEntity(id);
+        if (!parent || !child) return;
+        const childHas = state.model.isas.find(i => i.childIds.includes(child.id));
+        if (childHas) { ui.toast(WS.t('Already has a parent: ISA does not allow multiple parents', 'Ha già un padre: ISA non consente più padri', '已有父实体：ISA 不允许继承多个实体'), 'err'); return; }
+        if (isaWouldCycle(child.id, parent.id)) { ui.toast(WS.t('Cannot form an inheritance cycle', 'Impossibile creare un ciclo di ereditarietà', '不能形成循环继承（实体不能成为自己后代的子实体）'), 'err'); return; }
+        let isa:Isa|undefined;
+        if (state.linking === 'isa-new') {
+          const existing = state.model.isas.filter(i => i.parentId === parent.id).length;
+          isa = { id: uid('isa'), type: 'isa', name: existing ? 'ISA ' + (existing + 1) : 'ISA', x: (parent.x + child.x) / 2, y: (parent.y + child.y) / 2 - 40, parentId: parent.id, childIds: [], totality: 't', exclusivity: 'e' };
+          state.model.isas.push(isa);
+        } else {
+          const targetIsaId = state.linking.slice('isa-group:'.length);
+          isa = getIsa(targetIsaId);
+        }
+        if (!isa) { cancelLink(); return; }
+        isa.childIds.push(child.id);
+        cancelLink();
+        commitChange();
+        select('isa', isa.id, null);
+        ui.toast(child.name + ' ⇢ ' + parent.name + ' (' + isa.name + ')');
+      } else if (state.linking === 'isa') {
         if (from.ntype !== 'entity' || ntype !== 'entity') { ui.toast('ISA 链接需要两个实体', 'err'); return; }
         const child = getEntity(from.id), parent = getEntity(id);
         if (!parent || !child) return;
         const childHas = state.model.isas.find(function (i) { return i.childIds.indexOf(child.id) >= 0; });
         if (childHas) { ui.toast('已有父实体：ISA 不允许继承多个实体', 'err'); return; }
         if (isaWouldCycle(child.id, parent.id)) { ui.toast('不能形成循环继承（实体不能成为自己后代的子实体）', 'err'); return; }
-        let isa = state.model.isas.find(function (i) { return i.parentId === parent.id; });
+        const selectedIsa = state.selected?.ntype === 'isa' ? getIsa(state.selected.id) : undefined;
+        let isa = (selectedIsa && selectedIsa.parentId === parent.id ? selectedIsa : undefined)
+          || state.model.isas.find(function (i) { return i.parentId === parent.id; });
         if (!isa) {
           isa = { id: uid('isa'), type: 'isa', name: 'ISA', x: (parent.x + child.x) / 2, y: (parent.y + child.y) / 2 - 40, parentId: parent.id, childIds: [], totality: 't', exclusivity: 'e' };
           state.model.isas.push(isa);
@@ -924,7 +1015,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         },inputs);
     }
 
-    let cardHint:(rel:Relation)=>string, renderChecks:()=>void, renderSchema:()=>void, rebuildOutputs:()=>void, schemaTextOf:(schema:Schema)=>string, schemaSqlOf:(schema:Schema)=>string;
+    const SQL_DIALECTS = ['PostgreSQL', 'MySQL', 'SQLite', 'MariaDB', 'SQL Server', 'Oracle'];
+    let sqlDialect = 'PostgreSQL';
+    if (!__EXAM__) {
+      try {
+        const saved = sessionStorage.getItem('nkdb:er-dialect');
+        if (saved && SQL_DIALECTS.includes(saved)) sqlDialect = saved;
+      } catch {}
+    }
+    let cardHint:(rel:Relation)=>string, renderChecks:()=>void, renderSchema:()=>void, rebuildOutputs:()=>void, schemaTextOf:(schema:Schema)=>string, schemaSqlOf:(schema:Schema,dialect?:string)=>string, sendToNoer:()=>void;
 
     if (!__EXAM__) {
     cardHint = function(rel) {
@@ -1036,7 +1135,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       if(!DDB.sqlUnlocked()){ const tab=refs.erTabSchema; if(tab.firstChild)tab.replaceChildren(); return; }
       if(state.tab!=='schema')return;
       const box = refs.erTabSchema;
-      return nkSchema(box,state.schema,WS.t);
+      return nkSchema(box,state.schema,WS.t,sqlDialect);
     }
 
     /* ---------- 刷新 ---------- */
@@ -1134,7 +1233,9 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         render(h(Fragment,null,[h('b',nodeName(n)),
           h('span',state.linking === 'part'
             ? '　已选中 · 点击实体添加参与端 · Esc 取消'
-            : '　已选中 · 点击另一个实体设为父实体 · Esc 取消')]),el)
+            : (state.linking === 'isa-new' || (typeof state.linking === 'string' && state.linking.startsWith('isa-group:')))
+              ? WS.t('  Selected · Click a child entity · Esc to cancel', '  Selezionato · Clicca un’entità figlia · Esc per annullare', '　已选中 · 点击子实体加入 ISA 组 · Esc 取消')
+              : '　已选中 · 点击另一个实体设为父实体 · Esc 取消')]),el)
       } else {
         render(h('span','链接模式 · 先点击起点，再点击目标 · Esc 取消'),el)
       }
@@ -1260,9 +1361,20 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     }
 
     function pruneEmptyIsas() {
+      const dropped = new Set<string>();
       state.model.isas = state.model.isas.filter(function (i) {
-        return i.parentId && i.childIds && i.childIds.length > 0;
+        const keep = !!(i.parentId && i.childIds && i.childIds.length > 0);
+        if (!keep) dropped.add(i.id);
+        return keep;
       });
+      if (dropped.size) {
+        if (state.model.locked) state.model.locked = state.model.locked.filter(item => !dropped.has(item.id));
+        if (state.model.constraints?.length) {
+          state.model.constraints = state.model.constraints
+            .map(c => ({ ...c, targets: c.targets.filter(tid => !dropped.has(tid)) }))
+            .filter(c => c.targets.length > 0);
+        }
+      }
     }
     const impacts=__EXAM__?undefined:impactPreview(root,signal,()=>state.model,kind=>{
       const room=(DDB as Runtime & {room:{initial:(key:string)=>unknown}}).room
@@ -1286,7 +1398,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const apply=()=>{
         const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,childId,false,live.suffix,uid,util.uniqueName)
         if(!change||findAttrById(owner,item.id))return
-        if(ownerKind==='entity')removeFieldKeys(state.model,ownerId,item)
+        removeFieldKeys(state.model,ownerId,item,ownerKind)
         state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
       }
       if(impacts)return impacts.deleting({kind:ownerKind,id:ownerId,field:item.id},apply,source)
@@ -1365,7 +1477,19 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     if (!__EXAM__) {
     schemaTextOf = function(schema) {return nkSchemaExport.schemaTextOf(schema)}
-    schemaSqlOf = function(schema) {return nkSchemaExport.schemaSqlOf(schema)}
+    schemaSqlOf = function(schema, dialect) {return nkSchemaExport.schemaSqlOf(schema, dialect || sqlDialect)}
+    sendToNoer = function() {
+      if (!state.model.entities.length && !state.model.relationships.length) {
+        ui.toast(WS.t('Add an entity first', 'Aggiungi prima un’entità', '先添加实体再发送'), 'warn');
+        return;
+      }
+      if (!live.guest && DDB.draft) DDB.draft.save('er', { model: state.model, view: lens.snapshot() });
+      const copyModel = util.clone(state.model);
+      try { sessionStorage.setItem('nkdb:noer-handoff', JSON.stringify(copyModel)); } catch {}
+      Object.assign(window, { DDB_NOER_HANDOFF: copyModel });
+      window.dispatchEvent(new CustomEvent('ddb:noer-load', { detail: { model: copyModel } }));
+      location.hash = '#/tools/noer';
+    }
     }
     function sendToTranslater() {
       if (!state.model.entities.length && !state.model.relationships.length) {
@@ -1381,6 +1505,71 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function buildStandaloneSvg() {return nkExport.build({state,board:{config:{transparent:!!board.config.transparent}},trace:(geo,pos,target)=>indexedPaint(()=>paintEdges(geo,target,pos)),computeGeo,layoutAttrs,ownerKeyStats,externalIdRelIds,esc,clipLabel,allNodes})}
     function exportSvg() {return nkExport.image('svg',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
     function exportPng() {return nkExport.image('png',fileBaseName(),!allNodes().length,buildStandaloneSvg,io,ui,{hd:!!board.config.hd,transparent:!!board.config.transparent})}
+    function openNotationExportModal() {
+      if (!allNodes().length) {
+        ui.toast(WS.t('Model is empty', 'Il modello è vuoto', '模型还是空的'), 'warn');
+        return;
+      }
+      const dialog = document.createElement('dialog');
+      dialog.className = 'ws-dialog';
+      const notation = ref<ErNotation>('crowsfoot');
+      const currentSvg = () => exportErNotationSvg(state.model, notation.value);
+      const app = defineComponent(() => () => {
+        const svgMarkup = currentSvg();
+        const previewSrc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgMarkup);
+        return h('div', { style: 'display:grid;gap:12px;min-width:min(600px,90vw)' }, [
+          h('h2', WS.t('Export Multi-Notation ER SVG', 'Esporta ER SVG in altra notazione', '导出多记法 ER 矢量图')),
+          h('div', { class: 'ws-row', style: 'gap:10px;align-items:center;flex-wrap:wrap' }, [
+            h('label', { style: 'display:flex;align-items:center;gap:6px;font-size:13px' }, [
+              WS.t('Notation', 'Notazione', '记法'),
+              h('select', {
+                value: notation.value,
+                'aria-label': WS.t('Notation', 'Notazione', '记法'),
+                onChange: (e: Event) => { notation.value = (e.target as HTMLSelectElement).value as ErNotation; }
+              }, [
+                h('option', { value: 'crowsfoot' }, "Crow's Foot (IE)"),
+                h('option', { value: 'chen' }, WS.t('Classic Chen', 'Chen classico', '经典 Chen 记法')),
+                h('option', { value: 'uml' }, WS.t('UML Class Diagram', 'Diagramma di classi UML', 'UML 类图'))
+              ])
+            ])
+          ]),
+          h('div', { style: 'border:1px solid var(--border);border-radius:10px;background:#fafafc;padding:8px;max-height:48vh;overflow:auto;display:grid;place-items:center' }, [
+            h('img', { src: previewSrc, alt: notation.value, style: 'max-width:100%;height:auto;display:block' })
+          ]),
+          h('div', { class: 'ws-row', style: 'justify-content:flex-end;gap:8px' }, [
+            h('button', { type: 'button', class: 'btn', onClick: () => closeDialog(dialog) }, WS.t('Close', 'Chiudi', '关闭')),
+            h('button', {
+              type: 'button',
+              class: 'btn',
+              onClick: async () => {
+                try {
+                  const blob = await svgToPngBlob(currentSvg(), 2);
+                  if (signal.aborted) return;
+                  downloadBlob(`${fileBaseName()}-${notation.value}.png`, blob);
+                  ui.toast(WS.t('Exported PNG', 'PNG esportato', '已导出 PNG'), 'ok');
+                } catch {
+                  ui.toast(WS.t('PNG export failed', 'Esportazione PNG non riuscita', '导出 PNG 失败'), 'err');
+                }
+              }
+            }, WS.t('Download PNG', 'Scarica PNG', '下载 PNG')),
+            h('button', {
+              type: 'button',
+              class: 'btn btn--primary',
+              onClick: () => {
+                io.download(`${fileBaseName()}-${notation.value}.svg`, currentSvg(), 'image/svg+xml');
+                ui.toast(WS.t('Exported SVG', 'SVG esportato', '已导出 SVG'), 'ok');
+              }
+            }, WS.t('Download SVG', 'Scarica SVG', '下载 SVG'))
+          ])
+        ]);
+      });
+      const destroy = () => { signal.removeEventListener('abort', destroy); render(null, dialog); dialog.remove(); };
+      dialog.onclose = destroy;
+      signal.addEventListener('abort', destroy, { once: true });
+      document.body.append(dialog);
+      render(h(app), dialog);
+      showDialog(dialog);
+    }
     async function importJson() {
       const target=live.importTarget()
       const expired=()=>signal.aborted||!target.current()
@@ -1616,20 +1805,53 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       } else if (spec.t === 'relationship') {
         const rel = getRel(spec.id);
         if (!rel) return;
-        rel.name = String(value);
+        if (spec.f === 'identifying') rel.identifying = !!value;
+        else if (spec.f === 'mapping') {
+          const v = String(value);
+          if (v === 'fk-first' || v === 'fk-second' || v === 'merge') rel.mapping = v;
+          else delete rel.mapping;
+        } else if (spec.f === 'onDelete') {
+          const v = String(value);
+          if (v) rel.onDelete = v;
+          else delete rel.onDelete;
+        } else if (spec.f === 'onUpdate') {
+          const v = String(value);
+          if (v) rel.onUpdate = v;
+          else delete rel.onUpdate;
+        } else rel.name = String(value);
       } else if (spec.t === 'attr') {
         const owner = spec.owner === 'entity' ? getEntity(spec.ownerId) : getRel(spec.ownerId);
         if (!owner) return;
         const a = findAttrById(owner,spec.attrId);
         if (!a) return;
         if (spec.f === 'key') {
-          if (value && a.children && a.children.length) {
-            if (typeof ui !== 'undefined') ui.toast(WS.t('Use leaf subattributes as key members','Usa i sottoattributi foglia come componenti chiave','有子属性的属性不能直接作为主键，请勾选子属性的 PK'), 'warn');
-            return;
+          if (value) {
+            if (a.children && a.children.length) {
+              if (typeof ui !== 'undefined') ui.toast(WS.t('Use leaf subattributes as key members','Usa i sottoattributi foglia come componenti chiave','有子属性的属性不能直接作为主键，请勾选子属性的 PK'), 'warn');
+              return;
+            }
+            if (a.multi) {
+              ui.toast(WS.t('Multivalued attributes cannot be part of the primary key','Gli attributi multivalore non possono far parte della chiave primaria','多值属性不能作为主键的一部分'), 'warn');
+              return;
+            }
+            if (a.derived && !a.derived.stored) {
+              ui.toast(WS.t('Virtual derived attributes cannot be part of the primary key','Gli attributi derivati virtuali non possono far parte della chiave primaria','虚拟派生属性不能作为主键的一部分'), 'warn');
+              return;
+            }
+            if (spec.owner !== 'entity' && !a.nocard && (a.min ?? 0) === 0) {
+              ui.toast(WS.t('Relationship key attributes must be required (1,1)','Gli attributi chiave della relazione devono essere obbligatori (1,1)','关系键属性必须为必填 (1,1)'), 'warn');
+              return;
+            }
           }
           a.key = !!value;
 
-        } else if (spec.f === 'multi' || spec.f === 'composite') a[spec.f] = !!value;
+        } else if (spec.f === 'multi' || spec.f === 'composite') {
+          a[spec.f] = !!value;
+          if (spec.f === 'multi' && a.multi) {
+            a.key = false;
+            a.partial = false;
+          }
+        }
         else if (spec.f === 'type') a.type = String(value);
         else a.name = String(value);
       } else if (spec.t === 'child') {
@@ -1660,8 +1882,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
               ui.toast(WS.t('Multivalued attributes cannot be part of the primary key','Gli attributi multivalore non possono far parte della chiave primaria','多值属性不能作为主键的一部分'), 'warn');
               return;
             }
-            if (c.derived) {
-              ui.toast(WS.t('Derived attributes cannot be part of the primary key','Gli attributi derivati non possono far parte della chiave primaria','派生属性不能作为主键的一部分'), 'warn');
+            if (c.derived && !c.derived.stored) {
+              ui.toast(WS.t('Virtual derived attributes cannot be part of the primary key','Gli attributi derivati virtuali non possono far parte della chiave primaria','虚拟派生属性不能作为主键的一部分'), 'warn');
               return;
             }
           }
@@ -1690,6 +1912,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
           isa.exclusivity = parts[1] === 'o' ? 'o' : 'e';
         } else if (spec.f === 'totality') isa.totality = String(value) === 'p' ? 'p' : 't';
         else if (spec.f === 'exclusivity') isa.exclusivity = String(value) === 'o' ? 'o' : 'e';
+        else if (spec.f === 'name') isa.name = String(value);
         else isa.parentId = value ? String(value) : null;
       }
       schedulePush();
@@ -1709,11 +1932,11 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
         }, 180);
       } else {
         clearTimeout(schemaTimer);
-        refresh({ keepInspector: spec.t !== 'isa' });
+        refresh({ keepInspector: spec.t !== 'isa' && spec.f !== 'weak' && spec.f !== 'identifying' && spec.f !== 'mapping' });
       }
     }
 
-    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt:factor=>zoomAt(factor,undefined,undefined,true),fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf,analyzeIsaStrategy:(window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA?.analyzeIsaStrategy,previewIsaStrategy:(id:string,s:IsaStrategy)=>{isaDrafts.set(id,s)},clearIsaDraft:(id:string)=>{isaDrafts.delete(id)},isaDraftStrategy:(id:string)=>isaDrafts.get(id)})})}
+    function command(act:string,btn:HTMLElement) {return nkCommands.er(act,btn,{ui,state,canvasEl,live,history,DDB,io,root,nodesEl,resetLayout:()=>{attrLayoutCache=Object.create(null)},addAttribute,addAttributeFromSelection,addChild,addEntity,addParticipant,addRelationship,autoLayout,cancelLink,centerNode,commitChange,delAttribute,delChild,delIsaChild,delNode,delParticipant,drawEdges,exportJson,exportPng,exportSvg,findAttrById,findAttrModel,fitView:(scale?:number)=>fitView(scale,act==='zoom-fit'),fkIsIdentifying,getEntity,getIsa,getNode,getRel,hideEdgeMenu,hideNodeMenu,importJson,inlineRename,keyAttrList,newModel,openModal,pruneEmptyIsas,pushNow,redo,refresh,removeIsa,renderInspector,saveModel,select,sendToTranslater,showCardMenu,startLink,uid,undo,zoomAt:factor=>zoomAt(factor,undefined,undefined,true),fileBaseName,...(__EXAM__ ? {} : {sampleModel,applySample:(model:Model)=>applyImportedER(live.importTarget(),model,model.name),schemaSqlOf,schemaTextOf,getSqlDialect:()=>sqlDialect,setSqlDialect:(d:string)=>{if(SQL_DIALECTS.includes(d)){sqlDialect=d;try{sessionStorage.setItem('nkdb:er-dialect',d)}catch{}renderSchema()}},sendToNoer,analyzeIsaStrategy:(window as Window&{ERSCHEMA?:typeof ERSCHEMA}).ERSCHEMA?.analyzeIsaStrategy,previewIsaStrategy:(id:string,s:IsaStrategy)=>{isaDrafts.set(id,s)},clearIsaDraft:(id:string)=>{isaDrafts.delete(id)},isaDraftStrategy:(id:string)=>isaDrafts.get(id)})})}
     function addChild(ownerKind:string,ownerId:string,attrId:string) {const change=nkFields.editAttribute(state.model,ownerKind,ownerId,attrId,undefined,true,live.suffix,uid,util.uniqueName)
           if(!change)return;state.selectedAttr=change.selected;dirty=true;pushNow();refresh({synced:true})
 
@@ -1737,7 +1960,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     function removeIsa(isaId:string) {
       const isa = getIsa(isaId);
       if (!isa) return;
-      state.model.isas = state.model.isas.filter(function (i) { return i.id !== isaId; });
+      nkMutations.remove(state.model, 'isa', isaId);
       if (state.selected && state.selected.ntype === 'isa' && state.selected.id === isaId) {
         state.selected = null;
         state.selectedAttr = null;
@@ -1791,6 +2014,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       const act = actBtn.dataset.act;
       if (!act) return;
       if (actBtn.tagName === 'SELECT') return;
+      if (act === 'export-notation-svg') { openNotationExportModal(); return; }
       command(act, actBtn);
     }
 
@@ -1827,6 +2051,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
     },{signal});
     document.addEventListener('keydown', onKeyDown);
     function onLangChange() {
+      if (exportNotationBtn) exportNotationBtn.textContent = WS.t('Export Notation SVG…', 'Esporta SVG notazione…', '导出其他记法 SVG…');
       impacts?.hide()
       if (!__EXAM__) {
       rebuildOutputs();
@@ -1844,6 +2069,8 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
 
     /* ---------- 启动 ---------- */
     if (loadDraft()) history.reset();
+    const sessionRoom=(DDB as Runtime & {room:{active:boolean,guest:boolean}}).room
+    if(!sessionRoom?.active&&!sessionRoom?.guest)history.resume?.(WS.id+':er',normalize)
     WS?.beginModel('er', state.model);
     // Keep the draft and history intact but skip personal geometry, canvas
     // and inspector work while an invited guest waits for the room snapshot.

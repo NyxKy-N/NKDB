@@ -2,7 +2,11 @@
 html[data-nk-motion] .ws-shell .ws-cards > article[data-card] {
   min-width: 0;
   border: 1px solid var(--line);
-  padding: clamp(12px, 1.3vw, 18px);
+  padding: clamp(12px, 1.3vw, 16px);
+  box-shadow: var(--nk-depth-low);
+}
+html[data-nk-motion] .ws-shell .ws-cards > article[data-card]:focus-within {
+  border-color: var(--nk-focus);
 }
 html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
   border-color: var(--accent);
@@ -17,13 +21,13 @@ html[data-nk-motion] .ws-shell .ws-cards > article.ws-active {
 .ws-shell .ws-cards > article > h2 {
   font-size: var(--nk-ui-heading);
   font-weight: 650;
-  letter-spacing: -.015em;
+  letter-spacing: var(--nk-title-track);
   line-height: 1.35;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 .ws-shell .ws-cards:not(.ws-list) .ws-preview {
-  margin-bottom: 14px;
+  margin-bottom: var(--nk-space-lg);
   border-radius: var(--nk-radius);
   background: radial-gradient(color-mix(in srgb,var(--accent) 17%,transparent) .8px,transparent 1px) center / 14px 14px, color-mix(in srgb,var(--accent) 4%,var(--panel));
 }
@@ -113,7 +117,7 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
   body:not([data-route=home]) .ws-shell .nk-card-actions > button:hover {background:color-mix(in srgb,var(--accent) 90%,black)}
   body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage {grid-area:1/1/2/-1;margin:0;padding:0;min-width:0}
   body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage>summary {
-    min-height:var(--nk-control);margin:0 0 0 calc(50% + 4px);width:calc(50% - 4px);min-width:0;
+    min-height:var(--nk-control);border-radius:var(--nk-radius);margin:0 0 0 calc(50% + 4px);width:calc(50% - 4px);min-width:0;
     border:1px solid var(--line);background:var(--panel);color:var(--ink);font-weight:550
   }
   body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage[open]>summary {background:var(--accent-soft);color:var(--accent)}
@@ -157,7 +161,7 @@ html[data-nk-motion] .ws-shell .ws-cards.ws-list > article { padding-block: 12px
     body:not([data-route=home]) .ws-shell .nk-card-actions > button,body:not([data-route=home]) .ws-shell .ws-cards article .nk-manage>summary,
     body:not([data-route=home]) .ws-shell .ws-cards .nk-card-group>button{min-height:44px}
   }
-  body:not([data-route=home]) .ws-shell main .ws-labeled {font-weight:550;gap:7px}
+  body:not([data-route=home]) .ws-shell main .ws-labeled {font-weight:550;gap:var(--nk-space-sm)}
   body:not([data-route=home]) .ws-shell .nk-paper-grid {gap:14px}
   body:not([data-route=home]) .ws-shell .nk-paper-grid :is(input,select),body:not([data-route=home]) .ws-shell #requirements {font-weight:400}
   html[data-nk-motion] body:not([data-route=home]) .ws-shell main>.ws-er-import {

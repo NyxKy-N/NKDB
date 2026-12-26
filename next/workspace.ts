@@ -1,4 +1,5 @@
 declare const __EXAM__:boolean
+import {scrollEdges} from './scroll-edges'
 import {h,render,Fragment,type VNodeChild} from 'vue'
 import type {T} from './controls'
 
@@ -25,7 +26,7 @@ const menuEvents={
 function projectMenu(t:T){
   const label=t('Menu','Menu','菜单')
   return h('details',{class:'nk-project-menu',...menuEvents},[
-    h('summary',label),
+    h('summary',[h('span',{'data-nk-ink':''},label)]),
     h('div',{class:'nk-project-options',onClick:(e:MouseEvent)=>{
       if(!(e.target as Element).closest('button,a')||(e.target as Element).closest('.nk-project-langs'))return
       const menu=(e.currentTarget as HTMLElement).closest('details')!
@@ -33,6 +34,7 @@ function projectMenu(t:T){
       menu.querySelector('summary')?.focus({preventScroll:true})
     }},[
       h('a',{href:'#/'},t('Home','Home','首页')),
+      __EXAM__?null:h('a',{href:'#/account','data-device-account':'','data-i18n-skip':''},t('Account','Account','账号')),
       h('button',{type:'button','data-project-settings':''},t('Settings','Impostazioni','设置')),
       h('a',{href:'#/changelog'},t('Changelog','Cronologia versioni','更新日志')),
       h('div',{class:'nk-project-langs',role:'group','aria-label':t('Language','Lingua','语言')},
@@ -47,7 +49,7 @@ function workspace(root:HTMLElement,key:string,menu:Module[],name:string,version
   // The action map belongs to the current page. Retain the sidebar, replace
   // the old main element and its listeners on project or language changes.
   render(h('div',{class:'ws-shell'},[
-    h('aside',[
+    h('aside',{onVnodeMounted:v=>scrollEdges(v.el as HTMLElement)},[
       h('div',{class:'ws-logo'},['NKDB ',h('small',version)]),
       ...menu.map(([m,label],i)=>h('a',{key:m,href:href(m),class:m===key?'current':undefined,
         'aria-current':m===key?'page':undefined},[h('small',String(i+1).padStart(2,'0')),' '+label])),
@@ -71,12 +73,16 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
     })
   }
   const row=(...body:VNodeChild[])=>h('div',{class:'ws-row'},body)
-  const button=(act:string,label:string,primary=false)=>h('button',{'data-do':act,class:primary?'primary':''},act==='new'?[h('span',{class:'nk-glyph nk-project-plus','aria-hidden':'true'}),label]:label)
+  const button=(act:string,label:string,primary=false)=>h('button',{'data-do':act,class:primary?'primary':''},[
+    act==='new'?h('span',{class:'nk-glyph nk-project-plus','aria-hidden':'true'}):null,
+    h('span',{'data-nk-ink':''},label)
+  ])
   const fold=(title:string,content:VNodeChild[])=>h('details',{class:'ws-fold'},[h('summary',title),...content])
   const trash=t('Trash','Cestino','回收站')
   render(h(Fragment,null,[
     h('div',{class:'ws-row nk-project-actions'},[
       button('new',t('New project','Nuovo progetto','新建项目')),
+      __EXAM__?null:button('models',t('Models','Modelli di progetto','模型工作区')),
       __EXAM__?null:button('templates',t('Templates','Modelli','模板')),
       button('import',t('Import','Importa','导入')),
       button('erReport',t('Report from ER','Relazione da ER','从 ER 生成报告')),
@@ -89,7 +95,7 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
           menu.style.setProperty('--shift',Math.min(0,innerWidth-box.left-width-12)+'px')
         },
         ...menuEvents
-      },[h('summary',t('Export','Esporta','导出')),
+      },[h('summary',[h('span',{'data-nk-ink':''},t('Export','Esporta','导出'))]),
         h('div',{class:'nk-export-options',onClick:(e:MouseEvent)=>{
           if((e.target as HTMLElement).closest('button'))((e.currentTarget as HTMLElement).parentElement as HTMLDetailsElement).open=false
         }},[button('export',t('Export project','Esporta progetto','导出项目')),button('batch',t('Export all','Esporta tutto','全部导出'))])]),
@@ -110,7 +116,7 @@ function projects(host:HTMLElement,t:T,endpoint:string,dockerDAV:boolean,desktop
       h('p',t('Connect opens a local copy. Only the linked project and its four tools are shared.',
         'Collega apre una copia locale. Solo il progetto collegato e i quattro strumenti vengono condivisi.',
         '连接后打开本地副本，仅共享所连接的项目及其四个工具。')),
-      h('div',{class:'ws-private'},[
+      h('form',{class:'ws-private',onSubmit:(event:Event)=>event.preventDefault()},[
         h('label',[t('Endpoint','Indirizzo','服务器地址'),h('input',{id:'server',value:endpoint})]),
         h('label',[t('Token','Token','令牌'),h('input',{id:'token',type:'password',autocomplete:'off',spellcheck:false})]),
         h('label',[t('Workspace','Workspace','工作区'),h('input',{id:'room',placeholder:'office'})])

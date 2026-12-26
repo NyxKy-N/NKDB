@@ -6,7 +6,7 @@ function compile(file){
  const code=readFileSync(new URL(file,import.meta.url),'utf8').replace(/^import .*$/gm,'')
  return ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
 }
-const mod=await import('data:text/javascript;base64,'+Buffer.from(compile('./tr-reference.ts')+compile('./tr-import.ts')).toString('base64'))
+const mod=await import('data:text/javascript;base64,'+Buffer.from(compile('./tr-reference.ts')+compile('./ddl-parser.ts')).toString('base64'))
 const {parseDDL,inspectReferences,detectFkCycles}=mod
 
 let sequence=0
@@ -56,7 +56,7 @@ const parse=(sql,tables=[])=>parseDDL(sql,tables,prefix=>prefix+(++sequence),en=
   'CREATE VIEW v_orders AS SELECT * FROM Orders;'
  ].join('\n')
 
- const {tables,warnings,unsupported}=parse(ddl)
+ const {tables,warnings,unsupported,directives}=parse(ddl)
  assert.equal(tables.length,2)
  assert.equal(tables[0].name,'Accounts')
  assert.equal(tables[0].attrs[0]._auto,true)
@@ -72,8 +72,8 @@ const parse=(sql,tables=[])=>parseDDL(sql,tables,prefix=>prefix+(++sequence),en=
  assert.equal(tables[1]._indexes.length,1)
  assert.equal(tables[1]._indexes[0].unique,true)
  // Preserved unsupported statements must carry exact line:col and original SQL text
- assert.ok(unsupported.some(u=>u.line===3 && u.col===1 && u.sql==='PRAGMA foreign_keys = ON'))
- assert.ok(unsupported.some(u=>u.line===8 && u.sql.includes('ENGINE=InnoDB')))
+ assert.deepEqual(directives,['PRAGMA foreign_keys = ON'])
+ assert.equal(tables[0]._options.engine,'InnoDB')
  assert.ok(unsupported.some(u=>u.line===16 && u.col===1 && u.sql.includes('CREATE VIEW v_orders')))
  assert.ok(warnings.some(w=>w.startsWith('L16:1 · CREATE VIEW v_orders')))
 }
@@ -134,11 +134,23 @@ const parse=(sql,tables=[])=>parseDDL(sql,tables,prefix=>prefix+(++sequence),en=
  const tablesCode=readFileSync(new URL('./tables.ts',import.meta.url),'utf8')
   .replace(/^import .*$/gm,'')
   .replace(/Object\.assign\(window,.*$/gm,'')
- const refCode=compile('./tr-reference.ts')
- const ddlModSrc='const __EXAM__=false;\n'+refCode+'\nconst fkActions=actions;\n'+
+ const refCode=compile('./tr-reference.ts').replace(/\bexport\s+/g,'')
+ const exportCode=(compile('./field-type.ts')+compile('./schema-export.ts')).replace(/\bexport\s*\{[^}]*\};?/g,'').replace(/\bexport\s+/g,'')
+ const ddlModSrc='const __EXAM__=false;\n'+refCode+'\n'+exportCode+'\nconst fkActions=actions;\n'+
   ts.transpileModule(tablesCode,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
  const {SQL_DIALECTS,generateDialectDdl}=await import('data:text/javascript;base64,'+Buffer.from(ddlModSrc).toString('base64'))
  assert.deepEqual([...SQL_DIALECTS],['PostgreSQL','MySQL','SQLite','MariaDB','SQL Server','Oracle'])
+ for(const [dialect,tail] of [['SQLite','WITHOUT ROWID, STRICT'],['MySQL','AUTO_INCREMENT=45 ROW_FORMAT=DYNAMIC ENGINE=InnoDB']]){
+  const original=parse('CREATE TABLE demo (id INTEGER PRIMARY KEY) '+tail+';').tables
+  const emitted=generateDialectDdl(original,'demo',dialect)
+  assert.ok(emitted.includes(tail),emitted)
+  assert.deepEqual(parse(emitted).tables[0]._options,original[0]._options)
+ }
+ const bound=[{id:'d',name:'scores',attrs:[{id:'a',name:'score',domainId:'d1'}]}]
+ const domains=[{id:'d1',name:'ScoreRange',type:'INTEGER',min:'0',max:'100',defaultValue:'10'}]
+ assert.match(generateDialectDdl(bound,'sample','SQLite',domains),/CHECK.*>= 0.*<= 100/)
+ assert.match(generateDialectDdl(bound,'sample','PostgreSQL',domains),/"score" "ScoreRange"/)
+ assert.equal(bound[0].attrs[0]._check,undefined)
  const sampleTables=[
   {
    id:'t1',name:'Users',attrs:[
@@ -175,7 +187,7 @@ const parse=(sql,tables=[])=>parseDDL(sql,tables,prefix=>prefix+(++sequence),en=
   }
  }
  // Verify __EXAM__ lock strips DDL output completely
- const examModSrc='const __EXAM__=true;\n'+refCode+'\nconst fkActions=actions;\n'+
+ const examModSrc='const __EXAM__=true;\n'+refCode+'\n'+exportCode+'\nconst fkActions=actions;\n'+
   ts.transpileModule(tablesCode,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
  const {generateDialectDdl:examDdl}=await import('data:text/javascript;base64,'+Buffer.from(examModSrc).toString('base64'))
  assert.equal(examDdl(sampleTables,'Shop','PostgreSQL'),'')

@@ -82,6 +82,11 @@ export function createCloud(env:CloudEnvironment){
     let approved = '';
     const chooser=document.createElement('select');body.append(chooser);
     const name=field(t('Display name','Nome visualizzato','显示名称')),url=field('WebDAV URL','url'),folder=field(t('Folder','Cartella','文件夹')),user=field(t('Username','Utente','用户名')),pw=field(t('App password','Password per app','应用密码'),'password');
+    const credentials=document.createElement('form')
+    credentials.onsubmit=event=>event.preventDefault()
+    credentials.style.display='contents'
+    body.append(credentials)
+    credentials.append(user.parentElement!,pw.parentElement!)
     const preferences=connectionOptions(body,t)
     const remote=document.createElement('div');
     let profiles=WS.json<Profile[]>('davProfiles',[]);

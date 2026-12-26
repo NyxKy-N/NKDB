@@ -19,7 +19,7 @@ with sync_playwright() as pw:
     for route, selector in [
         ('tools/projects','#sort'), ('tools/er','#erCanvas'), ('tools/translater','#trSrc'),
         ('tools/noer','#noerCanvas'), ('tools/ra','#raCanvas'), ('tools/report','#cover'),
-        ('tools/settings','.nk-motion-options'), ('about','.info-page'),
+        ('tools/settings','.nk-motion-options'), ('about','.release-list summary'),
         ('changelog','.release-list'), ('','#nk-landing')
     ]:
         p.goto(base+'#/'+route)

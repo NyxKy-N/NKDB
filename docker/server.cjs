@@ -22,6 +22,8 @@ const mime = {
   '.jpg': 'image/jpeg',
   '.woff2': 'font/woff2',
   '.txt': 'text/plain',
+  '.md': 'text/markdown; charset=utf-8',
+  '.wasm': 'application/wasm',
 };
 const cache = new Map();
 const roomWrites = new Map();
@@ -187,7 +189,7 @@ createServer(async (req, res) => {
     const match = path.match(/^\/api\/projects\/([\w-]{1,120})$/);
     if (match) return await serialized(req, res, match[1]);
     if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
-    if (!/^\/(index\.html|sw\.js|webmanifest\.json|assets\/[\w./-]+)?$/.test(path) || path.includes('..'))
+    if (!/^\/(index\.html|sw\.js|webmanifest\.json|README\.md|assets\/[\w./-]+)?$/.test(path) || path.includes('..'))
       return res.writeHead(404).end();
     const file = path === '/' ? '/index.html' : path;
     const type = mime[extname(file)] || 'application/octet-stream';

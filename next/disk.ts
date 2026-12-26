@@ -82,6 +82,27 @@ async function hydrate(db:IDBDatabase,rows:Entry[]){
     tx.onabort=()=>no(tx.error)
   })
 }
+// Each window has its own draft cache. Only rebase the project list when
+// the two windows edited different rows. Never rebase a draft or a file.
+const catalogKey='deepdb:2:projects'
+function mergeCatalog(base:Entry|undefined,local:Entry,remote:Entry){
+  const conflict=()=>{throw Error('revision conflict')}
+  if(!base?.value||!local.value||!remote.value)return conflict()
+  const [before,mine,theirs]=[base.value,local.value,remote.value].map(text=>JSON.parse(text))
+  if(![before,mine,theirs].every(Array.isArray)||before.length!==mine.length||before.length!==theirs.length)return conflict()
+  const seen=new Set<string>()
+  for(let i=0;i<before.length;i++){
+    const row=before[i],a=mine[i],b=theirs[i]
+    if(!row?.id||seen.has(row.id)||[a,b].some(item=>item?.id!==row.id||
+      item.workspaceId!==row.workspaceId||item.deleted!==row.deleted))return conflict()
+    seen.add(row.id)
+    const old=JSON.stringify(row)
+    if(JSON.stringify(a)===old)continue
+    if(JSON.stringify(b)!==old)return conflict()
+    theirs[i]=a
+  }
+  return {...remote,value:JSON.stringify(theirs)}
+}
 async function init(backend:NonNullable<typeof nativeStorage>){
   const load=backend.load
   let rows=await load()
@@ -122,6 +143,37 @@ async function init(backend:NonNullable<typeof nativeStorage>){
   // still waiting. Only acknowledge the exact edit captured by this flush.
   const dirty=new Map<string,{value:string|null}>()
   const retryFiles=new Set<string>()
+  // The actual committed catalog can include other windows' rows that
+  // this window has never seen. Keep those separate even for queued edits.
+  // Revision hints only. A peer can never supply model data or trigger a write.
+  const peers=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb:desktop-revisions:1'):null
+  if(peers){
+    peers.onmessage=({data})=>{
+      if(!Array.isArray(data))return
+      const keys=data.filter(row=>typeof row?.key==='string'&&row.key.startsWith('designerdb:v1:draft:')&&
+        Number.isSafeInteger(row.revision)&&row.revision>(records.get(row.key)?.revision??0)).map(row=>row.key)
+      if(keys.length)window.dispatchEvent(new CustomEvent('nkdb:peer-drafts',{detail:keys}))
+    }
+    window.addEventListener('pagehide',event=>{if(!event.persisted)peers.close()})
+  }
+  let committedCatalog:Entry|undefined
+  let conflict=false
+  async function commitBatch(changes:Entry[]){
+    const local=changes.find(row=>row.key===catalogKey)
+    if(!local)return backend.flush(changes,records)
+    const base=records.get(catalogKey)
+    let candidate=committedCatalog?mergeCatalog(base,local,committedCatalog):local
+    const submit=()=>backend.flush(changes.map(row=>row===local?candidate:row),records)
+    try{await submit()}catch(error){
+      if(!String(error).includes('revision conflict'))throw error
+      const remote=(await load()).find(row=>row.key===catalogKey)
+      if(!remote||remote.revision<=candidate.revision)throw error
+      candidate=mergeCatalog(base,local,remote)
+      await submit()
+    }
+    local.revision=candidate.revision
+    committedCatalog=candidate.value===local.value?undefined:{...candidate,revision:candidate.revision+1}
+  }
   let failed=false
   let running=Promise.resolve(),timer=0,pending=0,deadline=0
   function flush(keys:string[]=[]){
@@ -137,12 +189,17 @@ async function init(backend:NonNullable<typeof nativeStorage>){
         const prev=records.get(key)
         if((prev?.value??null)!==value)changes.push({key,value,revision:prev?.revision??0})
       }
-      if(changes.length)await backend.flush(changes,records)
+      if(changes.length)await commitBatch(changes)
       retryFiles.clear()
       for(const row of changes)records.set(row.key,{...row,revision:row.revision+1})
+      const hints=changes.filter(row=>row.key.startsWith('designerdb:v1:draft:'))
+        .map(row=>({key:row.key,revision:row.revision+1}))
+      if(hints.length)try{peers?.postMessage(hints)}catch{/* The closing view already released its channel. */}
       for(const [key,edit] of snapshot)if(dirty.get(key)===edit)dirty.delete(key)
       failed=false
+      conflict=false
     }).catch(error=>{
+      conflict=String(error).includes('revision conflict')
       if(!failed){
         failed=true
         window.dispatchEvent(new Event('nkdb:write-failed'))
@@ -152,7 +209,11 @@ async function init(backend:NonNullable<typeof nativeStorage>){
     running=run.catch(()=>{})
     return run
   }
-  const warn=()=>document.documentElement.lang.startsWith('zh')?'本机存储写入失败。请先导出项目副本。':
+  const warn=()=>conflict?(
+    document.documentElement.lang.startsWith('zh')?'其他窗口已修改此项目。请先导出本窗口的副本，再重新打开项目。':
+    document.documentElement.lang.startsWith('it')?'Progetto modificato in un’altra finestra. Esporta una copia prima di riaprirlo.':
+    'Another window changed this project. Export a copy from this window before reopening it.'
+  ):document.documentElement.lang.startsWith('zh')?'本机存储写入失败。请先导出项目副本。':
     document.documentElement.lang.startsWith('it')?'Salvataggio non riuscito. Esporta una copia.':'Local save failed. Export a copy.'
   const write=(key:string,value:string|null)=>{
     if(!isProject(key))return value===null?raw.removeItem(key):raw.setItem(key,value)
@@ -172,6 +233,10 @@ async function init(backend:NonNullable<typeof nativeStorage>){
   }})
   const nkDisk={
     storage,db:nativeDB,flush,
+    async committedDrafts(){
+      return new Map((await load()).filter(row=>row.key.startsWith('designerdb:v1:draft:'))
+        .map(row=>[row.key,row.value] as const))
+    },
     get failed(){return failed},
     get needsFlush(){return !!(dirty.size||pending||retryFiles.size)}
   }

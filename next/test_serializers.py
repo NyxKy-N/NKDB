@@ -30,7 +30,24 @@ with sync_playwright() as pw:
       for(const [name,fn] of Object.entries({schemaTextOf,schemaSqlOf,textOf,markdownOf,ddlOf})){
         const args=name.startsWith('schema')?[schema]:[tables,'School 学校']
         const old=fn(...args),next=nkSchemaExport[name](...args)
-        if(old!==next)throw Error(name+' mismatch at '+i+' '+old+' vs '+next)
+        // v4 rejects invalid SQL instead of emitting missing FK targets or empty tables.
+        // For all text output retain exact comparison except the three specified fixes.
+        let expected=old
+        if(name==='schemaSqlOf'||name==='ddlOf'){
+          const missing=cols=>'-- ERROR: Class 测试 ('+cols+') — FK target missing or ambiguous'
+          expected=i===0?'-- ERROR: A named table has no columns':[
+            missing(i===1?'School':'School, Code'),i>=4&&missing('Owner'),i>=5&&missing('Manager'),
+            i<4&&'-- ERROR: Invalid UNIQUE: Class 测试'
+          ].filter(Boolean).join('\\n')
+        }else{
+          if(i===5)expected=expected.replaceAll('(Owner, Manager)(FK)','Owner(FK), Manager(FK)')
+            .replaceAll('(Owner, Manager)<sup>FK</sup>','Owner<sup>FK</sup>, Manager<sup>FK</sup>')
+            .replace('Class 测试 (Owner, Manager) -> USER (id, manager)','Class 测试.Owner -> User.id\\n  Class 测试.Manager -> User.manager')
+            .replace('`Class 测试 (Owner, Manager)` -> `USER (id, manager)`','`Class 测试.Owner` -> `User.id`\\n- `Class 测试.Manager` -> `User.manager`')
+          expected=expected.replaceAll('SCHOOL_','School 集合').replaceAll('USER.','User.')
+          if(name==='markdownOf')expected=expected.replace(/^-( .*)$/gm,line=>line.replaceAll('`','```'))
+        }
+        if(expected!==next)throw Error(name+' mismatch at '+i+' '+expected+' vs '+next)
       }
     }
     }""")

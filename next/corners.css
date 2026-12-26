@@ -1,0 +1,52 @@
+/* Shared screen geometry. Native contours keep borders, clipping and shadows
+   on one path. Engines without corner-shape retain their circular radii. */
+@media screen {
+  :root{
+    --nk-inner:12px;--nk-radius:15px;--nk-menu:20px;--nk-card:24px;--nk-dialog:30px;
+    --nk-corner:var(--nk-corner-panel,superellipse(1.9))
+  }
+  /* Lower exponents soften the shoulder without changing layout or hit boxes. */
+  body:not([data-route=home]){
+    --nk-corner-control:superellipse(1.48);--nk-corner-panel:superellipse(1.62);
+    --nk-corner:var(--nk-corner-panel)
+  }
+  body:not([data-route=home]) :where(.nk-account,.ws-shell,.tool-bar,.ws-dialog,.modal,.workspace-prefs) :where(button,.btn,input:not([type=checkbox],[type=radio]),select,textarea){
+    border-radius:var(--nk-radius)
+  }
+  html body:not([data-route=home]) .nk-account .nk-account-body :is(button.btn,input:not([type=checkbox]),select){
+    border-radius:var(--nk-radius)!important;min-height:var(--nk-action-height,44px)!important
+  }
+  /* Compact tools retain more straight edge than touch and sheet controls. */
+  .ws-compact{--nk-radius:12px;--nk-inner:9px}
+  body:not([data-route=home]) :is(.modal,dialog,.collab-panel){--nk-dialog:36px}
+  body:not([data-route=home]) :is(.nk-morph,.nk-select-list,.nk-export-options,.nk-project-options,.dd-menu-panel,.dd-file-pop){--nk-menu:24px}
+  @media(pointer:coarse){body:not([data-route=home]){--nk-radius:16px}}
+  body:not([data-route=home]) :where(.ws-preview,.ws-thumb,.ws-cards article figure){
+    overflow:clip;border-radius:var(--nk-menu)
+  }
+  body:not([data-route=home]) :where(.ws-preview,.ws-thumb,.ws-cards article figure)>:where(img,video){
+    border-radius:inherit;corner-shape:inherit
+  }
+  @supports (corner-shape:superellipse(1.9)){
+    body:not([data-route=home]) :where(
+      button,.btn,input:not([type=radio],[type=checkbox],[type=range]),select,textarea,summary,dialog,
+      .ws-dialog,.modal,.modal-card,.collab-panel,.nk-account-body,
+      .nk-profile,.nk-overview,.nk-account nav,.nk-provider,.nk-device-card,.nk-advanced,.nk-security,.nk-session,.nk-choice,.nk-scan,.nk-context,.nk-account nav a,.nk-account [role=status],
+      .ws-shell aside a,.ws-shell article,.ws-preview,.ws-thumb,.ws-cards article>div,.ws-shell .ws-card,.ws-cards>*,.ws-shell section,.ws-shell details,
+      .workspace-prefs,.nk-workspace-tour,.nk-workspace-tour-target,.nk-motion-shell,.nk-morph,.nk-shared-frame,.nk-select-list,.nk-metrics,.toast,
+      .about-card,.release-list>details,.ws-report article,.nk-section,
+      .dd-menu-panel,.node-menu,.er-menu,.dd-file-pop,.cpk-pop,.tr-chip-menu,.chip-menu,
+      .nk-layout-menu,.edge-menu,.nk-export-options,.nk-project-menu [role=menu],.nk-navigation,
+      [role=listbox],[role=menuitem],[role=option],.nk-paper-grid label,.tool-left,.tool-right,
+      .tool-bar,.board-toolbox,.tool-right .tab,.tabbar,.seg,figure,img,video
+    ):not(:where(.dd-lang *, .dd-lang,.dd-menu-btn,.nk-lang-key,.app-header .ddq-tool,.zoom-btn,.avatar,[class*="avatar"],.canvas *,[data-route=home] *)){
+      corner-shape:var(--nk-corner)!important
+    }
+    body:not([data-route=home]) :where(button,.btn,input,select,textarea,summary,[role=menuitem],[role=option],.nk-account nav a){--nk-corner:var(--nk-corner-control,superellipse(1.7))}
+    body:not([data-route=home]) :where(.btn,button,.ws-cards>article,.nk-account-body,.nk-login-layout,.ws-dialog,.modal)::before,
+    body:not([data-route=home]) :where(button,.btn,input,select,textarea,summary,[role=menuitem],[role=option],.nk-account nav a){--nk-corner:var(--nk-corner-control,superellipse(1.7))}
+    body:not([data-route=home]) :where(.btn,button,.ws-cards>article,.nk-account-body,.nk-login-layout,.ws-dialog,.modal)::after{
+      corner-shape:inherit!important
+    }
+  }
+}

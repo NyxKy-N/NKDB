@@ -94,5 +94,54 @@ with sync_playwright() as pw:
       await nkDisk.flush()
       if(phase!==3||nkDisk.failed||nkDisk.needsFlush)throw Error('retry failed')
     }""")
+    # A rejected catalog batch may race twice. Never force a retry across
+    # a structural edit, an overlapping project or a newer draft revision.
+    for case in ('disjoint','same','reordered','removed','moved','draft','race'):
+        tab=browser.new_page()
+        tab.route('http://localhost/**',lambda route:route.fulfill(content_type='text/html',body='<title>Concurrent</title>'))
+        tab.goto('http://localhost/')
+        tab.evaluate('''scenario=>{
+          window.isTauri=true
+          const index='deepdb:2:projects', draft='designerdb:v1:draft:notes:a'
+          window.rows=[{id:'a',name:'A'},{id:'b',name:'B'}]
+          window.version=1
+          window.attempts=0
+          window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+            if(cmd==='workspace_load')return [
+              {key:'deepdb:2:electron-import-v1',value:'1',revision:1},
+              {key:index,value:JSON.stringify(rows),revision:version},
+              {key:draft,value:'{}',revision:scenario==='draft'&&version>1?2:1}
+            ]
+            if(cmd!=='workspace_commit')throw Error(cmd)
+            attempts++
+            if(attempts===1){
+              if(scenario==='same')rows[0].name='peer'
+              else if(scenario==='reordered')rows.reverse()
+              else if(scenario==='removed')rows.pop()
+              else if(scenario==='moved')rows[1].workspaceId='other'
+              else rows[1].name='peer'
+              version++
+            }else if(scenario==='race')version++
+            const catalog=args.changes.find(r=>r.key===index)
+            const file=args.changes.find(r=>r.key===draft)
+            if(!catalog||!file)throw Error('partial batch')
+            if(catalog.revision!==version||file.revision!==(scenario==='draft'?2:1))throw Error('revision conflict')
+            version++;rows=JSON.parse(catalog.value)
+          }}
+        }''',case)
+        tab.add_script_tag(content=bundle)
+        result=tab.evaluate('''async()=>{
+          await nkReady
+          nkDisk.storage.setItem('deepdb:2:projects',JSON.stringify([{id:'a',name:'local'},{id:'b',name:'B'}]))
+          nkDisk.storage.setItem('designerdb:v1:draft:notes:a','{"text":"new"}')
+          try{await nkDisk.flush()}catch(e){if(!String(e).includes('revision conflict'))throw e}
+          return [attempts,nkDisk.failed,nkDisk.needsFlush,rows.map(r=>r.name)]
+        }''')
+        if case=='disjoint':
+            assert result==[2,False,False,['local','peer']],result
+        else:
+            assert result[:3]==[2 if case in ('draft','race') else 1,True,True] and 'local' not in result[3],(case,result)
+        tab.close()
+    print('PASS disjoint native catalog retry and six atomic rejection cases')
     browser.close()
     print("PASS native queued A/B/A, revision order and bounded continuous save and isolated pooled history")

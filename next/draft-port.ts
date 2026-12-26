@@ -1,4 +1,5 @@
 import {deflateSync,inflateSync} from 'fflate'
+import {defaultIdbDraftStore,isIdbSentinel,makeIdbSentinel,utf8ByteLength,type IdbDraftStore} from './idb-drafts'
 
 // Older projects may omit kind/savedAt. Only the data envelope is required.
 export function draftData(raw:string|null,t:(en:string,it:string,zh:string)=>string){
@@ -58,27 +59,75 @@ function decode(raw:string){
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
 }
 const cache=new WeakMap<Storage,Storage>()
-export function draftPort(raw:Storage){
-  const found=cache.get(raw)
-  if(found)return found
+export type DraftPortOptions={idb?:IdbDraftStore|false,threshold?:number}
+export function draftPort(raw:Storage,opts?:DraftPortOptions){
+  const useCache=!opts
+  if(useCache){
+    const found=cache.get(raw)
+    if(found)return found
+  }
+  const idbStore=opts?.idb===false?null:(opts?.idb??defaultIdbDraftStore)
+  const rawShadow=new Map<string,string|null>()
   let last='',value=''
   function get(k:string){
     const stored=raw.getItem(k)
-    if(!k.startsWith('designerdb:v1:draft:')||!stored?.startsWith(prefix))return stored
+    if(!k.startsWith('designerdb:v1:draft:'))return stored
+    if(idbStore){
+      if(rawShadow.has(k)&&stored===rawShadow.get(k))return idbStore.getSync(k)??stored
+      if(isIdbSentinel(stored)){
+        const known=idbStore.getSentinel(k)
+        if(idbStore.hasSync(k)&&known===stored)return idbStore.getSync(k)??stored
+        // Unhydrated sentinel on boot or updated sentinel from another tab:
+        // return the sentinel raw so callers detect conflict or unreadable state
+        // instead of silently treating the draft as empty or stale-equal.
+        return stored
+      }
+      if(stored===null&&!idbStore.getSentinel(k)&&!rawShadow.has(k)&&idbStore.hasSync(k))return idbStore.getSync(k)??null
+    }
+    if(!stored?.startsWith(prefix))return stored
     if(last!==stored){
       value=decode(stored)
       last=stored
     }
     return value
   }
+  function writeViaIdb(k:string,v:string){
+    if(!idbStore)return false
+    const token=makeIdbSentinel(utf8ByteLength(v),Date.now(),true)
+    const base=raw.getItem(k)
+    rawShadow.set(k,base)
+    idbStore.setSync(k,v,()=>rawShadow.delete(k),()=>{
+      rawShadow.delete(k)
+      if(typeof dispatchEvent==='function'&&typeof CustomEvent==='function'){
+        dispatchEvent(new CustomEvent('nkdb:idb-write-failed',{detail:{key:k}}))
+      }
+    },{storage:raw,base,token})
+    last=value=''
+    return true
+  }
   function put(k:string,v:string){
     if(!k.startsWith('designerdb:v1:draft:'))return raw.setItem(k,v)
     // Refuse to overwrite a corrupt compressed slot, even after a failed load.
-    if(raw.getItem(k)?.startsWith(prefix))get(k)
+    const existing=raw.getItem(k)
+    if(existing?.startsWith(prefix)&&!(idbStore?.isOwnedSync(k)&&rawShadow.has(k)&&existing===rawShadow.get(k)))get(k)
+    const canIdb=!!idbStore&&idbStore.available()
+    const threshold=opts?.threshold??idbStore?.threshold??256*1024
+    if(canIdb&&utf8ByteLength(v)>threshold){
+      writeViaIdb(k,v)
+      return
+    }
     try{
       raw.setItem(k,v)
       last=value=''
+      rawShadow.delete(k)
+      // Never delete the backing IndexedDB entry if caller explicitly wrote an IDB sentinel
+      if(!isIdbSentinel(v)&&idbStore)idbStore.deleteSync(k,isIdbSentinel(existing)?existing!:undefined)
     }catch(error){
+      const isQuota=(error instanceof DOMException||(!!error&&typeof error==='object'&&'name' in error))&&(error as {name?:string}).name==='QuotaExceededError'
+      if(isQuota&&canIdb){
+        writeViaIdb(k,v)
+        return
+      }
       if(v.length<large||!(error instanceof DOMException)||error.name!=='QuotaExceededError')throw error
       const packed=encode(v)
       if(decode(packed)!==v)throw Error('Draft verification failed')
@@ -92,12 +141,17 @@ export function draftPort(raw:Storage){
     if(key==='getItem')return get
     if(key==='setItem')return put
     if(key==='removeItem')return (k:string)=>{
+      const prior=raw.getItem(k)
       raw.removeItem(k)
-      if(k.startsWith('designerdb:v1:draft:'))last=value=''
+      if(k.startsWith('designerdb:v1:draft:')){
+        last=value=''
+        rawShadow.delete(k)
+        if(idbStore)idbStore.deleteSync(k,prior??undefined)
+      }
     }
     const v=Reflect.get(target,key,target)
     return typeof v==='function'?v.bind(target):v
   }})
-  cache.set(raw,port)
+  if(useCache)cache.set(raw,port)
   return port
 }

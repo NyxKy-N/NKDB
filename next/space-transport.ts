@@ -1,6 +1,22 @@
 import {boundedBody} from './response-body'
 import {confirmAction} from './dialog-motion'
 import {problem} from './recovery-merge'
+import {
+  genericRestAdapter,
+  getSyncAdapter,
+  gitRepoAdapter,
+  listSyncAdapters,
+  privateServerAdapter,
+  registerSyncAdapter,
+  s3CompatibleAdapter,
+  unregisterSyncAdapter,
+  webdavAdapter,
+  type SyncAdapter,
+  type SyncCredentials,
+  type SyncGetResult,
+  type SyncPutResult,
+  type SyncTestResult
+} from './sync-adapters'
 import type {HistoryPolicy,Policy} from './recovery-policy'
 import type {Translate} from './projects'
 
@@ -130,4 +146,33 @@ export function remote(binding:Binding,access:Credentials){
     return e
   }
   return {read,publish,get,put}
+}
+
+export function remoteWithAdapter(adapterId:string,creds:SyncCredentials){
+  const adapter=getSyncAdapter(adapterId)
+  if(!adapter)throw problem(400)
+  return {
+    adapter,
+    get:(path:string,match?:string)=>adapter.get(path,creds,match),
+    put:(path:string,body:string,match?:string)=>adapter.put(path,body,creds,match),
+    remove:(path:string,match?:string)=>adapter.remove(path,creds,match),
+    test:()=>adapter.test(creds)
+  }
+}
+
+export {
+  genericRestAdapter,
+  getSyncAdapter,
+  gitRepoAdapter,
+  listSyncAdapters,
+  privateServerAdapter,
+  registerSyncAdapter,
+  s3CompatibleAdapter,
+  unregisterSyncAdapter,
+  webdavAdapter,
+  type SyncAdapter,
+  type SyncCredentials,
+  type SyncGetResult,
+  type SyncPutResult,
+  type SyncTestResult
 }

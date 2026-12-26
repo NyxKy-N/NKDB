@@ -10,15 +10,17 @@ INSPECT = """async el => {
     const size=parseFloat(style.getPropertyValue('--ws-font'))||14
     const radius=style.getPropertyValue('--nk-radius').trim()
     const height=parseFloat(style.getPropertyValue('--nk-control'))
-    if(radius!=='14px'||!height)errors.push(['tokens',radius,height])
+    if(radius!=='15px'||!height)errors.push(['tokens',radius,height])
     const popup=el.closest('dialog,.modal')
-    if(popup&&getComputedStyle(popup).borderTopLeftRadius!=='26px')errors.push(['popup radius',getComputedStyle(popup).borderTopLeftRadius])
+    if(popup&&getComputedStyle(popup).borderTopLeftRadius!=='36px')errors.push(['popup radius',getComputedStyle(popup).borderTopLeftRadius])
     if(el.scrollWidth>el.clientWidth+1)errors.push(['overflow',el.scrollWidth,el.clientWidth])
     const controls=[...el.querySelectorAll('button,select,input:not([type=checkbox],[type=range],[type=color],[type=file],[type=radio]),textarea')]
         .filter(c=>c.offsetWidth&&!c.matches('.icon-btn,.icon-x,.swatch'))
     for(const c of controls){
         const s=getComputedStyle(c)
-        if(s.borderTopLeftRadius!==radius||parseFloat(s.fontSize)!==size||c.offsetHeight<height)
+        const close=c.matches('.nk-close')
+        if(s.borderTopLeftRadius!==(close?'999px':radius)||parseFloat(s.fontSize)!==size||c.offsetHeight<height||
+           (close&&c.offsetWidth!==c.offsetHeight))
             errors.push([c.outerHTML.slice(0,100),s.borderTopLeftRadius,s.fontSize,c.offsetHeight])
     }
     for(const row of el.querySelectorAll('.ws-row')){
@@ -54,7 +56,7 @@ with sync_playwright() as pw:
             page.locator('#nk-save').wait_for()
             scales=page.evaluate('''() => ['#nk-save','#query','.ws-cards article[data-card]','.nk-export-options'].map(s=>
                 getComputedStyle(document.querySelector(s)).borderTopLeftRadius)''')
-            assert scales==['14px','14px','22px','18px'], (name,width,scales)
+            assert scales==['15px','15px','24px','24px'], (name,width,scales)
             checkmark=page.locator('input[data-pick]').first
             checkmark.focus()
             checkmark.press('Space')

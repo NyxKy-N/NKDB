@@ -2,6 +2,7 @@
 type Fields = Record<string, unknown>
 type Snapshot = {name?:string,data: Fields, database?: string}
 type Scalar = null | boolean | number | string
+type ResolveStructure = (path:string[],left:unknown,right:unknown)=>'left'|'right'
 type Choose = (path: string[], local: Scalar, remote: Scalar) => Scalar
 type Services = {
   kinds: readonly string[]
@@ -61,7 +62,7 @@ function orderedIds(base: Map<string, Fields>, local: Map<string, Fields>, remot
   return result
 }
 
-function merge(base: unknown, local: unknown, remote: unknown, choose?: Choose, path: string[] = []): unknown {
+function merge(base: unknown, local: unknown, remote: unknown, choose?: Choose, path: string[] = [], resolve?:ResolveStructure): unknown {
   if (path.length > 60) throw problem(412)
   if (same(local, remote) || same(base, remote)) return local
   if (same(base, local)) return remote
@@ -69,21 +70,51 @@ function merge(base: unknown, local: unknown, remote: unknown, choose?: Choose, 
     const result: Fields = {}
     for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
       if (['__proto__', 'constructor', 'prototype'].includes(key)) throw problem(412)
-      const value = merge(own(base, key), own(local, key), own(remote, key), choose, [...path, key])
+      const value = merge(own(base, key), own(local, key), own(remote, key), choose, [...path, key],resolve)
       if (value !== undefined) result[key] = value
     }
     return result
   }
   if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) {
+    // Lists of primitives (composite keys, columns) are atomic: their
+    // order carries meaning. Never zip the two edited lists by position.
+    if(resolve&&[base,local,remote].every(list=>list.every(scalar)))
+      return resolve(path,local,remote)==='right'?remote:local
     const b = index(base), l = index(local), r = index(remote)
+    let order:string[]
+    try{order=orderedIds(b,l,r)}
+    catch(error){
+      if(!resolve)throw error
+      const left=[...l.keys()],right=[...r.keys()]
+      const chosen=resolve([...path,'#order'],left,right)==='right'?r:l
+      const other=chosen===r?l:r
+      // Keep every ID for the subsequent three-way merge, including
+      // delete/edit conflicts. Anchor new runs to their nearest successor.
+      order=[]
+      const before=new Map<string,string[]>()
+      let pending:string[]=[]
+      for(const id of other.keys()){
+        if(!chosen.has(id))pending.push(id)
+        else if(pending.length){before.set(id,pending);pending=[]}
+      }
+      for(const id of chosen.keys()){
+        for(const extra of before.get(id)??[])order.push(extra)
+        order.push(id)
+      }
+      for(const extra of pending)order.push(extra)
+    }
     const result: unknown[] = []
-    for (const id of orderedIds(b, l, r)) {
-      const row = merge(b.get(id), l.get(id), r.get(id), choose, [...path, id])
+    for (const id of order) {
+      const row = merge(b.get(id), l.get(id), r.get(id), choose, [...path, id],resolve)
       if (row !== undefined) result.push(row)
     }
     return result
   }
   if (choose && scalar(local) && scalar(remote)) return choose(path, local, remote)
+  // Only an interactive branch review can decide an edit vs deletion
+  // or concurrent creation. Automatic recovery must still fail closed.
+  if(resolve && path.length && (local===undefined||remote===undefined||base===undefined))
+    return resolve(path,local,remote)==='right'?remote:local
   throw problem(412)
 }
 
@@ -111,8 +142,8 @@ export function createRecoveryMerge({kinds, check, digest}: Services) {
     return digest ? digest(raw) : raw
   }
 
-  function mergeProject<T extends Snapshot>(base: Snapshot, local: T, remote: Snapshot, choose?: Choose) {
-    const data = merge(base.data, local.data, remote.data, choose)
+  function mergeProject<T extends Snapshot>(base: Snapshot, local: T, remote: Snapshot, choose?: Choose, resolve?:ResolveStructure) {
+    const data = merge(base.data, local.data, remote.data, choose, [],resolve)
     const database = merge(base.database || '', local.database || '', remote.database || '', choose, ['database'])
     if (!object(data) || typeof database !== 'string') throw problem(412)
     validateLinks(data)

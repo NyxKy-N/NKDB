@@ -22,11 +22,15 @@ def new(browser,w,h,lang):
     return p
 
 def hit(p):
-    p.wait_for_function("""()=>['.app-header .brand','#wsGo'].every(s=>{
+    p.wait_for_function("""()=>['.app-header .brand','.nk-navigation summary'].every(s=>{
       const a=document.querySelector(s),b=a.getBoundingClientRect()
       return b.width&&b.height&&!a.closest('[inert]')&&a.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
     })""")
     assert not p.locator('#nk-landing,[data-landing-curtain],.nk-modal-exit,.nk-morph,#nk-select-list').count()
+
+def projects(p):
+    p.locator('.nk-navigation summary').click()
+    p.locator('.nk-navigation a[href="#/tools/projects"]').click()
 
 def stress(browser):
     p=new(browser,1440,900,'en')
@@ -41,7 +45,8 @@ def stress(browser):
         if n%3==0:
             p.locator('.nk-language summary').click()
         home=n%5==0
-        p.locator('.app-header .brand' if home else '#wsGo').click()
+        if home:p.locator('.app-header .brand').click()
+        else:projects(p)
         if home:
             p.wait_for_selector('#nk-landing')
             p.evaluate("location.hash='#/tools/projects'")
@@ -53,8 +58,7 @@ def stress(browser):
             p.wait_for_selector('.workspace-prefs')
             p.keyboard.press('Escape')
             p.evaluate("location.hash='#/about'")
-            p.wait_for_selector('.about-title')
-            p.evaluate("location.hash='#/changelog'")
+            p.wait_for_url('**/#/changelog')
             p.wait_for_selector('.release-list')
             p.evaluate("location.hash='#/tools/report'")
             p.wait_for_selector('#paperBody')
@@ -157,7 +161,7 @@ def run(browser,w,h,lang,dark,hc):
         p.wait_for_selector('body[data-route='+key+'] '+{'translater':'#trSrc','noer':'#noerCanvas','ra':'#raCanvas'}[key],state='attached')
         p.locator('.nk-navigation summary').wait_for()
         shot(key,110)
-    p.locator('#wsGo').click()
+    projects(p)
     p.wait_for_selector('#sort')
     shot('return',80)
     p.wait_for_selector('[data-shared-view]',state='detached')
@@ -168,14 +172,14 @@ def run(browser,w,h,lang,dark,hc):
     metrics+=sizes_of('#outlang,#paper,#orientation')
     shot('report')
     p.locator('.nk-project-menu summary').click()
-    p.locator('.nk-project-options a[href="#/about"]').click()
-    p.wait_for_selector('.about-title')
-    shot('about',630)
-    check_contrast('about','.about-lead,.nk-principles p,.about-card p,.about-row span','.about-actions a,.nk-tools-story a')
-    for cls in ['nk-tools-story','nk-principles','about-grid','about-table']:
-        p.locator('.'+cls).first.evaluate("el=>el.scrollIntoView({block:'center'})")
-        shot(cls,410)
-    p.locator('.about-actions a[href="#/changelog"]').click()
+    p.locator('.nk-project-options [data-device-account]').click()
+    p.wait_for_selector('.nk-providers')
+    shot('login',630)
+    check_contrast('login','.nk-account h1,.nk-account label','.nk-providers button')
+    p.locator('.nk-account nav a[href="#/tools/projects"]').click()
+    p.wait_for_selector('#sort')
+    p.locator('.nk-project-menu summary').click()
+    p.locator('.nk-project-options a[href="#/changelog"]').click()
     p.wait_for_selector('.release-list summary')
     shot('history',520)
     check_contrast('history','.release-title,.release-list li span,.release-list li b','.release-shortcuts button,.to-latest')
@@ -208,7 +212,7 @@ def run(browser,w,h,lang,dark,hc):
         }''')
     # Only the two halves of the unified toolbar pill have fully rounded ends.
     for name, _, weight, _, radius, height in metrics:
-        expected = '999px' if name in ('nk-lang-key', 'dd-menu-btn') else '14px'
+        expected = '999px' if name in ('nk-lang-key', 'dd-menu-btn') else ('16px' if w<=844 else '15px')
         assert weight == '550' and radius == expected and height >= 36, metrics
     print(w,'close',sampled,'controls',metrics,'errors',errors,flush=True)
     p.locator('.nk-project-menu summary').click()

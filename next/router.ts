@@ -4,6 +4,7 @@ declare const __NEXT__:boolean
 declare const __EXAM__:boolean
 type Route={key:string,nav:string,title:string,scripts:string[]}
 type Runtime=Window & {
+  nkDeviceModels?:unknown
   NKDB_EDITION?:string,DDB_HOMEALT?:unknown, boardTools?:unknown, nkMap?:unknown,mountChangelog?:unknown,
   DDB?:{tools?:Record<string,unknown>}
 }
@@ -18,6 +19,7 @@ export function createRouter(modules:Record<string,()=>string>){
   }
   register('home','NKDB · Database design teaching tools',__NEXT__?[]:['home-alt'])
 
+  if(__NEXT__&&!__EXAM__)for(const key of ['login','account','devices'])register(key,'NKDB · '+key,['device-account'])
   register('changelog','Changelog · NKDB',['changelog'])
   register('er','designER · Relational design',__NEXT__?['minimap','er-schema','er']:['minimap','board','er-schema','er'],true)
   register('noer','noER · Document database design',['minimap','noer'],true)
@@ -37,6 +39,7 @@ export function createRouter(modules:Record<string,()=>string>){
   function routeReady({key}:Route){
     if(key==='home')return __NEXT__||!!runtime.DDB_HOMEALT
 
+    if(__NEXT__&&!__EXAM__&&['login','account','devices'].includes(key))return !!runtime.nkDeviceModels
     if(key==='changelog')return !!runtime.mountChangelog
     if(key==='er'&&(!runtime.boardTools||!runtime.nkMap))return false
     return !!runtime.DDB?.tools?.[key]
@@ -77,6 +80,12 @@ export function createRouter(modules:Record<string,()=>string>){
     scripts.set(name,task)
     return task
   }
+  // Configured clients resume sync even when the account UI stays closed.
+  if(__NEXT__&&!__EXAM__){
+    try{
+      if(localStorage.getItem('nkdb:account-origin:1'))void load('device-account').catch(()=>undefined)
+    }catch{/* Storage unavailable. Explicit account navigation can still retry. */}
+  }
   // The landing route never needs animation dependencies. A blocked or stale
   // optional asset must not prevent a workspace from opening offline.
   const loadMotion=()=>load('motion').catch(()=>undefined)
@@ -92,7 +101,7 @@ export function createRouter(modules:Record<string,()=>string>){
     if(__NEXT__&&route.key!=='home'&&route.key!=='changelog')dependencies.push(load('next'))
     for(const name of route.scripts){
       if(roomStatic&&name==='er-schema')continue
-      if(['minimap','board','er-schema','recovery'].includes(name))dependencies.push(load(name))
+      if(['minimap','board','er-schema','recovery','device-account'].includes(name))dependencies.push(load(name))
     }
     await Promise.all(dependencies)
     for(const name of route.scripts){

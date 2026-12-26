@@ -5,12 +5,13 @@ from playwright.sync_api import sync_playwright
 
 def exercise(browser, url, lang='en', exam=False):
     p=browser.new_page(viewport={'width':1500,'height':920},service_workers='block')
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.add_init_script(f"localStorage.setItem('designerdb:v1:lang','{lang}')")
     p.set_default_timeout(18000)
     errors=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.goto(url+'#/about')
-    p.wait_for_selector('.info-page')
+    p.wait_for_function("()=>location.hash==='#/changelog' && !!window.WS?.save")
     p.evaluate("""()=>{
       const save=(k,v)=>{if(!WS.save(k,v))throw Error(k)}
       const model={name:'Impact',entities:[

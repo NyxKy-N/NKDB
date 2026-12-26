@@ -19,6 +19,8 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   fallback.textContent=`
     #erNodes .nk-diamond{--weight:1.9px;clip-path:polygon(50% 5px,97.1% 50%,50% calc(100% - 5px),2.9% 50%);background:color-mix(in srgb,var(--ink) 78%,transparent);color:var(--panel)}
     #erNodes .nk-diamond::before{content:'';position:absolute;inset:calc(1.2 * var(--weight)) calc(2 * var(--weight));clip-path:inherit;background:currentColor}
+    #erNodes .er-rel.is-identifying .nk-diamond-inner{position:absolute;inset:5px 9.5px;clip-path:polygon(50% 5px,97.1% 50%,50% calc(100% - 5px),2.9% 50%);background:inherit;color:inherit}
+    #erNodes .er-rel.is-identifying .nk-diamond-inner::before{content:'';position:absolute;inset:1.7px 3px;clip-path:inherit;background:currentColor}
     #erNodes .er-rel:hover .nk-diamond,#erNodes .er-rel.selected .nk-diamond{background:var(--accent)}
     #erNodes .er-rel.selected .nk-diamond{--weight:2.6px;color:color-mix(in srgb,var(--accent) 6%,var(--panel))}
     html:not(.hide-peers) #erNodes .er-rel.peer-selected .nk-diamond{--weight:3px;background:var(--peer-color)}
@@ -201,16 +203,29 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     const fast=host.hasAttribute('data-zooming')
     if(fast)interrupt()
     if(small&&traces.paint(c,s))schedule()
+    function paintInnerDiamond(c:CanvasRenderingContext2D,b:{x:number,y:number,w:number,h:number},p:{line:string,lw:number}){
+      const {x,y,w,h}=b
+      const rx=w*74/160,ry=h/2-6
+      const edge=Math.hypot(rx,ry)
+      if(!edge||rx<=0||ry<=0)return
+      const k=Math.max(.52,1-4.6*edge/(rx*ry))
+      const cx=x+w/2,cy=y+h/2,irx=rx*k,iry=ry*k
+      c.beginPath()
+      c.moveTo(cx,cy-iry);c.lineTo(cx+irx,cy)
+      c.lineTo(cx,cy+iry);c.lineTo(cx-irx,cy);c.closePath()
+      c.strokeStyle=p.line;c.lineWidth=Math.max(1.2,p.lw*.74);c.stroke()
+    }
     const visible:Shape[]=[],active:Shape[]=[]
     for(const shape of index.near(-x/s-340,-y/s-92,(width-x)/s,(height-y)/s)){
       const {node:n,x:a,y:b,w,h}=shape
       if(a*s+x>width||(a+w)*s+x<0||b*s+y>height||(b+h)*s+y<0)continue
       if(n.classList.length===2)visible.push(shape)
-      else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','selected','dragging','ws-selected'].includes(k)))active.push(shape)
+      else if([...n.classList].every(k=>['er-node','er-entity','er-rel','weak','is-identifying','selected','dragging','ws-selected'].includes(k)))active.push(shape)
     }
     const count=visible.length+active.length
     const batch:Item[]|undefined=profile==='fast'&&!fast&&count>=180&&count<=3500&&s*ratio<=1&&pass!==null
       &&!active.some(shape=>shape.title.isContentEditable)?[]:undefined
+    const identifyingCards:{card:Shape,style:{line:string,lw:number}}[]=[]
     // Canvas serializes font strings on read. Track the last assigned
     // value only within this pass, independent of context resets.
     let previousFont:string|undefined
@@ -242,10 +257,16 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
       if(count<=160)
         feedback.mark(shape.model.id,shape,p.r,p.line,n.classList.contains('selected'))
       const weak=n.classList.contains('weak')
-      if(batch)batch.push({card:shape,style:p,weak})
+      const identifying=rel&&n.classList.contains('is-identifying')
+      if(batch){
+        batch.push({card:shape,style:p,weak})
+        if(identifying)identifyingCards.push({card:shape,style:p})
+      }
       else{
         const delta=remaining&&offsets.get(shape.model.id)
-        paintCard(c,delta?{...shape,x:a+delta.x*remaining,y:b+delta.y*remaining}:shape,p,weak,fast,previousFont)
+        const drawShape=delta?{...shape,x:a+delta.x*remaining,y:b+delta.y*remaining}:shape
+        paintCard(c,drawShape,p,weak,fast,previousFont)
+        if(identifying)paintInnerDiamond(c,drawShape,p)
         previousFont=p.font
         if(small&&linked.has(shape.model.id)&&!n.matches('.selected,.dragging,.ws-selected')){
           c.save()
@@ -267,6 +288,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
         paintCard(c,item.card,item.style,item.weak,false,previousFont)
         previousFont=item.style.font
       }
+      for(const item of identifyingCards)paintInnerDiamond(c,item.card,item.style)
     }
     const backend=gpu?'webgl2':'canvas'
     if(sheet.dataset.nodeRenderer!==backend)sheet.dataset.nodeRenderer=backend

@@ -1,7 +1,7 @@
 import {deferPose,clearPose,mountContent} from './marker-position'
 import {size} from './dimensions'
 import {h, render, Fragment, type VNode} from 'vue'
-type Node={id:string,name:string,x:number,y:number,weak?:boolean}
+type Node={id:string,name:string,x:number,y:number,weak?:boolean,identifying?:boolean,participants?:{entityId:string,min:number,max:string}[]}
 type Translate=(en:string,it:string,zh:string)=>string
 function layer(host:HTMLElement, children:VNode[]){
   const motion=window.nkMotion
@@ -21,10 +21,39 @@ function layer(host:HTMLElement, children:VNode[]){
 }
 type NodeBounds={model:Node,x:number,y:number,w:number,h:number,rel:boolean,label:string}
 export type NodeShape=NodeBounds&{node:HTMLElement,title:HTMLElement,diamond?:HTMLElement}
-type Overlay=NodeBounds&{page?:number,key:string,name:string,weak:boolean,vnode:VNode,title?:VNode,diamond?:VNode,lazy:boolean,prepared?:boolean,shape?:NodeShape}
-function content(entity:boolean,name:string,label:string){
+type Overlay=NodeBounds&{page?:number,key:string,name:string,weak:boolean,identifying:boolean,vnode:VNode,title?:VNode,diamond?:VNode,lazy:boolean,prepared?:boolean,shape?:NodeShape}
+function identifyingRelIds(model:{entities:Node[],relationships:Node[]}){
+  const ids=new Set<string>()
+  const weakIds=new Set<string>()
+  for(const e of model.entities)if(e.weak)weakIds.add(e.id)
+  const explicitWeak=new Set<string>()
+  for(const r of model.relationships){
+    if(r.identifying===true){
+      ids.add(r.id)
+      for(const p of r.participants||[])if(weakIds.has(p.entityId))explicitWeak.add(p.entityId)
+    }
+  }
+  for(const wid of weakIds){
+    if(explicitWeak.has(wid))continue
+    let best:string|null=null
+    for(const r of model.relationships){
+      if(r.identifying===false)continue
+      const parts=r.participants||[]
+      const mine=parts.find(p=>p.entityId===wid)
+      if(!mine||mine.max!=='1')continue
+      const others=parts.filter(p=>p.entityId!==wid)
+      if(others.length!==1)continue
+      if(mine.min>=1){best=r.id;break}
+      if(!best)best=r.id
+    }
+    if(best)ids.add(best)
+  }
+  return ids
+}
+function content(entity:boolean,name:string,label:string,identifying=false){
   const title=h(entity?'span':'div',{title:name,'data-edit-name':'',class:entity?'er-entity-name':'er-rel-title'},label)
-  const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'})
+  const diamond=entity?undefined:h('span',{class:'er-diamond nk-diamond','aria-hidden':'true'},
+    identifying?[h('span',{class:'nk-diamond-inner','aria-hidden':'true'})]:undefined)
   return {title,diamond,children:diamond?[diamond,title]:[h('div',{class:'er-entity-head'},[title])]}
 }
 // Initial room mounts need a keyed anchor for every row, but only visible
@@ -34,7 +63,7 @@ function prepareEditor(item:Overlay){
   const el=item.vnode.el as HTMLElement & {nkMountContent?:()=>void}
   item.prepared=true
   el.nkMountContent=()=>{
-    const body=content(!item.rel,item.name,item.label)
+    const body=content(!item.rel,item.name,item.label,item.identifying)
     render(h(Fragment,null,body.children),el)
     item.title=body.title
     item.diamond=body.diamond
@@ -45,6 +74,7 @@ const layers=new WeakMap<HTMLElement,Overlay[]>()
 function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(s:string,n:number)=>string,targets:Map<string,HTMLElement>,defer=false){
   const initial=defer&&!layers.has(host)
   const scene:Overlay[]=[],before=layers.get(host)??[]
+  const identifyingSet=identifyingRelIds(model)
   // Keep the original page on each anchor. An insertion must not move
   // thousands of live Vue children (including the active name editor).
   const paged=initial?model.entities.length+model.relationships.length>1000:before[0]?.page!==undefined
@@ -54,7 +84,7 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
   // suffix by ID on the first mismatch, then use the same scalar guards.
   let shifted:Map<string,Overlay>|undefined
   const node=(n:Node,entity:boolean)=>{
-    const x=Math.round(n.x),y=Math.round(n.y),weak=!!n.weak
+    const x=Math.round(n.x),y=Math.round(n.y),weak=!!n.weak,identifying=!entity&&identifyingSet.has(n.id)
     let old:Overlay|undefined=before[scene.length]
     if(old&&old.key!==n.id){
       changed=true
@@ -81,7 +111,7 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
     const {w,h:height}=size(entity?'entity':'relationship',label)
     // Preserve native edit targets on remote object replacement. Compare
     // scalar snapshots since a drag mutates its model row in place.
-    if(old&&old.key===n.id&&old.name===n.name&&old.weak===weak&&old.rel!==entity&&
+    if(old&&old.key===n.id&&old.name===n.name&&old.weak===weak&&old.identifying===identifying&&old.rel!==entity&&
        old.x===x&&old.y===y&&old.w===w&&old.h===height&&old.label===label){
       old.model=n
       scene.push(old)
@@ -89,12 +119,12 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
     }
     changed=true
     const lazy=initial||!!(old?.lazy&&old.key===n.id)
-    const body=lazy?undefined:content(entity,n.name,label)
+    const body=lazy?undefined:content(entity,n.name,label,identifying)
     const vnode=h('div',{key:n.id,'data-node':n.id,'data-ntype':entity?'entity':'relationship',
-      class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel',
+      class:entity?'er-node er-entity'+(n.weak?' weak':''):'er-node er-rel'+(identifying?' is-identifying':''),
       style:initial?undefined:{transform:'translate('+x+'px,'+y+'px)',width:w+'px',height:height+'px'}
     },body?.children)
-    scene.push({page:paged?page:undefined,key:n.id,name:n.name,weak,vnode,model:n,x,y,w,h:height,rel:!entity,label,lazy,title:body?.title,diamond:body?.diamond})
+    scene.push({page:paged?page:undefined,key:n.id,name:n.name,weak,identifying,vnode,model:n,x,y,w,h:height,rel:!entity,label,lazy,title:body?.title,diamond:body?.diamond})
   }
   for(const item of model.entities)node(item,true)
   for(const item of model.relationships)node(item,false)
@@ -132,9 +162,9 @@ function er(host:HTMLElement,model:{entities:Node[],relationships:Node[]},clip:(
       get diamond(){mountContent(node);return item.diamond?.el as HTMLElement|undefined}}
   })
 }
-type Attribute={id:string,name:string,nocard?:boolean,multi?:boolean,min?:number,max?:string,derived?:unknown}
-function captions(name:string,card:string){
-  return [h('span',{class:'er-attr-name'},name),card?h('span',{class:'er-attr-card'},card):null]
+type Attribute={id:string,name:string,type?:string,nocard?:boolean,multi?:boolean,min?:number,max?:string,derived?:unknown}
+function captions(name:string,card:string,ak=false,type?:string){
+  return [h('span',{class:'er-attr-name'},[name,type?h('small',{class:'nk-data-type'},' · '+type):null]),ak?h('span',{class:'er-attr-ak','aria-hidden':'true'},'AK'):null,card?h('span',{class:'er-attr-card'},card):null]
 }
 function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer=false){
   if(defer)return h('div',{key:Symbol(a.id),class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
@@ -144,7 +174,7 @@ function attribute(a:Attribute,cls:string[],kind:string,owner:string,rootKind:st
   // on a later content change so Vue never diffs against untracked children.
   return h('div',{key:a.id,class:cls.join(' '),'data-attr-node':'','data-attr-id':a.id,
     'data-owner-kind':kind,'data-owner-id':owner,'data-nid':root,'data-nk':rootKind,'data-dir':'up'},
-    captions((a.derived?'ƒ ':'')+a.name,card))
+    captions((a.derived?'ƒ ':'')+a.name,card,cls.includes('is-ak'),a.type))
 }
 function fieldPages(host:HTMLElement,items:VNode[]){
   const pages:VNode[]=[]
@@ -153,13 +183,13 @@ function fieldPages(host:HTMLElement,items:VNode[]){
   }
   layer(host,pages)
 }
-function prepareAttribute(el:HTMLElement & {nkMountContent?:()=>void,nkDirection?:string},name:string,card:string,owner:string,kind:string){
+function prepareAttribute(el:HTMLElement & {nkMountContent?:()=>void,nkDirection?:string},name:string,card:string,owner:string,kind:string,type?:string){
   el.nkMountContent=()=>{
     el.dataset.ownerId=owner
     el.dataset.nk=kind
     el.dataset.dir=el.nkDirection||'up'
     el.nkDirection=undefined
-    render(h(Fragment,null,captions(name,card)),el)
+    render(h(Fragment,null,captions(name,card,el.classList.contains('is-ak'),type)),el)
   }
 }
 function fieldFeedback(v:VNode){
@@ -186,14 +216,16 @@ function collections(host:HTMLElement,items:Collection[],sel:{cid:string,fid?:st
     function field(f:Field,child?:Field,depth=0){
       const d=child||f
       const selected=current&&sel?.fid===f.id&&(child?child.id===sel.chid:!sel.chid)
-      const target=d.type==='ref'?(child?byId.get(d.ref||''):ref(c.id,f.id)):null
+      const isArrRef=d.type==='array'&&d.itemType==='ref'
+      const isRef=d.type==='ref'||isArrRef
+      const target=isRef?(child?byId.get(d.ref||''):ref(c.id,f.id)):null
       const type=d.type==='array'?'array<'+(d.itemType||'mixed')+'>':d.type
       rows.push(h('div',{key:d.id,style:depth>1?{paddingInlineStart:Math.min(8,depth)*12+'px'}:undefined,onVnodeMounted:fieldFeedback,class:['noer-field',child?'nested':'',selected?'f-sel':''],
         'data-col':c.id,'data-field':f.id,'data-child':child?.id||''},[
         d.required?h('span',{class:'flag',title:t('Required','Obbligatorio','必填')}):null,
         d.unique?h('span',{class:'flag uniq',title:t('Unique','Unico','唯一')}):null,
         h('span',{class:'fn'},d.name+(d.key?' 🔑':'')),
-        h('span',{class:d.type==='ref'?'ft fref':'ft'},d.type==='ref'?'→ '+(target?.name||'?'):type)
+        h('span',{class:isRef?'ft fref':'ft'},isRef?'→ '+(target?.name||'?')+(isArrRef?'[]':''):type)
       ]))
     }
     for(const f of c.fields){

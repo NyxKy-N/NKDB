@@ -7,8 +7,9 @@ with sync_playwright() as pw:
     p.set_default_timeout(10000)
     errors=[]
     p.on('pageerror',lambda e:errors.append(str(e)))
-    p.goto(os.environ['TEST_URL']+'#/about')
-    p.wait_for_selector('.info-page')
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
+    p.goto(os.environ['TEST_URL']+'#/tools/projects')
+    p.wait_for_selector('#sort')
     p.evaluate("""()=>{
       const entities=[0,1,2].map(i=>({id:'e'+i,name:'E'+i,x:300*i,y:100*i,attributes:[],fks:[]}))
       entities[0].attributes=[{id:'a',name:'address',children:[

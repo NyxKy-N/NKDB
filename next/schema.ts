@@ -1,9 +1,10 @@
 import {h,render} from 'vue'
 type Column={name:string,type:string,pk?:boolean,uniq?:boolean,nn?:boolean,fk?:{table:string,column:string}}
-type Table={name:string,sourceLabel?:string,columns:Column[],uniqueGroups?:string[][]}
+type Table={name:string,sourceLabel?:string,columns:Column[],uniqueGroups?:string[][],checks?:string[]}
 type Schema={tables:Table[],notes:string[],warnings?:string[]}
 type T=(en:string,it:string,zh:string)=>string
-function schema(host:HTMLElement,m:Schema|undefined,t:T){
+const DIALECTS=['PostgreSQL','MySQL','SQLite','MariaDB','SQL Server','Oracle'] as const
+function schema(host:HTMLElement,m:Schema|undefined,t:T,dialect='PostgreSQL'){
   const title=(label:string,count?:number)=>h('div',{class:'insp-title'},[label,count?h('span',{class:'hint'},count):null])
   const action=(act:string,label:string)=>h('button',{'data-act':act,type:'button',
     class:['btn btn--sm',act==='send-translater'?'btn--primary':''],
@@ -21,8 +22,16 @@ function schema(host:HTMLElement,m:Schema|undefined,t:T){
   const table=(item:Table)=>h('div',{class:'schema-table'},[
     h('div',{class:'schema-table-head'},[item.name,h('span',{class:'src'},item.sourceLabel||'')]),
     ...item.columns.map(column),
-    ...(item.uniqueGroups||[]).map(g=>h('div',{class:'schema-uniq-row'},'UNIQUE ('+g.join(', ')+')'))
+    ...(item.uniqueGroups||[]).map(g=>h('div',{class:'schema-uniq-row'},'UNIQUE ('+g.join(', ')+')')),
+    ...(item.checks||[]).map(chk=>h('div',{class:'schema-uniq-row'},'CHECK ('+chk+')'))
   ])
+  const dialectSelect=!__EXAM__?h('select',{
+    class:'schema-dialect-select',
+    'data-act':'schema-dialect',
+    'data-sql-feature':'export-sql',
+    'aria-label':t('SQL dialect','Dialetto SQL','SQL 方言'),
+    value:dialect
+  },DIALECTS.map(d=>h('option',{key:d,value:d,selected:d===dialect},d))):null
   render(h('div',{class:'insp'},!m?.tables.length?[
     h('div',{class:'insp-empty'},t('Add an entity with attributes.','Aggiungi un’entità con attributi.','请先添加实体和属性。'))
   ]:[
@@ -30,8 +39,10 @@ function schema(host:HTMLElement,m:Schema|undefined,t:T){
       title(t('Logical schema','Schema logico','逻辑关系模式'),m.tables.length),
       h('div',{class:'schema-actions'},[
         action('copy-schema',t('Copy schema','Copia schema','复制模式')),
+        dialectSelect,
         action('export-sql',t('Export SQL','Esporta SQL','导出 SQL')),
-        action('send-translater',t('Practice in translatER','Esercitati in translatER','去 translatER 练习'))
+        action('send-translater',t('Practice in translatER','Esercitati in translatER','去 translatER 练习')),
+        !__EXAM__?action('send-noer',t('Send to noER','Invia a noER','发送到 noER')):null
       ]),...m.tables.map(table)
     ]),
     m.warnings?.length?h('div',{class:'insp-section schema-warnings'},[

@@ -1,7 +1,17 @@
-import type {Issue,Model,Target,Translate} from './er-types'
+import {size} from './dimensions'
+import type {Field,Issue,Model,Target,Translate} from './er-types'
+import {fields as allFields} from './field-tree'
+import {SQL_RESERVED_WORDS,isSimpleSqlIdentifier} from './schema-linter'
 import {h} from 'vue'
 
-const keywords=new Set('SELECT INSERT UPDATE DELETE CREATE DROP ALTER FROM JOIN TABLE INDEX GROUP ORDER BY WHERE INTO VALUES PRIMARY KEY FOREIGN REFERENCES UNIQUE NOT NULL AND OR VIEW AS HAVING ON UNION DEFAULT LIMIT'.split(' '))
+function validBounds(min:unknown,max:unknown){
+  if(typeof min!=='number'||!Number.isSafeInteger(min)||min<0)return false
+  if(max==='N')return true
+  const raw=typeof max==='string'?max.trim():typeof max==='number'?String(max):''
+  if(!/^\d+$/.test(raw))return false
+  const n=Number(raw)
+  return Number.isSafeInteger(n)&&n>=1&&n>=min
+}
 type Rename={field:{name:string},before:string,after:string,target:Target}
 type Options={ignored:string[],save:(rules:string[])=>void,apply:()=>void,editable:()=>boolean}
 
@@ -10,6 +20,8 @@ type Options={ignored:string[],save:(rules:string[])=>void,apply:()=>void,editab
 export function review(model:Model,t:Translate,options:Options){
   const issues:Issue[]=[],renames:Rename[]=[]
   const labels={
+    geometry:t('Spacing and overlap','Spazi e sovrapposizioni','间距与重叠'),
+    structure:t('Isolation and coupling','Isolamento e accoppiamento','孤立与耦合'),
     names:t('SQL identifiers','Identificatori SQL','SQL 标识符'),
     repeated:t('Repeated relationships','Associazioni ripetute','重复关系'),
     types:t('Key types','Tipi delle chiavi','键类型')
@@ -34,35 +46,85 @@ export function review(model:Model,t:Translate,options:Options){
         renames.push({field,before,after,target:target(field)})
         issue(target(field),after+' · '+t('Trim spaces','Elimina gli spazi esterni','可移除首尾空格'),'suggestion')
       }
-      if(keywords.has(after.toUpperCase())||!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(after))
+      if(SQL_RESERVED_WORDS.has(after.toUpperCase())||!isSimpleSqlIdentifier(after))
         issue(target(field),after+' · '+t('Consider quoting this SQL identifier','Valuta di delimitare questo identificatore SQL','建议在 SQL 中为此名称加标识符引号'),'suggestion')
     }
   }
   scope(model.entities,e=>({ntype:'entity',id:e.id}))
   scope(model.relationships,r=>({ntype:'relationship',id:r.id}))
-  function fields(owner:Model['entities'][number]|Model['relationships'][number],ntype:string){
+  function checkFields(owner:Model['entities'][number]|Model['relationships'][number],ntype:string){
     const target=(a:{id:string})=>({ntype,id:owner.id,attrId:a.id})
-    scope(owner.attributes,target)
-    for(const a of owner.attributes)if(a.children?.length)scope(a.children,target)
+    const seen=new Set<Field>()
+    function walk(rows:Field[],depth:number){
+      if(depth>64||!rows.length)return
+      scope(rows,target)
+      for(const a of rows){
+        if(seen.has(a))continue
+        seen.add(a)
+        if(a.children?.length)walk(a.children,depth+1)
+      }
+    }
+    walk(owner.attributes||[],0)
   }
   for(const entity of model.entities){
-    fields(entity,'entity')
+    checkFields(entity,'entity')
     if(ignored.has('types'))continue
+    const localAttrs=allFields(entity.attributes||[])
     for(const fk of entity.fks||[]){
       const source=entities.get(fk.refEntityId)
-      const key=source?.attributes.find(a=>a.id===fk.refAttrId)
+      const key=source?allFields(source.attributes||[]).find(a=>a.id===fk.refAttrId):undefined
       if(!key?.type)continue
-      const local=entity.attributes.find(a=>a.name===key.name&&a.type)
+      const local=localAttrs.find(a=>a.name===key.name&&a.type)
       if(local&&local.type.trim().toUpperCase()!==key.type.trim().toUpperCase())
         issue({ntype:'entity',id:entity.id,attrId:local.id},local.name+' · '+
           t('Check the type against the same-named referenced key','Verifica il tipo rispetto alla chiave omonima referenziata','请核对与同名引用键的类型')+' ('+local.type+' / '+key.type+')','suggestion')
     }
   }
+  if(!ignored.has('structure')){
+    const connected=new Map<string,Set<string>>()
+    function connect(id:string,via:string){
+      if(!connected.has(id))connected.set(id,new Set())
+      connected.get(id)!.add(via)
+    }
+    for(const r of model.relationships)for(const p of r.participants)connect(p.entityId,r.id)
+    for(const i of model.isas){
+      if(i.parentId)connect(i.parentId,i.id)
+      for(const id of i.childIds)connect(id,i.id)
+    }
+    for(const e of model.entities)for(const fk of e.fks??[]){
+      connect(e.id,fk.relId||fk.id);connect(fk.refEntityId,fk.relId||fk.id)
+    }
+    for(const e of model.entities){
+      const target={ntype:'entity',id:e.id},degree=connected.get(e.id)?.size??0
+      if(!degree&&entities.size>1)issue(target,e.name+' · '+t('Isolated. Check missing links','Isolata. Verifica i collegamenti','孤立实体，检查是否遗漏关联'),'suggestion')
+      if(degree>=10||e.attributes.length>=30)issue(target,e.name+' · '+t('Review responsibilities and coupling','Verifica responsabilità e accoppiamento','建议复核职责和耦合度')+' ('+degree+' / '+e.attributes.length+')','suggestion')
+    }
+  }
+  if(!ignored.has('geometry')){
+    const nodes=[...model.entities,...model.relationships].map(n=>{
+      const ntype='participants' in n?'relationship':'entity'
+      return {...size(ntype,n.name),x:n.x,y:n.y,id:n.id,name:n.name,ntype}
+    }).sort((a,b)=>a.x-b.x)
+    const active:typeof nodes=[]
+    for(const n of nodes){
+      for(let i=active.length-1;i>=0;i--){
+        const other=active[i],dx=n.x-other.x-other.w
+        if(dx>=16){active.splice(i,1);continue}
+        const dy=Math.max(n.y-other.y-other.h,other.y-n.y-n.h)
+        if(dy>=16)continue
+        issue({ntype:n.ntype,id:n.id},n.name+' / '+other.name+' · '+(dx<0&&dy<0?
+          t('Overlap. Move apart','Sovrapposizione. Separa i nodi','节点重叠，建议分开'):
+          t('Increase gap to 16 px','Aumenta la distanza a 16 px','建议将间距增至 16 px')),'suggestion')
+        break
+      }
+      active.push(n)
+    }
+  }
   const signatures=new Set<string>()
   for(const rel of model.relationships){
-    fields(rel,'relationship')
+    checkFields(rel,'relationship')
     const target={ntype:'relationship',id:rel.id}
-    for(const p of rel.participants)if(![0,1].includes(p.min)||!['1','N'].includes(p.max))
+    for(const p of rel.participants)if(!validBounds(p.min,p.max))
       issue(target,rel.name+' · '+t('Check participation bounds','Controlla i limiti di partecipazione','请检查参与基数'),'err')
     if(ignored.has('repeated')||!rel.participants.length)continue
     const signature=JSON.stringify([rel.name.trim().toLowerCase(),rel.participants.map(p=>JSON.stringify([p.entityId,p.role,p.min,p.max])).sort()])

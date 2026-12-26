@@ -2,10 +2,10 @@ import type {VNode} from 'vue'
 
 import type {Field,Entity,Relation} from './er-types'
 export type Group=[key:string,items:HTMLElement[],ids:string[],root:string]
-type View=Pick<Field,'id'|'name'|'min'|'max'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
+type View=Pick<Field,'id'|'name'|'type'|'min'|'max'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
 declare const nkNodes:{
   attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer:boolean)=>VNode
-  prepareAttribute:(el:HTMLElement,name:string,card:string,owner:string,rootKind:string)=>void
+  prepareAttribute:(el:HTMLElement,name:string,card:string,owner:string,rootKind:string,type?:string)=>void
   fieldPages:(host:HTMLElement,items:VNode[])=>void
   layer:(host:HTMLElement,items:VNode[])=>void
 }
@@ -22,21 +22,29 @@ export function attributeLayer(host:HTMLElement){
     function visit(node:Entity|Relation,entity:boolean){
       if(!node.attributes.length)return
       const root=node.id,rootKind=entity?'entity':'relationship'
+      const isWeak=entity&&'weak' in node&&node.weak
+      const akIds=new Set<string>()
+      if(entity&&'candidateKeys' in node&&node.candidateKeys?.length){
+        for(const ck of node.candidateKeys)for(const mid of ck.members||[])akIds.add(mid)
+      }
       let keyCount:number|undefined
       function field(a:Field,kind:string,owner:string){
-        const {id,name,min,max,nocard}=a
+        const {id,name,type,min,max,nocard}=a
         const cls=['er-attr-node']
         if(a.derived)cls.push('is-derived')
         if(a.multi)cls.push('is-multi')
-        if(a.key){
+        if(isWeak&&(a.key||a.partial)){
+          cls.push('is-partial')
+        }else if(a.key){
           keyCount??=keys(rootKind,root).total+(entity&&"fks" in node?external(node).length:0)
-          cls.push(keyCount>1?'is-key-white':'weak' in node&&node.weak?'is-partial':'is-key')
+          cls.push(keyCount>1?'is-key-white':'is-key')
         }
+        if(akIds.has(a.id))cls.push('is-ak')
         if(a.children?.length)cls.push('is-composite')
         const classes=cls.join(' '),index=cursor++,old=views[index]
-        if(old&&old.id===id&&old.name===name&&old.classes===classes&&old.kind===kind&&
+        if(old&&old.id===id&&old.name===name&&old.type===type&&old.classes===classes&&old.kind===kind&&
           old.owner===owner&&old.rootKind===rootKind&&old.root===root&&old.max===max&&old.min===min&&old.nocard===nocard)return
-        views[index]={id,name,min,max,nocard,classes,kind,owner,rootKind,root,
+        views[index]={id,name,type,min,max,nocard,classes,kind,owner,rootKind,root,
           vnode:nkNodes.attribute(a,cls,kind,owner,rootKind,root,lazy)}
         dirty=true
       }
@@ -55,10 +63,10 @@ export function attributeLayer(host:HTMLElement){
     render(host,views.map(v=>v.vnode))
     const index=new Map<string,Group>(),parents:Group[]=[],children:Group[]=[]
     elements.clear()
-    for(const {kind,owner,id,root,vnode,name,nocard,min,max,classes,rootKind} of views){
+    for(const {kind,owner,id,root,vnode,name,type,nocard,min,max,classes,rootKind} of views){
       const el=vnode.el
       if(!(el instanceof HTMLElement))throw Error('Missing attribute view')
-      if(lazy)nkNodes.prepareAttribute(el,(classes.includes('is-derived')?'ƒ ':'')+name,nocard?'':'('+(max!==undefined?String(min||0)+','+max:classes.includes('is-multi')?String(min||0)+',N':'0,1')+')',owner,rootKind)
+      if(lazy)nkNodes.prepareAttribute(el,(classes.includes('is-derived')?'ƒ ':'')+name,nocard?'':'('+(max!==undefined?String(min||0)+','+max:classes.includes('is-multi')?String(min||0)+',N':'0,1')+')',owner,rootKind,type)
       elements.set(id,el)
       const key=kind+':'+owner
       let group=index.get(key)

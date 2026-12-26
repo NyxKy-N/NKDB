@@ -22,7 +22,7 @@ def check(browser,w,h,lang,mode):
     try:
         p.goto(base+'#/tools/projects')
         p.wait_for_selector('#sort')
-        p.evaluate("async()=>{window.pid=await WS.create('Test <Alpha>',{},null)}")
+        pid=p.evaluate("WS.create('Test <Alpha>',{},null)")
         p.reload()
         p.wait_for_selector('[data-do^="trash:"]',state='attached')
         p.wait_for_timeout(650)
@@ -69,7 +69,7 @@ def check(browser,w,h,lang,mode):
         assert search.get_attribute('aria-activedescendant')!=first
         p.keyboard.press('Escape')
         cmd.wait_for(state='detached')
-        trigger=p.locator('[data-do^="trash:"]').first
+        trigger=p.locator(f'[data-do="trash:{pid}"]')
         def ask():
             if not trigger.is_visible():
                 p.locator('.nk-manage').filter(has=trigger).locator('summary').click()

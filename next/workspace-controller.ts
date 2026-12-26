@@ -4,7 +4,7 @@ import {createSpaceCloud} from './space-cloud'
 import {catalogue,lockedCatalogue,owner} from './workspace-state'
 import {question,saveControls} from './save-controls'
 import {draftPort,draftData,draftRecord} from './draft-port'
-import {compareDiagram} from './compare-diagram'
+import {compareDiagram,compareProjectSnapshots} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
@@ -15,9 +15,10 @@ declare const DDB:{draft:{key:(k:string)=>string,load:(k:string)=>Draft|null,sav
  store:{save:(k:string,name:string,model:Model)=>boolean},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
  ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>void}}
 declare const DDB_BOOT:{theme:(prefs:object)=>void}
+declare const __EXAM__:boolean
 declare const WS:{focusResult:object,renameProject(pid:string,to:string):void}
 declare const window:Window & typeof globalThis & {
-  nkDisk?:Disk&{storage:Storage},WS:object,StudioExtras:unknown,deepdbDesktop?:{platform:string},
+  nkDisk?:Disk&{storage:Storage,committedDrafts?:()=>Promise<Map<string,string|null>>},WS:object,StudioExtras:unknown,deepdbDesktop?:{platform:string},
   NKStorage?:{isLinked:()=>boolean,syncMode:()=>string,saveAndUpload:()=>Promise<void>,queueVersion:(manual?:boolean)=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
 }
 /* Lightweight workspace state, loaded before the router. */
@@ -74,10 +75,15 @@ declare const window:Window & typeof globalThis & {
     'notes',
     'layout',
     'report',
+    'lintConfig',
   ];
   const original = DDB.draft.key;
   DDB.draft.key = (k) => original(k) + (id === 'local' ? '' : ':' + id);
-  const {controller,purge,restore,db,historyTx,compactHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  const {controller,purge,restore,db,historyTx,branchBase,pinHistory,compactHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check,idbHydration,flushIdbDrafts}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,rawStorage:disk?.storage??window.localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  if(!disk){
+    const w=window as Window&{nkReady?:Promise<unknown>}
+    w.nkReady=Promise.resolve(w.nkReady).then(()=>idbHydration).then(()=>{})
+  }
   const get = (k:string) => DDB.draft.load(k);
 
   // A tolerant editor load may show an empty view on a failed read. Never
@@ -140,6 +146,8 @@ declare const window:Window & typeof globalThis & {
           replace(k,after);applied.push(k)
           if(localStorage.getItem(k)!==after)throw conflictError()
         }
+        // Finish the asynchronous draft fallback before publishing a history row.
+        if(!disk)await flushIdbDrafts()
         await snapshot(label?.trim()||t('Manual save','Salvataggio manuale','手动保存'),true)
         if(disk?.needsFlush)await flushDisk()
         // An older tab can write outside Web Locks while IndexedDB commits.
@@ -155,7 +163,11 @@ declare const window:Window & typeof globalThis & {
           const {before,after}=writes.get(k)!
           if(localStorage.getItem(k)===after)replace(k,before)
         }
-        for(const [kind] of work){
+        for(const [kind,entry] of work){
+          // A staged revision remains retryable after a failed IndexedDB write.
+          // Never acknowledge another revision or bypass a changed storage base.
+          if(staged.get(kind)===entry&&failed.has(kind)&&localStorage.getItem(DDB.draft.key(kind))===entry.base)
+            failed.delete(kind)
           const raw=staged.get(kind)?.raw
           if(raw){unconfirmed.set(kind,Symbol());recovery.keep(kind,raw)}
         }
@@ -188,7 +200,9 @@ declare const window:Window & typeof globalThis & {
     if(dispatching)return dispatching
     const run=async()=>{
       const focus=document.activeElement
-      if(focus instanceof HTMLElement&&focus.matches('input,textarea,[contenteditable=true]'))focus.blur()
+      // The project filter is not an edit that needs flushing.
+      if(focus instanceof HTMLElement&&focus.matches('input,textarea,[contenteditable=true]')&&
+        !focus.matches('body[data-route=projects] .ws-shell #query'))focus.blur()
       flush()
       if(DDB.room?.active){const result=await DDB.room.saveTogether(label);return !!result&&result.saved===result.total}
       if(!await manualSave(label))return false
@@ -204,7 +218,7 @@ declare const window:Window & typeof globalThis & {
         }
       }
       if(document.body.dataset.route!=='projects'||!document.getElementById('nk-save-state'))DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
-      if(document.body.dataset.route==='projects')document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'))
+      if(document.body.dataset.route==='projects')document.querySelector('.view-tool .ws-shell>section>main')?.dispatchEvent(new Event('ws:committed'))
       return true
     }
     dispatching=run().catch(()=>{DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err');return false})
@@ -347,6 +361,8 @@ declare const window:Window & typeof globalThis & {
     if (!label && Date.now() - (lastSnapshot || 0) < interval) {
       clearTimeout(timer);
       timer = setTimeout(autoCheckpoint,interval+20 - (Date.now() - lastSnapshot));
+      if(!disk)await flushIdbDrafts()
+      if(failed.size)throw Error('Draft write failed')
       confirmWebDraft()
       return;
     }
@@ -358,6 +374,8 @@ declare const window:Window & typeof globalThis & {
     const name=current().name
     saving++
     const task=writes.then(async()=>{
+      if(!disk)await flushIdbDrafts()
+      if(failed.size)throw Error('Draft write failed')
       const bytes=await file(id+'/db')
       const obj={format:'deepDB/2',name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
       verifyCapturedDrafts()
@@ -409,6 +427,18 @@ declare const window:Window & typeof globalThis & {
       await saveLocal(t('Recovered changes','Modifiche recuperate','恢复的更改'))
       return true
     },notify:msg=>DDB.ui.toast(msg,'warn')})
+  window.addEventListener('nkdb:idb-write-failed', (e:Event) => {
+    const rawKey=(e as CustomEvent<{key?:string}>).detail?.key||''
+    const match=kinds.find(k=>DDB.draft.key(k)===rawKey)
+    if(match){
+      failed.add(match)
+      dispatchEvent(new Event('nkdb:write-failed'))
+      DDB.ui.toast(
+        t('Draft not saved. Export a copy.','Bozza non salvata. Esporta una copia.','草稿未保存，请导出副本。'),
+        'err',
+      )
+    }
+  })
   window.addEventListener('storage', e => {
     if (e.key === key + 'prefs') prefs();
     if (e.key === key + 'tabs') header();
@@ -421,7 +451,12 @@ declare const window:Window & typeof globalThis & {
   // Local drafts survive closing. A named save is a separate user checkpoint.
   const unconfirmed = new Map<string,symbol>(), failed = new Set<string>(), initialModels = new Map<string,string>();
   const flush = () => window.dispatchEvent(new Event('nkdb:flush'));
-  const content = (v:Draft|null|undefined) => JSON.stringify(v?.model || v?.tables ? {model:v.model, tables:v.tables} : v);
+  const content = (v:Draft|null|undefined) => {
+    if(!v||!('model' in v||'tables' in v))return JSON.stringify(v)
+    // Only the live camera and regenerated SQL are transient.
+    const {view,sql,...saved}=v as Draft & {view?:unknown,sql?:unknown}
+    return JSON.stringify(saved)
+  }
   // The slot and its comparison text refer to the same committed revision.
   // Never reuse a previous tab's model after conflict handling changes the slot.
   let lastComparison:{kind:string,raw:string,text:string}|undefined
@@ -458,7 +493,7 @@ declare const window:Window & typeof globalThis & {
     if (ok) {
       // The save dialog can rename the model after the last debounced draft.
       const draft = DDB.room?.guest ? null : readDraft(k);
-      if (!DDB.room?.guest && (!draft || content(draft) !== content({model:args[1]}))) {
+      if (!DDB.room?.guest && (!draft || content(draft) !== content({...draft,model:args[1]}))) {
         if (!DDB.draft.save(k, {...draft, model:args[1]})) return false;
       }
       // A named local copy is synchronous. The checkpoint remains a separate
@@ -759,7 +794,7 @@ declare const window:Window & typeof globalThis & {
     }),
     meta,
     current,
-    create,
+    create,branchBase,pinHistory,
     open,canLeave,navigate,
     file,
     pack, base64, cleanLocal,
@@ -833,6 +868,38 @@ declare const window:Window & typeof globalThis & {
     } catch(err){ DDB.ui.toast(String(err),'err'); }
   });
   if(document.querySelector("#view"))window.nkSpaces=createSpaceCloud()
+  if(!__EXAM__&&disk?.committedDrafts){
+    const read=disk.committedDrafts
+    const tools=['er','noer','translater','ra']
+    const button=document.createElement('button')
+    button.type='button'
+    button.className='btn btn--sm'
+    button.dataset.i18nSkip=''
+    let pending=false
+    const place=()=>{
+      const save=document.getElementById('nk-save')
+      if(!pending||!save||DDB.room?.active){button.remove();return}
+      button.textContent=t('Compare edits','Confronta modifiche','对比修改')
+      button.title=t('Another window changed this project','Un’altra finestra ha modificato il progetto','其他窗口已修改此项目')
+      if(button.nextElementSibling!==save)save.before(button)
+    }
+    button.onclick=async()=>{
+      button.disabled=true
+      try{
+        const rows=await read()
+        if(!button.isConnected||DDB.room?.active)return
+        const remote=Object.fromEntries(tools.map(k=>[k,draftData(rows.get(DDB.draft.key(k))??null,t)]).filter(row=>row[1]))
+        const local=Object.fromEntries(tools.map(k=>[k,checkedDraft(k)]).filter(row=>row[1]))
+        compareProjectSnapshots(remote,local,t('Saved on disk → this window','Su disco → questa finestra','磁盘版本 → 当前窗口'),t)
+      }catch{await noticeDialog(t,t('Cannot read the saved version.','Impossibile leggere la versione salvata.','无法读取已保存版本。'))}
+      finally{button.disabled=false}
+    }
+    window.addEventListener('nkdb:peer-drafts',event=>{
+      const keys=(event as CustomEvent<string[]>).detail
+      if(tools.some(k=>keys.includes(DDB.draft.key(k)))){pending=true;place()}
+    })
+    for(const name of ['nk:route-ready','ddb:lang','nkdb:room','nkdb:save-state'])window.addEventListener(name,()=>queueMicrotask(place))
+  }
   const startControls=()=>document.querySelector('#view')&&saveControls({t,save:saveAll,leave,dirty:hasUnsaved,room:()=>!!DDB.room?.active,
     busy:()=>!!(committing||dispatching||saving),linked,failed:()=>!!(failed.size||disk?.failed||unconfirmed.has('checkpoint')),
     name:()=>current().name})

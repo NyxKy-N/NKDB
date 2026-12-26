@@ -7,6 +7,7 @@ function landingPolicy(){
   config=JSON.parse(localStorage.getItem('nkdb.motion.v1'))||
     (localStorage.getItem('designerdb:v1:motion')==='off'?{mode:'off'}:{})
  }catch{}
+ if(!Array.isArray(config.disabled))config={...config,disabled:[]}
  const root=document.documentElement
  const still=systemMotion.matches||matchMedia('(forced-colors:active)').matches||['off','reduced'].includes(config.mode)||
    window.frameElement?.ownerDocument.documentElement.dataset.roomStatic==='1'
@@ -32,7 +33,13 @@ const embeddedAssets=location.pathname.endsWith('/assets/landing/index.html')
 const shotRoot='hd/'
 const appURL=hosted?parent.location.href.split('#')[0]:embeddedAssets?new URL('../../',location).href:'http://localhost:4174/'
 const languages=['en','zh','it']
-let lang=hosted?Math.max(0,languages.indexOf(host.language())):Number(localStorage.motionLang)||0,chosen=0
+function savedLanguage(){
+ try{
+  const value=localStorage.getItem('motionLang')
+  return /^[012]$/.test(value||'')?Number(value):0
+ }catch{return 0}
+}
+let lang=hosted?Math.max(0,languages.indexOf(host.language())):savedLanguage(),chosen=0
 for(const [i,anchor] of all('[data-app]').entries()){
  anchor.dataset.entryId='landing-'+i
  anchor.href=appURL+anchor.hash
@@ -122,7 +129,17 @@ function translate(){
  $('select').ariaLabel=['Language','语言','Lingua'][lang]
  $('#burger').ariaLabel=['Menu','菜单','Menu'][lang]
 }
-$('select').onchange=e=>{lang=e.target.selectedIndex;if(hosted)host.change(languages[lang]);else localStorage.motionLang=lang;translate()}
+$('select').onchange=e=>{
+ const requested=e.target.selectedIndex
+ const apply=()=>{lang=requested;translate()}
+ if(hosted){
+  host.change(languages[requested])
+  // Keep the live headline and the word masks on the old language until
+  // the outgoing fade has finished. The selection itself is immediate.
+  if(host.translate)return host.translate(apply)
+ }else try{localStorage.setItem('motionLang',String(requested))}catch{}
+ apply()
+}
 function choose(i){
  chosen=i
  all('.tool').forEach((el,k)=>{el.classList.toggle('hot',k===i);el.setAttribute('aria-pressed',k===i)})
@@ -158,7 +175,7 @@ choose(0);selectStep(0)
 // The gallery is hosted in an iframe. GitHub only allows top-level navigation.
 // Windows has two installers, so leave the edition choice on the release page.
 const releases='https://github.com/NyxKy-N/NKDB/releases/'
-const version=document.documentElement.dataset.version||'4.0.3'
+const version=document.documentElement.dataset.version||'4.5.0'
 for(const [platform,artifact] of [['Windows',''],['macOS','macOS-Universal.zip'],['Docker','docker-linux-amd64.tar.gz']]){
  const a=make('a',$('#downloads'))
  a.href=releases+(artifact?'download/v'+version+'/NKDB-'+version+'-'+artifact:'tag/v'+version)
@@ -327,8 +344,8 @@ function installLanguagePicker(select){
    if($('header').classList.contains('open'))$('#burger').click()
    caption.textContent=select.value
    panel.setAttribute('aria-label',select.ariaLabel)
-   items.forEach((row,n)=>row.setAttribute('aria-selected',lang===n))
-   highlight(lang)
+   items.forEach((row,n)=>row.setAttribute('aria-selected',select.selectedIndex===n))
+   highlight(select.selectedIndex)
    panel.hidden=false
    select.setAttribute('aria-controls',panel.id)
    select.style.opacity='0'
@@ -360,13 +377,13 @@ function installLanguagePicker(select){
  }
  function chooseLanguage(i){
   if(!expanded)return
-  if(i!==lang){
+  if(i!==select.selectedIndex){
    select.selectedIndex=i
    select.dispatchEvent(new Event('input',{bubbles:true}))
    select.dispatchEvent(new Event('change',{bubbles:true}))
    caption.textContent=select.value
    if(interactive())caption.animate([{translate:'0 4px',opacity:.25},{}],{duration:182*rate()})
-   items.forEach((row,n)=>row.setAttribute('aria-selected',lang===n))
+   items.forEach((row,n)=>row.setAttribute('aria-selected',select.selectedIndex===n))
   }
   toggle(false,true)
  }
@@ -377,7 +394,7 @@ function installLanguagePicker(select){
   toggle(!expanded)
  })
  caption.onclick=()=>toggle(false,true)
- list.onpointerleave=()=>highlight(lang)
+ list.onpointerleave=()=>highlight(select.selectedIndex)
  panel.onkeydown=e=>{
   if(!expanded)return
   if(e.key==='Escape'||e.key==='Tab'){toggle(false,true);if(e.key==='Tab')return}

@@ -23,11 +23,7 @@
     try { return accentOf(localStorage.getItem(ACCENT_KEY)).id; } catch (err) { return 'purple'; }
   }
   function faviconFor() {
-    /* white tile, black N&K — the same mark as the desktop app icon */
-    const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'>" +
-      "<rect width='512' height='512' rx='112' fill='#ffffff' stroke='#e3dfd3' stroke-width='6'/>" +
-      "<text x='256' y='330' text-anchor='middle' font-family='Arial,Helvetica,sans-serif' font-size='190' font-weight='700' letter-spacing='-8' fill='#000000'>N&amp;K</text></svg>";
-    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+    return 'assets/img/nkdb-64.png';
   }
   function applyAccent(id, originEvent) {
     const a = accentOf(id);
@@ -36,15 +32,14 @@
     el.style.setProperty('--preferred', a.hex);
     el.style.setProperty('--preferred-ink', a.ink);
     try { localStorage.setItem(ACCENT_KEY, a.id); } catch (err) { }
-    const meta = document.querySelector('meta[name="theme-color"]');
     if(originEvent)window.dispatchEvent(new Event('ddb-theme'));
     let icon = document.querySelector('link[rel="icon"]');
     if (!icon) {
       icon = document.createElement('link');
       icon.rel = 'icon';
+      icon.href = faviconFor();
       document.head.appendChild(icon);
     }
-    icon.setAttribute('href', faviconFor(a.hex));
   }
 
   /* ---------------- 设置弹窗 ---------------- */

@@ -12,6 +12,17 @@ with sync_playwright() as pw:
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' else None)
     p.add_init_script("""localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en');localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full'}))""")
+    p.add_init_script('''(()=>{
+      const animate=Element.prototype.animate
+      window.menuClips=[]
+      Element.prototype.animate=function(keys,options){
+        if(this.matches('.nk-morph,.nk-select-list') && Array.isArray(keys)){
+          const masks=keys.filter(k=>k.clipPath).map(k=>k.clipPath.split('round ').at(-1))
+          if(masks.length>1)menuClips.push(masks)
+        }
+        return animate.call(this,keys,options)
+      }
+    })()''')
     def shot(name,sel=None):
         if out:
             p.screenshot(path=Path(out)/(name+'.png'))
@@ -55,6 +66,8 @@ with sync_playwright() as pw:
     esc()
     select('#sort','sort')
     esc()
+    masks=p.evaluate('menuClips')
+    assert len(masks)>=4 and all(len(set(pair))==1 for pair in masks),masks
     select('#card-view','view')
     p.keyboard.press('End')
     p.keyboard.press('Enter')

@@ -1,3 +1,4 @@
+import {changeLocale} from './locale-motion'
 import {capture,visibleBox} from './container-motion'
 import {container,homeEntry} from './shared-view'
 
@@ -69,6 +70,10 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
   appearance.observe(root,{attributeFilter:['class']})
   Object.assign(frame,{nkLanding:{
     language:actions.language,
+    translate(apply:()=>void){
+      if(active&&frame.contentDocument)changeLocale(frame.contentDocument,apply)
+      else apply()
+    },
     change(lang:string){if(active&&['en','zh','it'].includes(lang))actions.change(lang)},
     ready(){
       ready=true;clearTimeout(timeout);syncContrast()

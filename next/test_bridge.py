@@ -33,6 +33,7 @@ with sync_playwright() as pw:
         }else throw new Error(command)
       }}
     }""")
+    page.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
     page.goto(os.environ['TEST_URL']+'#/about')
     page.wait_for_function('!!window.WS')
     page.evaluate('''async()=>{

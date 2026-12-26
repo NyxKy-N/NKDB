@@ -1,8 +1,77 @@
-import {springOpen,springClose,visibleBox} from './container-motion'
+import {springOpen,springClose,visibleBox,menuMask} from './container-motion'
 import {allows} from './surface-effect'
 import type {Translate} from './projects'
 
-export type Choice={source?:HTMLElement,label?:string,detail?:HTMLElement,trash?:boolean,browse?:boolean}
+export type Choice={source?:HTMLElement,label?:string,detail?:HTMLElement,trash?:boolean,browse?:boolean,hold?:boolean}
+
+// Hold time is a safety threshold, independent of animation preferences.
+// Commit on release inside the button so moving away can still cancel.
+function bindHold(button:HTMLButtonElement,t:Translate,signal:AbortSignal,accept:()=>void){
+  const ms=1200
+  const label=button.textContent
+  const progress=document.createElement('span'),caption=document.createElement('span')
+  progress.className='nk-hold-fill'
+  progress.ariaHidden='true'
+  const holding=t('Keep holding…','Continua a premere…','继续按住…')
+  const ready=t('Release to delete','Rilascia per eliminare','松开注销')
+  // Reserve the largest translation so pressing near an edge stays safe.
+  const sizes=[label,holding,ready].map(text=>{
+    const span=document.createElement('span')
+    span.textContent=text
+    span.ariaHidden='true'
+    span.className='nk-hold-size'
+    return span
+  })
+  caption.textContent=label
+  button.replaceChildren(progress,...sizes,caption)
+  button.classList.add('nk-hold')
+  button.setAttribute('aria-live','polite')
+  let input:string|number|undefined,timer=0,animation:Animation|undefined
+  function reset(){
+    input=undefined
+    clearTimeout(timer)
+    animation?.cancel()
+    delete button.dataset.armed
+    caption.textContent=label
+  }
+  function begin(id:string|number){
+    if(input!==undefined||signal.aborted||document.hidden)return
+    input=id
+    button.focus({preventScroll:true})
+    caption.textContent=holding
+    if(allows('dialog'))animation=window.nkMotion!.track(progress.animate(
+      [{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:ms,fill:'forwards'}))
+    timer=window.setTimeout(()=>{
+      if(input!==id)return
+      button.dataset.armed='true'
+      caption.textContent=ready
+    },ms)
+  }
+  function end(id:string|number){
+    if(input!==id)return
+    const ok=button.dataset.armed==='true'&&button.isConnected&&!document.hidden&&document.hasFocus()
+    reset()
+    if(ok)accept()
+  }
+  const inside=(e:PointerEvent)=>button.contains(document.elementFromPoint(e.clientX,e.clientY))
+  button.addEventListener('pointerdown',e=>{
+    if(e.button!==0||!e.isPrimary||input!==undefined)return
+    button.setPointerCapture(e.pointerId)
+    begin(e.pointerId)
+  },{signal})
+  button.addEventListener('pointermove',e=>{if(input===e.pointerId&&!inside(e))reset()},{signal})
+  button.addEventListener('pointerup',e=>{if(inside(e))end(e.pointerId);else reset()},{signal})
+  for(const name of ['pointercancel','lostpointercapture','blur'])button.addEventListener(name,reset,{signal})
+  button.addEventListener('contextmenu',e=>e.preventDefault(),{signal})
+  button.addEventListener('keydown',e=>{
+    if(![' ','Enter'].includes(e.key)||e.isComposing)return
+    e.preventDefault()
+    if(!e.repeat)begin(e.key)
+  },{signal})
+  button.addEventListener('keyup',e=>end(e.key),{signal})
+  window.addEventListener('blur',reset,{signal})
+  signal.addEventListener('abort',reset,{once:true})
+}
 let active:HTMLDialogElement|undefined
 let invocation:WeakRef<Event>|undefined
 // Pointer activation may not focus the button, and the handler may disable
@@ -67,8 +136,9 @@ export function confirmRemoval(t:Translate,message:string,options:Choice={}):Pro
   const dy=origin?origin.top+origin.height/2-y-h/2:6
   const insetX=origin?Math.max(0,(w-origin.width)/2):0
   const insetY=origin?Math.max(0,(h-origin.height)/2):0
-  const closed={transform:'translate('+dx+'px,'+dy+'px)',clipPath:'inset('+insetY+'px '+insetX+'px round 13px)',opacity:.28}
-  const open={transform:'none',clipPath:'inset(0px 0px round 17px)',opacity:1}
+  const mask=menuMask(d)
+  const closed={transform:'translate('+dx+'px,'+dy+'px)',clipPath:mask(insetY+'px '+insetX+'px'),opacity:.28}
+  const open={transform:'none',clipPath:mask('0px 0px'),opacity:1}
   const motion=window.nkMotion
   const move=()=>motion&&allows('dialog')
   let animation:Animation|undefined
@@ -110,7 +180,8 @@ export function confirmRemoval(t:Translate,message:string,options:Choice={}):Pro
       resolve(valid)
     }
     cancel.onclick=head.onclick=()=>finish()
-    yes.onclick=()=>finish(true)
+    if(options.hold)bindHold(yes,t,signal,()=>finish(true))
+    else yes.onclick=()=>finish(true)
     d.addEventListener('cancel',e=>{e.preventDefault();finish()},{signal})
     d.addEventListener('click',e=>{if(e.target===d)finish()},{signal})
     d.addEventListener('keydown',e=>{

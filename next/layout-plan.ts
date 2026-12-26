@@ -20,7 +20,11 @@ export function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange
     const shape=geo[id]
     const w=shape.w+Math.round(170*spacing),h=shape.h+Math.round(148*spacing)
     // Index every covered cell so collisions with large fixed shapes are included.
-    let top=y
+    // Keep smart layouts near their intended lane instead of pushing a
+    // whole column below the last pinned neighbour. Other layouts keep
+    // their explicit row order and ISA ranks.
+    let top=y,down:number|undefined
+    let upwards=false
     for(;;){
       const x0=Math.floor(x/400),x1=Math.floor((x+w)/400),y0=Math.floor(top/400),y1=Math.floor((top+h)/400)
       let bottom=top
@@ -28,11 +32,16 @@ export function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange
         for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++)
           for(const other of occupied.get(i+':'+j)||[])
             if(other.x<x+w&&x<other.x+other.w&&other.y<top+h&&top<other.y+other.h)
-              bottom=Math.max(bottom,other.y+other.h)
+              bottom=upwards?Math.min(bottom,other.y-h):Math.max(bottom,other.y+other.h)
       }
-      if(bottom>top){top=bottom;continue}
+      if(bottom!==top){
+        if(upwards&&down!==undefined&&y-bottom>=down-y)top=down
+        else {top=bottom;continue}
+      }else if(!strict&&mode==='smart'&&!upwards&&top>y){
+        down=top;upwards=true;top=y;continue
+      }
       const item={x,y:top,w,h}
-      for(let i=x0;i<=x1;i++)for(let j=y0;j<=y1;j++){
+      for(let i=x0;i<=x1;i++)for(let j=Math.floor(top/400);j<=Math.floor((top+h)/400);j++){
         const key=i+':'+j
         if(!occupied.has(key))occupied.set(key,[])
         occupied.get(key)!.push(item)

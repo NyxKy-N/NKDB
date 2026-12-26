@@ -1,3 +1,4 @@
+import {changeLocale} from './locale-motion'
 import {installSharedView,sharedView,leaveView,restoreView} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
@@ -123,17 +124,25 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
       if (checkBtn) checkBtn.disabled = !!busy;
       if (downloadBtn) downloadBtn.disabled = !!busy;
     }
+    function failed(reason?:string){
+      setBusy(false)
+      if(barEl)barEl.hidden=true
+      if(fillEl)fillEl.style.width='0%'
+      if(installBtn)installBtn.disabled=false
+      if(downloadBtn&&installBtn?.hidden)downloadBtn.hidden=false
+      setNote(reason==='updates-unavailable'?L.unavailable:L.failed+(reason||''))
+    }
     updater.info().then(function (info) {
       if (versionEl) versionEl.textContent = 'v' + ((info && info.appVersion) || '—');
       if (info && info.updatesSupported === false) {
         setNote(L.unavailable);
         if (checkBtn) checkBtn.hidden = true;
       }
-    }).catch(function () { });
+    }).catch(()=>failed());
     var off = updater.onEvent(function (ev) {
       if (!ev || !ev.type) return;
       if (ev.type === 'checking') setNote(L.checking);
-      else if (ev.type === 'none') { setBusy(false); setNote(L.latest); }
+      else if (ev.type === 'none') { setBusy(false); if(actionsEl)actionsEl.hidden=true;setNote(L.latest); }
       else if (ev.type === 'available') {
         setBusy(false);
         setNote(L.found + 'v' + ev.version);
@@ -146,14 +155,14 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
         if (fillEl) fillEl.style.width = pct.toFixed(1) + '%';
         setNote(L.downloading + ' ' + pct.toFixed(0) + '%');
       } else if (ev.type === 'downloaded') {
+        setBusy(false)
         if (barEl) barEl.hidden = true;
         if (actionsEl) actionsEl.hidden = false;
         if (downloadBtn) downloadBtn.hidden = true;
         if (installBtn) installBtn.hidden = false;
         setNote(L.ready);
       } else if (ev.type === 'error') {
-        setBusy(false);
-        setNote(L.failed + (ev.message || ''));
+        failed(ev.message)
       }
     });
     var cleanupTimer = setInterval(function () {
@@ -170,21 +179,22 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
         if (res && res.ok === false) {
           setNote(res.message === 'updates-unavailable' ? L.unavailable : L.failed + (res.message || ''));
         }
-      }).catch(function () { setBusy(false); });
+      }).catch(()=>failed());
     });
     if (downloadBtn) downloadBtn.addEventListener('click', function () {
+      setBusy(true)
       downloadBtn!.hidden = true;
       setNote(L.downloading);
       updater.download().then(function (res) {
         if (res && res.ok === false) {
-          setBusy(false);
-          setNote(L.failed + (res.message || ''));
+          failed(res.message)
         }
-      }).catch(function () { });
+      }).catch(()=>failed());
     });
     if (installBtn) installBtn.addEventListener('click', function () {
       setNote(L.restarting);
-      updater.install();
+      installBtn!.disabled=true
+      Promise.resolve().then(()=>updater.install()).catch(()=>failed())
     });
   }
 
@@ -323,10 +333,11 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if (right.querySelector('[data-nav-pill]')) return;
     right.innerHTML =
       '<div class="dd-nav-pill" data-nav-pill>' +
-      '<details class="nk-language"><summary class="nk-lang-key" data-i18n-skip aria-label="Language · Lingua · 语言">EN</summary>'+
+      '<details class="nk-language"><summary class="nk-lang-key" data-i18n-skip aria-label="EN · Language">EN</summary>'+
       '<div class="dd-lang" data-i18n-skip><button type="button" lang="en" data-set-lang="en">English</button><button type="button" lang="it" data-set-lang="it">Italiano</button><button type="button" lang="zh" data-set-lang="zh">简体中文</button></div></details>'+
       '<details class="nk-navigation"><summary class="dd-menu-btn" data-menu-trigger><span>Menu</span><i class="dd-dots"><b></b><b></b></i></summary>'+
       '<nav class="nk-nav-options"><a class="ddq" href="#/tools/projects"><span data-nav-projects data-i18n-skip>Projects</span></a>'+
+      (__EXAM__?'':'<a class="ddq" href="#/account" data-device-account data-i18n-skip>Account</a>')+
       ['designER','translatER','noER','designQT'].map((name,i)=>'<a class="ddq ddq-tool" href="#/tools/'+['er','translater','noer','ra'][i]+'"><span>'+name+'</span></a>').join('')+
       '<button type="button" class="ddq" data-hdr-settings><span>Settings</span></button><a class="ddq" href="#/changelog"><span data-nav-log data-i18n-skip>Changelog</span></a></nav></details></div>'
     const pill=right.querySelector<HTMLElement>('[data-nav-pill]')!
@@ -381,6 +392,10 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     }
   }
   function render() {
+    if(location.hash==='#/tools/tour'){
+      history.replaceState(history.state,'','#/tools/projects')
+      replayTour()
+    }
     if(/^#\/?about\/?$/.test(location.hash))history.replaceState(history.state,'','#/changelog')
     const ticket = ++revision;
     view.style.viewTransitionName = '';
@@ -418,6 +433,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if (route.key === 'home') showHome();
 
     else if (route.key === 'changelog') window.mountChangelog(view);
+    else if(!__EXAM__&&['login','account','devices'].includes(route.key)){
+      const page=document.createElement('section')
+      page.className='nk-account'
+      view.append(page)
+      window.dispatchEvent(new CustomEvent('nk:account-page',{detail:page}))
+    }
     else showTool(route);
     ensureHeaderMenu();
 
@@ -435,11 +456,15 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   function renderNow() {
     const route = parseRoute()
+    if(!__EXAM__&&(route.key==='account'||route.key==='devices')&&
+      (window as Window&{nkRedirectSignedOut?:(page:string)=>boolean}).nkRedirectSignedOut?.(route.key))return
     const noMotion=document.documentElement.dataset.motion==='off'
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
     if(prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
     const motion=window.nkMotion
     if(route.key!=='home'&&unmountLanding){unmountLanding();unmountLanding=null}
+    if(prevRouteKey==='projects'||prevRouteKey==='report')
+      view.querySelector('.view-tool')?.dispatchEvent(new Event('ws:before-detach'))
     leaveView(prevRouteKey,route.key)
     motion?.before()
     if(route.key==='home')motion?.route('home')
@@ -490,11 +515,19 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
   /* language switch (home capsule + workspace header): one shared control */
   function syncLangChips() {
+    if(!__EXAM__)for(const link of document.querySelectorAll('[data-device-account]')){
+      link.textContent=WS.t('Account','Account','账号')
+      if(/^(account|devices|login)$/.test(parseRoute().key))link.setAttribute('aria-current','page')
+      else link.removeAttribute('aria-current')
+    }
     const log=view.ownerDocument.querySelector('[data-nav-log]')
     if(log)log.textContent=WS.t('Changelog','Cronologia versioni','更新日志')
     const cur = (window.DDB_I18N && window.DDB_I18N.lang) || 'en';
     const key=document.querySelector<HTMLElement>('.nk-lang-key')
-    if(key)key.textContent=cur==='zh'?'中':cur.toUpperCase()
+    if(key){
+      key.textContent=cur==='zh'?'中':cur.toUpperCase()
+      key.setAttribute('aria-label',key.textContent+' · '+WS.t('Language','Lingua','语言'))
+    }
     Array.prototype.forEach.call(document.querySelectorAll('.dd-lang [data-set-lang]'), function (b:Element) {
       b.setAttribute('aria-pressed', b.getAttribute('data-set-lang') === cur ? 'true' : 'false');
     });
@@ -505,7 +538,8 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if (t.closest('.modal-card, .settings-panel')) return; /* settings panel owns its own buttons */
     e.preventDefault();
     e.stopPropagation();
-    if (window.DDB_I18N) window.DDB_I18N.setLang(t.getAttribute('data-set-lang')!);
+    const next=t.getAttribute('data-set-lang')!
+    changeLocale(document,()=>window.DDB_I18N?.setLang(next),window.DDB_I18N?.lang===next)
   });
   window.addEventListener('ddb:lang', () => {
     syncLangChips();

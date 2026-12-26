@@ -2,7 +2,7 @@ import {strict as assert} from 'node:assert'
 import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 
-const js=ts.transpileModule(readFileSync(new URL('./noer-schema.ts',import.meta.url),'utf8'),{
+const js=ts.transpileModule(['field-type','noer-sample','noer-schema'].map(n=>readFileSync(new URL('./'+n+'.ts',import.meta.url),'utf8').replace(/^import .*$/gm,'')).join('\n'),{
   compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}
 }).outputText
 const mod=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'))

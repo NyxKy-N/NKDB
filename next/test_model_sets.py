@@ -1,0 +1,55 @@
+"""Isolated multi-tool template and history round trip."""
+import os,json
+from playwright.sync_api import sync_playwright
+with sync_playwright() as pw:
+ b=pw.chromium.launch(channel='chrome')
+ p=b.new_page(service_workers='block',reduced_motion='reduce')
+ p.set_default_timeout(10000)
+ p.add_init_script("window.showSaveFilePicker=undefined;localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ p.goto(os.environ['TEST_URL']+'#/tools/er')
+ p.locator('[data-act=add-entity]').first.click()
+ p.locator('[data-act=add-attr-sel]').first.click()
+ p.evaluate("location.hash='#/tools/noer'")
+ p.wait_for_selector('#noerCanvas')
+ p.evaluate("location.hash='#/tools/er'")
+ p.wait_for_selector('#erCanvas')
+ p.wait_for_function("document.body.dataset.route==='er' && document.querySelector('#erCanvas').getBoundingClientRect().width>0")
+ p.evaluate("document.activeElement.blur()")
+ p.keyboard.press('Control+z')
+ p.wait_for_function("""()=>{dispatchEvent(new Event('nkdb:flush'));return WS.get('er').model.entities[0]?.attributes.length===0}""")
+ p.keyboard.press('Control+y')
+ p.wait_for_function("""()=>{dispatchEvent(new Event('nkdb:flush'));return WS.get('er').model.entities[0]?.attributes.length===1}""")
+ print('PASS designER undo/redo across editor routes')
+ p.evaluate("location.hash='#/tools/projects'")
+ p.wait_for_selector('#sort')
+ p.evaluate("""async()=>{
+  const entity=WS.get('er').model.entities[0]
+  WS.save('notes',{text:'not shared'})
+  WS.save('translater',{tables:[{id:'tab',name:'t',attrs:[],sources:[{tool:'er',id:entity.id,name:entity.name}]}]})
+  await WS.snapshot('base')
+ }""")
+ p.locator('[data-do=templates]').click()
+ box=p.locator('.nk-templates')
+ for i in [0,2,3]:box.locator('fieldset input').nth(i).uncheck()
+ box.locator('[data-template=models]').click()
+ field=p.locator('dialog[open]:not(.nk-templates) input').first
+ field.fill('Model set')
+ field.press('Enter')
+ box.locator('summary').filter(has_text='Model set').click()
+ with p.expect_download() as dl:box.locator('[data-template=export]').first.click()
+ content=json.loads(dl.value.path().read_text())
+ assert set(content['data'])=={'er','translater'},content['data'].keys()
+ assert not content.get('database') and not content.get('history')
+ assert not errors,errors
+ print('PASS translatER set includes linked ER only')
+ original=p.evaluate('WS.id')
+ box.locator('[data-template=fork]').click()
+ field.fill('Reusable subset')
+ field.press('Enter')
+ p.wait_for_function('id=>WS.id!==id',arg=original)
+ assert p.evaluate("WS.get('er').model.entities.length===1 && WS.get('translater').tables[0].name==='t' && WS.get('notes')?.text!=='not shared'")
+ assert not errors,errors
+ print('PASS create separate project directly from linked model set')
+ b.close()

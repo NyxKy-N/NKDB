@@ -36,17 +36,32 @@ with sync_playwright() as pw:
       WS.save('layout',{text:'subsequent slot'})
       const original=Storage.prototype.setItem
       const slot=DDB.draft.key('layout')
-      let refused=false
+      // A single quota error now routes drafts to IndexedDB. Fail both
+      // backends to exercise rollback, then retry with only localStorage full.
+      const put=IDBObjectStore.prototype.put
+      let refused=false,attempted=false
       try{
         Storage.prototype.setItem=function(k,v){
           if(k===slot)throw new DOMException('Full','QuotaExceededError')
           original.call(this,k,v)
         }
+        IDBObjectStore.prototype.put=function(value,key){
+          if(key===slot){attempted=true;throw new DOMException('Full','QuotaExceededError')}
+          return put.apply(this,arguments)
+        }
         await WS.saveLocal()
-      }catch{refused=true}finally{Storage.prototype.setItem=original}
+      }catch{refused=true}finally{IDBObjectStore.prototype.put=put;Storage.prototype.setItem=original}
+      if(!attempted)throw Error('missing fallback attempt')
       if(!refused||!WS.hasUnsaved()||WS.get('notes').text!=='revision 2'||localStorage.getItem(slot)||
         JSON.parse(localStorage.getItem(DDB.draft.key('notes'))).data.text!=='pending')throw Error('partial write')
-      await Promise.all([WS.saveLocal(),WS.saveLocal()])
+      try{
+        Storage.prototype.setItem=function(k,v){
+          if(k===slot)throw new DOMException('Full','QuotaExceededError')
+          original.call(this,k,v)
+        }
+        await Promise.all([WS.saveLocal(),WS.saveLocal()])
+      }finally{Storage.prototype.setItem=original}
+      if(WS.get('layout')?.text!=='subsequent slot')throw Error('fallback lost layout')
       if(WS.hasUnsaved()||(await WS.pack()).history.length!==2)throw Error('parallel retry')
       r.change('local',{auto:true})
       WS.save('notes',{text:'automatic'})
@@ -56,6 +71,12 @@ with sync_playwright() as pw:
       const p=await WS.create('Untitled',{},false,undefined,{workspaceId:first,temporary:true})
       return [p,first]
     }""")
+    # A fresh page cannot read the first tab's synchronous draft cache.
+    probe=ctx.new_page()
+    probe.goto(base+'#/tools/projects')
+    probe.wait_for_selector('#nk-save')
+    probe.wait_for_function("()=>WS.get('layout')?.text==='subsequent slot'",timeout=7000)
+    probe.close()
     page.goto(base+'?project='+result[0]+'#/tools/projects')
     page.wait_for_selector('#nk-save')
     page.evaluate("WS.save('notes',{text:'temporary'})")

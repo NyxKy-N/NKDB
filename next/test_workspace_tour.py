@@ -15,8 +15,9 @@ with sync_playwright() as pw:
         tour=page.locator('.nk-workspace-tour')
         tour.wait_for()
         assert tour.locator('h2').inner_text()==label
-        for index in range(5):
-            assert tour.locator('small').inner_text().endswith(f'{index+1} / 5')
+        for index,group in enumerate([1,1,1,2,2,3,3,3,4,4,5,5,6,6,6]):
+            page.locator(f'.nk-workspace-tour[data-step="{index+1}"]').wait_for()
+            assert tour.locator('small').inner_text().endswith(f'{group} / 6')
             assert tour.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
             box=tour.bounding_box()
             assert 0<=box['x'] and box['x']+box['width']<=width and 0<=box['y'] and box['y']+box['height']<=820
@@ -28,10 +29,19 @@ with sync_playwright() as pw:
             tour.locator('footer button:last-child').click()
         tour.wait_for(state='detached')
         assert page.evaluate("localStorage.getItem('nkdb:workspace-tour:1')==='done'")
+        page.goto(base+'#/tools/projects')
         page.reload()
         page.locator('#sort').wait_for()
         page.wait_for_timeout(800)
         assert not tour.count()
+        # A previous completion must not suppress an explicit cross-page replay.
+        page.locator('.nk-project-menu summary').click()
+        assert not page.locator('.nk-project-menu a[href="#/tools/tour"]').count()
+        page.keyboard.press('Escape')
+        page.goto(base+'#/tools/tour')
+        tour.locator('small').filter(has_text='1 / 6').wait_for()
+        page.keyboard.press('Escape')
+        tour.wait_for(state='detached')
         page.goto(base+'#/tools/settings')
         page.locator('details:has(.ws-guide)>summary').click()
         page.locator('[data-workspace-tour]').click()

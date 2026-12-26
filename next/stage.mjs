@@ -1,14 +1,21 @@
+import {createHash} from 'node:crypto'
 import {packShell} from './shell-build.mjs'
 import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync, rmdirSync} from 'node:fs'
-import {build,transformWithEsbuild} from 'vite'
+import {build,loadEnv,transformWithEsbuild} from 'vite'
 import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
 
 process.chdir(import.meta.dirname)
 const exam = process.argv.includes('--exam')
+const env=loadEnv('production',process.cwd(),'VITE_SUPABASE_')
+const clientUrl=env.VITE_SUPABASE_URL
+const clientKey=env.VITE_SUPABASE_PUBLISHABLE_KEY
+if(!exam&&((clientUrl||clientKey)&&(!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(clientUrl)||!/^sb_publishable_[\w-]+$/.test(clientKey))))throw Error('Invalid public Supabase configuration')
 const destination = exam ? 'dist-exam' : 'dist'
 const compile = (entry,plugins=[],editor=false) => build({
-  plugins,
+  plugins:[...plugins,{name:'public-auth-config',transform(code,id){
+    if(!exam&&clientUrl&&id.endsWith('/device-sync/public-config.js'))return 'export const endpoint='+JSON.stringify(clientUrl)+',publishable='+JSON.stringify(clientKey)
+  }}],
   publicDir:false,
   define:{__NEXT__:'true',__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
   build:{rollupOptions:editor?{external:["vue"],output:{globals:{vue:"nkVue"}}}:{},write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
@@ -18,6 +25,15 @@ const stage=mkdtempSync('.nk-stage-')
 const out=stage+'/ready'
 try {
   await prepare()
+  // Even same-version rebuilds get independent offline caches. Include
+  // the worker itself and all staged resources, in deterministic order.
+  const revision=createHash('sha256')
+  for(const name of readdirSync(out,{recursive:true}).sort()){
+    const file=out+'/'+name
+    if(lstatSync(file).isFile())revision.update(name.replaceAll('\\','/')).update(readFileSync(file))
+  }
+  const worker=out+'/sw.js'
+  writeFileSync(worker,readFileSync(worker,'utf8').replace('BUILD_REVISION',revision.digest('hex').slice(0,16)))
   if(!existsSync(destination))renameSync(out,destination)
   else await install(out,destination)
 } finally {
@@ -78,18 +94,22 @@ async function prepare(){
   // needs its shared UI fonts, but not the old gallery, scripts or screenshots.
   cpSync('../assets',out+'/assets',{recursive:true,filter:path=>
     !/\/assets\/(?:js\/home-alt\.js|css\/home-alt\.css|img\/shots)$/.test(path.replaceAll('\\','/'))})
-  for (const name of ['webmanifest.json','sw.js','README.md','LICENSE.md','THIRD_PARTY_NOTICES.txt'])cpSync('../'+name,out+'/'+name)
+  for (const name of ['favicon.ico','webmanifest.json','sw.js','README.md','LICENSE.md','THIRD_PARTY_NOTICES.txt'])cpSync('../'+name,out+'/'+name)
   const fonts=readFileSync('../assets/css/home-alt.css','utf8').match(/@font-face\s*\{[^}]*\}/g)
   if(!fonts?.length)throw Error('Missing shared UI fonts')
   writeFileSync(out+'/assets/css/fonts.css',fonts.join('\n')+'\nbody[data-route="home"] .app-header{display:none!important}')
   writeFileSync(out+'/sw.js',readFileSync('../sw.js','utf8').replace("'./assets/css/info.css',","'./assets/css/info.css','./assets/css/bundle.css',"))
   writeFileSync(out+'/index.html',readFileSync('../index.html','utf8').replace('assets/css/home-alt.css','assets/css/fonts.css'))
   const landing=out+'/assets/landing'
-  for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css','language.css','glass.css'])
+  for(const name of ['main.js','gallery.js','covers.js','gallery-worker.js','lens.js','style.css','responsive.css','polish.css','tokens.css','language.css','glass.css'])
     cpSync('../preview-motion/'+name,landing+'/'+name)
   for(const name of ['gsap/dist/gsap.min.js','gsap/dist/ScrollTrigger.min.js','lenis/dist/lenis.min.js','lenis/LICENSE'])
     cpSync('node_modules/'+name,landing+'/vendor/'+name)
+  // A separate URL prevents cached legacy wordmarks from replacing the square mark.
+  cpSync('../assets/img/nkdb-64.png',landing+'/nkdb-12b.png')
   const html=readFileSync('../preview-motion/index.html','utf8')
+    .replace('class="nk-brand-mark" src="../assets/img/nkdb-64.png"','class="nk-brand-mark" src="nkdb-12b.png"')
+    .replaceAll('../assets/img/nkdb-64.png','../img/nkdb-64.png')
     .replace('href=fonts.css','href=../css/fonts.css')
     .replaceAll('src=node_modules/','src=vendor/')
   cpSync('../preview-motion/hd',landing+'/hd',{recursive:true})
@@ -98,10 +118,35 @@ async function prepare(){
   writeFileSync(out+'/assets/js/version.js',`self.DEEPDB_VERSION = '${version}'; self.NKDB_NEXT=true;\n`)
   if(existsSync('geometry/relax.wasm'))cpSync('geometry/relax.wasm',out+'/assets/js/relax.wasm')
   cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
+  if(!exam){
+    for(const file of ['sql-wasm.js','sql-wasm.wasm'])cpSync('node_modules/sql.js/dist/'+file,out+'/assets/js/'+file)
+    cpSync('node_modules/sql.js/LICENSE',out+'/assets/js/sql-wasm.js.LEGAL.txt')
+    cpSync('sqlite-lab-worker.js',out+'/assets/js/sqlite-lab-worker.js')
+  }
   const editors=['er','translater','ra','noer']
   if (exam) stripExam(out,new Set([...editors,'studio','workspace','live','app','core']))
-  await Promise.all([...editors,"edge-worker","layout-worker",...(exam?[]:["fd-worker"]),"json-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
-    const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',[],true)
+  const computeWorkerPlugin=(isExam)=>({
+    name:'nk-compute-worker-env',
+    enforce:'pre',
+    resolveId(id){
+      const norm=id.replaceAll('\\','/')
+      if(norm==='vue')return '\0cw-vue'
+      if(/(?:^|\/)dialog-motion(?:\.ts)?$/.test(norm))return '\0cw-dialog'
+      if(isExam&&/(?:^|\/)(?:tr-import|ddl-parser)(?:\.ts)?$/.test(norm))return '\0cw-exam-tr'
+      if(isExam&&/(?:^|\/)er-schema(?:\.ts)?$/.test(norm))return '\0cw-exam-er'
+      return null
+    },
+    load(id){
+      if(id==='\0cw-vue')return 'export const h=()=>{},ref=v=>({value:v}),render=()=>{},defineComponent=x=>x;'
+      if(id==='\0cw-dialog')return 'export const showDialog=()=>{},closeDialog=()=>{};'
+      if(id==='\0cw-exam-tr')return 'export function parseDDL(){throw new Error("Disabled in Exam edition")}'
+      if(id==='\0cw-exam-er')return 'export function buildSchema(){throw new Error("Disabled in Exam edition")}'
+      return null
+    }
+  })
+  await Promise.all([...editors,"aurora-worker","edge-worker","layout-worker",...(exam?[]:["fd-worker"]),"json-worker","compute-worker","recovery","motion","changelog","live","app","site-update","core","i18n",...(exam?[]:["er-schema"])].map(async name=>{
+    const isComputeWorker=name==='compute-worker'
+    const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',isComputeWorker?[computeWorkerPlugin(exam)]:[],!isComputeWorker)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
   // Compress only the built styles. Keep the approved landing stylesheet and
@@ -129,23 +174,53 @@ async function prepare(){
     const path=out+'/assets/js/'+name+'.js'
     const prefix=name==='workspace'?';if(window.isTauri){'+disk[0].output[0].code+'}\n':''
     const failed=name==='workspace'?"document.getElementById('view').textContent='Cannot open local projects. Original data preserved. / Impossibile aprire i progetti. Dati originali conservati. / 本机项目无法打开，原数据已保留。'":''
-    const runtime=name==='workspace'?services[0].output[0].code:readFileSync(path,'utf8')
+    let runtime=name==='workspace'?services[0].output[0].code:readFileSync(path,'utf8')
+    if(name==='workspace'&&!exam){
+      const [[device],[web],[qr]]=await Promise.all(['device-integration.js','device-web.js','device-qr.js'].map(entry=>compile(entry)))
+      const mobile=out+'/companion'
+      mkdirSync(mobile)
+      const sdk='node_modules/@supabase/supabase-js/dist/umd/supabase.js'
+      cpSync(sdk,mobile+'/supabase.js')
+      cpSync(sdk,out+'/assets/js/supabase.js')
+      for(const path of [out+'/assets/js',mobile])cpSync('device-sync/auth-return.js',path+'/auth-return.js')
+      const qrCode=qr.output[0].code
+      const notices=['Supabase JS',readFileSync('node_modules/@supabase/supabase-js/LICENSE','utf8'),'qrcode-generator 2.0.4',
+        readFileSync('node_modules/vue/LICENSE','utf8').replace(/^Copyright.*$/m,'Copyright (c) 2009 Kazuhiko Arase'),
+        'jsQR 1.4.0',readFileSync('node_modules/jsqr/LICENSE','utf8')].join('\n')
+      const legal=out+'/THIRD_PARTY_NOTICES.txt'
+      writeFileSync(legal,readFileSync(legal,'utf8')+'\n'+notices)
+      writeFileSync(mobile+'/NOTICES.txt',notices)
+      writeFileSync(out+'/assets/js/device-qr.js',qrCode)
+      writeFileSync(mobile+'/device-qr.js',qrCode)
+      writeFileSync(mobile+'/app.js',web.output[0].code)
+      cpSync('device-web.html',mobile+'/index.html')
+      const index=out+'/index.html'
+      writeFileSync(index,readFileSync(index,'utf8').replace('<head>','<head><meta name="referrer" content="no-referrer"><script src="assets/js/auth-return.js"></script>'))
+      writeFileSync(mobile+'/device.css',fonts.join('\n')+'\n'+['../preview-motion/tokens.css','corners.css','aurora.css','device.css'].map(f=>readFileSync(f,'utf8')).join('\n'))
+      cpSync('src-tauri/icons/icon.png',mobile+'/icon.png')
+      writeFileSync(mobile+'/app.webmanifest',JSON.stringify({name:'NKDB Companion',short_name:'NKDB Sync',display:'standalone',scope:'./',start_url:'./',background_color:'#f6f6fa',theme_color:'#6541bb',icons:[{src:'icon.png',sizes:'512x512',type:'image/png'}]}))
+      const digest=createHash('sha256')
+      for(const file of readdirSync(mobile).sort())digest.update(readFileSync(mobile+'/'+file))
+      writeFileSync(mobile+'/sw.js',readFileSync('device-web-worker.js','utf8').replace('BUILD_HASH',digest.digest('hex').slice(0,16)))
+      writeFileSync(out+'/sw.js',readFileSync(out+'/sw.js','utf8').replace("'./assets/css/bundle.css',","'./assets/css/bundle.css','./assets/js/auth-return.js','./assets/js/device-qr.js','./assets/js/device-account.js',"))
+      writeFileSync(out+'/assets/js/device-account.js',device.output[0].code)
+    }
     writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+runtime+'\n});\n')
   }
   const [preload]=await compile('room-preload.ts')
   const boot=out+'/assets/js/boot.js'
   writeFileSync(boot,readFileSync(out+'/assets/js/network.js','utf8')+';\n'+preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
   const theme=out+'/assets/css/theme.css'
-  const mergedTheme=[theme,landing+'/language.css','controls.css',landing+'/glass.css'].map(f=>readFileSync(f,'utf8')).join('\n')
+  const mergedTheme=[theme,landing+'/tokens.css',landing+'/language.css','corners.css','controls.css','aurora.css',landing+'/glass.css'].map(f=>readFileSync(f,'utf8')).join('\n')
   const minTheme=await transformWithEsbuild(mergedTheme,theme,{loader:'css',minifyWhitespace:true,legalComments:'inline'})
   if(minTheme.warnings.length)throw Error('CSS transform failed: '+theme)
   writeFileSync(theme,minTheme.code)
   const bundleCss=['style','editorial-ui','studio','theme'].map(n=>readFileSync(out+'/assets/css/'+n+'.css','utf8')).join('\n')
-  writeFileSync(out+'/assets/css/bundle.css',bundleCss)
+  writeFileSync(out+'/assets/css/bundle.css',bundleCss+(exam?'':'\n'+readFileSync('device.css','utf8')))
   await packShell(out)
   const index=out+'/index.html'
   const indexHtml=readFileSync(index,'utf8')
-    .replace("['sync.min','er-schema','er','peerjs.min']","['next','minimap','er','sync.min','peerjs.min']")
+    .replace(/\['sync\.min',(?:'er-schema',)?'er','peerjs\.min'\]/,"['next','minimap','er','sync.min','peerjs.min']")
     .replace('<script src="assets/js/network.js"></script>\r\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
     .replace('<script src="assets/js/network.js"></script>\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
     .replace(/<link rel="stylesheet" href="assets\/css\/style\.css">[\s\S]*?<link rel="stylesheet" href="assets\/css\/theme\.css">/,'<link rel="stylesheet" href="assets/css/bundle.css"><link rel="stylesheet" href="assets/css/fonts.css">')

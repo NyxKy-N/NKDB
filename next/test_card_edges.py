@@ -29,7 +29,7 @@ with sync_playwright() as pw:
     observe_edges(page)
     page.set_default_timeout(12000)
     page.goto(os.environ["TEST_URL"]+'#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-page h1')
     page.evaluate("""()=>{
       const collections=['A','B'].map((name,i)=>({name,id:name,x:i*450,y:140,fields:[]}))
       collections[0].fields=collections.map(c=>({name:'to'+c.id,id:'f'+c.id,type:'ref',ref:c.id}))

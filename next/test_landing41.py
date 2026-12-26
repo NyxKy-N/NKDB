@@ -16,14 +16,33 @@ with sync_playwright() as pw:
         page.locator('#nk-welcome footer button:last-child').click()
         page.locator('#nk-welcome').wait_for(state='detached')
         assert len(page.frames)==2
+        logo=landing.locator('header .logo')
+        sizes=logo.evaluate('''async e=>{
+          const img=e.querySelector('.nk-brand-mark')
+          await img.decode()
+          await e.ownerDocument.fonts.ready
+          return [img.naturalWidth,img.clientWidth,img.clientHeight,e.offsetHeight,e.closest('header').offsetHeight]
+        }''')
+        assert sizes[:3]==([64,26,26] if w>760 else [64,0,0]),sizes
+        assert sizes[3]<=32 and sizes[4]<=60,sizes
         landing.locator('select').select_option(index=2)
         assert page.evaluate('DDB_I18N.lang')=='it'
-        f=page.frames[1]
+        landing.locator('#portal').wait_for(state='attached')
+        f=page.locator('#nk-landing').element_handle().content_frame()
         f.evaluate('go("#get",true)')
         f.evaluate('lenis.scrollTo(portal,{immediate:true,offset:-innerHeight*.8})')
         page.locator('#sort').wait_for()
         assert not page.locator('#nk-welcome').count()
         assert len(page.frames)==2
+        logo=landing.locator('header .logo')
+        sizes=logo.evaluate('''async e=>{
+          const img=e.querySelector('.nk-brand-mark')
+          await img.decode()
+          await e.ownerDocument.fonts.ready
+          return [img.naturalWidth,img.clientWidth,img.clientHeight,e.offsetHeight,e.closest('header').offsetHeight]
+        }''')
+        assert sizes[:3]==([64,26,26] if w>760 else [64,0,0]),sizes
+        assert sizes[3]<=32 and sizes[4]<=60,sizes
         f.wait_for_function('loaded')
         brand=landing.locator('.end')
         before=brand.evaluate('el=>getComputedStyle(el).color')

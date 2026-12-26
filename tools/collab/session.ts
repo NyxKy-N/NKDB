@@ -11,6 +11,7 @@ import mqtt from 'mqtt';
 import {partitionReader,read,snapshotEditor,initialSnapshot} from './model-read.ts';
 
 import {patch} from './model-patch.ts';
+import {CollabAuditLedger,type AuditTranslate,type CollabAuditJson,type HostImportDecision,type HostImportProposal,type RegionOwnership} from './audit.ts';
 
 import type {PeerLink,PeerNode} from './peer-types';
 import type {Cursor,Entry,Room,Runtime,Workspace,Model} from '../../next/room-types';
@@ -22,7 +23,16 @@ type Shape=Model & Parameters<typeof sample>[0] & {isas?:unknown[]};
 type UI=Parameters<Runtime['startCollab']>[0];
 declare const window:Window & typeof globalThis & {
   deepMQTT:typeof mqtt, WS:Workspace,
-  startCollab(ui:UI,invite?:string):Promise<Room & {occupied(id:string):boolean}>
+  startCollab(ui:UI,invite?:string):Promise<Room & {
+    occupied(id:string):boolean
+    auditSummary(t?:AuditTranslate):{markdown:string,json:CollabAuditJson}
+    claimRegion(tool:string,targetId:string,ttlMs?:number):{ok:boolean,owner:RegionOwnership}
+    releaseRegion(tool:string,targetId:string):boolean
+    regionOwner(tool:string,targetId:string):RegionOwnership|null
+    setImportApprover(fn:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null):void
+    requireHostImportApproval(enabled:boolean):void
+    requestImportApproval(proposal:HostImportProposal):Promise<HostImportDecision>
+  }>
 };
 type Timer=ReturnType<typeof setTimeout>;
 type Field={id:string,ref?:string,children?:Field[],pk?:boolean,fk?:boolean,_ord?:number};
@@ -68,6 +78,104 @@ window.startCollab = async function (ui, invite) {
     'encrypt',
     'decrypt',
   ]);
+  const identityKey = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign', 'verify'],
+  );
+  const myPublicJwk = await crypto.subtle.exportKey('jwk', identityKey.publicKey);
+  const peerKeys = new Map<string, CryptoKey>();
+  const peerKeyImports = new Map<string, Promise<CryptoKey | null>>();
+  const peerPublicJwks = new Map<string, JsonWebKey>();
+  const peerControlSeq = new Map<string, number>();
+  let controlSeq = 0;
+  let controlSendChain: Promise<void> = Promise.resolve();
+
+  function rememberPeerKey(peerId: string, pubJwk: unknown) {
+    if (peerKeys.has(peerId) || peerKeyImports.has(peerId)) return;
+    if (!pubJwk || typeof pubJwk !== 'object') return;
+    const jwk = pubJwk as JsonWebKey;
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') return;
+    peerPublicJwks.set(peerId, jwk);
+    const task = crypto.subtle
+      .importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+      .then((imported) => {
+        if (!stopped && !peerKeys.has(peerId)) peerKeys.set(peerId, imported);
+        return imported;
+      })
+      .catch(() => null)
+      .finally(() => {
+        peerKeyImports.delete(peerId);
+      });
+    peerKeyImports.set(peerId, task);
+  }
+
+  function queueControl(kind: number, payload: unknown, deliver: (pkt: Uint8Array) => void) {
+    controlSendChain = controlSendChain
+      .catch(() => {})
+      .then(async () => {
+        if (stopped) return;
+        const pkt = await signControl(kind, payload);
+        if (!stopped) deliver(pkt);
+      });
+  }
+
+  async function signControl(kind: number, payload: unknown): Promise<Uint8Array> {
+    const seq = ++controlSeq;
+    const msg = JSON.stringify([kind, me, seq, payload]);
+    const sigBuf = await crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      identityKey.privateKey,
+      enc.encode(msg),
+    );
+    const sig = Array.from(new Uint8Array(sigBuf), (b) => b.toString(16).padStart(2, '0')).join('');
+    return pack(kind, enc.encode(JSON.stringify({ seq, payload, sig })));
+  }
+
+  async function verifyControl(
+    senderId: string,
+    kind: number,
+    body: Uint8Array,
+  ): Promise<{ ok: true; payload: unknown } | { ok: false }> {
+    let pub = peerKeys.get(senderId);
+    if (!pub && peerKeyImports.has(senderId)) {
+      pub = (await peerKeyImports.get(senderId)) || undefined;
+    }
+    if (!pub) return { ok: false };
+    try {
+      const parsed = JSON.parse(decoder.decode(body)) as {
+        seq?: unknown;
+        payload?: unknown;
+        sig?: unknown;
+      };
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof parsed.seq !== 'number' ||
+        !Number.isSafeInteger(parsed.seq) ||
+        parsed.seq <= (peerControlSeq.get(senderId) || 0) ||
+        typeof parsed.sig !== 'string' ||
+        !/^[a-f0-9]{128}$/.test(parsed.sig)
+      ) {
+        return { ok: false };
+      }
+      const sigBytes = new Uint8Array(64);
+      for (let i = 0; i < 64; i++) sigBytes[i] = parseInt(parsed.sig.slice(i * 2, i * 2 + 2), 16);
+      const msg = JSON.stringify([kind, senderId, parsed.seq, parsed.payload]);
+      const validSig = await crypto.subtle.verify(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        pub,
+        sigBytes,
+        enc.encode(msg),
+      );
+      if (!validSig) return { ok: false };
+      if (parsed.seq <= (peerControlSeq.get(senderId) || 0)) return { ok: false };
+      peerControlSeq.set(senderId, parsed.seq);
+      return { ok: true, payload: parsed.payload };
+    } catch {
+      return { ok: false };
+    }
+  }
   const incoming = assembly();
   // MQTT.js browser transport accepts Uint8Array as a binary payload.
   function publishBytes(topic:string,packet:Bytes) {
@@ -374,7 +482,28 @@ window.startCollab = async function (ui, invite) {
   }
   // A room revision contains only the four models. Never embed the log in itself.
   const log = doc.getMap<{raw:string,author:string,label:string,at:number}>('versions-v1');
+  const collabMeta = doc.getMap<unknown>('collab-meta-v1');
+  const collabRegions = doc.getMap<{ownerPeerId:string,ownerName:string,tool:string,targetId:string,claimedAt:number,expiresAt:number}>('collab-regions-v1');
   const events:Entry[] = [], admins = new Set<string>();
+  const audit = new CollabAuditLedger();
+  collabRegions.observe((event) => {
+    for (const [rKey, change] of event.changes.keys) {
+      const idx = rKey.indexOf(':');
+      if (idx <= 0) continue;
+      const tool = rKey.slice(0, idx), targetId = rKey.slice(idx + 1);
+      if (change.action === 'delete') {
+        audit.releaseRegion(me, tool, targetId, true);
+      } else {
+        const entry = collabRegions.get(rKey);
+        if (entry && entry.ownerPeerId !== me && entry.expiresAt > Date.now()) {
+          audit.claimRegion(entry.ownerPeerId, entry.tool, entry.targetId, entry.ownerName, Math.max(1000, entry.expiresAt - Date.now()));
+        }
+      }
+    }
+  });
+  let importApprover:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null = null;
+  let hostImportGate = false;
+  const isHostImportGateActive = () => hostImportGate || collabMeta.get('hostImportGate') === true;
   function currentModels(reset=false) {
     return Object.fromEntries([['er',read(model,0,reset)],...[...channels].map(([k,map])=>[k,read(map,0,reset)])]);
   }
@@ -427,6 +556,17 @@ window.startCollab = async function (ui, invite) {
         if(erRevision!==expected)throw Error('ER changed');
       }
       guard();
+      if(leader!==me && (isHostImportGateActive() || importApprover)){
+        const decision=await audit.requestHostImportApproval({
+          proposerPeerId:me,
+          proposerName:nick(),
+          tool:'er',
+          label,
+          objectCount:Array.isArray(target.entities)?target.entities.length:0,
+          isHost:false
+        },importApprover);
+        if(!decision.approved)throw Error('Host approval required');
+      }
       window.WS.check(target);
       if(!Array.isArray(target.entities)||!Array.isArray(target.relationships)||!Array.isArray(target.isas))
         throw Error('Invalid ER');
@@ -468,6 +608,7 @@ window.startCollab = async function (ui, invite) {
       undo.stopCapturing();
       doc.transact(()=>patch(model,before,target,true),'local');
       undo.stopCapturing();
+      audit.recordChange(me,nick(),'er','import',label||'ER import');
       render();
       flush();
       // This write is already visible to peers. Report a disk failure
@@ -524,6 +665,7 @@ window.startCollab = async function (ui, invite) {
       const rows=map.get(String(path[0])); const node=rows instanceof Y.Map ? rows.get(String(path[1] || fields[0])) : null;
       const what=[({translater:'translatER',noer:'noER',ra:'designQT'} as Record<string,string>)[tool]||tool, String(node?.get?.('name') || path[1] || ''), (path.length%2 ? path.at(-1) : fields[0] || path.at(-1))].filter(Boolean).join(' · ').slice(0,120);
       const at=Date.now();
+      audit.recordChange(valid(origin)?origin:me,author,tool==='designER'?'er':tool,'edit',what);
       if(events[0]?.author===author && events[0].what===what && at-events[0].at<1200) events[0].at=at;
       else events.unshift({at,author,what});
       events.length=Math.min(100,events.length);
@@ -532,23 +674,24 @@ window.startCollab = async function (ui, invite) {
   function grant(id: string, enabled: boolean){
     if(leader!==me || !members.has(id))return;
     if(enabled) admins.add(id); else admins.delete(id);
-    broadcast(pack(17,enc.encode(JSON.stringify([...admins]))));
+    queueControl(17, [...admins], (pkt) => broadcast(pkt));
   }
   // A preferred host is ephemeral. After they leave, normal succession resumes.
   let nominee:string|null = null;
   function transfer(id: string) {
     if (leader !== me || !members.has(id)) return;
-    broadcast(pack(9, enc.encode(id)));
+    queueControl(9, id, (pkt) => broadcast(pkt));
     nominee = id;
     status();
   }
   function remove(id: string) {
     if(leader && leader!==me && admins.has(me) && id!==leader && !admins.has(id)){
-      send(leader,pack(18,enc.encode(id)));
+      const targetLeader = leader;
+      queueControl(18, id, (pkt) => send(targetLeader, pkt));
       return;
     }
     if (leader !== me || !members.has(id)) return;
-    broadcast(pack(10, enc.encode(id)));
+    queueControl(10, id, (pkt) => broadcast(pkt));
     departed.add(id);
     setTimeout(() => forget(id), 250);
   }
@@ -1128,6 +1271,7 @@ window.startCollab = async function (ui, invite) {
           id === me ? nick() : names.get(id),
           id === me ? document.body.dataset.route : members.get(id)?.tool,
           id === me ? revision() : members.get(id)?.stamp,
+          id === me ? myPublicJwk : peerPublicJwks.get(id),
         ]),
       ),
     );
@@ -1168,6 +1312,12 @@ window.startCollab = async function (ui, invite) {
       for(const request of inflightNames.values())if(request.owner===id)request.finish(null);
     }
     regionReaders.delete(id);
+    audit.releasePeerRegions(id);
+    const staleRegions: string[] = [];
+    collabRegions.forEach((v, k) => { if (v?.ownerPeerId === id) staleRegions.push(k); });
+    if (staleRegions.length) {
+      doc.transact(() => { for (const k of staleRegions) collabRegions.delete(k); }, 'local');
+    }
     partition.release(id);
     incoming.release(id);
     inFlight.delete(id);
@@ -1590,18 +1740,24 @@ window.startCollab = async function (ui, invite) {
       return;
     }
     if (kind === 17) {
-      if(id!==leader || body.length>2500) return;
-      const list=JSON.parse(decoder.decode(body));
-      if(Array.isArray(list) && list.length<=64 && list.every(x=>typeof x==='string' && (x===me || valid(x)))){
-        admins.clear();
-        list.forEach(x=>admins.add(x));
-      }
+      if(id!==leader || body.length>4096) return;
+      void verifyControl(id, 17, body).then((res) => {
+        if (!res.ok || stopped || id !== leader) return;
+        const list = res.payload;
+        if(Array.isArray(list) && list.length<=64 && list.every(x=>typeof x==='string' && (x===me || valid(x)))){
+          admins.clear();
+          list.forEach(x=>admins.add(x));
+        }
+      });
       return;
     }
     if(kind===18){
-      if(body.length!==32 || leader!==me || !admins.has(id))return;
-      const target=decoder.decode(body);
-      if(valid(target) && !admins.has(target)) remove(target);
+      if(body.length>1024 || leader!==me || !admins.has(id))return;
+      void verifyControl(id, 18, body).then((res) => {
+        if (!res.ok || stopped || leader !== me || !admins.has(id)) return;
+        const target = res.payload;
+        if(typeof target==='string' && valid(target) && !admins.has(target)) remove(target);
+      });
       return;
     }
     if (kind >= 13 && kind <= 16) return saveMessage(id, kind, body);
@@ -1628,15 +1784,19 @@ window.startCollab = async function (ui, invite) {
     }else if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(kind) || (kind >= 4 && body.length > 2048)) return;
     if (kind === 9 || kind === 10) {
       if (id !== leader) return;
-      const target = decoder.decode(body);
-      if (kind === 9) {
-        if (target === me || members.has(target)) nominee = target;
-        status();
-      } else if (target === me) ui.removed();
-      else if (valid(target)) {
-        departed.add(target);
-        forget(target);
-      }
+      void verifyControl(id, kind, body).then((res) => {
+        if (!res.ok || stopped || id !== leader) return;
+        const target = res.payload;
+        if (typeof target !== 'string') return;
+        if (kind === 9) {
+          if (target === me || members.has(target)) nominee = target;
+          status();
+        } else if (target === me) ui.removed();
+        else if (valid(target)) {
+          departed.add(target);
+          forget(target);
+        }
+      });
       return;
     }
     if (kind === 6) {
@@ -1686,23 +1846,32 @@ window.startCollab = async function (ui, invite) {
     const first = !peers.has(id);
     peers.set(id, Date.now());
     if (kind === PRESENT) {
-      const [who, order, serial, name, tool, remoteStamp] = JSON.parse(decoder.decode(body));
+      const [who, order, serial, name, tool, remoteStamp, pubJwk] = JSON.parse(decoder.decode(body));
+      const previous = members.get(who);
       if (
         !valid(who) ||
+        who === me ||
         departed.has(who) ||
         !Number.isSafeInteger(order) ||
         order < 1 ||
         order > 10000000 ||
         (!members.has(who) && members.size >= 64) ||
         !Number.isSafeInteger(serial) ||
-        serial <= (members.get(who)?.serial || 0)
+        serial <= (previous?.serial || 0) ||
+        // Prevent serial poisoning (e.g. MAX_SAFE_INTEGER) and leader/rank spoofing
+        (previous?.serial && serial > previous.serial + 10000) ||
+        (previous && order < previous.rank) ||
+        (!previous && order === 1 && (host || (!!leader && leader !== me && members.get(leader)?.rank === 1))) ||
+        (who !== id && (who === leader || !members.has(id)))
       )
         return;
+      if (pubJwk && (who === id || members.has(id))) {
+        rememberPeerKey(who, pubJwk);
+      }
       highestRank = Math.max(highestRank, order);
       if (typeof name === 'string') names.set(who, name.slice(0, 28));
       // A seed may arrive before the first presence. Its provisional
       // rank is enough for election, but must not suppress a direct dial.
-      const previous = members.get(who);
       const fresh = !previous?.serial;
       if (previous?.tool && previous.tool !== tool) {
         const queued = cursorInbox.get(who);
@@ -2165,6 +2334,51 @@ window.startCollab = async function (ui, invite) {
   return {
     lease,
     occupied,
+    auditSummary:(t?:AuditTranslate)=>({markdown:audit.formatAuditMarkdown(t),json:audit.exportAuditJson()}),
+    claimRegion:(tool:string,targetId:string,ttlMs=30000)=>{
+      const rKey=`${tool}:${targetId}`;
+      const now=Date.now();
+      const existing=collabRegions.get(rKey);
+      const ownerActive=existing&&(existing.ownerPeerId===me||members.has(existing.ownerPeerId));
+      if(existing && ownerActive && existing.expiresAt>now && existing.ownerPeerId!==me){
+        return {ok:false,owner:{ownerPeerId:existing.ownerPeerId,ownerName:existing.ownerName,tool:existing.tool,targetId:existing.targetId,claimedAt:existing.claimedAt,expiresAt:existing.expiresAt}};
+      }
+      const res=audit.claimRegion(me,tool,targetId,nick(),ttlMs);
+      if(res.ok){
+        doc.transact(()=>{
+          collabRegions.set(rKey,{ownerPeerId:me,ownerName:nick(),tool,targetId,claimedAt:res.owner.claimedAt,expiresAt:res.owner.expiresAt});
+        },'local');
+      }
+      return res;
+    },
+    releaseRegion:(tool:string,targetId:string)=>{
+      const rKey=`${tool}:${targetId}`;
+      const existing=collabRegions.get(rKey);
+      if(existing && existing.ownerPeerId!==me && leader!==me)return false;
+      const localOk=audit.releaseRegion(me,tool,targetId,leader===me);
+      if(existing){
+        doc.transact(()=>{collabRegions.delete(rKey);},'local');
+        return true;
+      }
+      return localOk;
+    },
+    regionOwner:(tool:string,targetId:string)=>{
+      const rKey=`${tool}:${targetId}`;
+      const existing=collabRegions.get(rKey);
+      const ownerActive=existing&&(existing.ownerPeerId===me||members.has(existing.ownerPeerId));
+      if(existing && ownerActive && existing.expiresAt>Date.now()){
+        return {ownerPeerId:existing.ownerPeerId,ownerName:existing.ownerName,tool:existing.tool,targetId:existing.targetId,claimedAt:existing.claimedAt,expiresAt:existing.expiresAt};
+      }
+      return audit.ownerOf(tool,targetId);
+    },
+    setImportApprover:(fn:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null)=>{importApprover=fn;},
+    requireHostImportApproval:(enabled:boolean)=>{
+      hostImportGate=!!enabled;
+      if(leader===me){
+        doc.transact(()=>{collabMeta.set('hostImportGate',hostImportGate);},'local');
+      }
+    },
+    requestImportApproval:(proposal:HostImportProposal)=>audit.requestHostImportApproval(proposal,importApprover),
     link: link.href,
     saveTogether, versions, versionData, restoreVersion, grant, replaceER,
     get erRevision(){return erRevision;},

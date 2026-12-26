@@ -21,6 +21,11 @@
 !next/*.json
 !next/*.mjs
 !next/welcome.html
+!favicon.ico
+!next/*.js
+!next/device-web.html
+!next/device-sync/**
+!next/src-tauri/icons/icon.png
 !next/layouts/**
 !next/geometry/relax.wasm
 !desktop/package*.json

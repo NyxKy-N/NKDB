@@ -31,6 +31,7 @@ function stripImports(code) {
     'er-derivation.ts',
     'er-extraction.ts',
     'er-range.ts',
+    'er-isa-analysis.ts',
     'er-schema.ts',
     'inspect-er.ts',
     'er-surface.ts',
@@ -50,7 +51,7 @@ function stripImports(code) {
     }).join('\n')
     assert.fail('TypeScript diagnostics in owned files:\n' + formatted)
   }
-  console.log('PASS TypeScript strict check on all 10 owned files')
+  console.log('PASS TypeScript strict check on all 11 owned files')
 }
 
 /* ------------------------------------------------------------------ */
@@ -59,7 +60,7 @@ function stripImports(code) {
 const fieldTreeJs = transpile('field-tree')
 const identJs = stripImports(transpile('er-identifiers'))
 const derivJs = stripImports(transpile('er-derivation'))
-const schemaJs = stripImports(transpile('er-schema'))
+const schemaJs = transpile('field-type').replace(/export\s+/g,'') + stripImports(transpile('er-isa-analysis')).replace(/export\s+/g,'') + stripImports(transpile('er-schema'))
 const extractJs = stripImports(transpile('er-extraction'))
 const modelsJs = stripImports(transpile('models'))
 const historyJs = transpile('editor-history')

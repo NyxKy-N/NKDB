@@ -4,7 +4,7 @@ import {showDialog,closeDialog} from './dialog-motion'
 import {readJson} from './json-reader'
 import {onBeforeUpdate,onUpdated,defineComponent,h,ref,render,shallowRef} from 'vue'
 import type {Translate} from './projects'
-type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
+export type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
 type Entry={id:string,group:string,name:string,project:Archive}
 type Context={t:Translate,create:(name:string,project:Archive)=>Promise<string>,dl:(name:string,value:unknown)=>void,
   fail:(e:unknown)=>void,pick:(accept:string,fn:(f:File)=>unknown)=>void}
@@ -72,6 +72,28 @@ export async function diagramTemplates(t:Translate){
     }catch{return []}
   })
 }
+const tools:Record<string,string>={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
+export function copyModelSet(snapshot:Archive,keys:string[],t:Translate){
+  const included=new Set(keys)
+  // Keep source models for provenance and domain references. Never copy
+  // unrelated project notes, database bytes or historical revisions.
+  const visit=(v:unknown)=>{
+    if(!v||typeof v!=='object')return
+    const record=v as Record<string,unknown>
+    if(record.domainId)included.add('er')
+    if(Array.isArray(record.sources))for(const source of record.sources){
+      if(source&&Object.hasOwn(tools,source.tool))included.add(source.tool)
+    }
+    for(const value of Object.values(record))visit(value)
+  }
+  const data:Archive['data']={}
+  for(const key of included){
+    const model=snapshot.data[key]
+    if(model){data[key]=model;visit(model)}
+  }
+  if(!Object.keys(data).length)throw Error(t('Select a model with content','Seleziona un modello con contenuto','请选择有内容的模型'))
+  return clean({name:snapshot.name,format:snapshot.format,data})
+}
 export async function templates({t,create,fail,dl,pick}:Context){
   const dialog=document.createElement('dialog')
   dialog.className='ws-dialog nk-templates'
@@ -83,6 +105,11 @@ export async function templates({t,create,fail,dl,pick}:Context){
   const built=catalog(t)
   const fav=ref(WS.json<string[]>('favoriteTemplates',[]))
   const search=ref(''),category=ref(''),stars=ref(false),busy=ref(false)
+  const selected=ref(Object.keys(tools))
+  const modelSet=(archive:Archive,keys:string[])=>copyModelSet(archive,keys,t)
+  async function saveModels(){
+    await store(modelSet(await WS.syncSnapshot(),selected.value))
+  }
   const label=t('Template name','Nome modello','模板名称')
   const button=(text:string,fn:(target:HTMLElement)=>unknown,action:string)=>h('button',{type:'button',class:'btn','data-template':action,
     'aria-label':action==='star'?t('Favorite','Preferito','收藏'):undefined,'aria-pressed':action==='star'?text==='★':undefined,
@@ -101,7 +128,7 @@ export async function templates({t,create,fail,dl,pick}:Context){
     return ()=>{
     const rows=[...saved.value.map(v=>({...v,group:mine})),...built].filter(v=>
       (!stars.value||fav.value.includes(v.id))&&(!category.value||category.value===v.group)&&
-      [v.name,...(v.project.data.er?.model?.entities||[]).map(e=>e.name)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
+      [v.name,...Object.keys(v.project.data).map(k=>tools[k]||k),...(v.project.data.er?.model?.entities||[]).map(e=>e.name)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
     const find=t('Search templates','Cerca modelli','搜索模板')
     const all=t('All categories','Tutte le categorie','全部分类')
     return h('section',[
@@ -121,6 +148,20 @@ export async function templates({t,create,fail,dl,pick}:Context){
           try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(await readJson(f,2))}catch(e){fail(e)}
         }),'import')
       ]),
+      h('fieldset',{class:'ws-row','data-model-selection':''},[
+        h('legend',t('Reusable models and linked sources','Modelli riutilizzabili e origini collegate','可复用模型及其关联来源')),
+        ...Object.entries(tools).map(([k,title])=>h('label',{key:k},[
+          h('input',{type:'checkbox',checked:selected.value.includes(k),onChange:(e:Event)=>{
+            selected.value=(e.target as HTMLInputElement).checked?[...selected.value,k]:selected.value.filter(x=>x!==k)
+          }}),title
+        ])),
+        button(t('Save selected models','Salva modelli selezionati','保存选中模型'),saveModels,'models'),
+        button(t('Create project from selection','Crea progetto dalla selezione','用所选模型创建项目'),async target=>{
+          const project=modelSet(await WS.syncSnapshot(),selected.value)
+          const name=(await WS.ask(t('Project name','Nome progetto','项目名'),project.name,false,target.getBoundingClientRect()))?.trim()
+          if(name&&await create(name,project))closeDialog(dialog)
+        },'fork')
+      ]),
       h('div',{class:'nk-template-grid'},rows.map(v=>h('article',{key:v.id,'data-template-id':v.id},[
         h('details',{class:'ws-fold'},[
         h('summary',{onKeydown:(event:KeyboardEvent)=>{
@@ -130,7 +171,7 @@ export async function templates({t,create,fail,dl,pick}:Context){
           details.open=true
           details.querySelector<HTMLButtonElement>('[data-template=create]')?.click()
         }},[
-          h('strong',v.name),h('small',[h('b',v.group),' · '+(v.project.data.er?.model?.entities?.length||0)+' '+t('entities','entità','实体')]),
+          h('strong',v.name),h('small',[h('b',v.group),...Object.keys(v.project.data).filter(k=>tools[k]).map(k=>' · '+tools[k])]),
           h('span',{class:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,4).map(e=>h('span',e.name)))
         ]),
         h('p',Object.keys(v.project.data).join(' · ')),

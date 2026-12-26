@@ -1,7 +1,9 @@
+import {windowValues} from './query-window'
+import {estimatePlan,equivalentByRules,explain} from './query-plan'
+import {fromSql,toSql} from './query-bridge'
 import {formatAlgebra,parseAlgebra} from './algebra-text'
 import {column,predicate} from './algebra-predicate'
 import {beforeTree} from './tool-feedback'
-import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
 import {cardView} from './card-view'
 import {editorLifetime} from './editor-lifetime'
@@ -10,10 +12,12 @@ import {bindCards} from './card-pointer'
 import {validation,expression} from './editor-feedback'
 import {render} from 'vue'
 import {algebraTour} from './algebra-tour'
-import {inferSchema,list as parseList,parseProjectionItem,parseSortSpecs,renameRule,suggestEquivalences,traceColumnLineage,type ColumnLineage,type Expression} from './algebra-engine'
-declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
+import {optimizeAlgebra,evaluate,compileArithmetic,inferSchema,list as parseList,parseAggregate,parseProjectionItem,parseSortSpecs,renameRule,suggestEquivalences,traceColumnLineage,type ColumnLineage,type Expression} from './algebra-engine'
+import {bindEditorKeys} from './keymap'
+import {openAnnotationsDialog,openViewsDialog,normalizeAnnotations,normalizeSavedViews,type ToolAnnotation,type ToolViewBookmark} from './tool-annotations'
 import {cardEdges,type CardPath} from './card-edges'
 import {editorPending,editorHistory} from './editor-pending'
+import {exportRaSvg,svgToPngBlob,downloadBlob} from './vector-export'
 export {}
 declare const __EXAM__:boolean
 type XY={x:number,y:number}
@@ -21,11 +25,11 @@ type View=XY&{s:number}
 type Table={id:string,name:string,attrs:{id:string,name:string,_type?:string,pk?:boolean,fk?:boolean}[]}
 type Source={tool:'translater',id:string,name:string,type?:string,pk?:boolean,fk?:boolean}
 type Expr=Omit<Expression,'children'>&{sources?:Source[],children:Expr[],ox:number,oy:number,bx?:number,by?:number,x?:number,y?:number}
-type Model={name:string,root:Expr,version:number}
+type Model={name:string,root:Expr,version:number,annotations?:ToolAnnotation[],savedViews?:ToolViewBookmark[]}
 type Snapshot={model:Model,view:View}
 type State=Snapshot&{sel:string|null,tab:string}
 type Kinds=Record<string,{sym:string,label:string,arity:number,ph?:string,prop?:string,rel?:boolean}>
-type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
+type History={resume?(key:string,normalize?:(model:unknown)=>unknown):void,canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
 type Issue={level:string,msg:string,target?:string}
 type Branch={n:Expr,ox:number,oy:number}
 type Surface={view():void,destroy():void}
@@ -33,7 +37,7 @@ type Adapter={
  root:HTMLElement,cancelDrag(id:string):void,view():View,follow(view:View):void,read():Model,
  snapshot():Snapshot,write(value:Model):void,restore(value:Snapshot):void,busy():boolean
 }
-declare const WS:{t:(en:string,it:string,zh:string)=>string,beginModel(k:string,m:Model):void}
+declare const WS:{id:string,t:(en:string,it:string,zh:string)=>string,beginModel(k:string,m:Model):void}
 declare const DDB:{
  registerTool:(k:string,tool:{title:string,mount:(root:HTMLElement)=>()=>void})=>void
  util:{uid(k:string):string,esc(s:string):string,fmtAgo(t:number):string,clamp(n:number,a:number,b:number):number,
@@ -91,6 +95,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
 
   /* ---------------- 操作符定义 ---------------- */
   const KINDS:Kinds = {
+    ...(__EXAM__?{}:{fixpoint:{sym:'μ',label:'递归',arity:1,prop:'map',ph:'seq(n);ALL'},unit:{sym:'ι',label:'单位关系',arity:0}}),
     relation: { sym: '▤', label: '关系', arity: 0, rel: true },
     select: { sym: 'σ', label: '选择', arity: 1, prop: 'pred', ph: 'age > 20' },
     project: { sym: 'π', label: '投影', arity: 1, prop: 'cols', ph: 'name, dept' },
@@ -118,6 +123,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     relation: ['Relation','Relazione','关系'],
     select: ['Select','Selezione','选择'],
     project: ['Project','Proiezione','投影'],
+    fixpoint:['Fixed point','Punto fisso','递归不动点'],unit:['Unit','Unità','单位关系'],
     rename: ['Rename','Rinomina','重命名'],
     join: ['Join','Join','连接'],
     njoin: ['Natural join','Join naturale','自然连接'],
@@ -203,40 +209,17 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(__EXAM__)return null;
     const s = schemaOf(n);
     if (!s) return null;
-    return s.map(function (x) { return x.name; });
+    const counts = new Map<string,number>();
+    for (const c of s) counts.set(c.name, (counts.get(c.name) || 0) + 1);
+    return s.map(function (x) {
+      return x.src && (counts.get(x.name) || 0) > 1 ? x.src + '.' + x.name : x.name;
+    });
   }
 
-  /* 关系代数表达式文本 */
-  function exprOf(n:Expr,depth=0,unnamed='未命名表'):string {
+  /* 关系代数表达式文本：与 formatAlgebra(..., 'unicode') 保持单一事实来源 */
+  function exprOf(n:Expr,unnamed='未命名表'):string {
       if(__EXAM__)return '';
-    depth = depth || 0;
-    if (!n || n.kind === 'slot' || depth > 40) return '?';
-    const c = n.children || [];
-    const sub = function (i:number) { return exprOf(c[i], depth + 1,unnamed); };
-    const optCond = (sym:string) => n.cond?.trim() ? sym + '_{' + n.cond.trim() + '}' : sym;
-    switch (n.kind) {
-      case 'relation': return (n.name || unnamed);
-      case 'select': return 'σ_{' + (n.pred || '?') + '}(' + sub(0) + ')';
-      case 'project': return 'π_{' + (n.cols || '?') + '}(' + sub(0) + ')';
-      case 'rename': return 'ρ_{' + (n.map || '?') + '}(' + sub(0) + ')';
-      case 'join': return '(' + sub(0) + ' ⋈_{' + (n.cond || '?') + '} ' + sub(1) + ')';
-      case 'njoin': return '(' + sub(0) + ' ⋈ ' + sub(1) + ')';
-      case 'ljoin': return '(' + sub(0) + ' ' + optCond('⟕') + ' ' + sub(1) + ')';
-      case 'rjoin': return '(' + sub(0) + ' ' + optCond('⟖') + ' ' + sub(1) + ')';
-      case 'fjoin': return '(' + sub(0) + ' ' + optCond('⟗') + ' ' + sub(1) + ')';
-      case 'lsemi': return '(' + sub(0) + ' ' + optCond('⋉') + ' ' + sub(1) + ')';
-      case 'rsemi': return '(' + sub(0) + ' ' + optCond('⋊') + ' ' + sub(1) + ')';
-      case 'anti': return '(' + sub(0) + ' ' + optCond('▷') + ' ' + sub(1) + ')';
-      case 'product': return '(' + sub(0) + ' × ' + sub(1) + ')';
-      case 'union': return '(' + sub(0) + ' ∪ ' + sub(1) + ')';
-      case 'intersect': return '(' + sub(0) + ' ∩ ' + sub(1) + ')';
-      case 'diff': return '(' + sub(0) + ' − ' + sub(1) + ')';
-      case 'group': return 'γ_{' + (n.groupBy ? n.groupBy+'; ' : '') + (n.aggs || '?') + '}(' + sub(0) + ')';
-      case 'division': return '(' + sub(0) + ' ÷ ' + sub(1) + ')';
-      case 'sort': return 'τ_{' + (n.cols || '?') + '}(' + sub(0) + ')';
-      case 'distinct': return 'δ(' + sub(0) + ')';
-      default: return '?';
-    }
+    return formatAlgebra(n,'unicode',unnamed);
   }
 
   /* ---------------- mount ---------------- */
@@ -288,6 +271,42 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
     }
 
     const viewRefs=nkLayout(root,'ra',true);
+    let exportSvgBtn:HTMLButtonElement|undefined,exportPngBtn:HTMLButtonElement|undefined,commentsBtn:HTMLButtonElement|undefined,viewsBtn:HTMLButtonElement|undefined
+    {
+      const filePop=root.querySelector('.dd-file-pop')
+      if(filePop&&!filePop.querySelector('[data-act="comments"]')){
+        commentsBtn=document.createElement('button')
+        commentsBtn.type='button'
+        commentsBtn.className='btn btn--sm'
+        commentsBtn.dataset.act='comments'
+        commentsBtn.dataset.i18nSkip=''
+        commentsBtn.textContent=WS.t('Comments','Commenti','评论')
+        viewsBtn=document.createElement('button')
+        viewsBtn.type='button'
+        viewsBtn.className='btn btn--sm'
+        viewsBtn.dataset.act='saved-views'
+        viewsBtn.dataset.i18nSkip=''
+        viewsBtn.textContent=WS.t('Saved views','Viste salvate','保存视角')
+        filePop.append(commentsBtn,viewsBtn)
+      }
+      const jsonBtn=filePop?.querySelector('[data-act="export-json"]')
+      if(filePop&&!filePop.querySelector('[data-act="export-svg"]')){
+        exportSvgBtn=document.createElement('button')
+        exportSvgBtn.type='button'
+        exportSvgBtn.className='btn btn--sm'
+        exportSvgBtn.dataset.act='export-svg'
+        exportSvgBtn.dataset.i18nSkip=''
+        exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
+        exportPngBtn=document.createElement('button')
+        exportPngBtn.type='button'
+        exportPngBtn.className='btn btn--sm'
+        exportPngBtn.dataset.act='export-png'
+        exportPngBtn.dataset.i18nSkip=''
+        exportPngBtn.textContent=WS.t('Export PNG','Esporta PNG','导出 PNG')
+        if(jsonBtn)jsonBtn.after(exportSvgBtn,exportPngBtn)
+        else filePop.append(exportSvgBtn,exportPngBtn)
+      }
+    }
     let syncExtLabels:(()=>void)|undefined
     if(!__EXAM__){
       const extDetails=document.createElement('details')
@@ -337,6 +356,14 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
           const name=WS.t(item.en,item.it,item.zh)
           item.b.title=item.sym+' '+name
           item.txt.textContent=' '+name
+        }
+        const legend=root.querySelector<HTMLElement>('.canvas-legend')
+        if(legend){
+          legend.textContent=WS.t(
+            'σ Select · π Project · ρ Rename · ⋈ Join/Natural · ⟕⟖⟗ Outer · ⋉⋊ Semi · ▷ Anti · × Product · ∪∩− Set · γ Agg · ÷ Div · τ Sort · δ Distinct',
+            'σ Selezione · π Proiezione · ρ Rinomina · ⋈ Join/Naturale · ⟕⟖⟗ Esterni · ⋉⋊ Semi · ▷ Anti · × Prodotto · ∪∩− Insiemi · γ Agg · ÷ Div · τ Ordina · δ Distinti',
+            'σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接/自然 · ⟕⟖⟗ 外连接 · ⋉⋊ 半连接 · ▷ 反连接 · × 积 · ∪∩− 集合 · γ 聚合 · ÷ 除 · τ 排序 · δ 去重'
+          )
         }
         if(catalog.open)populate()
       }
@@ -498,7 +525,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         out.push({ t: n.pred ? 'σ.cond = ' + n.pred : 'σ.cond = ？', dim: !n.pred });
       } else if (n.kind === 'project') {
         out.push({ t: n.cols ? 'π.cols = ' + n.cols : 'π.cols = ？', dim: !n.cols });
-      } else if (n.kind === 'rename') {
+      } else if (n.kind === 'fixpoint'){out.push({t:n.map,dim:false})} else if (n.kind === 'rename') {
         out.push({ t: n.map ? 'ρ.map = ' + n.map : 'ρ.map = ？', dim: !n.map });
       } else if (n.kind === 'join') {
         out.push({ t: n.cond ? '⋈.cond = ' + n.cond : '⋈.cond = ？', dim: !n.cond });
@@ -602,6 +629,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         if (n.kind === 'relation') label = n.name || WS.t('(Unnamed)','(Senza nome)','（未命名）');
         else if (n.kind === 'select') label = n.pred || '…';
         else if (n.kind === 'project') label = n.cols || '…';
+        else if (n.kind === 'fixpoint') label=n.map;
         else if (n.kind === 'rename') label = n.map || '…';
         else if (n.kind === 'join') label = n.cond || '…';
         else if (n.kind === 'njoin') label = WS.t('Natural','Naturale','自然连接');
@@ -625,7 +653,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         const selected=state.sel ? findNode(state.model.root,state.sel):null;
         const defs=localizedKinds();
         if(__EXAM__)return nkInspector.ra(host,selected?.node,defs);
-        nkInspector.ra(host,selected?.node,defs, selected?undefined:exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表')),selected?schemaNames(selected.node):undefined);
+        nkInspector.ra(host,selected?.node,defs, selected?undefined:exprOf(state.model.root,WS.t('Unnamed base table','Tabella di base senza nome','未命名表')),selected?schemaNames(selected.node):undefined);
         const node=selected?.node
         if(node&&['ljoin','rjoin','fjoin','lsemi','rsemi','anti','sort'].includes(node.kind)){
           const def=defs[node.kind]
@@ -659,17 +687,27 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
           }
         }
         // Make output column chips interactive for column lineage tracing.
-        for(const chip of host.querySelectorAll<HTMLElement>('.ra-cols span')){
-          const col=chip.textContent?.trim()||''
-          if(!col||col==='…')continue
+        const selectedSchema=node?schemaOf(node):null
+        const rootSchema=schemaOf(state.model.root)
+        const rootCounts=new Map<string,number>()
+        for(const c of rootSchema||[])rootCounts.set(c.name,(rootCounts.get(c.name)||0)+1)
+        const chips=host.querySelectorAll<HTMLElement>('.ra-cols span')
+        chips.forEach((chip,i)=>{
+          const displayCol=chip.textContent?.trim()||''
+          if(!displayCol||displayCol==='…')return
+          const meta=selectedSchema?.[i]
+          const qualified=meta?.src?meta.src+'.'+meta.name:''
+          const traceCol=displayCol.includes('.')
+            ?displayCol
+            :(qualified&&(rootCounts.get(meta!.name)||0)>1&&rootSchema?.some(r=>r.src===meta!.src&&r.name===meta!.name)?qualified:displayCol)
           chip.style.cursor='pointer'
           chip.title=WS.t('Click to trace column lineage','Fai clic per tracciare la provenienza della colonna','点击高亮该列的血缘路径')
-          if(activeLineage?.col===col){
+          if(activeLineage?.col===traceCol){
             chip.style.outline='2px solid var(--accent)'
             chip.style.fontWeight='600'
           }
-          chip.onclick=e=>{e.stopPropagation();toggleLineage(col)}
-        }
+          chip.onclick=e=>{e.stopPropagation();toggleLineage(traceCol)}
+        })
     }
 
     /* ---------- 检查 ---------- */
@@ -714,29 +752,63 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
               const shared=left.filter(lc=>right.some(rc=>rc.name===lc.name))
               if(!shared.length)list.push({level:'info',msg:WS.t('Natural join has no common columns (acts as Cartesian product)','Join naturale senza colonne comuni (equivale al prodotto cartesiano)','自然连接没有同名列（将退化为笛卡尔积）'),target:n.id})
             }
+            if(['ljoin','rjoin','fjoin','lsemi','rsemi','anti'].includes(n.kind)&&right&&!n.cond?.trim()){
+              const shared=left.filter(lc=>right.some(rc=>rc.name===lc.name))
+              if(!shared.length){
+                const def=KINDS[n.kind]
+                list.push({
+                  level:'warn',
+                  msg:WS.t(
+                    def.sym+' '+kindLabel(n.kind)+' has no condition and no common columns between inputs (result will degenerate; specify a join condition or align column names).',
+                    def.sym+' '+kindLabel(n.kind)+' non ha condizione né colonne comuni tra gli operandi (il risultato degenera; specifica una condizione di join o allinea i nomi delle colonne).',
+                    def.sym+' '+kindLabel(n.kind)+' 未填写条件且两侧无同名列（自然匹配会退化，请补充连接条件或统一关联列名）。'
+                  ),
+                  target:n.id
+                })
+              }
+            }
             if(n.kind==='project'){
               const items=parseList(n.cols).map(parseProjectionItem)
               const outNames=new Set<string>()
+              const aliasOk=/^[\p{L}_][\p{L}\d_]*$/u
               for(const item of items){
-                if(item.computed){
-                  if(!item.alias)problem(WS.t('Computed projection requires AS alias','La proiezione calcolata richiede AS alias','计算投影需要 AS 别名')+' · '+item.raw)
-                  for(const r of item.refs)resolve(r)
-                  if(item.alias){
-                    if(outNames.has(item.alias))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
-                    outNames.add(item.alias)
+                try{
+                  if(item.computed){
+                    if(!item.alias||!aliasOk.test(item.alias))problem(WS.t('Computed projection requires AS alias','La proiezione calcolata richiede AS alias','计算投影需要 AS 别名')+' · '+item.raw)
+                    if(/\bOVER\s*\(/i.test(item.expr))windowValues(item.expr,[],resolve)
+                    else compileArithmetic(item.expr,left,WS.t)
+                    if(item.alias){
+                      if(outNames.has(item.alias))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+                      outNames.add(item.alias)
+                    }
+                  }else{
+                    const idx=resolve(item.simpleRef!)
+                    const key=item.alias||(left[idx].src?left[idx].src+'.'+left[idx].name:left[idx].name)
+                    if(outNames.has(key))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+                    outNames.add(key)
                   }
-                }else{
-                  const idx=resolve(item.simpleRef!)
-                  const key=item.alias||(left[idx].src?left[idx].src+'.'+left[idx].name:left[idx].name)
-                  if(outNames.has(key))problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
-                  outNames.add(key)
-                }
+                }catch(error){problem(error instanceof Error?error.message:String(error))}
               }
             }
             if(n.kind==='group'){
-              const indices=parseList(n.groupBy).map(resolve)
-              if(new Set(indices).size!==indices.length)
+              const byIndices:number[]=[]
+              for(const g of parseList(n.groupBy)){
+                try{byIndices.push(resolve(g))}catch(error){problem(error instanceof Error?error.message:String(error))}
+              }
+              if(new Set(byIndices).size!==byIndices.length)
                 problem(WS.t('Duplicate column','Colonna duplicata','重复列'))
+              const groupedNames=new Set(byIndices.map(i=>left[i].name))
+              const aggNames=new Set<string>()
+              for(const rawAgg of parseList(n.aggs)){
+                try{
+                  const parsed=parseAggregate(rawAgg,left,WS.t)
+                  if(groupedNames.has(parsed.name)||aggNames.has(parsed.name)){
+                    problem(WS.t('Duplicate aggregate output name (use AS alias)','Nome di output duplicato nell’aggregazione (usa AS alias)','聚合输出列名冲突，请使用唯一的 AS 别名')+' · '+parsed.name)
+                  }else{
+                    aggNames.add(parsed.name)
+                  }
+                }catch(error){problem(error instanceof Error?error.message:String(error))}
+              }
             }
             if(n.kind==='sort'&&n.cols?.trim()){
               const specs=parseSortSpecs(n.cols)
@@ -825,6 +897,110 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
               preview.textContent=WS.t('Check position','Verifica posizione','检查字符位置')+' · '+(error instanceof Error?error.message:'?')
             }
           }
+          const tools=document.createElement('div')
+          const mode=document.createElement('select')
+          mode.setAttribute('aria-label','SQL semantics')
+          mode.add(new Option('Bag','bag'))
+          mode.add(new Option('Set','set'))
+          const sample=document.createElement('textarea')
+          sample.rows=2
+          sample.placeholder='{"R":[{"id":1},{"id":1},{"id":null}]}'
+          sample.maxLength=100000
+          sample.setAttribute('aria-label',WS.t('Comparison data','Dati di confronto','对比样本'))
+          const stats=document.createElement('textarea')
+          stats.rows=2
+          stats.maxLength=16000
+          stats.placeholder='{"R":{"rows":10000,"indexes":["id"],"distinct":{"id":10000}}}'
+          stats.setAttribute('aria-label',WS.t('Estimated rows and indexes','Righe e indici stimati','估算行数与索引'))
+          const config=document.createElement('details')
+          const heading=document.createElement('summary')
+          heading.textContent=stats.getAttribute('aria-label')
+          config.append(heading,stats)
+          tools.append(mode,sample,config)
+          const optimize=document.createElement('button')
+          optimize.type='button'
+          optimize.textContent=WS.t('Optimize preview','Ottimizza anteprima','优化预览')
+          optimize.onclick=()=>{
+            try{
+              const before=parseAlgebra(input.value,mkNode,originals)
+              const metadata=JSON.parse(stats.value.trim()||'{}')
+              const cost=(n:Expression)=>estimatePlan(n,metadata).cost
+              const plan=optimizeAlgebra(before,cost)
+              if(sample.value.trim()){
+                for(const semantics of ['bag','set'] as const){
+                  const rows=(n:Expression)=>{
+                    const r=evaluate(n,sample.value,WS.t,{semantics}).get(n)!
+                    return JSON.stringify([r.columns.map(c=>c.name),(n.kind==='sort'?r.rows.map(row=>JSON.stringify(row)):r.rows.map(row=>JSON.stringify(row)).sort())])
+                  }
+                  if(rows(before)!==rows(plan.tree))throw Error('Result mismatch: '+semantics)
+                }
+              }
+              if(plan.steps.length){
+                input.value=formatAlgebra(plan.tree,'unicode')
+                update()
+              }
+              preview.textContent=WS.t('Estimated cost','Costo stimato','估算代价')+' '+cost(before)+' → '+cost(plan.tree)+'\n'+(plan.steps.join(' → ')||'—')+'\n'+explain(estimatePlan(plan.tree,metadata))
+            }catch(e){preview.textContent=String(e)}
+          }
+          const trace=document.createElement('button')
+          trace.type='button'
+          trace.dataset.raTrace=''
+          trace.textContent=WS.t('Show steps','Mostra passaggi','查看执行步骤')
+          trace.onclick=()=>{
+            try{
+              const tree=parseAlgebra(input.value,mkNode,originals)
+              const results=evaluate(tree,sample.value,WS.t,{semantics:mode.value==='bag'?'bag':'set'})
+              const lines:string[]=[]
+              let count=0
+              for(const [node,result] of results){
+                if(count===80){lines.push('…');break}
+                const caption=node.name||KINDS[node.kind]?.sym||node.kind
+                lines.push(++count+'. '+caption+' · '+result.rows.length+' '+WS.t('rows','righe','行'))
+                lines.push(result.columns.map(col=>col.name).join(' | ').slice(0,240))
+                for(const row of result.rows.slice(0,3))lines.push(JSON.stringify(row).slice(0,240))
+                if(result.rows.length>3)lines.push('…')
+              }
+              preview.textContent=lines.join('\n')
+            }catch(e){preview.textContent=String(e)}
+          }
+          sample.addEventListener('input',update)
+          mode.addEventListener('change',update)
+          tools.append(optimize,trace)
+          for(const label of ['SQL → RA','RA → SQL','≡ ?']){
+            const b=document.createElement('button')
+            b.type='button';b.textContent=label
+            b.onclick=()=>{
+              try{
+                if(label==='SQL → RA'){
+                  const text=fromSql(input.value)
+                  parseAlgebra(text,mkNode,originals)
+                  mode.value='bag'
+                  input.value=text
+                  update()
+                }else{
+                  const tree=parseAlgebra(input.value,mkNode,originals)
+                  if(label==='≡ ?'&&equivalentByRules(tree,state.model.root,mode.value==='bag')){
+                    preview.textContent=WS.t('Equivalent by normalization','Equivalenti per normalizzazione','规范化规则证明等价')
+                    return
+                  }
+                  if(label==='≡ ?'&&sample.value.trim()){
+                    const compare=(n:Expression)=>{
+                      const relation=evaluate(n,sample.value,WS.t,{semantics:mode.value==='bag'?'bag':'set'}).get(n)!
+                      return JSON.stringify([relation.columns.map(c=>c.name),(n.kind==='sort'?relation.rows.map(r=>JSON.stringify(r)):relation.rows.map(r=>JSON.stringify(r)).sort())])
+                    }
+                    preview.textContent=compare(tree)===compare(state.model.root)?
+                      WS.t('Same result on this sample only','Stesso risultato solo sul campione','仅当前样本结果相同'):
+                      WS.t('Different results','Risultati diversi','结果不同')
+                    return
+                  }
+                  preview.textContent=label==='RA → SQL'?toSql(tree,mode.value==='bag'):
+                      WS.t('Equivalence unknown','Equivalenza non determinata','无法确定等价性')
+                }
+              }catch(e){preview.textContent=String(e)}
+            }
+            tools.append(b)
+          }
+          input.after(tools)
           input.oninput=update
           apply.onclick=()=>{
             if(!candidate||events.signal.aborted||!DDB.sqlUnlocked())return
@@ -848,7 +1024,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       if(!DDB.sqlUnlocked()){const host=viewRefs.raTabExpr;if(host)render(null,host);return;}
       const box = viewRefs.raTabExpr;
       if (!box) return;
-      const txt = exprOf(state.model.root,0,WS.t('Unnamed base table','Tabella di base senza nome','未命名表'));
+      const txt = exprOf(state.model.root,WS.t('Unnamed base table','Tabella di base senza nome','未命名表'));
       const schema = schemaNames(state.model.root);
       expression(box,txt,schema,WS.t)
       // Make output column chips interactive to trace & highlight column lineage on the canvas.
@@ -905,6 +1081,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         insp.children[1]?.after(linBox)
       }
       if(insp){
+        const originalTree=JSON.stringify(state.model.root)
         const suggestions=suggestEquivalences(state.model.root)
         const eqDet=document.createElement('details')
         eqDet.className='insp-section'
@@ -914,7 +1091,7 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
         const eqSum=document.createElement('summary')
         eqSum.className='insp-title'
         eqSum.style.cursor='pointer'
-        eqSum.textContent=WS.t('Safe equivalences','Equivalenze sicure','安全等价变换')+' ('+suggestions.length+')'
+        eqSum.textContent=WS.t('Conditional rewrites · check NULL and duplicates','Riscritture · verifica NULL e duplicati','条件改写 · 请核对 NULL 和重复行')+' ('+suggestions.length+')'
         const eqBody=document.createElement('div')
         eqBody.style.cssText='display:grid;gap:10px;margin-top:8px'
         if(!suggestions.length){
@@ -940,11 +1117,15 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
             applyBtn.className='btn btn--sm btn--primary'
             applyBtn.textContent=WS.t('Apply rewrite','Applica riscrittura','应用等价变换')
             applyBtn.onclick=()=>{
+              if(events.signal.aborted||!DDB.sqlUnlocked()||originalTree!==JSON.stringify(state.model.root)){
+                renderExpr()
+                return
+              }
               state.model=normalize({...state.model,root:structuredClone(s.after) as Expr})
               state.sel=null
               activeLineage=null
               pushNow();refresh();fitView()
-              ui.toast(WS.t('Applied equivalence (Undo available)','Equivalenza applicata (annullabile)','已应用安全等价变换（支持撤销）'),'ok')
+              ui.toast(WS.t('Applied equivalence (Undo available)','Equivalenza applicata (annullabile)','已应用条件改写（支持撤销）'),'ok')
             }
             card.append(title,cond,diff,applyBtn)
             eqBody.append(card)
@@ -1036,6 +1217,29 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
 
     }
     function exportJSON() {nkExport.json(DDB.io,slug(state.model.name||'relational-algebra')+'.ra',state.model)}
+    function exportSvg() {
+      if(isEmptyModel(state.model)){
+        ui.toast(WS.t('Query tree is empty','L\'albero della query è vuoto','查询树还是空的'),'warn')
+        return
+      }
+      const svg=exportRaSvg(state.model.root,state.model.name,{includeSchema:!__EXAM__})
+      DDB.io.download(slug(state.model.name||'relational-algebra')+'.svg',svg,'image/svg+xml',true)
+    }
+    async function exportPng() {
+      if(isEmptyModel(state.model)){
+        ui.toast(WS.t('Query tree is empty','L\'albero della query è vuoto','查询树还是空的'),'warn')
+        return
+      }
+      try{
+        const svg=exportRaSvg(state.model.root,state.model.name,{includeSchema:!__EXAM__})
+        const blob=await svgToPngBlob(svg,2)
+        if(events.signal.aborted)return
+        downloadBlob(slug(state.model.name||'relational-algebra')+'.png',blob)
+        ui.toast(WS.t('Exported PNG','PNG esportato','已导出 PNG'),'ok')
+      }catch{
+        ui.toast(WS.t('PNG export failed','Esportazione PNG non riuscita','导出 PNG 失败'),'err')
+      }
+    }
     function importJSON() {
       DDB.io.pickFile('.json,application/json').then(function (f) {
         if(events.signal.aborted)return
@@ -1064,6 +1268,10 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       });
     }
     window.addEventListener('ddb:lang',()=>{
+      if(commentsBtn)commentsBtn.textContent=WS.t('Comments','Commenti','评论')
+      if(viewsBtn)viewsBtn.textContent=WS.t('Saved views','Viste salvate','保存视角')
+      if(exportSvgBtn)exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
+      if(exportPngBtn)exportPngBtn.textContent=WS.t('Export PNG','Esporta PNG','导出 PNG')
       syncExtLabels?.()
       refresh({languageOnly:true})
     },{signal:events.signal})
@@ -1118,7 +1326,14 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       const bindEl = util.closest(e.target, '[data-bind]');
       if (bindEl) return;
       const actEl = util.closest(e.target, '[data-act]');
-      if (actEl && root.contains(actEl)) { command(actEl.getAttribute('data-act')!, actEl); return; }
+      if (actEl && root.contains(actEl)) {
+        if (actEl.dataset.act === 'comments') { openComments(); return; }
+        if (actEl.dataset.act === 'saved-views') { openViews(); return; }
+        if (actEl.dataset.act === 'export-svg') { exportSvg(); return; }
+        if (actEl.dataset.act === 'export-png') { void exportPng(); return; }
+        command(actEl.getAttribute('data-act')!, actEl);
+        return;
+      }
       if (util.closest(e.target, '.tool-left,.tool-right,.side-toggle')) return;
       const nodeEl = util.closest(e.target, '.ra-node');
       if (nodeEl) {
@@ -1178,28 +1393,74 @@ declare const nkCommands:{ra(action:string,el:HTMLElement,services:Record<string
       finish:(id:string)=>{state.sel=id;pushNow();refresh();scrollSelectedIntoView()}},events.signal)
 
 
-    nkBindEditorKeys(root,{delete:()=>{if(state.sel)deleteNode(state.sel)},'zoom-selection':()=>{if(state.sel)scrollSelectedIntoView()}})
-    function onKeyDown(e:KeyboardEvent) {
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
-      if (!root.isConnected || !root.offsetParent) return;
-      if (util.inField(e)) return;
-      const ctrl = e.ctrlKey || e.metaKey;
-      const k = e.key.toLowerCase();
-      if (ctrl && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-      if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
-      if (k === 'delete' || k === 'backspace') {
-        if (state.sel) { e.preventDefault(); deleteNode(state.sel); }
-        return;
-      }
-      if (k === 'escape') { if (state.sel) { state.sel = null; refresh(); } return; }
-      if (k === 'l' && !ctrl) { refresh(); fitView(); }
+    function openComments(){
+      const targets:{id:string,label:string}[]=[]
+      everyNode(state.model.root,n=>{
+        if(n.kind==='slot')return
+        const sym=KINDS[n.kind]?.sym||n.kind
+        const detail=n.name||n.pred||n.cols||n.cond||n.map||n.groupBy||n.id
+        targets.push({id:n.id,label:`${sym} ${detail}`})
+      })
+      openAnnotationsDialog({
+        title:WS.t('designQT comments','Commenti designQT','designQT 评论'),
+        t:WS.t,
+        signal:events.signal,
+        targets,
+        selectedTargetId:state.sel||undefined,
+        getAnnotations:()=>normalizeAnnotations(state.model.annotations),
+        setAnnotations:next=>{
+          if(next.length)state.model.annotations=next
+          else delete state.model.annotations
+          pushNow();saveDraft()
+        },
+        onLocate:targetId=>{
+          if(!findNode(state.model.root,targetId))return
+          state.sel=targetId
+          refresh();scrollSelectedIntoView()
+        }
+      })
     }
-    document.addEventListener('keydown', onKeyDown,{signal:events.signal});
+    function openViews(){
+      openViewsDialog({
+        title:WS.t('designQT saved views','Viste salvate designQT','designQT 保存视角'),
+        t:WS.t,
+        signal:events.signal,
+        getView:()=>({...state.view}),
+        applyView:(v,targetId)=>{
+          Object.assign(state.view,v)
+          if(targetId&&findNode(state.model.root,targetId))state.sel=targetId
+          camera!.applyView(255)
+          refresh()
+        },
+        selectedTargetId:state.sel||undefined,
+        getViews:()=>normalizeSavedViews(state.model.savedViews),
+        setViews:next=>{
+          if(next.length)state.model.savedViews=next
+          else delete state.model.savedViews
+          pushNow();saveDraft()
+        }
+      })
+    }
+    bindEditorKeys(root,'ra',{
+      undo,
+      redo,
+      delete:()=>{if(state.sel)deleteNode(state.sel)},
+      'zoom-fit':fitView,
+      'zoom-selection':()=>{if(state.sel)scrollSelectedIntoView()},
+      layout:()=>{refresh();fitView()},
+      cancel:()=>{if(state.sel){state.sel=null;refresh()}},
+      search:()=>{
+        const input=root.querySelector<HTMLInputElement>('input[type="search"]')
+        input?.focus();input?.select?.()
+      },
+      comments:openComments
+    },events.signal)
 
     /* ---------- 初始化 ---------- */
     const restored = loadDraft();
     state.model = normalize(state.model);
     if (restored) history.reset();
+    if(!DDB.room.active&&!DDB.room.guest)history.resume?.(WS.id+':ra',normalize)
     WS.beginModel('ra', state.model);
     applyView();
     refresh();

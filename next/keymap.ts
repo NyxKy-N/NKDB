@@ -3,30 +3,36 @@ import {navigationChord} from './command-palette'
 import {defineComponent,h,ref} from 'vue'
 
 import type {Translate} from './projects'
-type Bindings=Record<string,string>
+export type EditorId='er'|'translater'|'noer'|'ra'
+export type Bindings=Record<string,string>
+export type EditorKeyHandlers=Record<string,()=>void>
 declare const WS:{
   t:Translate,json<T>(key:string,fallback:T):T,set(key:string,value:unknown):void,
   modules:Record<string,()=>string>,syncSnapshot():Promise<{name:string}>,saveAll():Promise<boolean>
 }
-const editors={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
+const editors:Record<EditorId,string>={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
 declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<void>},ui:{toast(s:string,k?:string):void},io:{download(n:string,s:string,m:string):void}}
 declare const __EXAM__:boolean
-const shared=['save-as','delete','left','right','present','zoom-selection','save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json']
-const actions:Record<string,string[]>={
-  er:[...shared,'previous-view','copy','paste','search','lock','select-all','comments','add-child','add-entity','add-rel','add-attr-sel','export-png','export-svg'],
+const shared=['save-as','delete','left','right','present','zoom-selection','save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json','search','rename','duplicate']
+const actions:Record<EditorId,string[]>={
+  er:[...shared,...Array.from({length:9},(_,i)=>'bookmark-'+(i+1)),'previous-view','copy','paste','lock','select-all','comments','add-child','add-entity','add-rel','add-attr-sel','export-png','export-svg'],
   noer:[...shared,'add-field','add-child','add-col','ref-mode'],
-  ra:[...shared,...(__EXAM__?[]:['gen'])],
-  translater:['save','save-as','present','open','add-table','copy','download','download-md','import']
+  ra:[...shared,...(typeof __EXAM__!=='undefined'&&__EXAM__?[]:['gen'])],
+  translater:['save','save-as','present','open','undo','redo','delete','search','rename','duplicate','zoom-fit','zoom-selection','add-table','copy','download','download-md','import']
 }
 function labels(t:Translate):Bindings{
   return {
     'save-as':t('Save a project copy (.nkdb)','Salva copia progetto (.nkdb)','项目另存为 .nkdb'),
     'add-child':t('Add subattribute','Aggiungi sottoattributo','添加子属性'),
     'add-field':t('Add field','Aggiungi campo','添加字段'),
+    ...Object.fromEntries(Array.from({length:9},(_,i)=>['bookmark-'+(i+1),t('Saved view','Vista salvata','收藏视角')+' '+(i+1)])),
     'previous-view':t('Previous view','Vista precedente','上个视角'),
     'zoom-selection':t('Locate selection','Trova selezione','定位选中对象'),
     'select-all':t('Select all','Seleziona tutto','全选'),
     delete:t('Delete selection','Elimina selezione','删除选中对象'),
+    rename:t('Rename selection','Rinomina selezione','重命名选中对象'),
+    duplicate:t('Duplicate selection','Duplica selezione','复制选中对象'),
+    cancel:t('Cancel / clear selection','Annulla / deseleziona','取消或清除选中'),
     lock:t('Lock / unlock','Blocca / sblocca','锁定或解锁'),
     paste:t('Paste','Incolla','粘贴'),search:t('Search','Cerca','搜索'),
     comments:t('Open comments','Apri commenti','打开评论'),
@@ -47,11 +53,11 @@ function labels(t:Translate):Bindings{
     'export-json':t('Export JSON','Esporta JSON','导出 JSON'),'export-png':'PNG','export-svg':'SVG'
   }
 }
-const navigation=()=>({...WS.modules,...Object.fromEntries(Object.entries(editors).map(([k,v])=>[k,()=>v]))})
+const navigation=()=>({...(typeof WS!=='undefined'?WS.modules:{}),...Object.fromEntries(Object.entries(editors).map(([k,v])=>[k,()=>v]))})
 function allowed(id:string){
   const [scope,action,...extra]=id.split(':')
   return !extra.length&&(action===undefined?Object.hasOwn(navigation(),id):
-    Object.hasOwn(actions,scope)&&actions[scope].includes(action))
+    Object.hasOwn(actions,scope)&&actions[scope as EditorId].includes(action))
 }
 function conflict(map:Bindings,id:string,value:string){
   return Object.entries(map).some(([k,v])=>id!==k&&v===value&&
@@ -71,26 +77,140 @@ function decode(raw:unknown,strict:boolean){
   return map
 }
 function current(){
+  if(typeof WS==='undefined')return {} as Bindings
   try{return decode(WS.json('shortcuts',{}),false)}catch{return {} as Bindings}
 }
+
 // KeepAlive detaches inactive tools. Scope callbacks to their host, never to the last tool mounted.
-const bound=new WeakMap<HTMLElement,Record<string,()=>void>>()
-export function bindBoardKeys(root:HTMLElement,handlers:Record<string,()=>void>){
+const bound=new WeakMap<HTMLElement,EditorKeyHandlers>()
+export function bindBoardKeys(root:HTMLElement,handlers:EditorKeyHandlers){
   bound.set(root,{...bound.get(root),...handlers})
 }
-Object.assign(window,{nkBindEditorKeys:bindBoardKeys})
-const standard:Bindings={'mod+s':'save','mod+y':'redo','mod+shift+z':'redo','mod+z':'undo',delete:'delete',backspace:'delete'}
-const defaults:Record<string,Bindings>={
-  er:{...standard,'mod+c':'copy','mod+v':'paste','mod+l':'lock','mod+f':'search','shift+v':'previous-view','shift+1':'zoom-fit','shift+2':'zoom-selection'},
-  noer:{...standard,l:'ref-mode'},ra:{...standard,l:'layout'},translater:{}
+
+const standard:Bindings={
+  'mod+s':'save',
+  'mod+z':'undo',
+  'mod+y':'redo',
+  'mod+shift+z':'redo',
+  'mod+f':'search',
+  'mod+d':'duplicate',
+  f2:'rename',
+  delete:'delete',
+  backspace:'delete',
+  'shift+1':'zoom-fit',
+  'shift+2':'zoom-selection',
+  escape:'cancel'
 }
+export const editorDefaults:Record<EditorId,Bindings>={
+  er:{...standard,'mod+c':'copy','mod+v':'paste','mod+l':'lock','shift+v':'previous-view'},
+  translater:{...standard},
+  noer:{...standard,l:'ref-mode'},
+  ra:{...standard,l:'layout'}
+}
+const defaults:Record<string,Bindings>=editorDefaults
+
 function display(key:string){
+  if(key==='f2')return 'F2'
+  if(key==='escape')return 'Esc'
+  if(key==='delete')return 'Delete'
+  if(key==='backspace')return 'Backspace'
   return key.replace('mod+','Ctrl/⌘ + ').replace('shift+','Shift + ').replace(/\b[a-z]\b/g,x=>x.toUpperCase())
 }
-function keyCode(e:KeyboardEvent){
-  const code=e.code.match(/^(?:Key([A-Z])|Digit([0-9]))$/)
-  return (code?.[1]||code?.[2]||e.key).toLowerCase()
+
+const SHIFTED_DIGITS:Record<string,string>={'!':'1','@':'2','#':'3','$':'4','%':'5','^':'6','&':'7','*':'8','(':'9',')':'0'}
+
+export function keyCode(e:Pick<KeyboardEvent,'code'|'key'|'shiftKey'>){
+  const code=(e.code||'').match(/^(?:Key([A-Z])|Digit([0-9])|(F[1-9]|F1[0-2]))$/)
+  if(code)return (code[1]||code[2]||code[3]).toLowerCase()
+  const raw=String(e.key||'')
+  if(e.shiftKey&&Object.hasOwn(SHIFTED_DIGITS,raw))return SHIFTED_DIGITS[raw]
+  return raw.toLowerCase()
 }
+
+export function isImeEvent(e:Pick<KeyboardEvent,'isComposing'|'keyCode'|'key'>&{getModifierState?:(key:string)=>boolean}){
+  return Boolean(
+    e.isComposing||
+    e.keyCode===229||
+    e.key==='Process'||
+    (typeof e.getModifierState==='function'&&e.getModifierState('AltGraph'))
+  )
+}
+
+const EDITABLE_SELECTOR='input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox]'
+
+export function isEditableTarget(target:EventTarget|null|undefined):boolean{
+  if(!target||typeof target!=='object')return false
+  const el=target as {tagName?:string,isContentEditable?:boolean,closest?:(sel:string)=>unknown,getAttribute?:(name:string)=>string|null}
+  if(typeof el.closest==='function'){
+    if(el.closest(EDITABLE_SELECTOR))return true
+  }
+  const tag=typeof el.tagName==='string'?el.tagName.toUpperCase():''
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return true
+  if(el.isContentEditable)return true
+  if(typeof el.getAttribute==='function'){
+    const ce=el.getAttribute('contenteditable')
+    if(ce!==null&&ce!=='false')return true
+    if(el.getAttribute('role')==='textbox')return true
+  }
+  return false
+}
+
+export type ShortcutResolution=
+  |{kind:'action',action:string,chord:string}
+  |{kind:'blocked-builtin',action:string,chord:string}
+  |{kind:'route',route:string,chord:string}
+  |null
+
+export function resolveEditorAction(
+  tool:EditorId|string,
+  e:Pick<KeyboardEvent,'defaultPrevented'|'isComposing'|'keyCode'|'key'|'code'|'ctrlKey'|'metaKey'|'shiftKey'|'altKey'|'target'>&{getModifierState?:(key:string)=>boolean},
+  customMap:Bindings={}
+):ShortcutResolution{
+  if(e.defaultPrevented||isImeEvent(e)||isEditableTarget(e.target))return null
+  const mod=Boolean(e.ctrlKey||e.metaKey)
+  const key=keyCode(e)
+  if(!key)return null
+  const chord=(e.shiftKey?'shift+':'')+key
+  if(e.altKey){
+    if(!mod||!/^[a-z0-9]$/.test(key))return null
+    const route=Object.keys(navigation()).find(k=>customMap[k]===chord)
+    if(route)return {kind:'route',route,chord}
+    const toolActions=actions[tool as EditorId]
+    const action=toolActions?.find(a=>customMap[tool+':'+a]===chord)
+    return action?{kind:'action',action,chord}:null
+  }
+  const full=(mod?'mod+':'')+chord
+  const builtin=defaults[tool]?.[full]
+  if(!builtin)return null
+  if(customMap[tool+':'+builtin])return {kind:'blocked-builtin',action:builtin,chord:full}
+  return {kind:'action',action:builtin,chord:full}
+}
+
+export function bindEditorKeys(
+  root:HTMLElement,
+  tool:EditorId,
+  handlers:EditorKeyHandlers,
+  signal?:AbortSignal
+){
+  bindBoardKeys(root,handlers)
+  const doc=root.ownerDocument
+  if(!doc||typeof doc.addEventListener!=='function')return ()=>{}
+  const onKeyDown=(e:KeyboardEvent)=>{
+    if(e.defaultPrevented||isImeEvent(e)||isEditableTarget(e.target))return
+    if((root as {inert?:boolean}).inert||!root.isConnected)return
+    if(typeof doc.querySelector==='function'&&doc.querySelector('dialog[open],#modalHost .modal-backdrop'))return
+    const resolved=resolveEditorAction(tool,e,current())
+    if(!resolved||resolved.kind!=='action')return
+    const run=bound.get(root)?.[resolved.action]
+    if(!run)return
+    e.preventDefault()
+    if(e.repeat&&resolved.action!=='undo'&&resolved.action!=='redo')return
+    run()
+  }
+  doc.addEventListener('keydown',onKeyDown,{signal})
+  return ()=>{doc.removeEventListener('keydown',onKeyDown)}
+}
+
 async function project(action:string){
   const t=WS.t
   try{
@@ -104,52 +224,82 @@ async function project(action:string){
     DDB.io.download(snapshot.name+'.nkdb',JSON.stringify(snapshot),'application/json')
   }catch{DDB.ui.toast(t('Save failed','Salvataggio non riuscito','保存失败'),'err')}
 }
-function execute(root:HTMLElement,tool:string,action:string){
-  if(action==='present'){document.documentElement.classList.toggle('ws-focus');return}
-  if(action==='save-as'||action==='save'){void project(action);return}
+
+function focusEditorSearch(root:HTMLElement):boolean{
+  const input=root.querySelector<HTMLInputElement>('input[type="search"]:not([hidden]):not([disabled]),[data-search] input:not([disabled])')
+  if(!input||input.closest('[inert],[hidden]'))return false
+  input.focus()
+  input.select?.()
+  return true
+}
+
+function execute(root:HTMLElement,tool:string,action:string):boolean{
+  if(action==='present'){document.documentElement.classList.toggle('ws-focus');return true}
+  if(action==='save-as'||action==='save'){void project(action);return true}
   const run=bound.get(root)?.[action]
-  if(run){run();return}
+  if(run){run();return true}
+  if(action==='search'&&focusEditorSearch(root))return true
   const selector=action==='left'||action==='right'?'.side-toggle[data-side="'+action+'"]':
     'button['+(tool==='translater'?'data-tr':'data-act')+'="'+action+'"]'
   const target=root.querySelector<HTMLButtonElement>(selector)
-  if(target&&!target.disabled&&!target.closest('[inert],[hidden]'))target.click()
+  if(target&&!target.disabled&&!target.closest('[inert],[hidden]')){target.click();return true}
+  return false
 }
-// A one-character v1 entry still means Mod+Alt. Shift adds a second safe namespace.
-// Other modifiers, transient IME keys, browser navigation and text input stay native.
-window.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.isComposing||e.keyCode===229||e.getModifierState('AltGraph')||
-     !(e.target instanceof Element)||e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),dialog,[role=textbox]'))return
-  const tool=document.body.dataset.route||''
-  const mod=e.ctrlKey||e.metaKey,key=keyCode(e)
-  if(!mod)navigationChord(e,WS.t)
-  if(e.defaultPrevented)return
-  const chord=(e.shiftKey?'shift+':'')+key
-  if(!e.altKey){
-    const builtin=defaults[tool]?.[(mod?'mod+':'')+chord]
-    if(builtin&&current()[tool+':'+builtin]&&!document.querySelector('dialog[open],#modalHost .modal-backdrop')){
-      e.preventDefault();e.stopImmediatePropagation()
+
+// Parity actions dispatched globally across editors that do not already intercept them locally.
+const globalParityActions=new Set(['search','rename','duplicate','zoom-fit','zoom-selection'])
+
+if(typeof window!=='undefined'){
+  Object.assign(window,{nkBindEditorKeys:bindBoardKeys,nkBindSharedKeys:bindEditorKeys})
+  // A one-character v1 entry still means Mod+Alt. Shift adds a second safe namespace.
+  // Other modifiers, transient IME keys, browser navigation and text input stay native.
+  window.addEventListener('keydown',e=>{
+    if(e.defaultPrevented||isImeEvent(e)||
+       !(e.target instanceof Element)||isEditableTarget(e.target)||e.target.closest('dialog'))return
+    const tool=document.body.dataset.route||''
+    const mod=e.ctrlKey||e.metaKey,key=keyCode(e)
+    if(!mod)navigationChord(e,WS.t)
+    if(e.defaultPrevented)return
+    const chord=(e.shiftKey?'shift+':'')+key
+    if(!e.altKey){
+      const builtin=defaults[tool]?.[(mod?'mod+':'')+chord]
+      if(!builtin||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
+      if(current()[tool+':'+builtin]){
+        e.preventDefault();e.stopImmediatePropagation()
+        return
+      }
+      // Provide cross-editor parity for Shift+1 / Shift+2 / Ctrl+F / F2 / Ctrl+D without duplicating ER board-pointer handlers.
+      const allowEr=tool==='er'&&(builtin==='rename'||builtin==='duplicate')
+      const allowOther=tool!=='er'&&globalParityActions.has(builtin)
+      if(allowEr||allowOther){
+        const root=document.querySelector<HTMLElement>('#view .view-tool')
+        if(root&&!root.closest('[inert]')&&execute(root,tool,builtin)){
+          e.preventDefault();e.stopImmediatePropagation()
+        }
+      }
+      return
     }
-    return
-  }
-  if(!mod||!/^[a-z0-9]$/.test(key)||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
-  const map=current()
-  const route=Object.keys(navigation()).find(k=>map[k]===chord)
-  const action=actions[tool]?.find(a=>map[tool+':'+a]===chord)
-  if(!route&&!action)return
-  e.preventDefault()
-  e.stopImmediatePropagation()
-  if(e.repeat)return
-  if(route){location.hash='#/tools/'+route;return}
-  const root=document.querySelector<HTMLElement>('#view .view-tool')
-  if(action&&root&&!root.closest('[inert]'))execute(root,tool,action)
-},true)
+    if(!mod||!/^[a-z0-9]$/.test(key)||document.querySelector('dialog[open],#modalHost .modal-backdrop'))return
+    const map=current()
+    const route=Object.keys(navigation()).find(k=>map[k]===chord)
+    const action=actions[tool as EditorId]?.find(a=>map[tool+':'+a]===chord)
+    if(!route&&!action)return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if(e.repeat)return
+    if(route){location.hash='#/tools/'+route;return}
+    const root=document.querySelector<HTMLElement>('#view .view-tool')
+    if(action&&root&&!root.closest('[inert]'))execute(root,tool,action)
+  },true)
+}
+
 export const Keymap=defineComponent({
   setup(){
     const t=WS.t,search=ref(''),map=ref(current()),notice=ref(''),file=ref<HTMLInputElement>()
     const names=labels(t)
     const groups:[string,string,string[]][]=[
       ['',t('Navigation','Navigazione','页面导航'),Object.keys(navigation())],
-      ...Object.entries(editors).map(([k,label]):[string,string,string[]]=>[k,label,actions[k]])]
+      ...(Object.entries(editors) as [EditorId,string][]).map(([k,label]):[string,string,string[]]=>[k,label,actions[k]])]
     const bad=t('Invalid or conflicting shortcut','Scorciatoia non valida o in conflitto','按键无效或存在冲突')
     function save(next:Bindings){
       try{
@@ -161,7 +311,7 @@ export const Keymap=defineComponent({
       }catch{notice.value=t('Could not save','Salvataggio non riuscito','保存失败')}
     }
     function record(id:string,e:KeyboardEvent){
-      if(e.isComposing||e.keyCode===229||e.getModifierState('AltGraph')||e.repeat)return
+      if(isImeEvent(e)||e.repeat)return
       const input=e.target as HTMLInputElement
       const key=keyCode(e)
       if(key==='delete'||key==='backspace'){e.preventDefault();input.value='';update(id,e);return}
@@ -174,7 +324,7 @@ export const Keymap=defineComponent({
     function update(id:string,event:Event){
       const el=event.target as HTMLInputElement
       const value=el.value.toLowerCase()
-      if(value&&(!/^(?:shift\\+)?[a-z0-9]$/.test(value)||conflict(map.value,id,value))){
+      if(value&&(!/^(?:shift\+)?[a-z0-9]$/.test(value)||conflict(map.value,id,value))){
         notice.value=bad
         el.value=map.value[id]||''
         return

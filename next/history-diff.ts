@@ -1,6 +1,8 @@
+import {semanticDiff,formatMarkdownChangelog,type SemanticChange,type SemanticDiffResult,type DiffSeverity,type DiffTool,type ChangelogMeta} from './semantic-diff'
+export {semanticDiff,formatMarkdownChangelog,type SemanticChange,type SemanticDiffResult,type DiffSeverity,type DiffTool,type ChangelogMeta}
 type Kind='add'|'remove'|'edit'|'move'
 type Target={kind:string,id:string,attr?:string}
-export type Change={trail?:(string|{id:string})[],target?:Target,tool:string,path:string,kind:Kind,before?:string,after?:string}
+export type Change={position?:number,trail?:(string|{id:string})[],target?:Target,tool:string,path:string,kind:Kind,before?:string,after?:string}
 type Row=Record<string,unknown>
 const record=(o:unknown):o is Row=>o!==null&&typeof o==='object'&&!Array.isArray(o)
 const show=(v:unknown)=>v===undefined?undefined:JSON.stringify(v)
@@ -9,7 +11,7 @@ const part=(s:string)=>s.replace(/~/g,'~0').replace(/\//g,'~1')
 const reversibleArrays=new Set(['entities','relationships','attributes','children','isas','attrs','tables','fields','collections','candidateKeys','fks'])
 const reversibleScalars=new Set([
   'name','type','_type','required','_nn','_uniq','unique','nullable','role','description','x','y','ox','oy',
-  'minimum','maximum','exclusiveMinimum','exclusiveMaximum','minLength','maxLength','pattern','format',
+  'minimum','maximum','multipleOf','exclusiveMinimum','exclusiveMaximum','minLength','maxLength','pattern','format',
   'minItems','maxItems','uniqueItems','additionalProperties','defaultValue','example',
   'cols','pred','map','cond','groupBy','aggs'
 ])
@@ -43,6 +45,7 @@ export function differences(saved:Row,current:Row){
             const next=[...right.keys()].filter(k=>left.has(k))
             if(order.some((id,i)=>next[i]!==id))
               result.push({target,tool,path,kind:'move',before:show(order),after:show(next)})
+            let position=0
             for(const id of new Set([...left.keys(),...right.keys()])){
               const prev=left.get(id),now=right.get(id)
               const name=now?.name??prev?.name
@@ -54,14 +57,17 @@ export function differences(saved:Row,current:Row){
                 else if(target&&(path.endsWith('/attributes')||path.endsWith('/children')))focus={...target,attr:id}
               }
               compare(prev,now,path+'/'+title+'['+part(id)+']',depth+1,focus,trail&&[...trail,{id}])
+              if(prev&&!now&&result.at(-1)?.trail)result[result.length-1].position=position
+              position++
             }
           }else for(let i=0;i<Math.max(a.length,b.length);i++)compare(a[i],b[i],path+'/'+i,depth+1,target,null)
           return
         }
       }
       const tail=trail?.at(-1)
+      const parentKey=String(trail?.at(-2))
       const reversible=trail&&['er','translater','noer','ra'].includes(tool)&&(
-        typeof tail==='object'&&b===undefined&&record(a)&&reversibleArrays.has(String(trail.at(-2)))||
+        typeof tail==='object'&&b===undefined&&record(a)&&reversibleArrays.has(parentKey)&&!(tool==='ra'&&parentKey==='children')||
         typeof tail==='string'&&trail.some(v=>typeof v==='object')&&reversibleScalars.has(tail)&&
         a!=null&&typeof a!=='object'&&typeof a===typeof b)
       result.push({trail:reversible?trail!:undefined,target,tool,path:path||'/',kind:a===undefined?'add':b===undefined?'remove':'edit',before:show(a),after:show(b)})

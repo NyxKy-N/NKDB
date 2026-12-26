@@ -1,6 +1,6 @@
 import {allows} from './surface-effect'
 import {glide} from './file-menus'
-import {springOpen,springClose} from './container-motion'
+import {menuMask,springOpen,springClose} from './container-motion'
 
 export function bindSelects(signal:AbortSignal){
   if(!('showPopover' in HTMLElement.prototype))return
@@ -116,14 +116,16 @@ export function bindSelects(signal:AbortSignal){
     const m=window.nkMotion!
     const box=list.getBoundingClientRect()
     const cut=(v:number)=>Math.max(0,v)+'px'
-    const clip='inset('+[r.top-box.top,box.right-r.right,box.bottom-r.bottom,r.left-box.left].map(cut).join(' ')+' round '+getComputedStyle(select).borderTopLeftRadius+')'
+    const mask=menuMask(list)
+    const full=mask('0px')
+    const clip=mask([r.top-box.top,box.right-r.right,box.bottom-r.bottom,r.left-box.left].map(cut).join(' '))
     const side=cut((box.width-r.width)/2)
     const depth=cut(box.height-r.height)
-    const lens='inset('+(up?depth:'0px')+' '+side+' '+(up?'0px':depth)+' '+side+' round 15px)'
+    const lens=mask((up?depth:'0px')+' '+side+' '+(up?'0px':depth)+' '+side)
     const folded=zoom?{clipPath:lens,transform:'translateY('+(up?gap+r.height:-(gap+r.height))+'px)',opacity:.35}:
-      joined?{clipPath:clip,opacity:1}:{transform:'translateY('+(up?6:-6)+'px) scale(.94,.86)',opacity:0}
+      joined?{clipPath:clip,opacity:1}:{clipPath:full,transform:'translateY('+(up?6:-6)+'px)',opacity:0}
     const timing={duration:m.ms(220),easing:springOpen}
-    const opening=move()?m.track(list.animate([folded,{clipPath:'inset(0 round 17px)',transform:'none',opacity:1}],timing)):null
+    const opening=move()?m.track(list.animate([folded,{clipPath:full,transform:'none',opacity:1}],timing)):null
     if(opening&&zoom)opening.id='nk-zoom-open'
     const turn=opening&&joined?m.track(arrow.animate([{transform:'rotate(0deg)'},{transform:'rotate(180deg)'}],timing)):null
     head.addEventListener('click',()=>dismiss(true,true),{signal:scope})
@@ -140,7 +142,7 @@ export function bindSelects(signal:AbortSignal){
       life.abort();observer.disconnect();resize.disconnect();clearTimeout(timer)
       for(const [k,v] of previous)v===null?select.removeAttribute(k):select.setAttribute(k,v)
       const style=getComputedStyle(list)
-      const start={transform:style.transform,opacity:style.opacity,clipPath:style.clipPath==='none'?'inset(0 round 17px)':style.clipPath}
+      const start={transform:style.transform,opacity:style.opacity,clipPath:style.clipPath==='none'?full:style.clipPath}
       const angle=joined?getComputedStyle(arrow).transform:'none'
       opening?.cancel();turn?.cancel()
       select.removeAttribute('data-nk-covered')

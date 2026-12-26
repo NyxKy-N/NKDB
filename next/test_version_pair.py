@@ -4,6 +4,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     b=pw.chromium.launch(channel="chrome")
     p=b.new_page(service_workers="block",viewport={"width":1450,"height":920})
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.set_default_timeout(12000)
     errors=[]
     p.on("pageerror",lambda e:errors.append(str(e)))
@@ -22,6 +23,16 @@ with sync_playwright() as pw:
     pair.locator("button").first.click()
     pair.locator("[data-change]").first.wait_for()
     assert "alpha" in pair.inner_text() and "beta" in pair.inner_text() and "gamma" not in pair.inner_text()
+    p.evaluate('''()=>{
+      window.pairFocus=document.querySelector('[data-version-pair] button')
+      window.pairRow=document.querySelector('[data-pair-output] [data-change]')
+      window.versionCount=document.querySelectorAll('.ws-active .ws-versions section').length
+      pairFocus.focus()
+    }''')
+    p.keyboard.press('Control+s')
+    p.wait_for_function("document.querySelectorAll('.ws-active .ws-versions section').length>versionCount")
+    assert p.evaluate("pairRow.isConnected&&pairFocus===document.activeElement&&document.querySelector('[data-version-pair]').open")
+    assert 'alpha' in pair.inner_text() and 'beta' in pair.inner_text()
     pair.locator("button").nth(1).click()
     dlg=p.locator(".ws-compare")
     dlg.locator("select").select_option("split")
@@ -40,7 +51,7 @@ with sync_playwright() as pw:
     assert abs(int(divider.get_attribute('aria-valuenow'))-25)<=1
     assert dlg.locator('canvas').evaluate_all("els=>els.every(e=>getComputedStyle(e).clipPath!=='none')")
     dlg.locator("header button.nk-close").click()
-    box.locator('[data-do^="diff:"]').first.click()
+    box.locator('section:has([data-do^="diff:"])').filter(has_text='beta').first.locator('[data-do^="diff:"]').click()
     row=box.locator('[data-change]').filter(has_text='attr2').last
     row.locator("[data-jump]").click()
     p.locator('#erAttrNodes [data-attr-node].selected').first.wait_for()

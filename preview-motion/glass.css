@@ -17,11 +17,11 @@
   @media screen and (forced-colors:none) and (not (prefers-reduced-transparency:reduce)) {
     html:not(.ws-contrast,[data-nk-economy],[data-nk-motion="reduced"]) {
       --glass-pill:color-mix(in srgb,var(--surface-2,var(--glass-base)) 74%,transparent);
-      --glass-nav:color-mix(in srgb,var(--glass-base) 72%,transparent);
-      --glass-float:color-mix(in srgb,var(--glass-base) 80%,transparent);
-      --glass-sheet:color-mix(in srgb,var(--glass-base) 88%,transparent);
+      --glass-nav:color-mix(in srgb,var(--glass-base) 80%,transparent);
+      --glass-float:color-mix(in srgb,var(--glass-base) 84%,transparent);
+      --glass-sheet:color-mix(in srgb,var(--glass-base) 90%,transparent);
       --glass-chip:color-mix(in srgb,var(--glass-base) 83%,transparent);
-      --glass-menu:color-mix(in srgb,var(--glass-base) 86%,transparent);
+      --glass-menu:color-mix(in srgb,var(--glass-base) 90%,transparent);
       --glass-edge:color-mix(in srgb,var(--border,#d6d3e2) 72%,transparent);
       --glass-line:inset 0 1px 0 rgb(255 255 255 / 27%);
       --glass-soft:saturate(135%) blur(14px);

@@ -57,10 +57,18 @@ def probe(page,port):
     before=save.bounding_box()
     save.click()
     page.wait_for_selector('#nk-save[data-nk-saved]')
-    page.wait_for_timeout(240)
+    page.wait_for_selector('.nk-save-aurora')
+    assert page.evaluate("""()=>{const layer=document.querySelector('.nk-save-aurora')
+      const [wave]=layer.getAnimations()
+      return layer instanceof HTMLCanvasElement && layer.getAnimations().length===1
+        && wave.effect.getTiming().duration===1200 && getComputedStyle(layer).pointerEvents==='none'
+        && wave.effect.getKeyframes().at(-1).opacity==='0'}""")
+    # Compare stable geometry after the deliberate whole-viewport rebound.
+    page.wait_for_function("!document.documentElement.getAnimations().some(a=>a.id==='nk-save-rebound')")
     assert before==save.bounding_box(), (before, save.bounding_box())
     shot(page,'confirmation')
     page.wait_for_selector('#nk-save[data-nk-saved]',state='detached')
+    page.locator('.nk-save-aurora').wait_for(state='detached')
     page.keyboard.press('Control+s')
     page.wait_for_selector('#nk-save[data-nk-saved]')
     page.locator('.nk-project-menu summary').click()

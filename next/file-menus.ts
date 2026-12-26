@@ -1,4 +1,4 @@
-import {corners,springOpen,springClose} from './container-motion'
+import {menuMask,springOpen,springClose} from './container-motion'
 import {allows} from './surface-effect'
 type Menu=HTMLDetailsElement
 const selector='details:is(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language)'
@@ -78,7 +78,6 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     const resume=start?pose():null
     remove()
     const anchor=trigger.getBoundingClientRect()
-    const radius=corners(trigger,anchor)
     const text=trigger.querySelector('span')||trigger
     const range=document.createRange()
     range.selectNodeContents(text)
@@ -215,8 +214,9 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       trigger.setAttribute('aria-expanded','false')
       panel.classList.remove('nk-fly','nk-drilling');panel.removeAttribute('popover');remove();return
     }
-    const mask=(a:DOMRect,b:DOMRect)=>'inset('+[b.top-a.top,a.right-b.right,a.bottom-b.bottom,b.left-a.left].map(n=>px(Math.max(0,n))).join(' ')+' round '+radius+')'
-    const full='inset(0px 0px 0px 0px round 17px)'
+    const clipMenu=menuMask(shell)
+    const mask=(a:DOMRect,b:DOMRect)=>clipMenu([b.top-a.top,a.right-b.right,a.bottom-b.bottom,b.left-a.left].map(n=>px(Math.max(0,n))).join(' '))
+    const full=clipMenu('0px')
     const heading=title.getBoundingClientRect(),icon=arrow.getBoundingClientRect()
     const closed=[
       'translate('+(ink.left-heading.left)+'px,'+(ink.top+ink.height/2-heading.top-heading.height/2)+'px)',

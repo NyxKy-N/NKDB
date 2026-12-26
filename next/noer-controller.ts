@@ -1,16 +1,28 @@
+import {validationDialog} from './noer-validation-dialog'
+import {paradigmEditor} from './paradigm-editor'
+import {accessDesign,type Access} from './access-design'
 import {fields,parentField} from './field-tree'
-import {convertRefToEmbed,documentSchemaWithNotes,erToNoerDraft,extractEmbedToCollection,inferDocuments,safePattern,type Collection as SchemaCollection,type ErInputModel,type ErToNoerOptions,type Field as SchemaField,type NoerSource} from './noer-schema'
+import {
+  collectionSchemaWithNotes,collectDotPaths,convertRefToEmbed,convertRefToExtendedEmbed,
+  diagnoseCollection,erToNoerDraft,estimateBsonSize,extractEmbedToCollection,
+  inferDocuments,safePattern,
+  type Collection as SchemaCollection,type ErInputModel,type ErToNoerOptions,
+  type Field as SchemaField,type NoerIndex,type NoerIndexKind,type NoerIndexOrder,
+  type NoerModel as SchemaNoerModel,type NoerShardKey,type NoerSource,type NoerVariant
+} from './noer-schema'
+import {exportMongoshScript,exportNoerSvg} from './noer-export'
+import {CODEGEN_TARGETS,exportCode,type CodegenTarget} from './codegen-export'
 import {confirmRemoval} from './removal'
 import {linkInk} from './link-ink'
 import {beforeDocuments,traceReference} from './tool-feedback'
-import {dialogOpen} from './dialog-open'
 import {savedModels} from './saved-models'
 import {cardView} from './card-view'
 import {editorLifetime} from './editor-lifetime'
 import {bindPinch} from './card-pinch'
 import {bindCards} from './card-pointer'
 import {referenceLabels,validation} from './editor-feedback'
-declare const nkBindEditorKeys:typeof import("./keymap").bindBoardKeys
+import {bindEditorKeys} from './keymap'
+import {openAnnotationsDialog,openViewsDialog,normalizeAnnotations,normalizeSavedViews,type ToolAnnotation,type ToolViewBookmark} from './tool-annotations'
 import {cardEdges,type CardPath} from './card-edges'
 import {editorPending,editorHistory} from './editor-pending'
 export {}
@@ -18,8 +30,21 @@ declare const __EXAM__:boolean
 type XY={x:number,y:number}
 type View=XY&{s:number}
 type Field=Omit<SchemaField,'id'|'children'>&{id:string,children?:Field[]}
-type Collection=XY&{id:string,name:string,fields:Field[],sources?:NoerSource[]}
-type Model={version?:number,name:string,collections:Collection[]}
+type Collection=XY&{
+  id:string
+  name:string
+  fields:Field[]
+  sources?:NoerSource[]
+  indexes?:NoerIndex[]
+  shardKey?:NoerShardKey
+  additionalProperties?:boolean
+  validationLevel?:'strict'|'moderate'
+  validationAction?:'error'|'warn'
+  discriminator?:string
+  workload?:Access
+  variants?:NoerVariant[]
+}
+type Model={version?:number,name:string,collections:Collection[],annotations?:ToolAnnotation[],savedViews?:ToolViewBookmark[]}
 type Sel={cid:string,fid:string|null,chid:string|null}
 type State={model:Model,view:View,sel:Sel|null,tab:string,refMode:boolean,refFrom:string|null}
 type Draft=Pick<State,'model'|'view'>
@@ -27,12 +52,12 @@ type Ref={cid:string,fid:string,chid?:string,target?:string,name:string}
 type Target={cid:string,fid?:string,chid?:string}
 type Issue={level:'err'|'warn'|'info',msg:string,target?:Target}
 type Refresh={keepView?:boolean,keepInspector?:boolean}
-type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
+type History={resume?(key:string,normalize?:(model:unknown)=>unknown):void,canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
 type UID=(kind:string)=>string
 type Unique=(base:string,taken:string[])=>string
 type Translate=(en:string,it:string,zh:string)=>string
 type Layer={view:()=>void,destroy:()=>void}
-declare const WS:{t:Translate,beginModel:(kind:string,m:Model)=>void}
+declare const WS:{id:string,t:Translate,beginModel:(kind:string,m:Model)=>void}
 declare const DDB:{
   registerTool:(kind:string,ctrl:{title:string,mount:(root:HTMLElement)=>()=>void})=>void
   util:{uid:UID,uniqueName:Unique,clamp:(n:number,a:number,b:number)=>number,esc:(value:string)=>string,ident:(s:string)=>string,lowerFirst:(s:string)=>string,fmtAgo:(time:number)=>string,closest:(target:EventTarget|null,selector:string)=>HTMLElement|null,inField:(e:KeyboardEvent)=>boolean}
@@ -43,7 +68,11 @@ declare const DDB:{
     modal:(p:{title:string,body:string,wide?:boolean,actions?:object[],onMount:(modal:HTMLElement,close:()=>void)=>void})=>void}
   draft:{load:(k:string)=>Draft|null,save:(k:string,d:Draft)=>void}
   store:{save:(k:string,n:string,m:Model)=>boolean,list:(k:string)=>{name:string,savedAt:number}[],load:(k:string,n:string)=>{model:Model,name:string}|null,remove:(k:string,n:string)=>void}
-  io:{pickFile:(accept:string)=>Promise<{name:string,text:string}|null>}
+  io:{
+    pickFile:(accept:string)=>Promise<{name:string,text:string}|null>
+    download:(filename:string,text:BlobPart,mime?:string,feedback?:boolean)=>Promise<boolean|undefined>
+    copy:(text:string)=>Promise<boolean>
+  }
   room:{lease(id:string):boolean,active:boolean,guest:boolean,history:(k:string)=>History|null,change:(k:string)=>void,initial?:(k:string)=>unknown,currentER?:()=>ErInputModel|null,attach:(k:string,o:{root:HTMLElement,cancelDrag:(id:string)=>void,view:()=>View,follow:(v:View)=>void,read:()=>Model,snapshot:()=>Draft,write:(m:Model)=>void,restore:(d:Draft)=>void,busy:()=>boolean})=>void}
 }
 declare const nkModels:{noer:(input:unknown,empty:()=>Model,uid:UID)=>Model}
@@ -183,24 +212,68 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     let geo:Record<string,XY&{w:number,h:number}>=Object.create(null);
 
     const viewRefs=nkLayout(root,'noer',!__EXAM__);
-    let samplesBtn:HTMLButtonElement|undefined,fromErBtn:HTMLButtonElement|undefined
-    if(!__EXAM__){
+    let samplesBtn:HTMLButtonElement|undefined,fromErBtn:HTMLButtonElement|undefined,exportSvgBtn:HTMLButtonElement|undefined,exportCodeBtn:HTMLButtonElement|undefined,commentsBtn:HTMLButtonElement|undefined,viewsBtn:HTMLButtonElement|undefined
+    {
       const filePop=root.querySelector('.dd-file-pop')
-      samplesBtn=document.createElement('button')
-      samplesBtn.type='button'
-      samplesBtn.className='btn btn--sm'
-      samplesBtn.dataset.act='infer-json'
-      samplesBtn.textContent=WS.t('Infer from JSON samples','Da documenti JSON','从 JSON 样本推断')
-      fromErBtn=document.createElement('button')
-      fromErBtn.type='button'
-      fromErBtn.className='btn btn--sm'
-      fromErBtn.dataset.act='from-er'
-      fromErBtn.textContent=WS.t('From ER model…','Da modello ER…','从 ER 模型生成…')
-      filePop?.append(samplesBtn,fromErBtn)
+      if(filePop&&!filePop.querySelector('[data-act="comments"]')){
+        commentsBtn=document.createElement('button')
+        commentsBtn.type='button'
+        commentsBtn.className='btn btn--sm'
+        commentsBtn.dataset.act='comments'
+        commentsBtn.dataset.i18nSkip=''
+        commentsBtn.textContent=WS.t('Comments','Commenti','评论')
+        viewsBtn=document.createElement('button')
+        viewsBtn.type='button'
+        viewsBtn.className='btn btn--sm'
+        viewsBtn.dataset.act='saved-views'
+        viewsBtn.dataset.i18nSkip=''
+        viewsBtn.textContent=WS.t('Saved views','Viste salvate','保存视角')
+        filePop.append(commentsBtn,viewsBtn)
+      }
+      if(filePop&&!filePop.querySelector('[data-act="export-svg"]')){
+        exportSvgBtn=document.createElement('button')
+        exportSvgBtn.type='button'
+        exportSvgBtn.className='btn btn--sm'
+        exportSvgBtn.dataset.act='export-svg'
+        exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
+        const jsonBtn=filePop.querySelector('[data-act="export-json"]')
+        if(jsonBtn)jsonBtn.after(exportSvgBtn)
+        else filePop.append(exportSvgBtn)
+      }
+      if(!__EXAM__){
+        if(filePop&&!filePop.querySelector('[data-act="export-code"]')){
+          exportCodeBtn=document.createElement('button')
+          exportCodeBtn.type='button'
+          exportCodeBtn.className='btn btn--sm'
+          exportCodeBtn.dataset.act='export-code'
+          exportCodeBtn.dataset.i18nSkip=''
+          exportCodeBtn.textContent=WS.t('Export Code…','Esporta codice…','导出代码…')
+          const anchor=exportSvgBtn||filePop.querySelector('[data-act="export-json"]')
+          if(anchor)anchor.after(exportCodeBtn)
+          else filePop.append(exportCodeBtn)
+        }
+        samplesBtn=document.createElement('button')
+        samplesBtn.type='button'
+        samplesBtn.className='btn btn--sm'
+        samplesBtn.dataset.act='infer-json'
+        samplesBtn.textContent=WS.t('Infer from JSON samples','Da documenti JSON','从 JSON 样本推断')
+        fromErBtn=document.createElement('button')
+        fromErBtn.type='button'
+        fromErBtn.className='btn btn--sm'
+        fromErBtn.dataset.act='from-er'
+        fromErBtn.textContent=WS.t('From ER model…','Da modello ER…','从 ER 模型生成…')
+        filePop?.append(samplesBtn,fromErBtn)
+      }
     }
     window.addEventListener('ddb:lang',()=>{
-      if(samplesBtn)samplesBtn.textContent=WS.t('Infer from JSON samples','Da documenti JSON','从 JSON 样本推断')
-      if(fromErBtn)fromErBtn.textContent=WS.t('From ER model…','Da modello ER…','从 ER 模型生成…')
+      if(commentsBtn)commentsBtn.textContent=WS.t('Comments','Commenti','评论')
+      if(viewsBtn)viewsBtn.textContent=WS.t('Saved views','Viste salvate','保存视角')
+      if(exportSvgBtn)exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
+      if(!__EXAM__&&exportCodeBtn)exportCodeBtn.textContent=WS.t('Export Code…','Esporta codice…','导出代码…')
+      if(!__EXAM__&&samplesBtn)samplesBtn.textContent=WS.t('Infer from JSON samples','Da documenti JSON','从 JSON 样本推断')
+      if(!__EXAM__&&fromErBtn)fromErBtn.textContent=WS.t('From ER model…','Da modello ER…','从 ER 模型生成…')
+      const uniqHint=root.querySelector<HTMLElement>('[data-noer-uniq-hint]')
+      if(uniqHint)uniqHint.textContent=WS.t('unique marks fields needing a unique index','unique indica i campi che richiedono un indice univoco','unique 标记需要单独建唯一索引的字段')
       refresh()
     },{signal:events.signal})
 
@@ -395,10 +468,12 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           const gt = geo[tc.id] || { x: tc.x, y: tc.y, w: 250, h: 120 };
           const csx = gs.x + gs.w / 2, csy = gs.y + gs.h / 2;
           const ctx2 = gt.x + gt.w / 2, cty = gt.y + gt.h / 2;
+          const active = !!(state.sel && state.sel.cid === sc.id && state.sel.fid === r.fid && (r.chid ? state.sel.chid === r.chid : !state.sel.chid));
           if (sc.id === tc.id) {
-            const x = gs.x + gs.w, y = gs.y + 40;
+            const x = gs.x + gs.w, y = gs.y + 40 + i * 28;
             const d = 'M' + x + ',' + y + ' C' + (x + 90) + ',' + (y - 40) + ' ' + (x + 90) + ',' + (y + 70) + ' ' + x + ',' + (y + 50);
-            paths.push({d,role:'reference'})
+            paths.push({d,role:active?'active':'reference'})
+            if(newRef===(r.chid||r.fid))traceReference(worldEl,d)
             labels.push({ x: x + 70, y: y + 10, text: r.name });
             return;
           }
@@ -409,9 +484,8 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           const px = -dy * off, py = dx * off;
           const sp = rectPoint(csx + px, csy + py, gs.w, gs.h, dx, dy);
           const tp = rectPoint(ctx2 + px, cty + py, gt.w, gt.h, -dx, -dy);
-          const active = state.sel && state.sel.cid === sc.id && state.sel.fid === r.fid;
           paths.push({role:active?'active':'reference',d:'M'+sp.x+','+sp.y+' L'+tp.x+','+tp.y})
-          if(newRef===r.fid)traceReference(worldEl,paths[paths.length-1].d)
+          if(newRef===(r.chid||r.fid))traceReference(worldEl,paths[paths.length-1].d)
           labels.push({ x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2, text: r.name });
         });
       });
@@ -461,14 +535,39 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     /* ---------------- 渲染：属性面板 ---------------- */
     let openConstraintId:string|null=null
+    let openSchemaExport=false
+    let openIndexes=false
+    let openShardKey=false
+    let openSchemaOpts=false
+    let schemaPreviewMongo=false
     const numericTypes=new Set(['integer','long','double','decimal128','number','timestamp'])
     const stringTypes=new Set(['string','objectId','uuid','date','binary'])
+    const INDEX_KINDS:NoerIndexKind[]=['single','compound','multikey','ttl','text','partial','hashed','2dsphere','wildcard']
+    const INDEX_ORDERS:{value:NoerIndexOrder,label:string}[]=[
+      {value:1,label:'1 (ASC)'},
+      {value:-1,label:'-1 (DESC)'},
+      {value:'text',label:'text'},
+      {value:'hashed',label:'hashed'},
+      {value:'2dsphere',label:'2dsphere'}
+    ]
+    const fmtBytes=(n:number)=>n<1024?n+' B':n<1024*1024?(n/1024).toFixed(1)+' KB':(n/(1024*1024)).toFixed(2)+' MB'
+    const collectionKeyMap=()=>new Map(state.model.collections.map(c=>[c.id,(c.fields.find(f=>f.name==='_id')??c.fields.find(f=>f.key))?.type||'objectId']))
     const parseScalarValue=(raw:string,kind:string):unknown=>{
       const s=raw.trim()
       if(!s)return undefined
-      if(s==='null')return null
-      if(kind==='boolean'||s==='true'||s==='false')return s==='true'?true:s==='false'?false:s
+      if(stringTypes.has(kind)||kind==='ref')return s
+      if(kind==='null')return s==='null'?null:s
+      if(kind==='boolean')return s==='true'?true:s==='false'?false:s==='null'?null:s
       if(numericTypes.has(kind)){
+        if(s==='null')return null
+        const n=Number(s)
+        if(Number.isFinite(n))return n
+        return s
+      }
+      if(kind==='mixed'){
+        if(s==='null')return null
+        if(s==='true')return true
+        if(s==='false')return false
         const n=Number(s)
         if(Number.isFinite(n))return n
       }
@@ -482,7 +581,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       return integer?Math.trunc(n):n
     }
 
-    function openConvertToEmbed(cid:string,fid:string,chid?:string){
+    const openConvertToEmbed=__EXAM__?undefined:function openConvertToEmbed(cid:string,fid:string,chid?:string){
       const before=JSON.stringify(state.model.collections)
       const res=convertRefToEmbed(state.model.collections as SchemaCollection[],cid,fid,util.uid,chid)
       if(!res.ok){
@@ -515,7 +614,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       })
     }
 
-    function openExtractToCollection(cid:string,fid:string,chid?:string){
+    const openExtractToCollection=__EXAM__?undefined:function openExtractToCollection(cid:string,fid:string,chid?:string){
       const col=getCol(cid),f=findField(cid,fid)
       const target=chid?fields(f?.children||[]).find(x=>x.id===chid):f
       if(!col||!target)return
@@ -576,15 +675,280 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       })
     }
 
-    function readErModel():ErInputModel|null{
+    const readErModel=__EXAM__?undefined:function readErModel():ErInputModel|null{
       const raw=DDB.room.active
         ?(DDB.room.currentER?.()||(DDB.room.initial?.('er') as {model?:ErInputModel}|null)?.model)
         :(DDB.draft.load('er') as unknown as {model?:ErInputModel}|null)?.model
       return raw&&Array.isArray(raw.entities)&&raw.entities.length?raw:null
     }
 
-    function openFromErWizard(){
-      const erModel=readErModel()
+    const openExtendedEmbedModal=__EXAM__?undefined:function openExtendedEmbedModal(cid:string,fieldPath:string){
+      if(__EXAM__)return
+      const col=getCol(cid)
+      if(!col)return
+      let refField:Field|null=null
+      const walkFind=(items:Field[],prefix:string,depth:number)=>{
+        if(depth>32||refField)return
+        for(const f of items){
+          const p=prefix?prefix+'.'+f.name:f.name
+          if(p===fieldPath||f.id===fieldPath){refField=f;return}
+          if(f.children?.length)walkFind(f.children,p,depth+1)
+        }
+      }
+      walkFind(col.fields,'',0)
+      const target=refField&&(refField as Field).ref?getCol((refField as Field).ref!):null
+      if(!refField||!target){
+        ui.toast(WS.t('Reference target collection not found','Collezione di destinazione non trovata','未找到引用目标集合'),'warn')
+        return
+      }
+      const before=JSON.stringify(state.model.collections)
+      const defaultPick=new Set<string>()
+      const nonIdFields=target.fields.filter(f=>f.name!=='_id')
+      for(const f of (nonIdFields.length?nonIdFields:target.fields).slice(0,3))defaultPick.add(f.id)
+
+      ui.modal({
+        title:WS.t('Extended reference snapshot','Snapshot riferimento esteso','扩展引用快照（Extended Reference）'),
+        wide:true,
+        body:'<div style="display:grid;gap:10px">'
+          +'<p class="hint" style="margin:0">'+util.esc(WS.t(
+            'Keep the original reference field and embed a read-heavy subset of fields from "'+target.name+'" as a sibling snapshot.',
+            'Mantieni il campo di riferimento originale e incorpora un sottoinsieme di campi di "'+target.name+'" come snapshot adiacente.',
+            '保留原引用字段，并在同级添加来自「'+target.name+'」的高频只读字段快照，减少查询时的 $lookup。'
+          ))+'</p>'
+          +'<div data-extref-fields style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;padding:8px;border:1px solid var(--border);border-radius:var(--radius-sm);max-height:150px;overflow:auto"></div>'
+          +'<pre class="code" style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto" data-extref-preview></pre>'
+          +'<div style="display:flex;gap:8px;justify-content:flex-end">'
+          +'<button type="button" class="btn" data-extref-cancel>'+util.esc(WS.t('Cancel','Annulla','取消'))+'</button>'
+          +'<button type="button" class="btn btn--primary" data-extref-apply>'+util.esc(WS.t('Add snapshot','Aggiungi snapshot','添加快照'))+'</button>'
+          +'</div></div>',
+        onMount(panel,close){
+          const box=panel.querySelector<HTMLElement>('[data-extref-fields]')!
+          const preview=panel.querySelector<HTMLElement>('[data-extref-preview]')!
+          const applyBtn=panel.querySelector<HTMLButtonElement>('[data-extref-apply]')!
+          const cancelBtn=panel.querySelector<HTMLButtonElement>('[data-extref-cancel]')!
+          const checkboxes:HTMLInputElement[]=[]
+          for(const tf of target.fields){
+            const lbl=document.createElement('label')
+            lbl.style.cssText='display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer'
+            const cb=document.createElement('input')
+            cb.type='checkbox'
+            cb.value=tf.id
+            cb.checked=defaultPick.has(tf.id)
+            const txt=document.createElement('span')
+            txt.textContent=tf.name+' ('+(tf.type==='array'?'array<'+(tf.itemType||'mixed')+'>':tf.type)+')'
+            lbl.append(cb,txt)
+            box.append(lbl)
+            checkboxes.push(cb)
+          }
+          const picked=()=>checkboxes.filter(cb=>cb.checked).map(cb=>cb.value)
+          const update=()=>{
+            let seq=0
+            const res=convertRefToExtendedEmbed(state.model as SchemaNoerModel,cid,fieldPath,picked(),k=>k+'_p'+(++seq))
+            if(!res.ok){
+              preview.textContent=res.error
+              applyBtn.disabled=true
+              return
+            }
+            applyBtn.disabled=false
+            preview.textContent=[
+              res.summary,
+              '',
+              WS.t('Copied fields','Campi copiati','已选快照字段')+': '+res.copiedFields.join(', '),
+              ...(res.warnings.length?['',...res.warnings.map(w=>'⚠ '+w)]:[])
+            ].join('\n')
+          }
+          for(const cb of checkboxes)cb.onchange=update
+          cancelBtn.onclick=close
+          applyBtn.onclick=()=>{
+            if(events.signal.aborted)return
+            if(JSON.stringify(state.model.collections)!==before){
+              ui.toast(WS.t('Model changed. Review again.','Modello modificato. Ricontrolla.','模型已变更，请重新预览。'),'warn')
+              close();return
+            }
+            const res=convertRefToExtendedEmbed(state.model as SchemaNoerModel,cid,fieldPath,picked(),util.uid)
+            if(!res.ok){ui.toast(res.error,'err');return}
+            state.model.collections=res.collections as Collection[]
+            normalizeSel()
+            dirty=true;pushNow();refresh()
+            close()
+            ui.toast(WS.t('Added snapshot field "'+res.snapshotFieldName+'"','Aggiunto campo snapshot "'+res.snapshotFieldName+'"','已添加扩展引用快照字段「'+res.snapshotFieldName+'」'),'ok')
+          }
+          update()
+        }
+      })
+    }
+
+    const openValidateJsonModal=__EXAM__?undefined:function openValidateJsonModal(col:Collection){
+      if(__EXAM__)return
+      validationDialog(col as SchemaCollection,collectionKeyMap,ui,WS.t,util.esc,text=>DDB.io.copy(text))
+    }
+
+    const openCodegenModal=__EXAM__?undefined:function openCodegenModal(){
+      if(__EXAM__)return
+      if(!state.model.collections.length){
+        ui.toast(WS.t('Model is empty. Add a collection first.','Il modello è vuoto. Aggiungi prima una collezione.','模型还是空的，请先添加集合。'),'warn')
+        return
+      }
+      const targets=CODEGEN_TARGETS.filter(x=>x.supportsCollections)
+      ui.modal({
+        title:WS.t('Export Code (noER)','Esporta codice (noER)','导出代码 (noER)'),
+        wide:true,
+        body:'<div style="display:grid;gap:10px">'
+          +'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+          +'<label style="display:flex;gap:6px;align-items:center;font-size:13px"><span>'+util.esc(WS.t('Target','Formato','目标格式'))+'</span><select data-cg-target></select></label>'
+          +'</div>'
+          +'<pre class="code" style="margin:0;white-space:pre;overflow:auto;max-height:380px;font-size:11.5px;line-height:1.45" data-cg-code></pre>'
+          +'<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'
+          +'<button type="button" class="btn" data-cg-copy>'+util.esc(WS.t('Copy','Copia','复制'))+'</button>'
+          +'<button type="button" class="btn btn--primary" data-cg-dl>'+util.esc(WS.t('Download','Scarica','下载'))+'</button>'
+          +'<button type="button" class="btn" data-cg-close>'+util.esc(WS.t('Close','Chiudi','关闭'))+'</button>'
+          +'</div></div>',
+        onMount(panel,close){
+          const sel=panel.querySelector<HTMLSelectElement>('[data-cg-target]')!
+          const pre=panel.querySelector<HTMLElement>('[data-cg-code]')!
+          for(const item of targets)sel.add(new Option(item.label,item.id))
+          let currentCode=''
+          const sync=()=>{
+            const id=sel.value as CodegenTarget
+            try{
+              currentCode=exportCode({collections:state.model.collections as SchemaCollection[],name:state.model.name},id)
+              pre.textContent=currentCode
+            }catch(e){
+              currentCode=''
+              pre.textContent=e instanceof Error?e.message:String(e)
+            }
+          }
+          sel.addEventListener('change',sync)
+          sync()
+          panel.querySelector('[data-cg-copy]')?.addEventListener('click',()=>{
+            if(!currentCode)return
+            void DDB.io.copy(currentCode).then(ok=>ui.toast(ok?WS.t('Copied code','Codice copiato','已复制代码'):WS.t('Copy failed','Copia non riuscita','复制失败'),ok?'ok':'err'))
+          })
+          panel.querySelector('[data-cg-dl]')?.addEventListener('click',()=>{
+            if(!currentCode)return
+            const meta=targets.find(x=>x.id===sel.value)
+            const ext=meta?.ext||'.txt'
+            const mime=meta?.mime||'text/plain'
+            void DDB.io.download(util.ident(state.model.name||'schema')+ext,currentCode,mime,true)
+          })
+          panel.querySelector('[data-cg-close]')?.addEventListener('click',close)
+        }
+      })
+    }
+
+    const openMongoshModal=__EXAM__?undefined:function openMongoshModal(){
+      if(__EXAM__)return
+      if(!state.model.collections.length){
+        ui.toast(WS.t('Model is empty. Add a collection first.','Il modello è vuoto. Aggiungi prima una collezione.','模型还是空的，请先添加集合。'),'warn')
+        return
+      }
+      const script=exportMongoshScript(state.model as SchemaNoerModel)
+      ui.modal({
+        title:WS.t('Export mongosh initialization script','Esporta script mongosh','导出 mongosh 初始化脚本'),
+        wide:true,
+        body:'<div style="display:grid;gap:10px">'
+          +'<p class="hint" style="margin:0">'+util.esc(WS.t(
+            'Includes $jsonSchema validators, collection indexes, unique field indexes, and sh.shardCollection() statements for all collections.',
+            'Include validatori $jsonSchema, indici delle collezioni, indici univoci e istruzioni sh.shardCollection() per tutte le collezioni.',
+            '包含所有集合的 $jsonSchema 校验器、显式索引、唯一字段索引及 sh.shardCollection() 分片配置语句。'
+          ))+'</p>'
+          +'<pre class="code" style="margin:0;white-space:pre;overflow:auto;max-height:360px;font-size:11.5px;line-height:1.45" data-msh-code></pre>'
+          +'<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">'
+          +'<button type="button" class="btn" data-msh-copy>'+util.esc(WS.t('Copy script','Copia script','复制脚本'))+'</button>'
+          +'<button type="button" class="btn btn--primary" data-msh-dl>'+util.esc(WS.t('Download .js','Scarica .js','下载 .js'))+'</button>'
+          +'<button type="button" class="btn" data-msh-close>'+util.esc(WS.t('Close','Chiudi','关闭'))+'</button>'
+          +'</div></div>',
+        onMount(panel,close){
+          const pre=panel.querySelector<HTMLElement>('[data-msh-code]')!
+          pre.textContent=script
+          const workload=document.createElement('details')
+          const heading=document.createElement('summary')
+          heading.textContent=WS.t('Access pattern · workload','Accesso · carico','访问模式与负载')
+          const list=document.createElement('select')
+          list.setAttribute('aria-label',WS.t('Collection','Collezione','集合'))
+          const collections=state.model.collections.slice()
+          collections.forEach(c=>list.add(new Option(c.name,c.id)))
+          const mode=document.createElement('select')
+          mode.setAttribute('aria-label',WS.t('Model','Modello','模型'))
+          for(const s of ['Document','Wide-column','KV','Graph'])mode.add(new Option(s,s))
+          const key=document.createElement('select')
+          key.setAttribute('aria-label',WS.t('Access key','Chiave di accesso','访问键'))
+          const quantity=(label:string)=>{
+            const input=document.createElement('input')
+            input.type='number';input.min='0';input.max='1000000000';input.required=true
+            input.setAttribute('aria-label',label)
+            const wrap=document.createElement('label')
+            wrap.append(label,input)
+            workload.append(wrap)
+            return input
+          }
+          const secondary=document.createElement('select')
+          const design=document.createElement('pre')
+          design.className='code'
+          design.style.cssText='max-height:14rem;overflow:auto'
+          const read=():Access=>({mode:mode.value,key:key.value,reads:Number(reads.value),writes:Number(writes.value),
+            ...(!secondary.hidden&&secondary.value?{secondary:secondary.value}:{})})
+          workload.append(heading,list,mode,key,secondary)
+          const reads=quantity(WS.t('Reads/s','Letture/s','读/秒'))
+          const writes=quantity(WS.t('Writes/s','Scritture/s','写/秒'))
+          const info=document.createElement('p'),save=document.createElement('button')
+          save.type='button';save.textContent=WS.t('Save workload','Salva carico','保存负载')
+          const render=()=>{
+            const c=collections[list.selectedIndex]
+            const field=c.fields.find(f=>f.id===key.value)
+            save.disabled=!field||!reads.validity.valid||!writes.validity.valid
+            secondary.hidden=mode.value!=='KV'&&mode.value!=='Wide-column'
+            secondary.setAttribute('aria-label',mode.value==='KV'?'Value':'Clustering key')
+            try{design.textContent=JSON.stringify(accessDesign(collections,c,read()),null,2)}
+            catch(e){design.textContent=String(e);save.disabled=true}
+            const indexed=field&&(field.key||field.unique||field.name==='_id'||c.indexes?.some(ix=>ix.keys[0]?.field===field.name))
+            const label=mode.value==='Graph'?'Vertex':mode.value==='Wide-column'?'Partition':mode.value==='KV'?'Key':'Filter'
+            info.textContent=label+' · '+(indexed?'Index':'Scan')+' · ~'+Math.round(estimateBsonSize(c as SchemaCollection).typicalBytes*(Number(reads.value)+Number(writes.value))/1024)+' KiB/s'
+          }
+          const load=()=>{
+            const c=collections[list.selectedIndex],w=c.workload
+            key.replaceChildren()
+            for(const f of c.fields)key.add(new Option(f.name,f.id))
+            secondary.replaceChildren(new Option('—',''))
+            for(const f of c.fields)secondary.add(new Option(f.name,f.id))
+            secondary.value=w?.secondary||''
+            key.value=w?.key||c.fields[0]?.id||''
+            mode.value=w?.mode||'Document'
+            reads.value=String(w?.reads??0);writes.value=String(w?.writes??0)
+            render()
+          }
+          save.onclick=()=>{
+            const c=collections[list.selectedIndex]
+            if(!state.model.collections.includes(c)||!c.fields.some(f=>f.id===key.value)||save.disabled)return
+            c.workload=read()
+            schedulePush();pushNow()
+            info.textContent=WS.t('Saved','Salvato','已保存')
+          }
+          list.onchange=load
+          for(const input of [key,secondary,mode,reads,writes])input.oninput=render
+          const exportDesign=document.createElement('button')
+          exportDesign.type='button'
+          exportDesign.textContent=WS.t('Export model JSON','Esporta modello JSON','导出建模 JSON')
+          exportDesign.onclick=()=>{
+            render()
+            if(!save.disabled)nkExport.json(DDB.io,'access-design',JSON.parse(design.textContent!))
+          }
+          workload.append(info,design,save,exportDesign)
+          pre.before(workload)
+          load()
+          panel.querySelector<HTMLButtonElement>('[data-msh-copy]')!.onclick=()=>{
+            void DDB.io.copy(script).then(ok=>ui.toast(ok?WS.t('Copied mongosh script','Script mongosh copiato','已复制 mongosh 脚本'):WS.t('Copy failed','Copia non riuscita','复制失败'),ok?'ok':'err'))
+          }
+          panel.querySelector<HTMLButtonElement>('[data-msh-dl]')!.onclick=()=>{
+            void DDB.io.download(util.ident(state.model.name||'schema')+'.mongosh.js',script,'text/javascript',true)
+          }
+          panel.querySelector<HTMLButtonElement>('[data-msh-close]')!.onclick=close
+        }
+      })
+    }
+
+    const openFromErWizard=__EXAM__?undefined:function openFromErWizard(){
+      const erModel=readErModel!()
       if(!erModel){
         ui.toast(WS.t('No ER model found in this project. Add entities in designER first.','Nessun modello ER trovato nel progetto. Aggiungi prima entità in designER.','当前项目中没有 ER 模型，请先在 designER 中添加实体。'),'warn')
         return
@@ -664,7 +1028,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           for(const sel of panel.querySelectorAll('select'))sel.onchange=update
           cancelBtn.onclick=close
           applyBtn.onclick=async()=>{
-            const currentEr=readErModel()
+            const currentEr=readErModel!()
             if(!currentEr||events.signal.aborted)return
             const replace=mode()==='replace'
             if(replace&&state.model.collections.length){
@@ -701,28 +1065,75 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       })
     }
 
-    function renderInspector() {
-      viewRefs.noerTabInsp.querySelectorAll('[data-field-constraints],[data-embed-ref-actions],[data-schema-export]').forEach(el=>el.remove())
-      nkInspector.noer(viewRefs.noerTabInsp,state.model.collections,state.sel,state.refMode,fieldTypes(),ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);
-      if(__EXAM__||!state.sel)return
-      const collection=getCol(state.sel.cid)
-      if(!collection)return
+    const renderStandardInspector=__EXAM__?undefined:function renderStandardInspector(collection:Collection,sel:Sel){
+      // 0. Live BSON size estimator badge + Validate JSON modal button
+      const bsonBox=document.createElement('div')
+      bsonBox.className='insp-section'
+      bsonBox.dataset.noerBson=''
+      bsonBox.style.cssText='display:grid;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)'
+      const bsonRow=document.createElement('div')
+      bsonRow.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap'
+      const bsonText=document.createElement('div')
+      bsonText.style.cssText='display:grid;gap:2px;min-width:0'
+      const bsonLine=document.createElement('div')
+      bsonLine.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)'
+      const bsonPill=document.createElement('span')
+      bsonPill.style.cssText='font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px'
+      const bsonNums=document.createElement('span')
+      bsonNums.style.cssText='font-family:var(--mono);font-size:11.5px'
+      bsonLine.append(bsonPill,bsonNums)
+      const bsonNote=document.createElement('small')
+      bsonNote.className='hint'
+      bsonText.append(bsonLine,bsonNote)
+      const validateBtn=document.createElement('button')
+      validateBtn.type='button'
+      validateBtn.className='btn btn--sm'
+      validateBtn.dataset.act='validate-json'
+      validateBtn.textContent=WS.t('Validate JSON','Valida JSON','校验 JSON')
+      validateBtn.onclick=e=>{e.stopPropagation();openValidateJsonModal?.(collection)}
+      bsonRow.append(bsonText,validateBtn)
+      bsonBox.append(bsonRow)
+      const updateBsonBadge=()=>{
+        const est=estimateBsonSize(collection as SchemaCollection)
+        const riskText=est.risk==='high'
+          ?WS.t('BSON High','BSON Alto','BSON 高风险')
+          :est.risk==='medium'
+            ?WS.t('BSON Med','BSON Medio','BSON 中风险')
+            :WS.t('BSON Low','BSON Basso','BSON 低风险')
+        bsonPill.textContent=riskText
+        if(est.risk==='high'){bsonPill.style.background='var(--danger-soft)';bsonPill.style.color='var(--danger)'}
+        else if(est.risk==='medium'){bsonPill.style.background='var(--amber-soft)';bsonPill.style.color='var(--amber)'}
+        else{bsonPill.style.background='var(--ok-soft)';bsonPill.style.color='var(--ok)'}
+        bsonNums.textContent=WS.t('Typ ','Tip ','约 ')+fmtBytes(est.typicalBytes)+' · '+WS.t('Max ','Max ','上限 ')+fmtBytes(est.maxBytes)
+        if(est.unboundedPaths.length){
+          bsonNote.textContent=WS.t('Unbounded array: ','Array illimitato: ','无上限数组：')+est.unboundedPaths.slice(0,3).join(', ')+(est.unboundedPaths.length>3?'…':'')
+          bsonNote.style.display=''
+        }else{
+          bsonNote.textContent=WS.t('16 MB BSON limit headroom OK','Margine rispetto al limite BSON 16 MB','16 MB BSON 文档上限余量正常')
+          bsonNote.style.display=''
+        }
+      }
+      updateBsonBadge()
+      const firstSection=viewRefs.noerTabInsp.querySelector('.insp-section')
+      if(firstSection)firstSection.after(bsonBox)
+      else viewRefs.noerTabInsp.append(bsonBox)
 
       // Locate selected field (top-level or nested) for constraints; attach embed/ref buttons onto matching field rows.
-      const selField=state.sel.fid?findField(collection.id,state.sel.fid):null
-      const selectedField=selField?(state.sel.chid?fields(selField.children||[]).find(x=>x.id===state.sel!.chid)||null:selField):null
-      const flatFields:{field:Field,fid:string,chid?:string,label:string}[]=[]
+      const selField=sel.fid?findField(collection.id,sel.fid):null
+      const selectedField=selField?(sel.chid?fields(selField.children||[]).find(x=>x.id===sel.chid)||null:selField):null
+      const flatFields:{field:Field,fid:string,chid?:string,label:string,dotPath:string}[]=[]
       for(const top of collection.fields){
-        flatFields.push({field:top,fid:top.id,label:top.name})
-        const walk=(node:Field,prefix:string,depth:number)=>{
+        flatFields.push({field:top,fid:top.id,label:top.name,dotPath:top.name})
+        const walk=(node:Field,prefix:string,dotPrefix:string,depth:number)=>{
           if(depth>32)return
           for(const ch of node.children||[]){
             const path=prefix+'.'+ch.name
-            flatFields.push({field:ch,fid:top.id,chid:ch.id,label:path})
-            if(hasChildren(ch))walk(ch,path+(ch.type==='array'?'[]':''),depth+1)
+            const dotPath=dotPrefix+'.'+ch.name
+            flatFields.push({field:ch,fid:top.id,chid:ch.id,label:path,dotPath})
+            if(hasChildren(ch))walk(ch,path+(ch.type==='array'?'[]':''),dotPath,depth+1)
           }
         }
-        if(hasChildren(top))walk(top,top.name+(top.type==='array'?'[]':''),1)
+        if(hasChildren(top))walk(top,top.name+(top.type==='array'?'[]':''),top.name,1)
       }
       for(const entry of flatFields){
         const f=entry.field
@@ -741,8 +1152,14 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           btn.className='btn btn--sm'
           btn.dataset.act='convert-embed'
           btn.textContent=WS.t('Convert to embedded…','Converti in incorporato…','转为内嵌文档…')
-          btn.onclick=e=>{e.stopPropagation();openConvertToEmbed(collection.id,entry.fid,entry.chid)}
-          actWrap.append(btn)
+          btn.onclick=e=>{e.stopPropagation();openConvertToEmbed?.(collection.id,entry.fid,entry.chid)}
+          const extBtn=document.createElement('button')
+          extBtn.type='button'
+          extBtn.className='btn btn--sm'
+          extBtn.dataset.act='extended-embed'
+          extBtn.textContent=WS.t('Extended reference…','Riferimento esteso…','扩展引用快照…')
+          extBtn.onclick=e=>{e.stopPropagation();openExtendedEmbedModal?.(collection.id,entry.dotPath)}
+          actWrap.append(btn,extBtn)
         }
         if(isEmbed){
           const btn=document.createElement('button')
@@ -750,7 +1167,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           btn.className='btn btn--sm'
           btn.dataset.act='extract-collection'
           btn.textContent=WS.t('Extract to collection…','Estrai in collezione…','提取为独立集合…')
-          btn.onclick=e=>{e.stopPropagation();openExtractToCollection(collection.id,entry.fid,entry.chid)}
+          btn.onclick=e=>{e.stopPropagation();openExtractToCollection?.(collection.id,entry.fid,entry.chid)}
           actWrap.append(btn)
         }
         rowEl.append(actWrap)
@@ -792,6 +1209,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           cBody.append(pickWrap)
         }
         const commitConstraint=(instant=false)=>{
+          updateBsonBadge()
           if(instant){dirty=true;pushNow();refresh({keepInspector:true,keepView:true})}
           else{schedulePush();refresh({keepInspector:true,keepView:true})}
         }
@@ -831,15 +1249,24 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
         addCheck(WS.t('Nullable (allow null)','Nullabile (consenti null)','允许为 null'),!!activeField.nullable,v=>{activeField.nullable=v||undefined})
 
+        if(activeField.type==='array'){
+          if(activeField.itemType==='mixed'&&activeField.itemTypes?.length){
+            const types=document.createElement('small')
+            types.textContent=WS.t('Item types','Tipi degli elementi','数组元素类型')+' · '+activeField.itemTypes.join(' | ')
+            cBody.append(types)
+          }
+          addCheck(WS.t('Allow null items','Consenti elementi null','允许数组元素为 null'),!!activeField.itemNullable,v=>{activeField.itemNullable=v||undefined})
+        }
         if(numericTypes.has(effectiveType)){
           addInput(WS.t('Minimum','Minimo','最小值'),activeField.minimum!=null?String(activeField.minimum):'','0',v=>{activeField.minimum=parseOptionalNum(v);commitConstraint()},'number')
           addInput(WS.t('Maximum','Massimo','最大值'),activeField.maximum!=null?String(activeField.maximum):'','100',v=>{activeField.maximum=parseOptionalNum(v);commitConstraint()},'number')
+          addInput(WS.t('Multiple of','Multiplo di','倍数'),activeField.multipleOf!=null?String(activeField.multipleOf):'','',v=>{activeField.multipleOf=parseOptionalNum(v);commitConstraint()},'number')
           addInput(WS.t('Exclusive minimum','Minimo esclusivo','严格下界 (>)'),activeField.exclusiveMinimum!=null?String(activeField.exclusiveMinimum):'','',v=>{activeField.exclusiveMinimum=parseOptionalNum(v);commitConstraint()},'number')
           addInput(WS.t('Exclusive maximum','Massimo esclusivo','严格上界 (<)'),activeField.exclusiveMaximum!=null?String(activeField.exclusiveMaximum):'','',v=>{activeField.exclusiveMaximum=parseOptionalNum(v);commitConstraint()},'number')
         }
         if(stringTypes.has(effectiveType)){
-          addInput(WS.t('Min length','Lunghezza minima','最小长度'),activeField.minLength!=null?String(activeField.minLength):'','0',v=>{activeField.minLength=parseOptionalNum(v,true);commitConstraint()},'number')
-          addInput(WS.t('Max length','Lunghezza massima','最大长度'),activeField.maxLength!=null?String(activeField.maxLength):'','255',v=>{activeField.maxLength=parseOptionalNum(v,true);commitConstraint()},'number')
+          addInput(WS.t('Min length','Lunghezza minima','最小长度'),activeField.minLength!=null?String(activeField.minLength):'','0',v=>{activeField.minLength=parseOptionalNum(v,true);commitConstraint()},'number').inp.min='0'
+          addInput(WS.t('Max length','Lunghezza massima','最大长度'),activeField.maxLength!=null?String(activeField.maxLength):'','255',v=>{activeField.maxLength=parseOptionalNum(v,true);commitConstraint()},'number').inp.min='0'
           const patStatus=document.createElement('small')
           patStatus.style.color='var(--danger)'
           const updatePat=(v:string)=>{
@@ -872,8 +1299,8 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           cBody.append(fmtWrap)
         }
         if(activeField.type==='array'){
-          addInput(WS.t('Min items','Elementi minimi','最少元素数'),activeField.minItems!=null?String(activeField.minItems):'','0',v=>{activeField.minItems=parseOptionalNum(v,true);commitConstraint()},'number')
-          addInput(WS.t('Max items','Elementi massimi','最多元素数'),activeField.maxItems!=null?String(activeField.maxItems):'','50',v=>{activeField.maxItems=parseOptionalNum(v,true);commitConstraint()},'number')
+          addInput(WS.t('Min items','Elementi minimi','最少元素数'),activeField.minItems!=null?String(activeField.minItems):'','0',v=>{activeField.minItems=parseOptionalNum(v,true);commitConstraint()},'number').inp.min='0'
+          addInput(WS.t('Max items','Elementi massimi','最多元素数'),activeField.maxItems!=null?String(activeField.maxItems):'','50',v=>{activeField.maxItems=parseOptionalNum(v,true);commitConstraint()},'number').inp.min='0'
           addCheck(WS.t('Unique items (within array)','Elementi univoci (nell’array)','数组内元素去重 (uniqueItems)'),!!activeField.uniqueItems,v=>{activeField.uniqueItems=v||undefined})
         }
         if(effectiveType==='object'){
@@ -920,24 +1347,611 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         viewRefs.noerTabInsp.append(cDetails)
       }
 
-      // 3. Export Schema panel (fixed spacing between buttons!)
+      const dotPathEntries=collectDotPaths(collection as SchemaCollection)
+      const dotPathChoices=dotPathEntries.map(e=>e.path)
+      const commitMeta=(rerender=true)=>{
+        updateBsonBadge()
+        dirty=true;pushNow()
+        refresh({keepInspector:!rerender,keepView:true})
+      }
+      const scheduleMeta=()=>{
+        updateBsonBadge()
+        schedulePush()
+        refresh({keepInspector:true,keepView:true})
+      }
+
+      // 3. Collection Indexes section
+      {
+        const idxDet=document.createElement('details')
+        idxDet.dataset.noerIndexes=''
+        if(openIndexes)idxDet.open=true
+        idxDet.ontoggle=()=>{openIndexes=idxDet.open}
+        const idxSum=document.createElement('summary')
+        const idxList=collection.indexes||[]
+        idxSum.textContent=WS.t('Indexes','Indici','集合索引')+' · '+idxList.length
+        const idxBody=document.createElement('div')
+        idxBody.style.cssText='display:grid;gap:8px;margin-top:8px'
+
+        const esrTip=document.createElement('small')
+        esrTip.className='hint'
+        esrTip.textContent=WS.t(
+          'ESR rule: order compound keys Equality → Sort → Range. Leading keys serve prefix queries.',
+          'Regola ESR: ordina le chiavi composte Uguaglianza → Ordinamento → Intervallo.',
+          'ESR 规则：复合索引键建议按 等值(E) → 排序(S) → 范围(R) 排列，最左前缀支持前置查询。'
+        )
+        idxBody.append(esrTip)
+
+        const makePathSelect=(current:string,wildcardMode:boolean,onSelect:(v:string)=>void)=>{
+          const sel=document.createElement('select')
+          sel.style.cssText='min-width:0;flex:1'
+          const opts=new Set<string>()
+          if(wildcardMode){
+            opts.add('$**')
+            for(const e of dotPathEntries)if(e.effectiveType==='object')opts.add(e.path+'.$**')
+          }
+          for(const p of dotPathChoices)opts.add(p)
+          if(current)opts.add(current)
+          for(const p of opts){
+            const o=document.createElement('option')
+            o.value=p;o.textContent=p;o.selected=p===current
+            sel.append(o)
+          }
+          sel.onchange=()=>onSelect(sel.value)
+          return sel
+        }
+
+        idxList.forEach((idx,idxPos)=>{
+          const card=document.createElement('div')
+          card.style.cssText='border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;display:grid;gap:6px;background:var(--surface)'
+
+          const top=document.createElement('div')
+          top.style.cssText='display:flex;gap:6px;align-items:center'
+          const kindSel=document.createElement('select')
+          kindSel.style.cssText='min-width:94px'
+          for(const k of INDEX_KINDS){
+            const o=document.createElement('option')
+            o.value=k;o.textContent=k;o.selected=idx.kind===k
+            kindSel.append(o)
+          }
+          kindSel.onchange=()=>{
+            const nextKind=kindSel.value as NoerIndexKind
+            idx.kind=nextKind
+            if(nextKind==='text')idx.keys.forEach(k=>{k.order='text'})
+            else if(nextKind==='hashed')idx.keys.forEach(k=>{k.order='hashed'})
+            else if(nextKind==='2dsphere')idx.keys.forEach(k=>{k.order='2dsphere'})
+            else if(nextKind==='wildcard'){
+              if(!idx.keys.length)idx.keys=[{field:'$**',order:1}]
+              else if(!idx.keys[0].field.includes('$**'))idx.keys[0].field='$**'
+              idx.keys[0].order=1
+            }else{
+              idx.keys.forEach(k=>{if(k.order!==1&&k.order!==-1)k.order=1})
+            }
+            if(nextKind==='ttl'){
+              if(idx.keys.length>1)idx.keys=idx.keys.slice(0,1)
+              if(idx.expireAfterSeconds===undefined)idx.expireAfterSeconds=86400
+            }
+            commitMeta(true)
+          }
+          const nameInp=document.createElement('input')
+          nameInp.type='text'
+          nameInp.placeholder=WS.t('Index name (opt)','Nome indice (opz)','索引名（可选）')
+          nameInp.value=idx.name||''
+          nameInp.style.cssText='min-width:0;flex:1'
+          nameInp.oninput=()=>{idx.name=nameInp.value.trim()||undefined;scheduleMeta()}
+          const delIdx=document.createElement('button')
+          delIdx.type='button'
+          delIdx.className='btn btn--sm btn--danger'
+          delIdx.textContent='✕'
+          delIdx.title=WS.t('Delete index','Elimina indice','删除索引')
+          delIdx.onclick=()=>{
+            collection.indexes=(collection.indexes||[]).filter((_,i)=>i!==idxPos)
+            if(!collection.indexes.length)delete collection.indexes
+            commitMeta(true)
+          }
+          top.append(kindSel,nameInp,delIdx)
+          card.append(top)
+
+          // Index keys list
+          idx.keys.forEach((k,kPos)=>{
+            const kRow=document.createElement('div')
+            kRow.style.cssText='display:flex;gap:6px;align-items:center'
+            const fSel=makePathSelect(k.field,idx.kind==='wildcard',v=>{k.field=v;commitMeta(true)})
+            const oSel=document.createElement('select')
+            oSel.style.cssText='width:96px;flex:0 0 auto'
+            for(const ord of INDEX_ORDERS){
+              const o=document.createElement('option')
+              o.value=String(ord.value);o.textContent=ord.label;o.selected=String(k.order)===String(ord.value)
+              oSel.append(o)
+            }
+            oSel.onchange=()=>{
+              k.order=oSel.value==='1'?1:oSel.value==='-1'?-1:(oSel.value as NoerIndexOrder)
+              commitMeta(true)
+            }
+            kRow.append(fSel,oSel)
+            if(idx.keys.length>1){
+              const rmKey=document.createElement('button')
+              rmKey.type='button'
+              rmKey.className='btn btn--sm'
+              rmKey.textContent='−'
+              rmKey.title=WS.t('Remove key','Rimuovi chiave','移除键')
+              rmKey.onclick=()=>{
+                idx.keys.splice(kPos,1)
+                commitMeta(true)
+              }
+              kRow.append(rmKey)
+            }
+            card.append(kRow)
+          })
+
+          // Flags & Add Key
+          const flagsRow=document.createElement('div')
+          flagsRow.style.cssText='display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px'
+          const mkFlag=(lbl:string,checked:boolean,onChange:(v:boolean)=>void)=>{
+            const w=document.createElement('label')
+            w.style.cssText='display:inline-flex;align-items:center;gap:4px;cursor:pointer'
+            const cb=document.createElement('input')
+            cb.type='checkbox';cb.checked=checked
+            cb.onchange=()=>{onChange(cb.checked);commitMeta(true)}
+            const s=document.createElement('span');s.textContent=lbl
+            w.append(cb,s)
+            return w
+          }
+          flagsRow.append(
+            mkFlag('unique',!!idx.unique,v=>{idx.unique=v||undefined}),
+            mkFlag('sparse',!!idx.sparse,v=>{idx.sparse=v||undefined})
+          )
+          if(idx.kind!=='ttl'&&idx.kind!=='wildcard'){
+            const addKeyBtn=document.createElement('button')
+            addKeyBtn.type='button'
+            addKeyBtn.className='btn btn--sm'
+            addKeyBtn.style.marginLeft='auto'
+            addKeyBtn.textContent=WS.t('+ Key','+ Chiave','+ 索引键')
+            addKeyBtn.onclick=()=>{
+              const used=new Set(idx.keys.map(k=>k.field))
+              const nextField=dotPathChoices.find(p=>!used.has(p))||dotPathChoices[0]||'_id'
+              const nextOrder:NoerIndexOrder=idx.kind==='text'?'text':idx.kind==='hashed'?'hashed':idx.kind==='2dsphere'?'2dsphere':1
+              idx.keys.push({field:nextField,order:nextOrder})
+              if(idx.kind==='single'&&idx.keys.length>1)idx.kind='compound'
+              commitMeta(true)
+            }
+            flagsRow.append(addKeyBtn)
+          }
+          card.append(flagsRow)
+
+          if(idx.kind==='ttl'){
+            const ttlWrap=document.createElement('label')
+            ttlWrap.style.cssText='display:grid;gap:4px;font-size:12px'
+            const ttlLbl=document.createElement('span')
+            ttlLbl.textContent=WS.t('expireAfterSeconds (TTL)','expireAfterSeconds (TTL)','过期秒数 (expireAfterSeconds)')
+            const ttlInp=document.createElement('input')
+            ttlInp.type='number';ttlInp.min='0';ttlInp.placeholder='86400'
+            ttlInp.value=idx.expireAfterSeconds!==undefined?String(idx.expireAfterSeconds):''
+            ttlInp.oninput=()=>{idx.expireAfterSeconds=parseOptionalNum(ttlInp.value,true);scheduleMeta()}
+            ttlInp.onchange=()=>{commitMeta(false)}
+            ttlWrap.append(ttlLbl,ttlInp)
+            card.append(ttlWrap)
+          }
+          if(idx.kind==='partial'){
+            const pfWrap=document.createElement('label')
+            pfWrap.style.cssText='display:grid;gap:4px;font-size:12px'
+            const pfLbl=document.createElement('span')
+            pfLbl.textContent=WS.t('Partial filter expression (JSON)','Espressione filtro parziale (JSON)','部分索引过滤条件 (JSON)')
+            const pfInp=document.createElement('input')
+            pfInp.type='text';pfInp.placeholder='{"status":"active"}'
+            pfInp.value=idx.partialFilter||''
+            const pfErr=document.createElement('small')
+            pfErr.style.color='var(--danger)'
+            const checkPf=(raw:string)=>{
+              if(!raw.trim()){pfErr.textContent='';return}
+              try{
+                const p=JSON.parse(raw)
+                pfErr.textContent=p&&typeof p==='object'&&!Array.isArray(p)?'':WS.t('Must be a JSON object','Deve essere un oggetto JSON','必须为 JSON 对象')
+              }catch{pfErr.textContent=WS.t('Invalid JSON','JSON non valido','JSON 格式无效')}
+            }
+            checkPf(pfInp.value)
+            pfInp.oninput=()=>{idx.partialFilter=pfInp.value.trim()||undefined;checkPf(pfInp.value);scheduleMeta()}
+            pfInp.onchange=()=>{commitMeta(false)}
+            pfWrap.append(pfLbl,pfInp,pfErr)
+            card.append(pfWrap)
+          }
+          idxBody.append(card)
+        })
+
+        const addIdxBtn=document.createElement('button')
+        addIdxBtn.type='button'
+        addIdxBtn.className='btn btn--sm'
+        addIdxBtn.textContent=WS.t('＋ Add index','＋ Aggiungi indice','＋ 添加索引')
+        addIdxBtn.onclick=()=>{
+          const pickField=dotPathChoices.find(p=>p!=='_id')||dotPathChoices[0]||'_id'
+          collection.indexes=collection.indexes||[]
+          collection.indexes.push({
+            id:util.uid('idx'),
+            kind:'single',
+            keys:[{field:pickField,order:1}]
+          })
+          openIndexes=true
+          commitMeta(true)
+        }
+        idxBody.append(addIdxBtn)
+        idxDet.append(idxSum,idxBody)
+        viewRefs.noerTabInsp.append(idxDet)
+      }
+
+      // 4. Collection Shard Key section
+      {
+        const skDet=document.createElement('details')
+        skDet.dataset.noerShard=''
+        if(openShardKey)skDet.open=true
+        skDet.ontoggle=()=>{openShardKey=skDet.open}
+        const sk=collection.shardKey
+        const skSum=document.createElement('summary')
+        skSum.textContent=WS.t('Shard key','Chiave di sharding','分片键 (Shard Key)')
+          +(sk?.fields?.length?' · '+sk.fields.map(f=>f.field+(f.strategy==='hashed'?':hashed':'')).join(', '):'')
+        const skBody=document.createElement('div')
+        skBody.style.cssText='display:grid;gap:8px;margin-top:8px'
+
+        const skHint=document.createElement('small')
+        skHint.className='hint'
+        skHint.textContent=WS.t(
+          'Pick high-cardinality fields for balanced chunks. Avoid ranged monotonic _id or timestamp keys.',
+          'Scegli campi ad alta cardinalità per distribuire i chunk. Evita chiavi a intervallo monotone (_id/timestamp).',
+          '选择高基数字段以均匀分片，避免对单调递增的 _id 或 timestamp 使用范围分片（ranged）。'
+        )
+        skBody.append(skHint)
+
+        const skFields=sk?.fields||[]
+        skFields.forEach((sf,sPos)=>{
+          const row=document.createElement('div')
+          row.style.cssText='display:flex;gap:6px;align-items:center'
+          const fSel=document.createElement('select')
+          fSel.style.cssText='min-width:0;flex:1'
+          const opts=new Set(dotPathChoices)
+          if(sf.field)opts.add(sf.field)
+          for(const p of opts){
+            const o=document.createElement('option')
+            o.value=p;o.textContent=p;o.selected=p===sf.field
+            fSel.append(o)
+          }
+          fSel.onchange=()=>{sf.field=fSel.value;commitMeta(true)}
+          const stSel=document.createElement('select')
+          stSel.style.cssText='width:96px;flex:0 0 auto'
+          for(const [val,lbl] of [['ranged','ranged'],['hashed','hashed']] as const){
+            const o=document.createElement('option')
+            o.value=val;o.textContent=lbl;o.selected=sf.strategy===val
+            stSel.append(o)
+          }
+          stSel.onchange=()=>{sf.strategy=stSel.value as 'ranged'|'hashed';commitMeta(true)}
+          const rmBtn=document.createElement('button')
+          rmBtn.type='button'
+          rmBtn.className='btn btn--sm btn--danger'
+          rmBtn.textContent='✕'
+          rmBtn.onclick=()=>{
+            if(!collection.shardKey)return
+            collection.shardKey.fields.splice(sPos,1)
+            if(!collection.shardKey.fields.length)delete collection.shardKey
+            commitMeta(true)
+          }
+          row.append(fSel,stSel,rmBtn)
+          skBody.append(row)
+        })
+
+        if(skFields.length){
+          const uWrap=document.createElement('label')
+          uWrap.style.cssText='display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer'
+          const uCb=document.createElement('input')
+          uCb.type='checkbox';uCb.checked=!!sk?.unique
+          uCb.onchange=()=>{
+            if(collection.shardKey)collection.shardKey.unique=uCb.checked||undefined
+            commitMeta(true)
+          }
+          const uLbl=document.createElement('span')
+          uLbl.textContent=WS.t('Unique shard key','Chiave di sharding univoca','唯一分片键 (unique)')
+          uWrap.append(uCb,uLbl)
+          skBody.append(uWrap)
+        }
+
+        const skAct=document.createElement('div')
+        skAct.style.cssText='display:flex;gap:8px;flex-wrap:wrap'
+        const addSkBtn=document.createElement('button')
+        addSkBtn.type='button'
+        addSkBtn.className='btn btn--sm'
+        addSkBtn.textContent=WS.t('＋ Add shard field','＋ Aggiungi campo sharding','＋ 添加分片字段')
+        addSkBtn.onclick=()=>{
+          const used=new Set((collection.shardKey?.fields||[]).map(f=>f.field))
+          const pick=dotPathChoices.find(p=>!used.has(p)&&p!=='_id')||dotPathChoices.find(p=>!used.has(p))||'_id'
+          collection.shardKey=collection.shardKey||{fields:[]}
+          collection.shardKey.fields.push({field:pick,strategy:pick==='_id'?'hashed':'ranged'})
+          openShardKey=true
+          commitMeta(true)
+        }
+        skAct.append(addSkBtn)
+        if(skFields.length){
+          const clrBtn=document.createElement('button')
+          clrBtn.type='button'
+          clrBtn.className='btn btn--sm'
+          clrBtn.textContent=WS.t('Clear','Cancella','清除')
+          clrBtn.onclick=()=>{delete collection.shardKey;commitMeta(true)}
+          skAct.append(clrBtn)
+        }
+        skBody.append(skAct)
+        skDet.append(skSum,skBody)
+        viewRefs.noerTabInsp.append(skDet)
+      }
+
+      // 5. Schema Options & Polymorphic Variants (oneOf) section
+      {
+        const soDet=document.createElement('details')
+        soDet.dataset.noerSchemaOpts=''
+        if(openSchemaOpts)soDet.open=true
+        soDet.ontoggle=()=>{openSchemaOpts=soDet.open}
+        const varList=collection.variants||[]
+        const soSum=document.createElement('summary')
+        soSum.textContent=WS.t('Schema options & variants (oneOf)','Opzioni schema e varianti (oneOf)','模式选项与多态变体 (oneOf)')
+          +(varList.length?' · '+varList.length:'')
+        const soBody=document.createElement('div')
+        soBody.style.cssText='display:grid;gap:8px;margin-top:8px'
+
+        const addOptSelect=(label:string,value:string,choices:[string,string][],onChange:(v:string)=>void)=>{
+          const w=document.createElement('label')
+          w.style.cssText='display:grid;gap:4px;font-size:12px'
+          const s=document.createElement('span');s.textContent=label
+          const sel=document.createElement('select')
+          for(const [val,txt] of choices){
+            const o=document.createElement('option')
+            o.value=val;o.textContent=txt;o.selected=value===val
+            sel.append(o)
+          }
+          sel.onchange=()=>onChange(sel.value)
+          w.append(s,sel)
+          soBody.append(w)
+        }
+
+        const apCur=collection.additionalProperties===true?'true':collection.additionalProperties===false?'false':''
+        addOptSelect(
+          WS.t('Root additionalProperties','additionalProperties radice','顶层额外未声明字段 (additionalProperties)'),
+          apCur,
+          [
+            ['',WS.t('Default','Predefinito','默认')],
+            ['true',WS.t('Allow (true)','Consenti (true)','允许 (true)')],
+            ['false',WS.t('Disallow (false, strict)','Vieta (false, rigido)','禁止 (false，严格模式)')]
+          ],
+          v=>{collection.additionalProperties=v==='true'?true:v==='false'?false:undefined;commitMeta(true)}
+        )
+        addOptSelect(
+          WS.t('MongoDB validationLevel','validationLevel MongoDB','MongoDB 校验级别 (validationLevel)'),
+          collection.validationLevel||'',
+          [
+            ['',WS.t('Default (strict)','Predefinito (strict)','默认 (strict)')],
+            ['strict','strict'],
+            ['moderate','moderate']
+          ],
+          v=>{collection.validationLevel=(v==='strict'||v==='moderate')?v:undefined;commitMeta(true)}
+        )
+        addOptSelect(
+          WS.t('MongoDB validationAction','validationAction MongoDB','MongoDB 校验动作 (validationAction)'),
+          collection.validationAction||'',
+          [
+            ['',WS.t('Default (error)','Predefinito (error)','默认 (error)')],
+            ['error','error'],
+            ['warn','warn']
+          ],
+          v=>{collection.validationAction=(v==='error'||v==='warn')?v:undefined;commitMeta(true)}
+        )
+
+        // Discriminator input + datalist of top-level fields
+        const discWrap=document.createElement('label')
+        discWrap.style.cssText='display:grid;gap:4px;font-size:12px'
+        const discLbl=document.createElement('span')
+        discLbl.textContent=WS.t('Polymorphic discriminator field','Campo discriminatore polimorfico','多态判别字段 (discriminator)')
+        const dlId='nk-disc-'+collection.id
+        const dl=document.createElement('datalist')
+        dl.id=dlId
+        for(const f of collection.fields){
+          const o=document.createElement('option')
+          o.value=f.name
+          dl.append(o)
+        }
+        const discInp=document.createElement('input')
+        discInp.type='text'
+        discInp.setAttribute('list',dlId)
+        discInp.placeholder='_type'
+        discInp.value=collection.discriminator||''
+        discInp.oninput=()=>{collection.discriminator=discInp.value.trim()||undefined;scheduleMeta()}
+        discInp.onchange=()=>{commitMeta(true)}
+        discWrap.append(discLbl,discInp,dl)
+        soBody.append(discWrap)
+
+        // Polymorphic variants editor
+        const varHead=document.createElement('div')
+        varHead.style.cssText='font-size:12px;font-weight:600;color:var(--ink-2);margin-top:4px'
+        varHead.textContent=WS.t('Polymorphic variants (oneOf)','Varianti polimorfiche (oneOf)','多态变体分支 (oneOf)')
+        soBody.append(varHead)
+
+        const allTypeChoices=fieldTypes()
+        varList.forEach((v,vIdx)=>{
+          const vCard=document.createElement('div')
+          vCard.style.cssText='border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;display:grid;gap:6px;background:var(--surface)'
+
+          const vTop=document.createElement('div')
+          vTop.style.cssText='display:flex;gap:6px;align-items:center'
+          const valInp=document.createElement('input')
+          valInp.type='text';valInp.placeholder=WS.t('Discriminator value','Valore discriminatore','判别值（如 Vip）')
+          valInp.value=v.value||''
+          valInp.style.cssText='min-width:0;flex:1'
+          valInp.oninput=()=>{v.value=valInp.value;scheduleMeta()}
+          valInp.onchange=()=>{commitMeta(true)}
+          const lblInp=document.createElement('input')
+          lblInp.type='text';lblInp.placeholder=WS.t('Label (opt)','Etichetta (opz)','标签（可选）')
+          lblInp.value=v.label||''
+          lblInp.style.cssText='min-width:0;flex:1'
+          lblInp.oninput=()=>{v.label=lblInp.value.trim()||undefined;scheduleMeta()}
+          const delVar=document.createElement('button')
+          delVar.type='button';delVar.className='btn btn--sm btn--danger';delVar.textContent='✕'
+          delVar.title=WS.t('Delete variant','Elimina variante','删除变体')
+          delVar.onclick=()=>{
+            collection.variants=(collection.variants||[]).filter((_,i)=>i!==vIdx)
+            if(!collection.variants.length)delete collection.variants
+            commitMeta(true)
+          }
+          vTop.append(valInp,lblInp,delVar)
+          vCard.append(vTop)
+
+          ;(v.fields||[]).forEach((vf,fIdx)=>{
+            const fRow=document.createElement('div')
+            fRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap'
+            const fnInp=document.createElement('input')
+            fnInp.type='text';fnInp.placeholder=WS.t('Field name','Nome campo','字段名')
+            fnInp.value=vf.name||''
+            fnInp.style.cssText='min-width:80px;flex:1'
+            fnInp.oninput=()=>{vf.name=fnInp.value;scheduleMeta()}
+            fnInp.onchange=()=>{commitMeta(true)}
+            const ftSel=document.createElement('select')
+            ftSel.style.cssText='width:96px;flex:0 0 auto'
+            for(const tOpt of allTypeChoices){
+              const o=document.createElement('option')
+              o.value=tOpt.id;o.textContent=tOpt.id;o.selected=vf.type===tOpt.id
+              ftSel.append(o)
+            }
+            ftSel.onchange=()=>{
+              vf.type=ftSel.value
+              if(vf.type==='array'&&!vf.itemType)vf.itemType='string'
+              commitMeta(true)
+            }
+            const reqLbl=document.createElement('label')
+            reqLbl.style.cssText='display:inline-flex;align-items:center;gap:3px;font-size:11.5px;cursor:pointer'
+            const reqCb=document.createElement('input')
+            reqCb.type='checkbox';reqCb.checked=!!vf.required
+            reqCb.onchange=()=>{vf.required=reqCb.checked;commitMeta(true)}
+            const reqTxt=document.createElement('span')
+            reqTxt.textContent=WS.t('Req','Obb','必填')
+            reqLbl.append(reqCb,reqTxt)
+            const rmVf=document.createElement('button')
+            rmVf.type='button';rmVf.className='btn btn--sm';rmVf.textContent='−'
+            rmVf.onclick=()=>{v.fields.splice(fIdx,1);commitMeta(true)}
+            fRow.append(fnInp,ftSel,reqLbl,rmVf)
+            vCard.append(fRow)
+          })
+
+          const addVfBtn=document.createElement('button')
+          addVfBtn.type='button';addVfBtn.className='btn btn--sm'
+          addVfBtn.textContent=WS.t('＋ Variant field','＋ Campo variante','＋ 变体字段')
+          addVfBtn.onclick=()=>{
+            v.fields=v.fields||[]
+            v.fields.push({
+              id:util.uid('fld'),
+              name:util.uniqueName('attr',v.fields.map(x=>x.name)),
+              type:'string',
+              required:true
+            })
+            commitMeta(true)
+          }
+          vCard.append(addVfBtn)
+          soBody.append(vCard)
+        })
+
+        const addVarBtn=document.createElement('button')
+        addVarBtn.type='button';addVarBtn.className='btn btn--sm'
+        addVarBtn.textContent=WS.t('＋ Add variant','＋ Aggiungi variante','＋ 添加多态变体')
+        addVarBtn.onclick=()=>{
+          if(!collection.discriminator)collection.discriminator='_type'
+          collection.variants=collection.variants||[]
+          const nextVal=util.uniqueName('Variant',collection.variants.map(v=>v.value))
+          collection.variants.push({
+            id:util.uid('var'),
+            value:nextVal,
+            label:nextVal,
+            fields:[]
+          })
+          openSchemaOpts=true
+          commitMeta(true)
+        }
+        soBody.append(addVarBtn)
+        soDet.append(soSum,soBody)
+        viewRefs.noerTabInsp.append(soDet)
+      }
+
+      // 6. Export Schema panel (fixed spacing between buttons + JSON Schema / MongoDB preview toggle)
       const panel=document.createElement('details')
       panel.dataset.schemaExport=''
+      if(openSchemaExport)panel.open=true
+      panel.ontoggle=()=>{openSchemaExport=panel.open}
       const title=document.createElement('summary')
       title.textContent=WS.t('Export schema','Esporta schema','导出验证模式')+' · '+collection.name
       const actionsWrap=document.createElement('div')
       actionsWrap.className='insp-actions nk-schema-export-actions'
       actionsWrap.style.cssText='display:grid;gap:8px;margin-top:8px'
-      panel.append(title,actionsWrap)
-      const keys=new Map(state.model.collections.map(c=>[c.id,(c.fields.find(f=>f.name==='_id')??c.fields.find(f=>f.key))?.type||'objectId']))
+      const previewBar=document.createElement('div')
+      previewBar.setAttribute('role','group')
+      previewBar.setAttribute('aria-label',WS.t('Schema preview format','Formato anteprima schema','预览模式格式'))
+      previewBar.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px'
+      const previewHost=document.createElement('div')
+      previewHost.dataset.schemaPreviewBody=''
+      previewHost.style.cssText='margin-top:8px;display:grid;gap:6px;min-width:0'
+      panel.append(title,actionsWrap,previewBar,previewHost)
+      const keys=collectionKeyMap()
+      const previewButtons:HTMLButtonElement[]=[]
+      const renderSchemaPreview=()=>{
+        for(const btn of previewButtons){
+          const isMongo=btn.dataset.schemaPreview==='mongo'
+          const active=isMongo===schemaPreviewMongo
+          btn.className=active?'btn btn--sm btn--primary':'btn btn--sm'
+          btn.setAttribute('aria-pressed',String(active))
+        }
+        previewHost.replaceChildren()
+        try{
+          const {schema,notes}=collectionSchemaWithNotes(collection as SchemaCollection,schemaPreviewMongo,keys)
+          if(notes.length){
+            const noteEl=document.createElement('div')
+            noteEl.className='hint'
+            noteEl.style.cssText='display:grid;gap:4px;max-height:140px;overflow:auto'
+            for(const note of notes){
+              const line=document.createElement('small')
+              line.textContent='• '+note
+              noteEl.append(line)
+            }
+            previewHost.append(noteEl)
+          }else{
+            const emptyNote=document.createElement('small')
+            emptyNote.className='hint'
+            emptyNote.textContent=WS.t('No compatibility notes for this target.','Nessuna nota di compatibilità per questo formato.','当前导出格式无额外兼容说明。')
+            previewHost.append(emptyNote)
+          }
+          const pre=document.createElement('pre')
+          pre.className='code'
+          pre.style.cssText='margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:11px'
+          pre.textContent=JSON.stringify(schema,null,2)
+          previewHost.append(pre)
+        }catch(error){
+          const errEl=document.createElement('small')
+          errEl.style.color='var(--danger)'
+          errEl.textContent=WS.t('Error: ','Errore: ','错误：')+(error instanceof Error?error.message:String(error))
+          previewHost.append(errEl)
+        }
+      }
+      for(const mongo of [false,true]){
+        const pBtn=document.createElement('button')
+        pBtn.type='button'
+        pBtn.dataset.schemaPreview=mongo?'mongo':'json'
+        pBtn.style.cssText='min-width:0;justify-content:center;text-align:center'
+        pBtn.textContent=mongo?'MongoDB':'JSON 2020-12'
+        pBtn.title=mongo?'MongoDB $jsonSchema':'JSON Schema 2020-12'
+        pBtn.onclick=()=>{
+          schemaPreviewMongo=mongo
+          renderSchemaPreview()
+        }
+        previewButtons.push(pBtn)
+        previewBar.append(pBtn)
+      }
       for(const mongo of [false,true]){
         const button=document.createElement('button')
         button.type='button'
         button.className='btn'
         button.textContent=mongo?'MongoDB $jsonSchema':'JSON Schema 2020-12'
         button.onclick=()=>{
+          schemaPreviewMongo=mongo
+          renderSchemaPreview()
           try{
-            const {schema,notes}=documentSchemaWithNotes(collection.fields as SchemaField[],mongo,keys,collection.name)
+            const {schema,notes}=collectionSchemaWithNotes(collection as SchemaCollection,mongo,keys)
             nkExport.json(DDB.io,util.ident(collection.name)+(mongo?'.mongo':'.schema'),schema)
             if(notes.length){
               ui.toast(WS.t('Exported with '+notes.length+' schema notes','Esportato con '+notes.length+' note','已导出（含 '+notes.length+' 条约束说明）'),'info')
@@ -948,21 +1962,16 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         }
         actionsWrap.append(button)
       }
-      try{
-        const previewNotes=documentSchemaWithNotes(collection.fields as SchemaField[],false,keys,collection.name).notes
-        if(previewNotes.length){
-          const noteEl=document.createElement('div')
-          noteEl.className='hint'
-          noteEl.style.cssText='margin-top:8px;display:grid;gap:4px'
-          for(const note of previewNotes.slice(0,4)){
-            const line=document.createElement('small')
-            line.textContent='• '+note
-            noteEl.append(line)
-          }
-          panel.append(noteEl)
-        }
-      }catch{}
+      renderSchemaPreview()
       viewRefs.noerTabInsp.append(panel)
+    }
+
+    function renderInspector() {
+      if(!__EXAM__)viewRefs.noerTabInsp.querySelectorAll('[data-field-constraints],[data-embed-ref-actions],[data-schema-export],[data-noer-bson],[data-noer-indexes],[data-noer-shard],[data-noer-schema-opts]').forEach(el=>el.remove())
+      nkInspector.noer(viewRefs.noerTabInsp,state.model.collections,state.sel,state.refMode,fieldTypes(),ITEM_TYPES,hasChildren,state.sel?allRefs():[],WS.t);
+      if(__EXAM__||!state.sel)return
+      const collection=getCol(state.sel.cid)
+      if(collection)renderStandardInspector?.(collection,state.sel)
     }
 
     /* ---------------- 检查 ---------------- */
@@ -971,6 +1980,28 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       const err = function (m:string,t?:Target) { out.push({ level: 'err', msg: m, target: t }); };
       const warn = function (m:string,t?:Target) { out.push({ level: 'warn', msg: m, target: t }); };
       const info = function (m:string,t?:Target) { out.push({ level: 'info', msg: m, target: t }); };
+      const fin=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)
+      const nonNegInt=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0
+      const checkConstraints=(fld:Field,path:string,target:Target)=>{
+        const lo=fin(fld.minimum)?fld.minimum:undefined
+        const hi=fin(fld.maximum)?fld.maximum:undefined
+        const exLo=fin(fld.exclusiveMinimum)?fld.exclusiveMinimum:undefined
+        const exHi=fin(fld.exclusiveMaximum)?fld.exclusiveMaximum:undefined
+        if(lo!==undefined&&hi!==undefined&&lo>hi)err(path+' · minimum > maximum',target)
+        if(exLo!==undefined&&exHi!==undefined&&exLo>=exHi)err(path+' · exclusiveMinimum >= exclusiveMaximum',target)
+        if(lo!==undefined&&exHi!==undefined&&lo>=exHi)err(path+' · minimum >= exclusiveMaximum',target)
+        if(exLo!==undefined&&hi!==undefined&&exLo>=hi)err(path+' · exclusiveMinimum >= maximum',target)
+        if(fld.minLength!=null&&!nonNegInt(fld.minLength))err(path+' · '+WS.t('minLength must be a non-negative integer','minLength deve essere un intero non negativo','minLength 必须为非负整数'),target)
+        if(fld.maxLength!=null&&!nonNegInt(fld.maxLength))err(path+' · '+WS.t('maxLength must be a non-negative integer','maxLength deve essere un intero non negativo','maxLength 必须为非负整数'),target)
+        if(nonNegInt(fld.minLength)&&nonNegInt(fld.maxLength)&&fld.minLength>fld.maxLength)err(path+' · minLength > maxLength',target)
+        if(fld.minItems!=null&&!nonNegInt(fld.minItems))err(path+' · '+WS.t('minItems must be a non-negative integer','minItems deve essere un intero non negativo','minItems 必须为非负整数'),target)
+        if(fld.maxItems!=null&&!nonNegInt(fld.maxItems))err(path+' · '+WS.t('maxItems must be a non-negative integer','maxItems deve essere un intero non negativo','maxItems 必须为非负整数'),target)
+        if(nonNegInt(fld.minItems)&&nonNegInt(fld.maxItems)&&fld.minItems>fld.maxItems)err(path+' · minItems > maxItems',target)
+        if(fld.pattern){
+          const pat=safePattern(fld.pattern)
+          if(!pat.ok)err(path+' · pattern: '+pat.reason,target)
+        }
+      }
       const cs = state.model.collections;
       if (!cs.length) { info(WS.t('Document model is empty. Add a collection to begin.','Il modello documentale è vuoto. Aggiungi una collezione per iniziare.','文档模型还是空的，先添加一个集合。')); return out; }
       const names:Record<string,boolean>=Object.create(null);
@@ -989,6 +2020,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         if (!hasId) info(label+WS.t(' has no _id',' senza _id',' 缺少 _id'),t);
         const fnames:Record<string,boolean>=Object.create(null);
         let requiredCount = 0;
+        const uniqPaths:string[]=[];
         c.fields.forEach(function (f) {
           const ft = { cid: c.id, fid: f.id };
           const fl = f.name || WS.t('(Unnamed field)','(Campo senza nome)','（未命名字段）');
@@ -996,6 +2028,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           else if (fnames[f.name.toLowerCase()]) err(WS.t('Duplicate field "'+f.name+'" in collection "'+label+'".','Campo duplicato "'+f.name+'" nella collezione "'+label+'".','集合「' + label + '」字段名重复：「' + f.name + '」。'), ft);
           else fnames[f.name.toLowerCase()] = true;
           if (f.required) requiredCount += 1;
+          if (f.unique) uniqPaths.push(fl);
           if (f.type === 'ref'||f.type==='array'&&f.itemType==='ref') {
             if (!f.ref) err(WS.t('Reference field "'+label+'.'+fl+'" has no target collection.','Il campo di riferimento "'+label+'.'+fl+'" non ha una collezione di destinazione.','引用字段「' + label + '.' + fl + '」没有选择目标集合。'), ft);
             else {
@@ -1009,55 +2042,103 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           }
           if (f.type === 'object' && !(f.children || []).length) warn(WS.t('Nested object "'+label+'.'+fl+'" has no subfields yet.','L\'oggetto annidato "'+label+'.'+fl+'" non ha ancora sottocampi.','嵌套文档字段「' + label + '.' + fl + '」还没有子字段。'), ft);
           if (f.type === 'array') {
-            if (!f.itemType) warn(WS.t('Array field "'+label+'.'+fl+'" has no item type specified.','Il campo array "'+label+'.'+fl+'" non specifica il tipo degli elementi.','数组字段「' + label + '.' + fl + '」没有指定元素类型。'), ft);
+            if (!f.itemType) err(WS.t('Array field "'+label+'.'+fl+'" has no item type specified.','Il campo array "'+label+'.'+fl+'" non specifica il tipo degli elementi.','数组字段「' + label + '.' + fl + '」没有指定元素类型。'), ft);
             if (f.itemType === 'object' && !(f.children || []).length) warn(WS.t('Array of objects "'+label+'.'+fl+'" has no element structure yet.','L\'array di oggetti "'+label+'.'+fl+'" non definisce ancora la struttura degli elementi.','文档数组字段「' + label + '.' + fl + '」还没有描述元素结构。'), ft);
           }
+          checkConstraints(f,label+'.'+fl,ft)
           if(hasChildren(f)){
-            const visit=(node:Field,path:string,depth:number)=>{
-              if(depth>32)return
+            const visit=(node:Field,path:string,relPrefix:string,depth:number)=>{
               const seen=new Set<string>()
               for(const child of node.children||[]){
-                const name=child.name.trim().toLowerCase()
-                const childPath=path+'.'+child.name
-                if(seen.has(name))err(WS.t('Duplicate field','Campo duplicato','字段重复')+' · '+childPath,{...ft,chid:child.id})
-                seen.add(name)
-                if(hasChildren(child))visit(child,childPath+(child.type==='array'?'[]':''),depth+1)
+                const ct={cid:c.id,fid:f.id,chid:child.id}
+                const trimmed=(child.name||'').trim()
+                const cl=child.name||'?'
+                const childPath=path+'.'+cl
+                const relPath=relPrefix+'.'+cl
+                if(!trimmed){
+                  err(WS.t('Nested field under "'+path+'" has no name.','Un campo annidato in "'+path+'" non ha nome.','嵌套字段「'+path+'」存在未命名字段。'),ct)
+                }else{
+                  const lowerChild=trimmed.toLowerCase()
+                  if(seen.has(lowerChild))err(WS.t('Duplicate field','Campo duplicato','字段重复')+' · '+childPath,ct)
+                  seen.add(lowerChild)
+                }
+                if(child.unique)uniqPaths.push(relPath)
+                if(child.type==='ref'||(child.type==='array'&&child.itemType==='ref')){
+                  if(!child.ref)err(WS.t('Nested reference "'+childPath+'" has no target collection.','Il riferimento annidato "'+childPath+'" non ha destinazione.','嵌套引用字段「'+childPath+'」没有选择目标集合。'),ct)
+                  else{
+                    const tgt=getCol(child.ref)
+                    if(!tgt)err(WS.t('Target collection of nested reference "'+childPath+'" does not exist.','La collezione di destinazione di "'+childPath+'" non esiste.','嵌套引用字段「'+childPath+'」的目标集合不存在。'),ct)
+                    else if(!tgt.fields.some(x=>x.name==='_id'||x.key))warn(WS.t('Target collection "'+tgt.name+'" referenced by "'+childPath+'" has no _id field.','La collezione "'+tgt.name+'" referenziata da "'+childPath+'" non ha un campo _id.','嵌套引用字段「'+childPath+'」的目标集合「'+tgt.name+'」没有 _id 字段。'),ct)
+                  }
+                }
+                if(child.type==='array'&&!child.itemType)err(WS.t('Array field "'+childPath+'" has no item type specified.','Il campo array "'+childPath+'" non specifica il tipo degli elementi.','数组字段「'+childPath+'」没有指定元素类型。'),ct)
+                checkConstraints(child,childPath,ct)
+                if(hasChildren(child)){
+                  if(depth>=32)err(childPath+' · '+WS.t('Exceeds maximum nesting depth (32)','Supera la profondità massima di annidamento (32)','超过最大嵌套深度 (32)'),ct)
+                  else visit(child,childPath+(child.type==='array'?'[]':''),relPath+(child.type==='array'?'[]':''),depth+1)
+                }
               }
             }
-            visit(f,label+'.'+fl,0)
+            const suffix=f.type==='array'?'[]':''
+            visit(f,label+'.'+fl+suffix,fl+suffix,1)
           }
-          if(f.minimum!=null&&f.maximum!=null&&f.minimum>f.maximum)err(label+'.'+fl+' · minimum > maximum',ft)
-          if(f.minLength!=null&&f.maxLength!=null&&f.minLength>f.maxLength)err(label+'.'+fl+' · minLength > maxLength',ft)
-          if(f.minItems!=null&&f.maxItems!=null&&f.minItems>f.maxItems)err(label+'.'+fl+' · minItems > maxItems',ft)
-          if(f.pattern){
-            const pat=safePattern(f.pattern)
-            if(!pat.ok)err(label+'.'+fl+' · pattern: '+pat.reason,ft)
-          }
-          fields(f.children || []).forEach(function (ch) {
-            const ct = { cid: c.id, fid: f.id, chid: ch.id };
-            if (!ch.name || !ch.name.trim()) err(WS.t('Nested field under "'+label+'.'+fl+'" has no name.','Un campo annidato in "'+label+'.'+fl+'" non ha nome.','嵌套字段「' + label + '.' + fl + '」存在未命名字段。'), ct);
-            if ((ch.type === 'ref'||ch.type==='array'&&ch.itemType==='ref') && !ch.ref) err(WS.t('Nested reference "'+label+'.'+fl+'.'+(ch.name || '?')+'" has no target collection.','Il riferimento annidato "'+label+'.'+fl+'.'+(ch.name || '?')+'" non ha destinazione.','嵌套引用字段「' + label + '.' + fl + '.' + (ch.name || '?') + '」没有选择目标集合。'), ct);
-            if ((ch.type === 'ref'||ch.type==='array'&&ch.itemType==='ref') && ch.ref && !getCol(ch.ref)) err(WS.t('Target collection of nested reference "'+label+'.'+fl+'.'+(ch.name || '?')+'" does not exist.','La collezione di destinazione di "'+label+'.'+fl+'.'+(ch.name || '?')+'" non esiste.','嵌套引用字段「' + label + '.' + fl + '.' + (ch.name || '?') + '」的目标集合不存在。'), ct);
-            if(ch.minimum!=null&&ch.maximum!=null&&ch.minimum>ch.maximum)err(label+'.'+fl+'.'+ch.name+' · minimum > maximum',ct)
-            if(ch.minLength!=null&&ch.maxLength!=null&&ch.minLength>ch.maxLength)err(label+'.'+fl+'.'+ch.name+' · minLength > maxLength',ct)
-            if(ch.minItems!=null&&ch.maxItems!=null&&ch.minItems>ch.maxItems)err(label+'.'+fl+'.'+ch.name+' · minItems > maxItems',ct)
-            if(ch.pattern){
-              const pat=safePattern(ch.pattern)
-              if(!pat.ok)err(label+'.'+fl+'.'+ch.name+' · pattern: '+pat.reason,ct)
-            }
-          });
         });
         if (c.fields.length && !requiredCount) info(WS.t('Collection "'+label+'" has no required fields yet.','La collezione "'+label+'" non ha campi obbligatori.','集合「' + label + '」没有任何必填字段，考虑把关键字段标记为必填。'), t);
-        const uniq = c.fields.filter(function (f) { return f.unique; });
-        if (uniq.length) info(label+' · '+WS.t('Unique indexes require separate setup','Configura separatamente gli indici univoci','唯一索引需要单独配置')+' · '+uniq.map(f=>f.name).join(', '),t);
+        if (uniqPaths.length) info(label+' · '+WS.t('Unique indexes require separate setup','Configura separatamente gli indici univoci','唯一索引需要单独配置')+' · '+uniqPaths.join(', '),t);
+
+        // Physical modeling diagnostics: indexes, shard keys, 16MB BSON limit, unbounded arrays, nesting depth, field count, invalid MongoDB field names
+        for(const d of diagnoseCollection(c as SchemaCollection)){
+          const dt:Target={cid:c.id,...(d.fieldId?{fid:d.fieldId}:{}),...(d.childId?{chid:d.childId}:{})}
+          const emit=d.level==='err'?err:d.level==='warn'?warn:info
+          const p=d.path?label+'.'+d.path:label
+          switch(d.code){
+            case 'invalid-field-name':
+              emit(WS.t('Invalid MongoDB field name "'+p+'": field names cannot start with "$" or contain ".".','Nome campo MongoDB non valido "'+p+'": non può iniziare con "$" o contenere ".".','无效的 MongoDB 字段名「'+p+'」：字段名不能以 "$" 开头或包含 "."。'),dt);break
+            case 'bson-16mb-exceeded':
+              emit(WS.t('Collection "'+label+'" estimated max BSON document size ('+(d.detail||'')+') exceeds the 16 MB MongoDB limit.','La dimensione BSON massima stimata di "'+label+'" ('+(d.detail||'')+') supera il limite MongoDB di 16 MB.','集合「'+label+'」预估最大 BSON 文档大小（'+(d.detail||'')+'）超出 MongoDB 16 MB 上限。'),dt);break
+            case 'bson-8mb-warning':
+              emit(WS.t('Collection "'+label+'" estimated max BSON document size ('+(d.detail||'')+') exceeds 8 MB (half the 16 MB limit).','La dimensione BSON massima stimata di "'+label+'" ('+(d.detail||'')+') supera 8 MB.','集合「'+label+'」预估最大 BSON 文档大小（'+(d.detail||'')+'）超过 8 MB 警戒线。'),dt);break
+            case 'unbounded-array':
+              emit(WS.t('Unbounded '+d.detail+' "'+p+'" has no maxItems bound; unchecked array growth risks hitting MongoDB’s 16 MB BSON limit.','Array illimitato '+d.detail+' "'+p+'" senza maxItems: la crescita illimitata rischia il limite BSON di 16 MB.','无上限数组 '+d.detail+'「'+p+'」未设置 maxItems，持续增长可能导致文档触及 16 MB BSON 上限。'),dt);break
+            case 'nesting-depth':
+              emit(WS.t('Collection "'+label+'" reaches nesting depth '+(d.detail||'')+' (> 4); deep nesting complicates queries and updates.','La collezione "'+label+'" raggiunge profondità di annidamento '+(d.detail||'')+' (> 4).','集合「'+label+'」嵌套层级达到 '+(d.detail||'')+' 层（> 4），过深嵌套会影响查询与更新性能。'),dt);break
+            case 'field-count':
+              emit(WS.t('Collection "'+label+'" defines '+(d.detail||'')+' fields (> 100); consider splitting or grouping related attributes.','La collezione "'+label+'" definisce '+(d.detail||'')+' campi (> 100).','集合「'+label+'」字段总数达到 '+(d.detail||'')+'（> 100），建议评估拆分或归组。'),dt);break
+            case 'index-empty':
+              emit(WS.t('Index "'+(d.detail||'')+'" on "'+label+'" has no key fields.','L\'indice "'+(d.detail||'')+'" su "'+label+'" non ha chiavi.','集合「'+label+'」上的索引「'+(d.detail||'')+'」缺少键字段。'),dt);break
+            case 'index-parallel-arrays':
+              emit(WS.t('Index "'+(d.detail||'')+'" on "'+label+'" covers parallel arrays ('+(d.path||'')+'); MongoDB forbids compound multikey indexes on 2+ arrays.','L\'indice "'+(d.detail||'')+'" su "'+label+'" copre array paralleli ('+(d.path||'')+'): vietato in MongoDB.','集合「'+label+'」上的复合索引「'+(d.detail||'')+'」覆盖了多个并行数组（'+(d.path||'')+'），MongoDB 不允许对两个及以上数组建复合多键索引。'),dt);break
+            case 'index-ttl-invalid':
+              emit(WS.t('Invalid TTL index "'+(d.detail||'')+'" on "'+label+'": TTL requires a single date/timestamp field and non-negative expireAfterSeconds.','Indice TTL non valido "'+(d.detail||'')+'" su "'+label+'": richiede un singolo campo date/timestamp e expireAfterSeconds ≥ 0.','集合「'+label+'」上的 TTL 索引「'+(d.detail||'')+'」配置无效：TTL 仅支持单个 date/timestamp 字段且 expireAfterSeconds 须为非负整数。'),dt);break
+            case 'index-ttl-expire-missing':
+              emit(WS.t('TTL index "'+(d.detail||'')+'" on "'+label+'" is missing expireAfterSeconds.','L\'indice TTL "'+(d.detail||'')+'" su "'+label+'" non imposta expireAfterSeconds.','集合「'+label+'」上的 TTL 索引「'+(d.detail||'')+'」尚未设置 expireAfterSeconds。'),dt);break
+            case 'index-partial-json':
+              emit(WS.t('Partial index "'+(d.detail||'')+'" on "'+label+'" has invalid JSON in partialFilterExpression.','L\'indice parziale "'+(d.detail||'')+'" su "'+label+'" ha un JSON non valido in partialFilterExpression.','集合「'+label+'」上的部分索引「'+(d.detail||'')+'」过滤条件 JSON 格式无效。'),dt);break
+            case 'index-hashed-array':
+              emit(WS.t('Hashed index "'+(d.detail||'')+'" on "'+p+'" targets an array field; MongoDB does not support hashed multikey indexes.','L\'indice hashed "'+(d.detail||'')+'" su "'+p+'" punta a un array (non supportato da MongoDB).','集合「'+label+'」上的哈希索引「'+(d.detail||'')+'」指向数组字段「'+p+'」，MongoDB 不支持数组哈希索引。'),dt);break
+            case 'index-missing-field':
+              emit(WS.t('Index "'+(d.detail||'')+'" references unknown field "'+p+'".','L\'indice "'+(d.detail||'')+'" fa riferimento a un campo inesistente "'+p+'".','索引「'+(d.detail||'')+'」引用了集合中不存在的字段「'+p+'」。'),dt);break
+            case 'shard-missing-field':
+              emit(WS.t('Shard key field "'+p+'" does not exist in collection "'+label+'".','Il campo chiave di sharding "'+p+'" non esiste in "'+label+'".','分片键字段「'+p+'」在集合「'+label+'」中不存在。'),dt);break
+            case 'shard-array-field':
+              emit(WS.t('Shard key field "'+p+'" is an array; MongoDB does not allow multikey shard keys.','Il campo di sharding "'+p+'" è un array (non ammesso da MongoDB).','分片键字段「'+p+'」为数组类型，MongoDB 禁止使用数组字段作为分片键。'),dt);break
+            case 'shard-monotonic':
+              emit(WS.t('Ranged shard key on monotonic field "'+p+'" can cause single-shard write hotspots; consider hashed sharding or a compound prefix.','La chiave di sharding a intervallo sul campo monotono "'+p+'" può creare hotspot di scrittura: valuta hashed o un prefisso composto.','对单调递增字段「'+p+'」使用范围分片（ranged）容易导致单分片写入热点，建议改用 hashed 或复合前缀键。'),dt);break
+            case 'shard-low-cardinality':
+              emit(WS.t('Shard key ('+(d.path||'')+') on "'+label+'" has low cardinality (boolean or ≤ 3 enum values), risking indivisible jumbo chunks.','La chiave di sharding ('+(d.path||'')+') su "'+label+'" ha bassa cardinalità (booleano o ≤ 3 valori enum), con rischio di jumbo chunk.','集合「'+label+'」的分片键（'+(d.path||'')+'）基数过低（布尔或 ≤ 3 枚举值），易导致不可拆分的大块（jumbo chunk）。'),dt);break
+            case 'unindexed-ref':
+              emit(WS.t('Reference field "'+p+'" has no leading index; consider indexing it for $lookup and foreign-key queries.','Il campo di riferimento "'+p+'" non è indicizzato; aggiungi un indice per velocizzare $lookup e join.','引用字段「'+p+'」尚未建立前导索引，建议添加索引以加速 $lookup 和关联查询。'),dt);break
+          }
+        }
       });
-      allRefs().forEach(function (r) {
-        if (r.target && r.cid === r.target && !r.chid) info(WS.t('Collection "'+(getCol(r.cid) || {}).name+'" self-references via "'+r.name+'" (e.g. hierarchy).','La collezione "'+(getCol(r.cid) || {}).name+'" si autoreferenzia tramite "'+r.name+'".','集合「' + (getCol(r.cid) || {}).name + '」存在自引用字段「' + r.name + '」（例如树形结构）。'), { cid: r.cid, fid: r.fid });
+      const refs=allRefs();
+      refs.forEach(function (r) {
+        if (r.target && r.cid === r.target) info(WS.t('Collection "'+(getCol(r.cid) || {}).name+'" self-references via "'+r.name+'" (e.g. hierarchy).','La collezione "'+(getCol(r.cid) || {}).name+'" si autoreferenzia tramite "'+r.name+'".','集合「' + (getCol(r.cid) || {}).name + '」存在自引用字段「' + r.name + '」（例如树形结构）。'), { cid: r.cid, fid: r.fid, ...(r.chid?{chid:r.chid}:{}) });
       });
-      // 双向引用提示
+      // 双向引用提示（包含嵌套引用）
       const pairs:Record<string,Ref[]>=Object.create(null);
-      allRefs().forEach(function (r) {
-        if (!r.target || r.chid) return;
+      refs.forEach(function (r) {
+        if (!r.target || r.cid === r.target || !getCol(r.target)) return;
         const key = [r.cid, r.target].sort().join('|');
         pairs[key] = pairs[key] || [];
         pairs[key].push(r);
@@ -1066,7 +2147,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         const list = pairs[k];
         const cids:Record<string,boolean>=Object.create(null);
         list.forEach(function (r) { cids[r.cid] = true; });
-        if (Object.keys(cids).length > 1) warn(WS.t('Bidirectional reference between collections ('+list.map(r=>(getCol(r.cid)?.name||'?')+'.'+r.name).join(', ')+'); document models usually keep one direction.','Riferimento bidirezionale tra collezioni ('+list.map(r=>(getCol(r.cid)?.name||'?')+'.'+r.name).join(', ')+'); nei modelli documentali di solito basta una direzione.','两个集合之间存在双向引用（' + list.map(function (r) { const c = getCol(r.cid); return (c ? c.name : '?') + '.' + r.name; }).join('、') + '），文档模型里通常只需要单向引用。'), { cid: list[0].cid });
+        if (Object.keys(cids).length > 1) warn(WS.t('Bidirectional reference between collections ('+list.map(r=>(getCol(r.cid)?.name||'?')+'.'+r.name).join(', ')+'); document models usually keep one direction.','Riferimento bidirezionale tra collezioni ('+list.map(r=>(getCol(r.cid)?.name||'?')+'.'+r.name).join(', ')+'); nei modelli documentali di solito basta una direzione.','两个集合之间存在双向引用（' + list.map(function (r) { const c = getCol(r.cid); return (c ? c.name : '?') + '.' + r.name; }).join('、') + '），文档模型里通常只需要单向引用。'), { cid: list[0].cid, fid: list[0].fid, ...(list[0].chid?{chid:list[0].chid}:{}) });
       });
       return out;
     }
@@ -1228,6 +2309,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       if (d.k === 'name') {
         obj.name = value;
       } else if (d.k === 'type') {
+        if(value!=='array'){delete obj.itemTypes;delete obj.itemNullable}
         obj.type = value;
         if (value === 'object' || (value === 'array' && obj.itemType === 'object')) {
           if (!Array.isArray(obj.children)) obj.children = [];
@@ -1242,8 +2324,13 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
           delete obj.children;
         }
       } else if (d.k === 'itemType') {
+        delete obj.itemTypes
         obj.itemType = value;
         if (value === 'object' && !Array.isArray(obj.children)) obj.children = [];
+        else if (value === 'ref' && !obj.ref) {
+          const other = state.model.collections.find(function (x) { return x.id !== c.id; });
+          if (other) obj.ref = other.id;
+        }
       } else if (d.k === 'ref') {
         obj.ref = value;
       } else if (d.k === 'required' || d.k === 'unique' || d.k === 'key') {
@@ -1253,7 +2340,15 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
 
     /* ---------------- 导出 / 存档 ---------------- */
     function exportJSON() {nkExport.json(DDB.io,util.ident(state.model.name)+'.noer',state.model)}
-    async function importSample(){
+    function exportSvg() {
+      if(!state.model.collections.length){
+        ui.toast(WS.t('Model is empty','Il modello è vuoto','模型还是空的'),'warn')
+        return
+      }
+      const svg=exportNoerSvg(state.model as SchemaNoerModel)
+      void DDB.io.download(util.ident(state.model.name||'noer-diagram')+'.svg',svg,'image/svg+xml',true)
+    }
+    const importSample=__EXAM__?undefined:async function importSample(){
       const file=await DDB.io.pickFile('.json,application/json')
       if(!file||events.signal.aborted)return
       try{
@@ -1261,7 +2356,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         const {fields,lines}=inferDocuments(JSON.parse(file.text),util.uid)
         const ok=await ui.confirm({
           title:WS.t('Add a collection from JSON?','Aggiungere una collezione da JSON?','从 JSON 添加集合？'),
-          message:WS.t('All fields are optional. Review mixed types.','Tutti i campi sono facoltativi. Verifica i tipi misti.','所有字段默认为可选，请检查混合类型。')+'\n'+lines.join('\n'),
+          message:WS.t('Samples validated. All fields are optional. Review mixed types.','Campioni validati. Tutti i campi sono facoltativi. Verifica i tipi misti.','原始样例已通过验证。所有字段默认为可选，请检查混合类型。')+'\n'+lines.join('\n'),
           okLabel:WS.t('Add','Aggiungi','添加'),danger:false
         })
         if(!ok||events.signal.aborted)return
@@ -1358,6 +2453,8 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
         const source=node.getAttribute('data-col')===state.refFrom
         node.classList.toggle('nk-ref-source',!!state.refFrom&&source)
         node.classList.toggle('nk-ref-target',!!state.refFrom&&!source)
+        const card=node.querySelector<HTMLElement>('.noer-card')
+        if(card)card.style.cursor=state.refFrom&&source?'crosshair':''
       }
     }
     function setRefMode(on:boolean) {
@@ -1365,7 +2462,7 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       state.refFrom = null;markTargets();
       updateToolbar();
       renderInspector();
-      if (state.refMode) ui.toast(WS.t('Reference mode: click source collection, then target collection','Modalità riferimento: clicca prima la collezione sorgente, poi quella di destinazione','引用模式：先点源集合，再点目标集合'), 'info');
+      if (state.refMode) ui.toast(WS.t('Reference mode: click source collection, then target collection (or same collection for self-ref)','Modalità riferimento: clicca prima la collezione sorgente, poi quella di destinazione (o la stessa per autoreferenza)','引用模式：先点源集合，再点目标集合（再点自身可建自引用）'), 'info');
     }
 
     /* ---------------- 命令 ---------------- */
@@ -1387,9 +2484,35 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       }
       const actEl = util.closest(e.target, '[data-act]');
       if (actEl && root.contains(actEl)) {
-        if(!__EXAM__&&actEl.dataset.act==='infer-json'){void importSample();return}
-        if(!__EXAM__&&actEl.dataset.act==='from-er'){openFromErWizard();return}
-        if(!__EXAM__&&(actEl.dataset.act==='convert-embed'||actEl.dataset.act==='extract-collection'))return
+        if(actEl.dataset.act==='comments'){openComments();return}
+        if(actEl.dataset.act==='saved-views'){openViews();return}
+        if(actEl.dataset.act==='export-svg'){exportSvg();return}
+        if(!__EXAM__&&actEl.dataset.act==='paradigm'){
+          const mode=actEl.dataset.mode||'KV'
+          const p=viewCenterWorld(),all=state.model.collections
+          const fresh=newCollection(util.uniqueName(mode.toLowerCase().replace('-','_'),all.map(c=>c.name)),p.x,p.y)
+          const key=newField(mode==='Wide-column'?'partition':'id','string')
+          key.required=true
+          key.unique=mode!=='Wide-column'
+          fresh.fields=[key]
+          if(mode!=='Graph')fresh.fields.push(newField(mode==='KV'?'value':'cluster','string'))
+          fresh.workload={mode,key:key.id,secondary:fresh.fields[1]?.id,reads:0,writes:0}
+          ui.modal({title:mode,wide:true,body:'<div data-paradigm></div>',onMount(panel,close){
+            paradigmEditor(panel,mode,all,fresh,util.uid,WS.t,(next,original)=>{
+              if(events.signal.aborted||state.model.collections!==all)return
+              if(original)Object.assign(original,next)
+              else all.push(next as Collection)
+              state.sel={cid:next.id,fid:null,chid:null}
+              dirty=true;pushNow();close();refresh();centerCol(next.id)
+            })
+          }})
+          return
+        }
+        if(!__EXAM__&&actEl.dataset.act==='export-code'){openCodegenModal?.();return}
+        if(!__EXAM__&&actEl.dataset.act==='export-mongosh'){openMongoshModal?.();return}
+        if(!__EXAM__&&actEl.dataset.act==='infer-json'){void importSample?.();return}
+        if(!__EXAM__&&actEl.dataset.act==='from-er'){openFromErWizard?.();return}
+        if(!__EXAM__&&(actEl.dataset.act==='convert-embed'||actEl.dataset.act==='extract-collection'||actEl.dataset.act==='extended-embed'||actEl.dataset.act==='validate-json'))return
         command(actEl.getAttribute('data-act')!, actEl);
         return;
       }
@@ -1453,18 +2576,25 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
     function handleRefClick(targetCid:string) {
       if (!state.refFrom) {
         state.refFrom = targetCid;markTargets();
-        ui.toast(WS.t('Source selected; click the target collection','Sorgente selezionata; clicca la collezione di destinazione','已选择源集合，请点击被引用的集合'), 'info');
+        ui.toast(WS.t('Source selected; click a target collection (or click again for self-reference, Esc to cancel)','Sorgente selezionata; clicca la collezione di destinazione (o riclicca per autoreferenza, Esc per annullare)','已选择源集合，请点击目标集合（再点自身可建自引用，Esc 取消）'), 'info');
         return;
       }
       const from = state.refFrom;
-      if (from === targetCid) { state.refFrom = null;markTargets(); ui.toast(WS.t('Reference selection cancelled','Selezione riferimento annullata','已取消引用选择')); return; }
+      const isSelf = from === targetCid;
       const src = getCol(from), tgt = getCol(targetCid);
       state.refFrom = null;markTargets();
       if (!src || !tgt) return;
+      const defaultName = isSelf
+        ? util.uniqueName('parent_id', src.fields.map(function (x) { return x.name; }))
+        : util.uniqueName(util.lowerFirst(tgt.name) + 'Ref', src.fields.map(function (x) { return x.name; }));
       DDB.ui.prompt({
-        title: WS.t('Create reference field','Crea campo di riferimento','创建引用字段'),
-        label: WS.t('Field name in "'+src.name+'" referencing "'+tgt.name+'"','Nome campo in "'+src.name+'" che punta a "'+tgt.name+'"','在「' + src.name + '」中新增引用「' + tgt.name + '」的字段名'),
-        value: util.lowerFirst(tgt.name) + 'Ref',
+        title: isSelf
+          ? WS.t('Create self-reference field','Crea campo di autoreferenza','创建自引用字段')
+          : WS.t('Create reference field','Crea campo di riferimento','创建引用字段'),
+        label: isSelf
+          ? WS.t('Self-reference field name in "'+src.name+'"','Nome campo di autoreferenza in "'+src.name+'"','在「' + src.name + '」中新增自引用字段名')
+          : WS.t('Field name in "'+src.name+'" referencing "'+tgt.name+'"','Nome campo in "'+src.name+'" che punta a "'+tgt.name+'"','在「' + src.name + '」中新增引用「' + tgt.name + '」的字段名'),
+        value: defaultName,
         hint:__EXAM__?undefined: WS.t('A ref field stores the target collection _id.','Un campo ref memorizza l\'_id della collezione di destinazione.','ref 字段存放目标集合的 _id。')
       }).then(function (name) {
         if(events.signal.aborted)return
@@ -1529,34 +2659,84 @@ declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:State,apply:()=>
       },{signal:edit.signal});
     });
 
-    /* 键盘 */
+    /* 键盘与批注 */
+    function openComments(){
+      const targets:{id:string,label:string}[]=[]
+      for(const col of state.model.collections){
+        targets.push({id:col.id,label:col.name||col.id})
+        for(const fld of col.fields){
+          targets.push({id:`${col.id}:${fld.id}`,label:`${col.name}.${fld.name}`})
+        }
+      }
+      openAnnotationsDialog({
+        title:WS.t('noER comments','Commenti noER','noER 评论'),
+        t:WS.t,
+        signal:events.signal,
+        targets,
+        selectedTargetId:state.sel?(state.sel.fid?`${state.sel.cid}:${state.sel.fid}`:state.sel.cid):undefined,
+        getAnnotations:()=>normalizeAnnotations(state.model.annotations),
+        setAnnotations:next=>{
+          if(next.length)state.model.annotations=next
+          else delete state.model.annotations
+          dirty=true;pushNow();saveDraft()
+        },
+        onLocate:targetId=>{
+          const [cid,fid]=targetId.split(':')
+          if(!getCol(cid))return
+          state.sel={cid,fid:fid||null,chid:null}
+          refresh();centerCol(cid)
+        }
+      })
+    }
+    function openViews(){
+      openViewsDialog({
+        title:WS.t('noER saved views','Viste salvate noER','noER 保存视角'),
+        t:WS.t,
+        signal:events.signal,
+        getView:()=>({...state.view}),
+        applyView:(v,targetId)=>{
+          Object.assign(state.view,v)
+          if(targetId&&getCol(targetId))state.sel={cid:targetId,fid:null,chid:null}
+          camera!.applyView(255)
+          refresh({keepView:true})
+        },
+        selectedTargetId:state.sel?.cid,
+        getViews:()=>normalizeSavedViews(state.model.savedViews),
+        setViews:next=>{
+          if(next.length)state.model.savedViews=next
+          else delete state.model.savedViews
+          dirty=true;pushNow();saveDraft()
+        }
+      })
+    }
     function removeSelection(){
       if (state.sel?.fid) deleteField(state.sel.cid, state.sel.fid, state.sel.chid)
       else if (state.sel?.cid) deleteCollection(state.sel.cid)
     }
-    nkBindEditorKeys(root,{delete:removeSelection,'zoom-selection':()=>{if(state.sel?.cid)centerCol(state.sel.cid)}})
-    function onKeyDown(e:KeyboardEvent) {
-      if(e.isComposing||e.keyCode===229||e.defaultPrevented||e.altKey||root.inert||dialogOpen())return
-      if (!root.isConnected || !root.offsetParent) return;
-      if (util.inField(e)) return;
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey?redo():undo(); }
-      else if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-      else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (state.sel?.cid) { e.preventDefault(); removeSelection(); }
-      } else if (!ctrl && e.key.toLowerCase() === 'l') { setRefMode(!state.refMode); }
-      else if (e.key === 'Escape') {
-        if (state.refMode) setRefMode(false);
-        else if (state.sel) { state.sel = null; refresh(); }
-      }
-    }
-    document.addEventListener('keydown', onKeyDown,{signal:events.signal});
+    bindEditorKeys(root,'noer',{
+      undo,
+      redo,
+      delete:()=>{if(state.sel?.cid)removeSelection()},
+      'zoom-fit':fitView,
+      'zoom-selection':()=>{if(state.sel?.cid)centerCol(state.sel.cid)},
+      'ref-mode':()=>{setRefMode(!state.refMode)},
+      cancel:()=>{
+        if(state.refMode)setRefMode(false)
+        else if(state.sel){state.sel=null;refresh()}
+      },
+      search:()=>{
+        const input=root.querySelector<HTMLInputElement>('input[type="search"]')
+        input?.focus();input?.select?.()
+      },
+      comments:openComments
+    },events.signal)
 
     /* ---------------- 初始化 ---------------- */
     function boot() {
       const restored = loadDraft();
       state.model = normalize(state.model);
       if (restored) history.reset();
+      if(!DDB.room.active&&!DDB.room.guest)history.resume?.(WS.id+':noer',normalize)
       WS.beginModel('noer', state.model);
       refresh();
       applyView();

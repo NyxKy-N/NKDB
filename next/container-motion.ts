@@ -5,6 +5,17 @@ export function corners(el:Element,r=el.getBoundingClientRect()){
   return [s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius]
     .map(v=>Math.min(limit,(parseFloat(v)||0)*(v.includes('%')?limit/50:1))+'px').join(' ')
 }
+// inset() always uses circular corners. Match the diagonal inset of the
+// resting CSS superellipse so removing the mask never reveals a rounder edge.
+export function menuMask(el:HTMLElement){
+  const style=getComputedStyle(el)
+  const radius=parseFloat(style.borderTopLeftRadius)||0
+  const shape=style.getPropertyValue('corner-top-left-shape')
+  const k=shape==='squircle'?2:Number(shape.match(/superellipse\(([\d.]+)\)/)?.[1]??1)
+  const equivalent=radius*(1-2**(-1/2**k))/(1-Math.SQRT1_2)
+  const round=Math.round(equivalent*10)/10+'px'
+  return (insets:string)=>'inset('+insets+' round '+round+')'
+}
 export type Anchor={rect:DOMRect,radius:string,bg:string,edge:string,color?:string,label:string}
 export function capture(el:Element,frame?:HTMLIFrameElement):Anchor{
   const b=el.getBoundingClientRect(),f=frame?.getBoundingClientRect()
@@ -65,11 +76,20 @@ export const resting={transform:'none',opacity:1,clipPath:full}
 export function dialogFlight(el:HTMLElement,start:Keyframe,end:Keyframe,reverse=false){
   const m=window.nkMotion!
   const shared=start.clipPath!==end.clipPath||innerWidth<=640
-  // Keep the rim rounded as the mask grows beyond the trigger.
+  // The trigger supplies geometry, never the sheet's curvature. A circular
+  // inset with the raw CSS radius would jump to a superellipse on release.
   if(shared&&innerWidth>640){
-    const radius=corners(el)
-    if(!reverse)end={...end,clipPath:inset(0,0,0,0,radius)}
-    else if(start.clipPath===resting.clipPath)start={...start,clipPath:inset(0,0,0,0,radius)}
+    const clip=menuMask(el)
+    const contour=(frame:Keyframe)=>{
+      const bounds=String(frame.clipPath).match(/^inset\(([^)]*)\)$/)?.[1]
+      return bounds?{...frame,clipPath:clip(bounds.split(' round ')[0])}:frame
+    }
+    start=contour(start)
+    end=contour(end)
+  }else if(start.clipPath===full&&end.clipPath===full){
+    // Sheets slide as a whole. Let native corners and shadows travel with them.
+    start={...start,clipPath:'none'}
+    end={...end,clipPath:'none'}
   }
   const curve=reverse?'cubic-bezier(.32,.72,0,1)':modalOpen
   const frames=reverse?[{...start,easing:curve},{opacity:Number(start.opacity??1)*.68,offset:.58,easing:'cubic-bezier(.23,1,.32,1)'},{...end,opacity:0}]:

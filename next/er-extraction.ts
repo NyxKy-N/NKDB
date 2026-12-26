@@ -10,18 +10,96 @@ function unique(name:string,items:{name:string}[]){
 
 function ownKeyLeaves(ent:Entity){
   const out:Field[]=[]
+  const isKey=(f:Field)=>!!(f.key||(ent.weak&&f.partial))
   for(const a of ent.attributes||[]){
     if(a.multi)continue
     if(a.composite||a.children?.length){
       const kids=fields(a.children||[]).filter(c=>!c.children?.length&&!c.composite&&!c.multi)
-      const keyed=kids.filter(c=>c.key)
+      const keyed=kids.filter(c=>isKey(c)&&!(c.derived&&!c.derived.stored))
       if(keyed.length)out.push(...keyed)
-      else if(a.key)out.push(...kids.filter(c=>!(c.derived&&!c.derived.stored)))
-    }else if(a.key){
+      else if(isKey(a))out.push(...kids.filter(c=>!(c.derived&&!c.derived.stored)))
+    }else if(isKey(a)&&!(a.derived&&!a.derived.stored)){
       out.push(a)
     }
   }
   return out
+}
+
+function findWeakOwner(model:Model,ent:Entity):Entity|null{
+  const entities=new Map((model.entities||[]).map(e=>[e.id,e]))
+  function dependsOn(ownerId:string,targetId:string,seen:Set<string>):boolean{
+    if(!ownerId||seen.has(ownerId))return false
+    if(ownerId===targetId)return true
+    seen.add(ownerId)
+    const owner=entities.get(ownerId)
+    if(!owner?.weak)return false
+    for(const rel of model.relationships||[]){
+      if(rel.identifying===false)continue
+      const mine=rel.participants.find(p=>p.entityId===owner.id)
+      if(!mine||mine.max!=='1')continue
+      const others=rel.participants.filter(p=>p.entityId!==owner.id)
+      if(others.length!==1)continue
+      if(dependsOn(others[0].entityId,targetId,seen))return true
+    }
+    return false
+  }
+  let fallback:Entity|null=null
+  let totalFallback:Entity|null=null
+  for(const rel of model.relationships||[]){
+    if(rel.identifying===false)continue
+    const mine=rel.participants.find(p=>p.entityId===ent.id)
+    if(!mine||mine.max!=='1')continue
+    const others=rel.participants.filter(p=>p.entityId!==ent.id)
+    if(others.length!==1)continue
+    const owner=entities.get(others[0].entityId)
+    if(!owner||owner.id===ent.id)continue
+    if(dependsOn(owner.id,ent.id,new Set()))continue
+    if(rel.identifying===true)return owner
+    if(mine.min>=1&&!totalFallback)totalFallback=owner
+    if(!fallback)fallback=owner
+  }
+  return totalFallback||fallback
+}
+
+function effectiveKeyLeaves(model:Model,ent:Entity,seen=new Set<string>()):Field[]{
+  if(!ent||seen.has(ent.id))return []
+  seen.add(ent.id)
+  const entities=new Map((model.entities||[]).map(e=>[e.id,e]))
+  const dedupe=(items:Field[])=>{
+    const out:Field[]=[],ids=new Set<string>()
+    for(const f of items){if(!ids.has(f.id)){ids.add(f.id);out.push(f)}}
+    return out
+  }
+  const own=ownKeyLeaves(ent)
+  if(ent.weak){
+    const owner=findWeakOwner(model,ent)
+    return dedupe([...(owner?effectiveKeyLeaves(model,owner,seen):[]),...own])
+  }
+  const parentIsa=(model.isas||[]).find(i=>i.parentId&&(i.childIds||[]).includes(ent.id))
+  if(parentIsa?.parentId){
+    const parent=entities.get(parentIsa.parentId)
+    if(parent){
+      const inherited=effectiveKeyLeaves(model,parent,seen)
+      if(inherited.length)return dedupe(inherited)
+    }
+  }
+  const idFks=(ent.fks||[]).filter(f=>typeof f.inPk==='boolean'?f.inPk:!own.length)
+  if(idFks.length){
+    const out:Field[]=[...own]
+    for(const f of idFks){
+      const target=entities.get(f.refEntityId)
+      if(!target)continue
+      const direct=fields(target.attributes||[]).find(a=>a.id===f.refAttrId&&a.key&&!a.multi)
+      if(direct)out.push(direct)
+      else out.push(...effectiveKeyLeaves(model,target,seen))
+    }
+    return dedupe(out)
+  }
+  return dedupe(own)
+}
+
+function isAttrRequired(a:Field){
+  return !!(a.nocard||(a.min??1)>=1)
 }
 
 function resetCoords(a:Field){
@@ -43,14 +121,26 @@ export function extraction(model:Model,owner:Entity,fieldId:string,t:Translate){
     model.entities.some(e=>e.fks?.some(f=>f.refEntityId===owner.id&&ids.has(f.refAttrId)))||
     model.locked?.some(item=>ids.has(item.id)||item.id===owner.id)||
     (model as Model&{annotations?:{fieldId?:string}[]}).annotations?.some(a=>a.fieldId&&ids.has(a.fieldId))
-  if(blocked||branch.some(a=>a.key||a.derived||a!==field&&(a.multi||!a.nocard&&!a.min))||
-     !leaves.length||leaves.some(a=>a.composite)||!fields(owner.attributes).some(a=>a.key&&!a.multi&&!ids.has(a.id)))
-    return {error:t('Requires an owner key and independent, required value fields. Check references, annotations and locks.','Servono una chiave del proprietario e valori obbligatori indipendenti. Controlla riferimenti, annotazioni e blocchi.','需要所有者主键和独立、必填的值字段。请检查引用、批注及锁定状态。')}
+  const ownerKeys=effectiveKeyLeaves(model,owner).filter(a=>!ids.has(a.id))
+  if(blocked||branch.some(a=>a.key||a.derived||a!==field&&a.multi)||
+     !leaves.length||leaves.some(a=>a.composite)||!ownerKeys.length)
+    return {error:t('Requires an owner key and independent value fields without nested multivalued or derived items. Check references, annotations and locks.','Servono una chiave del proprietario e campi valore indipendenti senza campi multivalore o derivati annidati. Controlla riferimenti, annotazioni e blocchi.','需要所有者主键（含继承或弱实体主键）以及独立的值字段（不含嵌套多值或派生属性）。请检查引用、批注及锁定状态。')}
+  const requiredLeafIds=new Set<string>()
+  function collectRequired(node:Field,ancestorReq:boolean){
+    if(!node.children?.length){
+      if(ancestorReq)requiredLeafIds.add(node.id)
+      return
+    }
+    for(const ch of node.children)collectRequired(ch,ancestorReq&&isAttrRequired(ch))
+  }
+  collectRequired(field,true)
+  const keyLeafIds=requiredLeafIds.size?requiredLeafIds:new Set([leaves[0].id])
+  const keyLeaves=leaves.filter(f=>keyLeafIds.has(f.id))
   const name=unique(owner.name+'_'+field.name,model.entities)
   const link=unique('Has_'+field.name,model.relationships)
   const min=field.min??0,max=field.max||'N'
   const message=owner.name+'.'+field.name+' ('+min+','+max+') → '+owner.name+' ('+min+','+max+') — '+link+' — (1,1) '+name+'. '+
-    t('Weak entity. Key','Entità debole. Chiave','弱实体。标识符')+' = '+owner.name+' PK + '+leaves.map(f=>f.name).join(' + ')+'. '+
+    t('Weak entity. Key','Entità debole. Chiave','弱实体。标识符')+' = '+owner.name+' PK + '+keyLeaves.map(f=>f.name).join(' + ')+'. '+
     t('The field moves with its ID.','Il campo mantiene il suo ID.','移动字段并保留原 ID。')
   return {message,signature:JSON.stringify([owner,name,link]),apply(uid:(kind:string)=>string){
     const value=structuredClone(field)
@@ -58,7 +148,13 @@ export function extraction(model:Model,owner:Entity,fieldId:string,t:Translate){
       a.x=a.y=null
       delete a.ox
       delete a.oy
-      a.key=a.partial=!a.children?.length
+      const isKey=!a.children?.length&&keyLeafIds.has(a.id)
+      a.key=a.partial=isKey
+      if(isKey&&!requiredLeafIds.size){
+        a.min=1
+        a.nocard=true
+        delete a.max
+      }
       for(const child of a.children||[])relocate(child)
     }
     relocate(value)
@@ -105,6 +201,12 @@ export function flattenComposite(model:Model,owner:Owner,fieldId:string,t:Transl
   if(locked){
     return {error:t('Unlock the owner and attribute before flattening.','Sblocca proprietario e attributo prima di appiattire.','请先解锁所属元素和属性再展开。')}
   }
+  // Flattening a repeated group loses both its bounds and the pairing of its children.
+  const repeated=branch.find(a=>a.multi&&a.children?.length)
+  if(repeated)return {error:repeated.name+' · '+t(
+    'Keep this repeated group or model it as a weak entity before flattening.',
+    'Mantieni il gruppo ripetuto o modellalo come entità debole prima di appiattire.',
+    '展开会丢失多值分组和基数。请保留该组，或先将其建模为弱实体。')}
   const compositeIds=new Set(branch.filter(a=>a.children?.length||a.composite).map(a=>a.id))
   const badDerived=fields(owner.attributes).some(a=>!ids.has(a.id)&&a.derived?.sources.some(id=>compositeIds.has(id)))
   const badFk=model.entities.some(e=>e.fks?.some(f=>f.refEntityId===owner.id&&compositeIds.has(f.refAttrId)))
@@ -152,7 +254,7 @@ export function flattenComposite(model:Model,owner:Owner,fieldId:string,t:Transl
           next.key=true
           if(field.partial&&legacyParentKey)next.partial=true
         }
-        if(item.optional&&!next.multi&&next.nocard){
+        if(item.optional&&!next.multi){
           next.nocard=false
           next.min=0
         }
@@ -242,7 +344,7 @@ export function reifyRelationship(model:Model,relId:string,t:Translate){
             {id:uid('p'),entityId:leg.ent.id,min:leg.p.min,max:leg.p.max,role:leg.p.role||'',bendX:0,bendY:0}
           ]
         })
-        for(const pkAttr of ownKeyLeaves(leg.ent)){
+        for(const pkAttr of effectiveKeyLeaves(model,leg.ent)){
           fks.push({id:uid('fk'),refEntityId:leg.ent.id,refAttrId:pkAttr.id,relId:rId,inPk:true})
         }
       }

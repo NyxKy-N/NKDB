@@ -3,18 +3,26 @@ import {springClose} from './container-motion'
 import {confirmAction} from './dialog-motion'
 import {h,render,Fragment} from 'vue'
 import type {Translate} from './projects'
-import {evaluate,type Expression,type Relation} from './algebra-engine'
+import {evaluate,type EvaluateSemantics,type Expression,type Relation} from './algebra-engine'
 import tourStyle from './algebra-tour.css?inline'
 
 type Labels=Record<string,{sym:string,label:string}>
 const pageSize=6
 
 function detail(item:Expression,t:Translate){
+  const opt=(base:string)=>item.cond?.trim()?base+' · '+item.cond.trim():base+' · '+t('natural (common columns)','naturale (colonne comuni)','自然匹配（同名列）')
   switch(item.kind){
     case 'relation':return item.name||t('Name the relation','Dai un nome alla relazione','请填写关系名')
     case 'select':return t('Filter rows','Filtra righe','筛选行')+' · '+item.pred
     case 'project':return t('Choose columns','Scegli colonne','选择列')+' · '+item.cols
     case 'join':return t('Join matching rows','Unisci righe corrispondenti','连接匹配行')+' · '+item.cond
+    case 'njoin':return t('Join on common columns','Unisci sulle colonne comuni','按同名列自然连接')
+    case 'ljoin':return opt(t('Keep all left rows','Conserva tutte le righe a sinistra','保留左表全部行'))
+    case 'rjoin':return opt(t('Keep all right rows','Conserva tutte le righe a destra','保留右表全部行'))
+    case 'fjoin':return opt(t('Keep all rows from both sides','Conserva tutte le righe di entrambi i lati','保留两侧全部行'))
+    case 'lsemi':return opt(t('Keep left rows with a match','Conserva le righe a sinistra con corrispondenza','保留左表中存在匹配的行'))
+    case 'rsemi':return opt(t('Keep right rows with a match','Conserva le righe a destra con corrispondenza','保留右表中存在匹配的行'))
+    case 'anti':return opt(t('Keep left rows with no match','Conserva le righe a sinistra senza corrispondenza','保留左表中无匹配的行'))
     case 'product':return t('Pair every row','Combina tutte le righe','列出所有行对')
     case 'union':return t('Keep rows from either side','Conserva le righe di entrambi gli insiemi','保留任一侧存在的行')
     case 'intersect':return t('Keep rows in both sets','Conserva le righe comuni','保留两侧共有的行')
@@ -22,6 +30,8 @@ function detail(item:Expression,t:Translate){
     case 'division':return t('Match every divisor row','Trova le corrispondenze con ogni riga del divisore','匹配除数中的每一行')
     case 'rename':return t('Rename relation or columns','Rinomina relazione o colonne','重命名关系或列')+' · '+item.map
     case 'group':return [t('Summarize groups','Riepiloga gruppi','按组汇总'),item.groupBy,item.aggs].filter(Boolean).join(' · ')
+    case 'sort':return t('Order rows','Ordina righe','按列排序')+(item.cols?.trim()?' · '+item.cols.trim():'')
+    case 'distinct':return t('Eliminate duplicate rows','Elimina righe duplicate','去除重复行')
     default:return ''
   }
 }
@@ -68,10 +78,39 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   marker.className='nk-tour-marker'
   let timer=0,index=0,steps:Expression[]=[],running=false
   let page=0,speed=1,editing=false,source='',draft='',error=''
+  let semantics:EvaluateSemantics='set'
   let current:Expression|undefined,results:Map<Expression,Relation>|undefined
   function button(id:string,name:string,run:()=>void,disabled=false,primary=false){
     return h('button',{'data-tour':id,type:'button',disabled,onClick:run,
       class:['btn','btn--sm',primary?'btn--primary':'']},name)
+  }
+  function toggleSemantics(){
+    semantics=semantics==='set'?'bag':'set'
+    error=''
+    if(!editing&&source){
+      try{
+        results=evaluate(tree(),source,t,{semantics})
+        page=0
+      }catch(e){
+        error=e instanceof Error?e.message:String(e)
+      }
+    }
+    paint()
+  }
+  function semanticsButton(){
+    const bag=semantics==='bag'
+    return h('button',{
+      'data-tour':'semantics',
+      type:'button',
+      'aria-pressed':bag?'true':'false',
+      title:t(
+        'Switch between Set (deduplicates every step) and Bag (preserves duplicates until δ Distinct)',
+        'Alterna tra Insieme (deduplica ogni passo) e Multinsieme (mantiene duplicati fino a δ Distinti)',
+        '切换集合语义（每步自动去重）与包语义（保留重复行，由 δ 去重消除）'
+      ),
+      class:['btn','btn--sm'],
+      onClick:toggleSemantics
+    },bag?t('Mode: Bag','Modalità: Bag','包语义'):t('Mode: Set','Modalità: Set','集合语义'))
   }
   const flows=new Set<HTMLElement>()
   function clearFlows(){
@@ -129,7 +168,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   function load(){
     error=''
     try{
-      results=evaluate(tree(),draft,t)
+      results=evaluate(tree(),draft,t,{semantics})
       source=draft
       editing=false
       show(0)
@@ -149,6 +188,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
       error?h('div',{class:'qt-error',role:'alert'},error):null,
       h('div',{class:'qt-actions'},[
         button('run',t('Run','Esegui','运行'),load,false,true),
+        semanticsButton(),
         button('example',t('Fill sample rows','Inserisci dati di esempio','填入示例数据'),async()=>{
           if(draft.trim()&&!await confirmAction(t,t('Replace the input rows?','Sostituire le righe inserite?','替换已输入的数据？')))return
           draft=template(steps);error='';paint()
@@ -158,20 +198,25 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     ])
   }
   function table(result:Relation){
-    const {rows,columns,join,pushdown}=result
+    const {rows,columns,join,pushdown,distinct}=result
     const last=Math.max(0,Math.ceil(rows.length/pageSize)-1)
     const headings=columns.map(c=>c.src&&columns.some(other=>other!==c&&other.name===c.name)?c.src+'.'+c.name:c.name)
     const start=page*pageSize
+    const duplicates=(r:Relation)=>r.rows.length-new Set(r.rows.map(row=>JSON.stringify(row))).size
+    const inputs=steps[index].children.map(child=>results?.get(child)).filter((r):r is Relation=>!!r)
+    const changes=inputs.map(duplicates).join(' / ')
+    const modeTag=semantics==='bag'?t('Bag','Bag','包语义'):t('Set','Set','集合语义')
     return h('div',{class:'qt-result',key:index},[
       h('div',{class:'qt-summary'},[
         h('strong',index===steps.length-1?t('Result','Risultato','最终结果'):t('Intermediate result','Risultato intermedio','中间结果')),
-        h('span',rows.length+' '+t('rows','righe','行')+' · '+columns.length+' '+t('columns','colonne','列')),
+        h('span',rows.length+' '+t('rows','righe','行')+' · '+columns.length+' '+t('columns','colonne','列')+' · '+modeTag),
         last?h('div',{class:'qt-pages'},[
           button('prev-rows',t('Previous','Indietro','上一页'),()=>{page--;paint()},!page),
           h('span',(page+1)+' / '+(last+1)),
           button('next-rows',t('More','Altre','下一页'),()=>{page++;paint()},page===last)
         ]):null
       ]),
+      semantics==='bag'?h('small',{class:'qt-distinct'},t('Duplicate rows','Righe duplicate','重复行数')+' · '+(changes?changes+' → ':'')+duplicates(result)):null,
       h('div',{class:'qt-scroll',tabindex:'0'},[
         h('table',[
           h('thead',[h('tr',headings.map(c=>h('th',{scope:'col'},c)))]),
@@ -181,6 +226,17 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
         !rows.length?h('small',t('Empty relation','Relazione vuota','空关系')):
           !columns.length?h('small',t('One empty tuple','Una tupla vuota','一个空元组')):null
       ]),
+      distinct?h('small',{class:'qt-distinct'},distinct.removed>0
+        ?t('Distinct δ removed '+distinct.removed+' duplicate row(s) ('+distinct.before+' → '+distinct.after+')',
+          'Distinti δ ha rimosso '+distinct.removed+' righe duplicate ('+distinct.before+' → '+distinct.after+')',
+          '去重 δ 移除了 '+distinct.removed+' 条重复行（'+distinct.before+' → '+distinct.after+'）')
+        :semantics==='set'
+          ?t('No duplicates removed (Set mode already deduplicates; switch to Bag mode to observe δ)',
+            'Nessun duplicato rimosso (la modalità Set deduplica già; passa a Bag per osservare δ)',
+            '未移除重复行（集合语义已自动去重，切换到包语义可观察 δ 去重效果）')
+          :t('No duplicate rows in input ('+distinct.before+' unique)',
+            'Nessuna riga duplicata in ingresso ('+distinct.before+' uniche)',
+            '输入无重复行（共 '+distinct.before+' 行唯一）')):null,
       join?h('small',t('Nested loop pairs','Coppie con ciclo annidato','嵌套循环候选行对')+' '+join.pairs+
         ' · '+t('Hash lookups','Ricerche hash','哈希查找')+' '+join.probes+
         ' · '+t('Matches','Corrispondenze','匹配行')+' '+join.matches):null,
@@ -203,7 +259,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
         h('output',{'aria-live':'polite'},label),
         button('close',t('Close','Chiudi','关闭'),()=>close())
       ]),
-      editing?input():result?table(result):null,
+      editing?input():[error?h('div',{class:'qt-error',role:'alert'},error):null,result?table(result):null],
       editing?null:h('div',{class:'qt-actions'},[
         button('back',t('Back','Indietro','上一步'),()=>show(index-1),index===0),
         button('play',running?t('Pause','Pausa','暂停'):last?t('Replay','Ripeti','重播'):t('Play','Avvia','播放'),
@@ -212,6 +268,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
         h('select',{'aria-label':t('Speed','Velocità','速度'),value:String(speed),disabled:steps.length===1,
           onChange:(e:Event)=>{speed=Number((e.target as HTMLSelectElement).value);show(index)}},
         [.5,1,1.5,2].map(s=>h('option',{value:String(s)},s+'×'))),
+        semanticsButton(),
         button('data',dataLabel,()=>{
           running=false;clearTimeout(timer);editing=true;error='';draft=source
           paint();controls.querySelector('textarea')?.focus()

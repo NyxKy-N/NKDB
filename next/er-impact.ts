@@ -1,7 +1,7 @@
 import {confirmRemoval} from './removal'
 import {h,render} from 'vue'
 import {fields} from './field-tree'
-import type {Bind,Field,Model,Runtime,Translate} from './er-types'
+import type {Bind,Entity,Field,Model,Runtime,Translate} from './er-types'
 import style from './er-impact.css?inline'
 
 export type ChangeTarget={kind:string,id:string,field?:string}
@@ -48,6 +48,10 @@ function matches(read:ReadTool,owner:string,field:string|undefined){
 }
 
 function lookup(model:Model,target:ChangeTarget){
+  if(target.kind==='isa'){
+    const isa=model.isas.find(n=>n.id===target.id)
+    return isa?{owner:undefined,field:undefined,item:isa}:undefined
+  }
   const owner=target.kind==='entity'?model.entities.find(n=>n.id===target.id):
     target.kind==='relationship'||target.kind==='rel'?model.relationships.find(n=>n.id===target.id):undefined
   if(!owner)return
@@ -62,11 +66,11 @@ export function inspectImpact(model:Model,target:ChangeTarget,read:ReadTool,t:Tr
   const {item,field,owner}=selected
   const entity=target.kind==='entity'
   const fieldIds=field?new Set(fields([field]).map(a=>a.id)):null
-  const fks:string[]=[],relations:string[]=[],isas:string[]=[]
+  const fks:string[]=[],relations:string[]=[],isas:string[]=[],candidateKeys:string[]=[],derivedRefs:string[]=[],constraints:string[]=[]
   const targets=new Map(model.entities.map(row=>[row.id,row]))
   const names=new Map<string,Map<string,string>>()
-  const removed=new Set<string>()
-  if(entity&&!fieldIds){
+  const removed=new Set<string>(!fieldIds?[item.id]:[])
+  if(entity&&owner&&!fieldIds){
     for(const rel of model.relationships){
       const n=rel.participants.filter(p=>p.entityId===owner.id).length
       if(!n)continue
@@ -76,35 +80,78 @@ export function inspectImpact(model:Model,target:ChangeTarget,read:ReadTool,t:Tr
     }
     for(const isa of model.isas)if(isa.parentId===owner.id||isa.childIds.includes(owner.id)){
       const whole=isa.parentId===owner.id||!isa.childIds.some(id=>id!==owner.id)
+      if(whole)removed.add(isa.id)
       isas.push((isa.name||isa.id)+(deleting&&whole?' · '+t('removed','rimossa','移除'):''))
     }
   }
-  for(const row of model.entities)for(const fk of row.fks||[]){
-    const hit=fieldIds?entity&&fk.refEntityId===owner.id&&fieldIds.has(fk.refAttrId):
-      entity?row.id===owner.id||fk.refEntityId===owner.id||removed.has(fk.relId):fk.relId===owner.id
-    if(hit){
-      const target=targets.get(fk.refEntityId)
-      if(target&&!names.has(target.id))names.set(target.id,new Map(fields(target.attributes).map(a=>[a.id,a.name])))
-      const attribute=names.get(fk.refEntityId)?.get(fk.refAttrId)||fk.refAttrId
-      fks.push((row.name||row.id)+' · '+(target?.name||fk.refEntityId)+(attribute?'.'+attribute:''))
+  if(owner){
+    for(const row of model.entities)for(const fk of row.fks||[]){
+      const hit=fieldIds?entity&&fk.refEntityId===owner.id&&fieldIds.has(fk.refAttrId):
+        entity?row.id===owner.id||fk.refEntityId===owner.id||removed.has(fk.relId):fk.relId===owner.id
+      if(hit){
+        const target=targets.get(fk.refEntityId)
+        if(target&&!names.has(target.id))names.set(target.id,new Map(fields(target.attributes).map(a=>[a.id,a.name])))
+        const attribute=names.get(fk.refEntityId)?.get(fk.refAttrId)||fk.refAttrId
+        fks.push((row.name||row.id)+' · '+(target?.name||fk.refEntityId)+(attribute?'.'+attribute:''))
+      }
+    }
+    if(fieldIds){
+      if(entity){
+        const ent=owner as Entity
+        for(const k of ent.candidateKeys||[]){
+          if(!k.members.some(id=>fieldIds.has(id)))continue
+          candidateKeys.push((k.name||k.id)+(deleting?' · '+t('removed','rimosso','移除'):''))
+        }
+      }
+      for(const attr of fields(owner.attributes)){
+        if(fieldIds.has(attr.id)||!attr.derived?.sources?.some(id=>fieldIds.has(id)))continue
+        derivedRefs.push((owner.name||owner.id)+'.'+(attr.name||attr.id))
+      }
     }
   }
-  const tools=matches(read,owner.name,fieldIds?item.name:undefined)
+  if(!fieldIds&&model.constraints?.length){
+    for(const c of model.constraints){
+      if(!c.targets.some(tid=>removed.has(tid)))continue
+      const remaining=c.targets.filter(tid=>!removed.has(tid)).length
+      const whole=deleting&&remaining===0
+      constraints.push((c.name||c.kind)+(whole?' · '+t('removed','rimosso','移除'):''))
+    }
+  }
+  const tools=owner?matches(read,owner.name,fieldIds?item.name:undefined):[]
   const groups:Group[]=[
     {label:t('Relationships','Associazioni','关系'),names:relations},
     {label:'ISA',names:isas},
     {label:deleting?t('Foreign keys removed','Chiavi esterne rimosse','将移除的外键'):t('Foreign keys','Chiavi esterne','外键'),names:fks},
+    {label:deleting?t('Alternate identifiers updated','Identificatori alternativi aggiornati','将更新的备用标识符'):t('Alternate identifiers','Identificatori alternativi','备用标识符'),names:candidateKeys},
+    {label:t('Derived attributes','Attributi derivati','派生属性'),names:derivedRefs},
+    {label:deleting?t('Semantic constraints updated','Vincoli semantici aggiornati','将更新的语义约束'):t('Semantic constraints','Vincoli semantici','语义约束'),names:constraints},
     {label:t('Check matching names','Verifica gli omonimi','核对同名项'),names:tools}
   ].filter(g=>g.names.length)
   return {item,groups,tools}
 }
 
-// Removing a field, including a composite parent, must not leave dangling FKs.
-// Call inside the same history transaction as the field removal.
-export function removeFieldKeys(model:Model,owner:string,field:Field){
+// Removing a field, including a composite parent, must not leave dangling FKs,
+// candidate key members or derived sources. Call inside the same history transaction.
+export function removeFieldKeys(model:Model,owner:string,field:Field,ownerKind='entity'){
   const ids=new Set(fields([field]).map(a=>a.id))
-  for(const row of model.entities)if(row.fks?.length)
-    row.fks=row.fks.filter(f=>f.refEntityId!==owner||!ids.has(f.refAttrId))
+  if(ownerKind==='entity'){
+    for(const row of model.entities)if(row.fks?.length)
+      row.fks=row.fks.filter(f=>f.refEntityId!==owner||!ids.has(f.refAttrId))
+    const ent=model.entities.find(e=>e.id===owner)
+    if(ent?.candidateKeys?.length){
+      ent.candidateKeys=ent.candidateKeys.filter(k=>!k.members.some(id=>ids.has(id)))
+    }
+    if(ent){
+      for(const a of fields(ent.attributes))if(a.derived?.sources?.length)
+        a.derived.sources=a.derived.sources.filter(id=>!ids.has(id))
+    }
+  }else{
+    const rel=model.relationships.find(r=>r.id===owner)
+    if(rel){
+      for(const a of fields(rel.attributes))if(a.derived?.sources?.length)
+        a.derived.sources=a.derived.sources.filter(id=>!ids.has(id))
+    }
+  }
 }
 
 function editing(el:HTMLElement):ChangeTarget|undefined{

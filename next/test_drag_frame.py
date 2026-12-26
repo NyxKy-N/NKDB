@@ -10,7 +10,7 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     observe_edges(page)
     page.goto(os.environ["TEST_URL"] + "#/about")
-    page.wait_for_selector(".info-page")
+    page.wait_for_selector(".release-list summary")
     page.evaluate("""() => {
       const entities=[0,1].map(i=>({id:'e'+i,name:'E'+i,x:400*i,y:0,
         attributes:[{id:'a'+i,name:'field'}],fks:[]}));

@@ -121,10 +121,11 @@ const {analyze}=await import('data:text/javascript;base64,'+Buffer.from(js).toSt
   assert.equal(r.normal,'?')
 }
 
-// 7. Budget overflow checks (>16 attributes, >4096 chars, and mid-run budget exhaustion)
+// 7. Budget overflow checks (>18 attributes, >4096 chars, and mid-run budget exhaustion)
 {
   const seventeen=Array.from({length:17},(_,i)=>'A'+i)
-  assert.throws(()=>analyze(seventeen,'A0 → A1',true,'A0'),/budget/)
+  assert.equal(analyze(seventeen,'A0 → A1',true,'A0').keys.length,1)
+  assert.throws(()=>analyze([...seventeen,'A17','A18'],'A0 → A1',true,'A0'),/budget/)
   assert.throws(()=>analyze(['A','B'],'A → B\n'+' '.repeat(4100),true,'A'),/budget/)
   assert.throws(()=>analyze(['A','B','C','D','E','F'],'A → B\nB → C\nC → D\nD → E',true,'A',50),/budget/)
 }

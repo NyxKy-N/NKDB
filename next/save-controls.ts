@@ -1,3 +1,4 @@
+import {prepareAurora,saveAurora} from './save-aurora'
 import {showDialog,closeDialog} from './dialog-motion'
 import type {Translate} from './projects'
 export function question(t:Translate,message:string,labels?:string[]){
@@ -52,7 +53,7 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
   }
   result.append(path,text)
   button.append(caption,result)
-  let pending=false,feedbackTimer=0,feedbackFrame=0,request=0
+  let pending=false,feedbackTimer=0,request=0
   type Phase='idle'|'pending'|'saving'|'saved'|'retry'|'upload'
   let phase:Phase='idle'
   function present(next:Phase){
@@ -64,32 +65,39 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
   function clearFeedback(){
     request++
     clearTimeout(feedbackTimer)
-    cancelAnimationFrame(feedbackFrame)
     present('idle')
   }
-  async function manual(){
+  async function manual(source={x:innerWidth/2,y:innerHeight/2}){
     clearFeedback()
     const id=request
     const shared=room(),cloud=!shared&&linked()
     present('pending')
     feedbackTimer=window.setTimeout(()=>{if(id===request&&busy())present('saving')},250)
     let ok=false
-    try{ok=await save()}finally{
-      if(request===id){
-        clearTimeout(feedbackTimer)
-        // The successful commit may replace the Projects slot in this frame.
-        feedbackFrame=requestAnimationFrame(()=>{
-          if(request!==id)return
-          if(room()!==shared||!shared&&linked()!==cloud)return clearFeedback()
-          if(!ok||failed()){
-            present(cloud&&!failed()&&!dirty()?'upload':'retry')
-            return
-          }
-          if(dirty()||busy()||document.hidden)return clearFeedback()
-          present('saved')
-          feedbackTimer=window.setTimeout(clearFeedback,1250)
-        })
+    try{ok=await save()}catch{ok=false}
+    if(request===id){
+      clearTimeout(feedbackTimer)
+      // A confirmed transaction already has a stable request id. Waiting
+      // for the next refresh here can put feedback behind a full route paint.
+      if(room()!==shared||!shared&&linked()!==cloud)return clearFeedback()
+      if(!ok||failed()){
+        present(cloud&&!failed()&&!dirty()?'upload':'retry')
+        return
       }
+      if(dirty()||busy()||document.hidden)return clearFeedback()
+      present('saved')
+      if(!shared)saveAurora(source)
+      feedbackTimer=window.setTimeout(()=>{
+        // Removing the checkmark repaints the entire live drawable. Keep
+        // this acknowledgement through the sweep, then update the DOM
+        // once the original surface is back. New writes invalidate id.
+        const wave=!shared&&document.querySelector('.nk-wave-surface')
+          ?document.querySelector('.nk-save-aurora')?.getAnimations()[0]:null
+        if(wave?.playState==='running'&&wave.playbackRate>0){
+          const settle=()=>{if(request===id)clearFeedback()}
+          wave.finished.then(settle,settle)
+        }else clearFeedback()
+      },1250)
     }
   }
   for(const event of ['nk:room-motion','nk:motion','hashchange','pagehide','nkdb:write-failed'])
@@ -107,7 +115,7 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
       linked()?t('Save and upload','Salva e carica','保存并上传云端'):t('Save','Salva','保存')
     const uploadPending=phase==='upload'&&!failed()&&!busy()
     const retry=phase==='retry'||failed()&&!busy()
-    const saving=busy()||phase==='saving'
+    const saving=(busy()&&phase!=='pending')||phase==='saving'
     const done=phase==='saved'&&!dirty()&&!retry&&!uploadPending&&!saving
     const message=saving?room()?t('Saving for all…','Salvataggio condiviso…','正在全员保存…'):
         linked()?t('Saving and syncing…','Salvataggio e sincronizzazione…','正在保存并同步…'):t('Saving…','Salvataggio…','正在保存…'):
@@ -127,6 +135,7 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
     button.setAttribute('aria-busy',String(saving))
     const host=workspace?slot:document.querySelector('.app-header')
     if(host&&button.parentNode!==host){
+      if(route!=='home')prepareAurora()
       if(workspace)host.append(status,button)
       else host.querySelector('.header-right')?.before(status,button)
     }
@@ -143,7 +152,7 @@ export function saveControls({t,save,leave,dirty,busy,room,linked,failed,name}:H
     pending=true
     requestAnimationFrame(reflect)
   }
-  button.onclick=()=>void manual()
+  button.onclick=e=>void manual(e.detail ? {x:e.clientX,y:e.clientY} : undefined)
   for(const name of ['nkdb:changed','nkdb:write-failed','nkdb:save-state','ddb:lang','nkdb:room','pageshow'])
     addEventListener(name,update)
   new MutationObserver(update).observe(document.body,{attributes:true,attributeFilter:['data-route','class']})

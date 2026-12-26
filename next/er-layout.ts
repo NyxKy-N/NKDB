@@ -1,13 +1,16 @@
 type Field={name:string,children?:Field[],composite?:boolean,x?:number|null,y?:number|null,ox?:number|null,oy?:number|null}
 type Node={id:string,name:string,x:number,y:number,attributes:Field[]}
-type Relation=Node&{participants:{entityId:string,entity?:string}[]}
-type Diagram={entities:Node[],relationships:Relation[],isas:{parentId:string|null,childIds:string[]}[]}
+type EntityNode=Node&{weak?:boolean}
+type Participant={entityId:string,entity?:string,min?:number,max?:string}
+type Relation=Node&{identifying?:boolean,participants:Participant[]}
+type Diagram={entities:EntityNode[],relationships:Relation[],isas:{parentId:string|null,childIds:string[]}[]}
 type Point={x:number,y:number}
 type Footprint={w:number,h:number,hx:number,hy:number}
 type Bucket={rel:Relation,idx:number,ids:string[],lo:number,hi:number}
 type Entry=Omit<Bucket,'lo'|'hi'>&{want:number,leftKey:number,h:number}
 type Placement={o:Entry,y:number}
 type Box={kind:string,id:string,cx:number,cy:number,hw:number,hh:number}
+type WeightedEdge={id:string,w:number}
 
 // All calculation is in world coordinates. No editor or DOM reads here.
 export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,locked:(id:string)=>boolean,width:(name:string)=>number,kernel?:WebAssembly.Instance){
@@ -29,12 +32,12 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
       hy: Math.round(ry * scale + 34 + compPad - h / 2)
     };
   }
-  const byId:Record<string,Footprint&{id:string}> = Object.create(null);
+  const byId:Record<string,Footprint&{id:string,entity:EntityNode}> = Object.create(null);
   ents.forEach(function (e) {
     const g = geo[e.id];
     const w = g ? g.w : 180, h = g ? g.h : 64;
     const hl = estimateHalo(e, w, h);
-    byId[e.id] = { id: e.id, w: w, h: h, hx: hl.hx, hy: hl.hy };
+    byId[e.id] = { id: e.id, entity: e, w: w, h: h, hx: hl.hx, hy: hl.hy };
   });
   const relMeta:Record<string,Footprint> = Object.create(null);
   model.relationships.forEach(function (rel) {
@@ -45,53 +48,141 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
     relMeta[rel.id] = { w: w, h: h, hx: hl.hx, hy: hl.hy };
   });
 
-  /* 1. ISA hierarchy */
-  const parentOf:Record<string,string> = Object.create(null), childrenOf:Record<string,string[]> = Object.create(null);
-  model.isas.forEach(function (isa) {
-    const parent=isa.parentId
+  /* 1. Orthogonal Multi-ISA hierarchy (cycle-safe longest-path depth across all ISA groups) */
+  const parentsOf:Record<string,string[]> = Object.create(null);
+  const childrenOf:Record<string,string[]> = Object.create(null);
+  (model.isas || []).forEach(function (isa) {
+    const parent = isa && isa.parentId;
     if (!parent || !byId[parent]) return;
     (isa.childIds || []).forEach(function (cid) {
-      if (!byId[cid] || parentOf[cid]) return;
-      parentOf[cid] = parent;
-      (childrenOf[parent] = childrenOf[parent] || []).push(cid);
+      if (!byId[cid] || cid === parent) return;
+      const plist = parentsOf[cid] || (parentsOf[cid] = []);
+      if (plist.indexOf(parent) < 0) plist.push(parent);
+      const clist = childrenOf[parent] || (childrenOf[parent] = []);
+      if (clist.indexOf(cid) < 0) clist.push(cid);
     });
   });
+  // Iterative 3-color DFS computes max depth across multi-parent & orthogonal ISA chains safely even with cycles.
+  const color:Record<string,number> = Object.create(null); // 0=unvisited, 1=visiting, 2=done
   const depth:Record<string,number> = Object.create(null);
-  function setDepth(id:string,d:number) {
-    const pending=[{id,d}]
-    while(pending.length){
-      const current=pending.pop()!
-      if(depth[current.id]!=null)continue
-      depth[current.id]=current.d
-      for(const child of childrenOf[current.id]??[])pending.push({id:child,d:current.d+1})
+  for (let ei = 0; ei < ents.length; ei += 1) {
+    const startId = ents[ei].id;
+    if (color[startId] === 2) continue;
+    const stack:{id:string,post:boolean}[] = [{ id: startId, post: false }];
+    while (stack.length) {
+      const frame = stack.pop()!;
+      const cur = frame.id;
+      if (frame.post) {
+        let best = 0;
+        const ps = parentsOf[cur];
+        if (ps) {
+          for (let i = 0; i < ps.length; i += 1) {
+            const p = ps[i];
+            if (color[p] === 2) {
+              const cand = (depth[p] || 0) + 1;
+              if (cand > best) best = cand;
+            }
+          }
+        }
+        depth[cur] = best;
+        color[cur] = 2;
+        continue;
+      }
+      if (color[cur] === 2 || color[cur] === 1) continue;
+      color[cur] = 1;
+      stack.push({ id: cur, post: true });
+      const ps = parentsOf[cur];
+      if (ps) {
+        for (let i = ps.length - 1; i >= 0; i -= 1) {
+          const p = ps[i];
+          if (!color[p]) stack.push({ id: p, post: false });
+        }
+      }
     }
   }
-  ents.forEach(function (e) { if (!parentOf[e.id]) setDepth(e.id, 0); });
-  ents.forEach(function (e) { if (depth[e.id] == null) setDepth(e.id, 0); });
 
-  /* 2. adjacency (relationships + ISA) */
+  /* 2. Weak entity owner detection + weighted adjacency (relationships, ISA, weak-owner) */
   const adj:Record<string,string[]> = Object.create(null);
-  ents.forEach(function (e) { adj[e.id] = []; });
-  function linkRel(a:string,b:string) {
+  const wAdjMap:Record<string,Record<string,number>> = Object.create(null);
+  ents.forEach(function (e) { adj[e.id] = []; wAdjMap[e.id] = Object.create(null); });
+  function linkRel(a:string,b:string,weight:number) {
     if (!a || !b || a === b || !adj[a] || !adj[b]) return;
     if (adj[a].indexOf(b) < 0) adj[a].push(b);
     if (adj[b].indexOf(a) < 0) adj[b].push(a);
+    wAdjMap[a][b] = (wAdjMap[a][b] || 0) + weight;
+    wAdjMap[b][a] = (wAdjMap[b][a] || 0) + weight;
   }
+
+  const weakOwnerOf:Record<string,string> = Object.create(null);
+  function weakAncestor(candidate:string,weakId:string):boolean {
+    const seen = new Set<string>([weakId]);
+    let cur:string|undefined = candidate;
+    while (cur) {
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      cur = weakOwnerOf[cur];
+    }
+    return false;
+  }
+  // Pass 2a: explicit identifying relationships; Pass 2b: weak-entity max==='1' heuristic.
+  for (let mode = 0; mode < 2; mode += 1) {
+    model.relationships.forEach(function (rel) {
+      const parts = (rel.participants || []).filter(function (p) {
+        const id = p && (p.entityId || p.entity);
+        return Boolean(id && byId[id]);
+      });
+      const uniqueIds:string[] = [];
+      parts.forEach(function (p) {
+        const id = (p.entityId || p.entity)!;
+        if (uniqueIds.indexOf(id) < 0) uniqueIds.push(id);
+      });
+      if (uniqueIds.length < 2) return;
+      if (mode === 0 && !rel.identifying) return;
+      uniqueIds.forEach(function (wid) {
+        if (!byId[wid].entity.weak || weakOwnerOf[wid]) return;
+        const weakPart = parts.find(function (p) { return (p.entityId || p.entity) === wid; });
+        if (mode === 1 && String(weakPart?.max ?? '') !== '1') return;
+        const others = uniqueIds.filter(function (oid) { return oid !== wid && !weakAncestor(oid, wid); });
+        if (!others.length) return;
+        // Prefer a strong (non-weak) owner; fall back to another entity for chained weak entities.
+        const owner = others.find(function (oid) { return !byId[oid].entity.weak; }) || others[0];
+        weakOwnerOf[wid] = owner;
+      });
+    });
+  }
+
+  const recursiveByEnt:Record<string,Relation[]> = Object.create(null);
+  const recursiveRelSet = new Set<string>();
   model.relationships.forEach(function (rel) {
+    const rawParts = rel.participants || [];
     const ids:string[] = [];
-    (rel.participants || []).forEach(function (p) {
+    rawParts.forEach(function (p) {
       const id = p && (p.entityId || p.entity);
       if (id && byId[id] && ids.indexOf(id) < 0) ids.push(id);
     });
-    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) linkRel(ids[i], ids[j]);
+    if (ids.length === 1 && rawParts.length >= 2) {
+      recursiveRelSet.add(rel.id);
+      (recursiveByEnt[ids[0]] = recursiveByEnt[ids[0]] || []).push(rel);
+      return;
+    }
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) linkRel(ids[i], ids[j], 1);
   });
-  model.isas.forEach(function (isa) {
-    const parent=isa.parentId
+  (model.isas || []).forEach(function (isa) {
+    const parent = isa && isa.parentId;
     if (!parent || !byId[parent]) return;
-    (isa.childIds || []).forEach(function (cid) { if (byId[cid]) linkRel(parent, cid); });
+    (isa.childIds || []).forEach(function (cid) { if (byId[cid] && cid !== parent) linkRel(parent, cid, 2.5); });
+  });
+  Object.keys(weakOwnerOf).forEach(function (wid) {
+    linkRel(weakOwnerOf[wid], wid, 4);
   });
 
-  /* 3. BFS levels: ISA roots seed, enforce ISA children strictly rightward */
+  const wAdj:Record<string,WeightedEdge[]> = Object.create(null);
+  ents.forEach(function (e) {
+    const map = wAdjMap[e.id];
+    wAdj[e.id] = Object.keys(map).map(function (nid) { return { id: nid, w: map[nid] }; });
+  });
+
+  /* 3. BFS levels: ISA roots seed, enforce multi-ISA strictly rightward + weak-entity owner clustering */
   const level:Record<string,number> = Object.create(null);
   function spread(startId:string,startLevel:number) {
     if (!byId[startId] || level[startId] != null) return;
@@ -104,58 +195,223 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
       });
     }
   }
-  const seeds = ents.filter(function (e) { return !parentOf[e.id]; });
+  const seeds = ents.filter(function (e) { return !(parentsOf[e.id] && parentsOf[e.id].length); });
   (seeds.length ? seeds : ents.slice(0, 1)).forEach(function (e) { spread(e.id, depth[e.id] || 0); });
-  ents.forEach(function (e) { if (level[e.id] == null) spread(e.id, 0); });
-  for (let pass = 0; pass < ents.length; pass += 1) {
-    let changed = false;
-    model.isas.forEach(function (isa) {
-      const parent=isa.parentId
-    if (!parent || !byId[parent]) return;
-      (isa.childIds || []).forEach(function (cid) {
-        if (isa.parentId && byId[cid] && level[isa.parentId] != null && level[cid] <= level[isa.parentId]) {
-          level[cid] = level[isa.parentId] + 1;
+  ents.forEach(function (e) { if (level[e.id] == null) spread(e.id, depth[e.id] || 0); });
+
+  const enforceIsaLevels = () => {
+    const maxPasses = Math.min(ents.length, 64);
+    for (let pass = 0; pass < maxPasses; pass += 1) {
+      let changed = false;
+      (model.isas || []).forEach(function (isa) {
+        const parent = isa && isa.parentId;
+        if (!parent || !byId[parent] || level[parent] == null) return;
+        (isa.childIds || []).forEach(function (cid) {
+          if (cid === parent || !byId[cid]) return;
+          // Only enforce acyclic ISA edges (respecting depth order when cycle exists)
+          if (depth[cid] <= depth[parent]) return;
+          if (level[cid] <= level[parent]) {
+            level[cid] = level[parent] + 1;
+            changed = true;
+          }
+        });
+      });
+      if (!changed) break;
+    }
+  };
+  enforceIsaLevels();
+
+  // Pull weak entities directly into the adjacent column immediately beside their identifying owner.
+  const weakIds = Object.keys(weakOwnerOf);
+  if (weakIds.length) {
+    const maxWeakPasses = Math.min(weakIds.length + 2, 32);
+    for (let pass = 0; pass < maxWeakPasses; pass += 1) {
+      let changed = false;
+      for (let i = 0; i < weakIds.length; i += 1) {
+        const wid = weakIds[i];
+        const oid = weakOwnerOf[wid];
+        if (!oid || level[oid] == null) continue;
+        let minIsa = 0;
+        const ps = parentsOf[wid];
+        if (ps) {
+          for (let j = 0; j < ps.length; j += 1) {
+            if (depth[wid] > depth[ps[j]] && level[ps[j]] != null) {
+              minIsa = Math.max(minIsa, level[ps[j]] + 1);
+            }
+          }
+        }
+        const target = Math.max(level[oid] + 1, minIsa);
+        if (level[wid] !== target) {
+          level[wid] = target;
           changed = true;
         }
-      });
-    });
-    if (!changed) break;
+      }
+      if (!changed) break;
+    }
+    enforceIsaLevels();
   }
 
-  /* 4. Group into columns + 4-sweep barycenter ordering to minimize edge crossings */
+  /* 4. Group into columns + multi-pass weighted barycenter/median ordering with crossing reduction */
   const levels:string[][] = [];
   ents.forEach(function (e) {
     const d = level[e.id] || 0;
     (levels[d] = levels[d] || []).push(e.id);
   });
   for (let d = 0; d < levels.length; d++) if (!levels[d]) levels[d] = [];
-  for (let sweep = 0; sweep < 4; sweep += 1) {
-    const rankOf:Record<string,number> = Object.create(null);
-    levels.forEach(function (ids) {
-      ids.forEach(function (id, idx) { rankOf[id] = idx; });
-    });
-    const dirs = sweep % 2 === 0
-      ? levels.map(function (_, i) { return i; })
-      : levels.map(function (_, i) { return levels.length - 1 - i; });
-    dirs.forEach(function (d) {
-      const ids = levels[d];
-      if (ids.length <= 1) return;
-      ids.sort(function (a, b) {
-        const na = (adj[a] || []).filter(function (x) { return level[x] !== d; });
-        const nb = (adj[b] || []).filter(function (x) { return level[x] !== d; });
-        const ba = na.length ? na.reduce(function (s, x) { return s + (rankOf[x] || 0); }, 0) / na.length : rankOf[a];
-        const bb = nb.length ? nb.reduce(function (s, x) { return s + (rankOf[x] || 0); }, 0) / nb.length : rankOf[b];
-        return ba - bb || rankOf[a] - rankOf[b];
-      });
-    });
+
+  const rankOf:Record<string,number> = Object.create(null);
+  function refreshRank(d:number) {
+    const ids = levels[d];
+    for (let i = 0; i < ids.length; i += 1) rankOf[ids[i]] = i;
+  }
+  for (let d = 0; d < levels.length; d += 1) refreshRank(d);
+
+  function normRank(id:string):number {
+    const d = level[id] || 0;
+    const len = levels[d] ? levels[d].length : 1;
+    return ((rankOf[id] || 0) + 0.5) / Math.max(1, len);
   }
 
-  /* 5. Dynamic column & row coordinates respecting true node+attribute halos */
+  function barycenterKey(id:string,d:number,forward:boolean):number {
+    const edges = wAdj[id] || [];
+    const active: { pos: number, w: number }[] = [];
+    const fallback: { pos: number, w: number }[] = [];
+    for (let i = 0; i < edges.length; i += 1) {
+      const e = edges[i];
+      const nd = level[e.id];
+      if (nd === d) continue;
+      const item = { pos: normRank(e.id), w: e.w };
+      fallback.push(item);
+      if ((forward && nd < d) || (!forward && nd > d)) active.push(item);
+    }
+    const list = active.length ? active : fallback;
+    if (!list.length) return normRank(id);
+    let wSum = 0, pSum = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      wSum += list[i].w;
+      pSum += list[i].pos * list[i].w;
+    }
+    const mean = pSum / wSum;
+    if (list.length <= 2) return mean;
+    // Weighted median stabilizes high-degree hubs against extreme outliers.
+    list.sort(function (a, b) { return a.pos - b.pos; });
+    const half = wSum / 2;
+    let acc = 0, med = mean;
+    for (let i = 0; i < list.length; i += 1) {
+      acc += list[i].w;
+      if (acc >= half) { med = list[i].pos; break; }
+    }
+    return mean * 0.75 + med * 0.25;
+  }
+
+  const sweepCount = ents.length <= 400 ? 8 : 4;
+  for (let sweep = 0; sweep < sweepCount; sweep += 1) {
+    const forward = sweep % 2 === 0;
+    const start = forward ? 0 : levels.length - 1;
+    const end = forward ? levels.length : -1;
+    const step = forward ? 1 : -1;
+    for (let d = start; d !== end; d += step) {
+      const ids = levels[d];
+      if (ids.length <= 1) continue;
+      const lockedSlots:number[] = [];
+      const unlocked:string[] = [];
+      for (let i = 0; i < ids.length; i += 1) {
+        if (locked(ids[i])) lockedSlots.push(i);
+        else unlocked.push(ids[i]);
+      }
+      if (unlocked.length <= 1) continue;
+      const score:Record<string,number> = Object.create(null);
+      for (let i = 0; i < unlocked.length; i += 1) {
+        const uid = unlocked[i];
+        score[uid] = barycenterKey(uid, d, forward);
+      }
+      unlocked.sort(function (a, b) {
+        const diff = score[a] - score[b];
+        if (Math.abs(diff) > 1e-9) return diff;
+        return rankOf[a] - rankOf[b];
+      });
+      if (!lockedSlots.length) {
+        levels[d] = unlocked;
+      } else {
+        const lockedSet = new Set(lockedSlots);
+        let ui = 0;
+        for (let i = 0; i < ids.length; i += 1) {
+          if (!lockedSet.has(i)) ids[i] = unlocked[ui++];
+        }
+      }
+      refreshRank(d);
+    }
+  }
+
+  // Adjacent transpose crossing-reduction pass for small/medium graphs
+  if (ents.length <= 400) {
+    function pairCrossings(u:string,v:string,d:number):number {
+      let c = 0;
+      const eu = wAdj[u] || [];
+      const ev = wAdj[v] || [];
+      for (let i = 0; i < eu.length; i += 1) {
+        const du = level[eu[i].id];
+        if (du === d) continue;
+        const ru = rankOf[eu[i].id];
+        for (let j = 0; j < ev.length; j += 1) {
+          if (level[ev[j].id] !== du) continue;
+          if (ru > rankOf[ev[j].id]) c += eu[i].w * ev[j].w;
+        }
+      }
+      return c;
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      let swapped = false;
+      for (let d = 0; d < levels.length; d += 1) {
+        const ids = levels[d];
+        if (ids.length < 2 || ids.length > 24) continue;
+        for (let i = 0; i < ids.length - 1; i += 1) {
+          const u = ids[i], v = ids[i + 1];
+          if (locked(u) || locked(v)) continue;
+          if (pairCrossings(v, u, d) + 1e-9 < pairCrossings(u, v, d)) {
+            ids[i] = v;
+            ids[i + 1] = u;
+            rankOf[v] = i;
+            rankOf[u] = i + 1;
+            swapped = true;
+          }
+        }
+      }
+      if (!swapped) break;
+    }
+  }
+
+  /* 5. Dynamic column & row coordinates respecting true node+attribute halos and recursive headroom */
+  const recExtraTop:Record<string,number> = Object.create(null);
+  ents.forEach(function (e) {
+    const recs = recursiveByEnt[e.id];
+    if (!recs || !recs.length) return;
+    let totalTop = 0;
+    for (let i = 0; i < recs.length; i += 1) {
+      const rm = relMeta[recs[i].id] || { w: 160, h: 92, hx: 20, hy: 18 };
+      totalTop += rm.h + rm.hy * 2 + 36;
+    }
+    recExtraTop[e.id] = totalTop;
+  });
+
   const colFootW = levels.map(function (ids) {
-    return Math.max.apply(null, ids.map(function (id) { return byId[id].w + byId[id].hx * 2; }).concat([200]));
+    let maxW = 200;
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      maxW = Math.max(maxW, byId[id].w + byId[id].hx * 2);
+      const recs = recursiveByEnt[id];
+      if (recs) {
+        for (let r = 0; r < recs.length; r += 1) {
+          const rm = relMeta[recs[r].id];
+          if (rm) maxW = Math.max(maxW, rm.w + rm.hx * 2);
+        }
+      }
+    }
+    return maxW;
   });
   const buckets:Record<string,Bucket[]> = Object.create(null);
   model.relationships.forEach(function (rel, idx) {
+    if (recursiveRelSet.has(rel.id)) return;
     const ids:string[] = [];
     (rel.participants || []).forEach(function (p) {
       const id = p && (p.entityId || p.entity);
@@ -173,7 +429,7 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
       const rm = relMeta[o.rel.id];
       return Math.max(m, rm ? rm.w + rm.hx * 2 : 180);
     }, 160);
-    const isaOut = model.isas.some(function (isa) { return isa.parentId!=null&&level[isa.parentId] === d; });
+    const isaOut = (model.isas || []).some(function (isa) { return isa && isa.parentId!=null&&level[isa.parentId] === d; });
     return Math.max(isaOut ? 170 : 120, maxRelW + 84);
   });
   const centersX:number[] = [];
@@ -186,17 +442,18 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
   const pos:Record<string,Point> = Object.create(null);
   const ROW_GAP = 54;
   levels.forEach(function (ids, d) {
-    const heights = ids.map(function (id) { return byId[id].h + byId[id].hy * 2; });
+    const heights = ids.map(function (id) { return byId[id].h + byId[id].hy * 2 + (recExtraTop[id] || 0); });
     const total = heights.reduce(function (s, h) { return s + h; }, 0) + Math.max(0, ids.length - 1) * ROW_GAP;
     let yCursor = -total / 2;
     ids.forEach(function (id, idx) {
-      const halfFull = heights[idx] / 2;
-      pos[id] = { x: centersX[d], y: yCursor + halfFull };
+      const topPad = recExtraTop[id] || 0;
+      const bodyFull = byId[id].h + byId[id].hy * 2;
+      pos[id] = { x: centersX[d], y: yCursor + topPad + bodyFull / 2 };
       yCursor += heights[idx] + ROW_GAP;
     });
   });
 
-  /* 6. Position relationship diamonds in empty gutter lanes with crossing minimization */
+  /* 6. Position relationship diamonds: recursive anchored above owner entity, others in gutter lanes */
   function segCross(a:Point,b:Point,c:Point,d:Point) {
     const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
     const den = rx * sy - ry * sx;
@@ -231,6 +488,21 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
     return false;
   }
   const relCenter:Record<string,{cx:number,cy:number}> = Object.create(null);
+  // Anchor recursive relationships directly above their entity with collision-free halo clearance.
+  Object.keys(recursiveByEnt).forEach(function (eid) {
+    const recs = recursiveByEnt[eid];
+    const ep = pos[eid], eb = byId[eid];
+    if (!ep || !eb) return;
+    let topEdge = ep.y - (eb.h / 2 + eb.hy + 14);
+    for (let i = 0; i < recs.length; i += 1) {
+      const rel = recs[i];
+      const rm = relMeta[rel.id] || { w: 160, h: 92, hx: 20, hy: 18 };
+      const halfH = rm.h / 2 + rm.hy + 14;
+      const cy = topEdge - 8 - halfH;
+      relCenter[rel.id] = { cx: ep.x, cy: cy };
+      topEdge = cy - halfH;
+    }
+  });
   Object.keys(buckets).forEach(function (key) {
     const lane = parseInt(key, 10) || 0;
     const laneX = centersX[lane] + colFootW[lane] / 2 + gutterW[lane] / 2;

@@ -199,10 +199,8 @@ window.DDB_I18N_DICT = {
    "关系属性": "关系属性",
    "两端的最大基数决定重构方式：": "两端的最大基数决定重构方式：",
    "删除关系": "删除关系",
-   "父实体": "父实体",
    "— 未设置 —": "— 未设置 —",
    "在实体属性面板用「链接实体（连成 ISA）」创建，子实体继承父实体主键。": "在实体属性面板用「链接实体（连成 ISA）」创建，子实体继承父实体主键。",
-   "子实体": "子实体",
    "还没有子实体。": "还没有子实体。",
    "删除 ISA": "删除 ISA",
    "两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。": "两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。",
@@ -884,10 +882,8 @@ window.DDB_I18N_DICT = {
    "关系属性": "Relationship attributes",
    "两端的最大基数决定重构方式：": "The maximum cardinality of both sides determines how it is refactored:",
    "删除关系": "Delete relationship",
-   "父实体": "Parent entity",
    "— 未设置 —": "— Not set —",
    "在实体属性面板用「链接实体（连成 ISA）」创建，子实体继承父实体主键。": "Create it in the entity properties panel with 「Link entity (create ISA)」; child entities inherit the parent entity's primary key.",
-   "子实体": "Child entity",
    "还没有子实体。": "No child entities yet.",
    "删除 ISA": "Delete ISA",
    "两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。": "Both maximums are 1 → 1:1 relationship; the foreign key goes on the totally participating side (with a unique constraint).",
@@ -1569,10 +1565,8 @@ window.DDB_I18N_DICT = {
    "关系属性": "Attributi della relazione",
    "两端的最大基数决定重构方式：": "La cardinalità massima dei due estremi determina la ristrutturazione:",
    "删除关系": "Elimina relazione",
-   "父实体": "Entità padre",
    "— 未设置 —": "— Non impostato —",
    "在实体属性面板用「链接实体（连成 ISA）」创建，子实体继承父实体主键。": "Creala nel pannello delle proprietà dell'entità con 「Collega entità (crea ISA)」; l'entità figlia eredita la chiave dell'entità padre.",
-   "子实体": "Entità figlia",
    "还没有子实体。": "Nessuna entità figlia.",
    "删除 ISA": "Elimina ISA",
    "两端最大值均为 1 → 1:1 关系，外键放在完全参与的一侧（并加唯一约束）。": "Entrambi gli estremi con massimo 1 → relazione 1:1: la chiave va sul lato con partecipazione totale (con vincolo unique).",
@@ -2571,6 +2565,10 @@ window.DDB_I18N_DICT = {
 (function () {
   var D = window.DDB_I18N_DICT;
   if (!D) return;
+  if (D.zh && D.zh.texts) {
+    D.zh.texts['强调色'] = '强调色';
+    D.zh.texts['只改变按钮、链接与高亮等强调色，不影响界面底色。'] = '只改变按钮、链接与高亮等强调色，不影响界面底色。';
+  }
   if (D.en && D.en.texts) {
     D.en.texts['强调色'] = 'Accent color';
     D.en.texts['只改变按钮、链接与高亮等强调色，不影响界面底色。'] = 'Changes buttons, links, focus rings and highlights only — not the page background.';
@@ -2619,7 +2617,7 @@ window.DDB_I18N_DICT = {
     "动画": ["Motion", "Animazione"],
     "关闭后页面的过渡与动效停用。": ["Turns page transitions and animations off.", "Disattiva transizioni e animazioni della pagina."]
   };
-  Object.keys(m).forEach(function (k) { D.en.texts[k] = m[k][0]; D.it.texts[k] = m[k][1]; });
+  Object.keys(m).forEach(function (k) { D.zh.texts[k] = k; D.en.texts[k] = m[k][0]; D.it.texts[k] = m[k][1]; });
 })();
 
 /* patch-designer-polish — designER fixes, exports, schema actions, role, types */

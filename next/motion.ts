@@ -384,14 +384,40 @@ function route(key:string,{entered=false}={}){
   let attempts=0
   function begin(){
     frame=0
-    if(signal.aborted||active!==key||!enabled('page'))return
-    if(first&&attempts++<12&&!view.querySelector('.about-title,.release-page h1,.ws-shell,.tool-bar,.tr-body,.ws-report')){
+    if(signal.aborted||active!==key||!enabled('page')||document.querySelector('.nk-workspace-tour'))return
+    if(first&&attempts++<12&&!view.querySelector('.about-title,.release-page h1,.ws-shell,.tool-bar,.tr-body,.ws-report,.nk-account-body')){
       frame=requestAnimationFrame(begin)
       return
     }
+    // Fade the new workspace without transforming fixed menus or canvas coordinates.
+    if(!view.getAnimations().some(a=>a.id==='nk-sibling')){
+      track(view.animate([{opacity:.18},{opacity:1}],{duration:ms(320),easing:decel})).id='nk-page-fade'
+    }
     entrance(first)
   }
-  if(!entered&&enabled('page'))frame=requestAnimationFrame(begin)
+  // A live tour already carries the user's attention between routes.
+  // Never fade the page to its blank background underneath the spotlight.
+  if(entered||!enabled('page')||document.querySelector('.nk-workspace-tour[data-moving]'))return
+  // The account guard can redirect or await the device store for several frames.
+  // Start the route animation on the first real surface, never on Loading.
+  if(['login','account','devices'].includes(key)){
+    const ready=()=>{
+      const card=view.querySelector<HTMLElement>('.nk-account-body')
+      if(!card)return
+      observer.disconnect()
+      if(signal.aborted||active!==key||!enabled('page'))return
+      if(!view.dispatchEvent(new CustomEvent('nk:account-ready',{detail:key,bubbles:true,cancelable:true})))return
+      // Login stages its own title, prints and sheet. Avoid a second whole-view fade.
+      if(key!=='login'){
+        begin()
+        track(card.animate([{translate:'0 16px'},{translate:'0 0'}],{duration:ms(320),easing:decel}))
+      }
+    }
+    const observer=new MutationObserver(ready)
+    signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
+    observer.observe(view,{childList:true,subtree:true})
+    ready()
+  }else frame=requestAnimationFrame(begin)
 }
 function theme(update:()=>void,el:HTMLElement){
   if(!allows('decoration')||!document.startViewTransition||

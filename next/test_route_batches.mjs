@@ -32,4 +32,7 @@ render({...data,fast:false,changedVectors:[[0,{...v,bounds:[70,70,80,80]}]]})
 assert.deepEqual(clear.at(-1),[28,28,54,54])
 render({...data,fast:false,changedVectors:[[0,{...v,bounds:[0,0,800,600]}]]})
 assert.deepEqual(clear.at(-1),[0,0,800,600])
+order.length=0
+render({...data,lines,pairedRoutes:true,fast:false})
+assert.deepEqual(order.find(x=>x[1]==='color3'),['cpu','color3',256])
 console.log('PASS route GPU ordering, dashed and failed GPU fallback, vector dirty union and full fallback')

@@ -2,16 +2,17 @@ declare const __EXAM__:boolean
 import {Fragment,h,render} from 'vue'
 
 interface Project{
+  branch?:{parent:string,revisionId:string}
   id:string;name:string;workspaceId?:string;temporary?:boolean;folder?:string;updated:number;tags?:string;description?:string
   pinned?:boolean;star?:boolean;deleted?:boolean;deletedAt?:number;preview?:string[]
 }
 type Translate=(en:string,it:string,zh:string)=>string
 const button=(key:string,label:string)=>h('button',{'data-do':key},label)
 
-function tabs(host:HTMLElement,items:Project[],active:string,summary:string){
+function tabs(host:HTMLElement,items:Project[],active:string,summary:string,t:Translate){
   const entries=items.length>1?items.map(p=>p.id===active
     ?h('strong',{key:p.id,'aria-current':'page',title:p.name},p.name)
-    :h('span',{key:p.id},[button('open:'+p.id,p.name),button('untab:'+p.id,'×')]))
+    :h('span',{key:p.id},[button('open:'+p.id,p.name),h('button',{'data-do':'untab:'+p.id,'aria-label':t('Close tab','Chiudi scheda','关闭标签页')+' · '+p.name},'×')]))
     :[h('small',{role:'status'},summary)]
   render(h(Fragment,null,entries),host)
 }
@@ -20,6 +21,8 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
   const folders=new Set(items.map(item=>item.folder).filter(Boolean))
   const card=(p:Project,i:number)=>{
     const cmd=(key:string,label:string)=>button(key+':'+p.id,label)
+    let recovered=false
+    try{recovered=!!sessionStorage.getItem('nkdb:recovery-source:'+p.id)}catch{/* optional */}
     const preview=p.preview?.slice(0,6)
     const pinned=t('Pinned','In evidenza','已置顶'),favorite=t('Favorite','Preferito','收藏')
     const manage=h('details',{class:'ws-fold nk-manage'},[
@@ -39,7 +42,12 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
         p.id===active?cmd('snap',t('Name a version','Nomina versione','命名版本')):cmd('report',report),
         cmd('duplicate',t('Duplicate','Duplica','复制')),
         p.id!==active?cmd('single',t('Export','Esporta','导出')):null,
+        __EXAM__?null:cmd('inspectDesign',t('Design Inspector','Controllo del progetto','设计检查器')),
+        __EXAM__?null:cmd('browseObjects',t('Search local models','Cerca nei modelli locali','搜索本地模型')),
+        __EXAM__||p.id!==active?null:cmd('decision',t('Record design decision','Registra decisione','记录设计决策')),
         __EXAM__?null:cmd('dictionary',t('Dictionary & checks','Dizionario e controlli','数据字典与检查')),
+        __EXAM__||!p.branch?null:cmd('branchDiff',t('Compare with parent','Confronta con origine','对比源项目')),
+        __EXAM__||!p.branch?null:cmd('branchMerge',t('Merge branch','Unisci ramo','合并分支')),
         cmd('diagnose',t('Check compatibility','Verifica compatibilità','兼容性检查')),
         cmd('trash',t('Move to trash','Sposta nel cestino','移入回收站'))
       ])
@@ -49,7 +57,7 @@ function cards(host:HTMLElement,items:Project[],active:string,t:Translate,report
       p.deletedAt?new Date(p.deletedAt).toLocaleDateString():'',
       p.deletedAt&&Date.now()-p.deletedAt>=30*86400000&&p.id!==active?
         cmd('purge',t('Delete forever','Elimina definitivamente','永久删除')):null
-    ]:[cmd('open',t('Open','Apri','打开')),manage]
+    ]:[cmd('open',t('Open','Apri','打开')),recovered?cmd('recoveredDiff',t('Review conflict','Verifica conflitto','查看冲突')):null,manage]
     const grip=t('Drag or use ↑ and ↓','Trascina o usa ↑ e ↓','拖动排序或使用 ↑ 和 ↓')
     const step=(delta:number,label:string)=>h('button',{type:'button','data-order-step':delta,
       disabled:!items[i+delta]||!!items[i+delta].pinned!==!!p.pinned},label)

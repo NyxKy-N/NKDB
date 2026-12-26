@@ -8,15 +8,43 @@ import {show,bind,hint,field,check,actions,button,options,section,input,danger,t
 type DocField=Named&{type:string,itemType?:string,ref?:string,required?:boolean,unique?:boolean,key?:boolean,children?:DocField[]}
 type Collection=Named&{fields:DocField[]}
 type Sel={cid:string,fid?:string,chid?:string}
+// Per-inspector state only. Search never mutates the document or field order.
+const docViews=new WeakMap<HTMLElement,Map<string,{query:string,folded:Set<string>}>>()
 function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boolean,types:{id:string,label:string}[],
                     arrayTypes:string[],nested:(f:DocField)=>boolean,refs:{cid:string,target:string,name:string}[],t:T){
   const c=items.find(c=>c.id===sel?.cid)
   if(!sel||!c)return show(host,'none',[h('div',{class:'insp-empty'},linking?
     t("Reference mode is on: click the collection that contains the reference field first, then the referenced collection.","Modalità riferimento attiva: fai prima clic sulla collezione che contiene il campo di riferimento, poi su quella referenziata.","引用模式已开启：先点击包含引用字段的集合，再点击被引用的集合。"):t("Select a collection on the canvas to view and edit its document structure.","Seleziona una collezione sulla tela per vedere e modificare la sua struttura documentale.","在画布中选择一个集合查看并编辑它的文档结构。"))])
   const cid=c.id,byId=new Map(items.map(item=>[item.id,item]))
+  let views=docViews.get(host)
+  if(!views){views=new Map();docViews.set(host,views)}
+  const view=views.get(cid)??{query:'',folded:new Set<string>()}
+  views.set(cid,view)
+  const searchLabel=t('Find nested fields','Cerca campi annidati','搜索嵌套字段')
+  function filter(){
+    const query=view.query.trim().toLowerCase()
+    const matches=new Set<Element>()
+    let total=0
+    const rows=[...host.querySelectorAll<HTMLElement>('[data-list-field]')]
+    for(const el of rows.reverse()){
+      const name=el.querySelector<HTMLInputElement>('.nm')?.value||''
+      if(query&&name.toLowerCase().includes(query)){matches.add(el);total++}
+      el.hidden=!!query&&!matches.has(el)
+      if(!el.hidden&&el.parentElement?.closest('[data-list-field]'))matches.add(el.parentElement.closest('[data-list-field]')!)
+      const group=el.querySelector<HTMLElement>(':scope > .attr-children')
+      const toggle=el.querySelector<HTMLButtonElement>(':scope > .nk-field-fold')
+      if(group&&toggle){
+        group.hidden=!query&&view.folded.has(el.dataset.listField!)
+        toggle.hidden=!!query
+        toggle.setAttribute('aria-expanded',String(!group.hidden))
+      }
+    }
+    const status=host.querySelector<HTMLElement>('[data-field-count]')
+    if(status)status.textContent=query?String(total)+' / '+rows.length:''
+  }
   const fieldTypes:Choice[]=types.map(item=>[item.id,item.label])
   const foreign:Choice[]=[['',t("(select one)","(seleziona)","（请选择）")]]
-  for(const item of items)if(item.id!==cid)foreign.push([item.id,item.name])
+  for(const item of items)foreign.push([item.id,item.id===cid?item.name+t(" (self)"," (sé stessa)","（自引用）"):item.name])
   function row(parent:DocField,child?:DocField,depth=0):VNode{
     const f=child||parent,fid=parent.id
     const selected=sel?.fid===fid&&(child?child.id===sel.chid:!sel.chid)
@@ -29,14 +57,17 @@ function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boo
       ]),
       h('div',{class:'attr-row-flags'},[
         check(t("Required","Obbligatorio","必填"),key('required'),f.required),
-        child?null:check(t("Unique","Univoco","唯一"),key('unique'),f.unique),
+        check(t("Unique","Univoco","唯一"),key('unique'),f.unique),
         child?null:check(t("Primary key","Chiave","主键"),key('key'),f.key)
       ]),
       (f.type==='ref'||f.type==='array'&&f.itemType==='ref')?field(t("Referenced collection","Collezione referenziata","引用集合"),options(foreign,f.ref,bind(key('ref')))):null,
       f.type==='array'?field(t("Array element type","Tipo degli elementi dell'array","数组元素类型"),options(arrayTypes,f.itemType||arrayTypes[0],bind(key('itemType')))):null,
+      depth<32&&nested(f)&&f.children?.length?h('button',{class:'btn btn--sm nk-field-fold',type:'button',
+        onClick:()=>{if(view.folded.has(f.id))view.folded.delete(f.id);else view.folded.add(f.id);filter()}
+      },t('Nested fields','Campi annidati','嵌套字段')+' · '+f.children.length):null,
       depth<32&&nested(f)?h('div',{class:'attr-children',style:depth>1?{marginInlineStart:'0',paddingInlineStart:'2px'}:undefined},[
         ...(f.children||[]).map(d=>row(parent,d,depth+1)),
-        button('add-child',t("＋ Nested field","＋ Campo annidato","＋ 嵌套字段"),{'data-col':cid,'data-fid':fid})
+        button('add-child',t("＋ Nested field","＋ Campo annidato","＋ 嵌套字段"),{'data-col':cid,'data-fid':f.id})
       ]):null
     ])
   }
@@ -47,11 +78,15 @@ function inspectDoc(host:HTMLElement,items:Collection[],sel:Sel|null,linking:boo
       field(t("Collection name","Nome della collezione","集合名"),input({t:'collection',cid,k:'name'},c.name)),
       actions(button('add-field',t("＋ Field","＋ Campo","＋ 字段"),{'data-col':cid}),button('locate',t("Locate","Vai all'elemento","定位"),{'data-id':cid}),button('del-col',t("Delete collection","Elimina collezione","删除集合"),{'data-id':cid},danger))
     ]),
-    section(t("Field","Campo","字段"),c.fields.length?c.fields.map(f=>row(f)):[hint(t("No fields yet; click 「＋ Field」 to add one.","Nessun campo: fai clic su 「＋ Campo」 per aggiungerne uno.","还没有字段，点「＋ 字段」添加。"))],c.fields.length),
+    section(t("Field","Campo","字段"),c.fields.length?[
+      h('input',{type:'search',class:'nk-field-search','aria-label':searchLabel,placeholder:searchLabel,value:view.query,
+        onInput:(event:Event)=>{event.stopPropagation();view.query=(event.target as HTMLInputElement).value;filter()}}),
+      h('small',{'data-field-count':'',role:'status'}),...c.fields.map(f=>row(f))]:[hint(t("No fields yet; click 「＋ Field」 to add one.","Nessun campo: fai clic su 「＋ Campo」 per aggiungerne uno.","还没有字段，点「＋ 字段」添加。"))],c.fields.length),
     sources.length?section(t('Referenced by','Riferimenti in entrata','被引用'),[
       hint(sources.map(r=>(byId.get(r.cid)?.name||'?')+'.'+r.name).join(t(', ',', ','、')))
     ],sources.length):null
   ])
+  filter()
   finish()
 }
 

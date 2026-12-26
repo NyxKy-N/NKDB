@@ -14,7 +14,7 @@ export type RouteSegment={p1:Point,p2:Point,from:string,field:Participant,total:
 type Branch={owners:string[],count:number,move:(id:string,center:Point)=>boolean}
 export type ScenePath={
   branch?:Branch,
-  d:string,role:'keychain'|'cross'|'dot'|'triangle'|'isa'|'route'|'total'|'slot'|'reference'|'active'|'algebra',
+  d:string,role:'keychain'|'cross'|'dot'|'triangle'|'isa'|'route'|'total'|'constraint'|'slot'|'reference'|'active'|'algebra',
   from?:string,to?:string,box?:{x:number,y:number,width:number,height:number}
 }
 type Relation=Point&{id:string,name:string,participants:Participant[]}
@@ -25,7 +25,7 @@ type Stem={p1:Point,p2:Point,cls:string,parent:Box,attr:Box,line?:{isConnected?:
 type Ink={stroke:string,width:number,alpha:number,dash?:number[]}
 export type Vector={bounds:number[],path:string,stroke:string,fill:string,width:number,dash:number[],alpha:number,
   fillAlpha:number,strokeAlpha:number,cap:CanvasLineCap,join:CanvasLineJoin,arrow?:number[]}
-export type Job={fast:boolean,changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,revision:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
+export type Job={pairedRoutes?:boolean,fast:boolean,changedVectors?:[number,Vector][],patch?:Float64Array,vectors?:Vector[],seq:number,revision:number,lines?:Float64Array,view:View,ratio:number,w:number,h:number,ink:Ink[]}
 
 // ER paths originate from the same world geometry used for hit testing
 // and export. The only style dependency is the active theme's CSS palette.
@@ -35,8 +35,8 @@ function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
   const soft=color('--edge-soft'),strong=color('--edge-strong'),ink=color('--ink')
   const strokes:Ink[]=[
     {stroke:soft,width:1.7,alpha:1},{stroke:soft,width:1.6,alpha:1,dash:[5,4]},
-    {stroke:color('--edge'),width:1.65,alpha:1},{stroke:strong,width:1.75,alpha:1},
-    {stroke:color('--accent'),width:3,alpha:1}
+    {stroke:color('--edge'),width:1.65,alpha:1},{stroke:strong,width:1.45,alpha:1},
+    {stroke:color('--accent'),width:3,alpha:1},{stroke:color('--accent'),width:1.85,alpha:1}
   ]
   const vectors=paths.map(({d,role,from,to,box}):Vector=>{
     const geo=box||commandBounds(d)
@@ -49,9 +49,13 @@ function scenePaint(host:HTMLElement,paths:ScenePath[],hover?:string){
         width:ref?1.65:1.8,dash:role==='slot'?[5,4]:[],alpha:1,strokeAlpha:1,fillAlpha:1,
         cap:'butt',join:'miter',arrow:ref&&'arrow' in geo?geo.arrow as number[]:undefined}
     }
+    if(role==='constraint'){
+      return {bounds,path:d,fill:'none',stroke:strong,width:1.4,dash:[5,4],alpha:.8,strokeAlpha:1,fillAlpha:1,cap:'round',join:'round'}
+    }
     const dot=role==='dot'||role==='cross'
     const route=role==='route'||role==='total'
-    const style=strokes[hover&&(from===hover||to===hover)?4:role==='total'?3:2]
+    const hovered=!!(hover&&(from===hover||to===hover))
+    const style=strokes[hovered?(role==='total'?5:4):role==='total'?3:2]
     return {path:d,bounds,dash:[],alpha:1,strokeAlpha:1,fillAlpha:1,cap:'round',join:'round',
       stroke:dot?'none':route?style.stroke:role==='keychain'?ink:strong,
       fill:dot?ink:role==='triangle'?color('--panel'):'none',width:route?style.width:1.9}
@@ -93,6 +97,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
   const curved=new Set<string>()
   let routes:RouteSegment[]=[],hover:string|undefined
   const byNode=new Map<string,number[]>(),pendingRoutes=new Set<number>()
+  const routeSlots:number[]=[]
   // Participants are editable objects. Snapshot the destination ID when
   // indexing so an in-place retarget cannot leave a stale adjacency list.
   const destinations:string[]=[]
@@ -100,7 +105,8 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
     return a.p1.x===b.p1.x&&a.p1.y===b.p1.y&&a.p2.x===b.p2.x&&a.p2.y===b.p2.y
   }
   function routeInk({from,field,total}:RouteSegment){
-    return hover&&(hover===from||hover===field.entityId)?4:total?3:2
+    const hovered=!!(hover&&(hover===from||hover===field.entityId))
+    return hovered?(total?5:4):total?3:2
   }
   function hoverRoutes(e:Event){
     const id=e.type==='pointerover'&&e.target instanceof Element&&(host.id!=='erCanvas'||!gesture?.()&&window.nkMotion?.enabled('hover')&&!document.documentElement.dataset.roomStatic)?e.target.closest<HTMLElement>('[data-node]')?.dataset.node:undefined
@@ -221,7 +227,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
     releaseCanvas()
     local=undefined
     routes=[];scene=[];stems={}
-    slots.clear();pending.clear();pendingRoutes.clear();changedVectors.clear()
+    slots.clear();pending.clear();pendingRoutes.clear();changedVectors.clear();routeSlots.length=0
     byNode.clear();destinations.length=0;branches.clear();curved.clear()
     style.remove()
   }
@@ -344,7 +350,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
       requested={view,w,h,padX,padY,revision}
       const paint=(!ink||vectorDirty)?scenePaint(host,scene,hover):undefined
       if(paint)ink=paint.strokes
-      const job:Job={fast,seq:++seq,revision,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
+      const job:Job={pairedRoutes:true,fast,seq:++seq,revision,w,h,view:{x:view.x+padX,y:view.y+padY,s:view.s},ink:ink||[],ratio:Math.min(devicePixelRatio,2,4096/w,4096/h)}
       if(vectorDirty){
         job.vectors=paint!.vectors
         vectorDirty=false
@@ -353,6 +359,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
       if(dirty){
         const keys=Object.keys(stems)
         slots.clear()
+        routeSlots.length=routes.length
         job.lines=new Float64Array((keys.length+routes.length)*5)
         let offset=0
         for(const key of keys){
@@ -362,10 +369,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
           job.lines[offset++]=p2.x;job.lines[offset++]=p2.y
           job.lines[offset++]=Number(cls==='attr child')
         }
-        for(const route of routes){
+        for(let i=0;i<routes.length;i++){
+          const route=routes[i]
+          routeSlots[i]=offset
+          const style=routeInk(route)
           job.lines[offset++]=route.p1.x;job.lines[offset++]=route.p1.y
           job.lines[offset++]=route.p2.x;job.lines[offset++]=route.p2.y
-          job.lines[offset++]=routeInk(route)
+          job.lines[offset++]=style
         }
         dirty=false
       }else if(pending.size||pendingRoutes.size){
@@ -380,10 +390,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
         }
         for(const i of pendingRoutes){
           const route=routes[i],{p1,p2}=route
-          job.patch[offset++]=(slots.size+i)*5
+          const slot=routeSlots[i],style=routeInk(route)
+          job.patch[offset++]=slot
           job.patch[offset++]=p1.x;job.patch[offset++]=p1.y
           job.patch[offset++]=p2.x;job.patch[offset++]=p2.y
-          job.patch[offset++]=routeInk(route)
+          job.patch[offset++]=style
         }
       }
       pending.clear()

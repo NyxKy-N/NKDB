@@ -1,17 +1,23 @@
 import {h,render,Fragment,type VNode} from 'vue'
-import {actions as fkActions,checkReferences,targetOf,type Reference} from './tr-reference'
+import {primaryFields,actions as fkActions,resolveTableFk,targetOf,type CheckDef,type FkMatch,type GeneratedDef,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './tr-reference'
+import {ddlOf,type DomainDef,type Table as SchemaTable} from './schema-export'
 
 declare const __EXAM__:boolean
 export type Translate=(en:string,it:string,zh:string)=>string
 export type SourceRef={tool:'er',id:string,name:string,type?:string,role?:string}
-export type IndexDef={name:string,columns:string[],unique?:boolean}
+export type {CheckDef,DomainDef,FkMatch,GeneratedDef,IndexDef,IndexDirection,IndexMethod,TableCheck,TableForeignKey}
 export type Field={
+  _checkName?:string
+  _charset?:string
+  _collate?:string
   name:string
   pk:boolean
   fk:boolean
   id:string
   sources?:SourceRef[]
+  domainId?:string
   _ord?:number
+  _pkOrder?:number
   _type?:string
   _nn?:boolean
   _uniq?:boolean
@@ -19,10 +25,12 @@ export type Field={
   _default?:string
   _check?:string
   _comment?:string
+  _generated?:GeneratedDef
   _fk?:Reference|null
   _fkGroup?:string
 }
 export type Table={
+  _namespace?:string[]
   id:string
   name:string
   attrs:Field[]
@@ -31,8 +39,12 @@ export type Table={
   atomic?:boolean
   _uniqueGroups?:string[][]
   _indexes?:IndexDef[]
-  _checks?:string[]
+  _checks?:TableCheck[]
+  _comment?:string
+  _options?:{engine?:string,charset?:string,collate?:string,autoIncrement?:string,rowFormat?:string,withoutRowid?:boolean,strict?:boolean}
+  foreignKeys?:TableForeignKey[]
   _ddl?:string
+  _columnOrder?:boolean
 }
 type Source={name:string,attributes?:unknown[]}
 
@@ -51,7 +63,8 @@ function match(model:Parameters<typeof names>[0],value:string){
   const name=String(value||'').trim().toUpperCase()
   return name?names(model).find(n=>n.name.toUpperCase()===name)||null:null
 }
-function order(t:{attrs:{pk:boolean,fk:boolean,_ord?:number}[]}){
+function order(t:{_columnOrder?:boolean,attrs:{pk:boolean,fk:boolean,_ord?:number}[]}){
+  if(t._columnOrder)return
   const groups:{pk:boolean,fk:boolean,_ord?:number}[][]=[[],[],[]]
   for(const [i,a] of (t.attrs||[]).entries()){
     if(typeof a._ord!=='number')a._ord=i
@@ -81,190 +94,41 @@ export function toggleColumnIndex(t:Table,colName:string,unique=false){
   else list.push({name:'idx_'+(t.name||'tbl').toLowerCase()+'_'+colName.toLowerCase(),columns:[colName],unique})
 }
 
-function collectFkGroups(t:Table){
-  const orderList:{rule:Reference,target:string,cols:string[],refs:string[]}[]=[]
-  const byKey:Record<string,{rule:Reference,target:string,cols:string[],refs:string[]}>=Object.create(null)
-  for(const a of t.attrs||[]){
-    if(!(a.fk&&a._fk&&a._fk.table&&a._fk.column))continue
-    const groupKey=a._fkGroup?'manual:'+a._fkGroup:a._fk.group?'ref:'+a._fk.group:'col:'+a.name
-    const k=groupKey+'|'+a._fk.table
-    if(!byKey[k]){
-      byKey[k]={rule:a._fk,target:a._fk.table,cols:[],refs:[]}
-      orderList.push(byKey[k])
-    }
-    byKey[k].cols.push(a.name)
-    byKey[k].refs.push(a._fk.column)
-  }
-  return orderList
-}
-
-function inferDdlType(a:Field){
-  const schema=(typeof window!=='undefined'?(window as Window&{ERSCHEMA?:{inferType?:(name:string)=>string}}).ERSCHEMA:undefined)
-  return a._type?String(a._type).toUpperCase():schema?.inferType?.(a.name)||'VARCHAR(255)'
-}
-
-export function generateDialectDdl(tables:Table[],modelName='',dialect:string='PostgreSQL'){
+export function generateDialectDdl(tables:Table[],modelName='',dialect:string='PostgreSQL',domains?:DomainDef[]){
   if(typeof __EXAM__!=='undefined'&&__EXAM__)return ''
-  const valid=(tables||[]).filter(t=>t.name&&t.attrs.length)
-  if(tables?.some(t=>t.name&&!t.attrs.length))return '-- ERROR: A named table has no columns'
+  const list=Array.isArray(tables)?tables:[]
+  const valid=list.filter(t=>t?.name&&Array.isArray(t.attrs)&&t.attrs.length)
+  if(list.some(t=>t?.name&&(!Array.isArray(t.attrs)||!t.attrs.length)))return '-- ERROR: A named table has no columns'
   if(!valid.length)return ''
-
-  const mysql=dialect==='MySQL'||dialect==='MariaDB'
-  const sqlite=dialect==='SQLite'
-  const mssql=dialect==='SQL Server'
-  const oracle=dialect==='Oracle'
-
-  const q=(name:string)=>{
-    if(mysql)return '`'+name.replace(/`/g,'``')+'`'
-    if(mssql)return '['+name.replace(/\]/g,']]')+']'
-    return '"'+name.replace(/"/g,'""')+'"'
-  }
-  const safe=(s:string)=>String(s).replace(/[\r\n\0]/g,' ')
-  const lit=(s:string)=>"'"+safe(s).replace(/'/g,"''")+"'"
-
-  const mapType=(value:string)=>{
-    const type=value.trim().toUpperCase().replace(/\s+/g,' ')
-    if(sqlite){
-      if(/^(INT|INTEGER|SMALLINT|BIGINT|BOOLEAN|BOOL)$/.test(type))return 'INTEGER'
-      if(/^(JSON|UUID|DATE|TIME|TIMESTAMP)$/.test(type))return 'TEXT'
-      if(/^(BINARY|BYTEA|BLOB)$/.test(type))return 'BLOB'
-    }else if(mysql){
-      if(type==='UUID')return 'CHAR(36)'
-      if(type==='BYTEA')return 'BLOB'
-    }else if(mssql){
-      if(type==='BOOLEAN'||type==='BOOL')return 'BIT'
-      if(type==='UUID')return 'UNIQUEIDENTIFIER'
-      if(type==='BYTEA'||type==='BLOB')return 'VARBINARY(MAX)'
-      if(type==='TEXT')return 'NVARCHAR(MAX)'
-      if(type==='JSON')return 'NVARCHAR(MAX)'
-      if(type==='TIMESTAMP')return 'DATETIME2'
-      if(type==='DOUBLE'||type==='DOUBLE PRECISION')return 'FLOAT'
-      if(/^VARCHAR\((\d+)\)$/.test(type))return type.replace(/^VARCHAR/,'NVARCHAR')
-    }else if(oracle){
-      if(type==='BOOLEAN'||type==='BOOL')return 'NUMBER(1)'
-      if(type==='INT'||type==='INTEGER')return 'NUMBER(10)'
-      if(type==='BIGINT')return 'NUMBER(19)'
-      if(type==='SMALLINT')return 'NUMBER(5)'
-      if(type==='TEXT'||type==='JSON')return 'CLOB'
-      if(type==='UUID')return 'RAW(16)'
-      if(type==='BYTEA')return 'BLOB'
-      if(/^VARCHAR\((\d+)\)$/.test(type))return type.replace(/^VARCHAR/,'VARCHAR2')
-      if(/^DECIMAL\(/.test(type))return type.replace(/^DECIMAL/,'NUMBER')
-    }else{
-      if(type==='DOUBLE')return 'DOUBLE PRECISION'
-      if(type==='BLOB'||type==='BINARY')return 'BYTEA'
-    }
-    return type
-  }
-
-  const header=['-- SQL DDL generated by NKDB translatER ('+safe(dialect)+')']
-  if(modelName)header.push('-- Model: '+safe(modelName))
-  if(sqlite)header.push('PRAGMA foreign_keys = ON;')
-
-  const errors=checkReferences(valid,en=>en)
-  const enc=typeof TextEncoder!=='undefined'?new TextEncoder():null
-  for(const t of valid)for(const id of [t.name,...t.attrs.map(a=>a.name)]){
-    if(mysql&&Array.from(id).length>64)errors.push('Identifier too long: '+id)
-    else if((mssql||oracle)&&Array.from(id).length>128)errors.push('Identifier too long: '+id)
-    else if(!mysql&&!sqlite&&!mssql&&!oracle&&(enc?enc.encode(id).length:id.length)>63)errors.push('Identifier too long: '+id)
-  }
-  const distinct=(values:string[])=>values.every(n=>n.trim()&&!n.includes('\0'))&&new Set(values).size===values.length
-  if(!distinct(valid.map(t=>t.name)))errors.push('Duplicate or invalid table name')
-
-  const constraints:string[]=[]
-  const indexes:string[]=[]
-  const comments:string[]=[]
-  const notes:string[]=[]
-
-  const stmts=valid.map(t=>{
-    if(!distinct(t.attrs.map(a=>a.name)))errors.push('Duplicate or invalid column in '+t.name)
-    const keys=t.attrs.filter(a=>a.pk)
-    const lines=t.attrs.map(a=>{
-      const type=mapType(inferDdlType(a))
-      if(!/^[A-Z][A-Z0-9_ ]*(?:\(\s*(?:\d{1,5}(?:,\s*\d{1,5})?|MAX)\s*\))?(?:\s+UNSIGNED)?$/i.test(type)){
-        errors.push('Invalid type: '+t.name+'.'+a.name)
-      }
-      const parts=['  '+q(a.name)+' '+type]
-      if(a._auto){
-        if(sqlite&&a.pk&&keys.length===1&&type==='INTEGER'){
-          parts.push('PRIMARY KEY AUTOINCREMENT')
-        }else if(mysql){
-          parts.push('AUTO_INCREMENT')
-          if(a.pk&&keys.length===1)parts.push('PRIMARY KEY')
-        }else if(mssql){
-          parts.push('IDENTITY(1,1)')
-          if(a.pk&&keys.length===1)parts.push('PRIMARY KEY')
-        }else if(!sqlite){
-          parts.push('GENERATED BY DEFAULT AS IDENTITY')
-          if(a.pk&&keys.length===1)parts.push('PRIMARY KEY')
-        }else if(a.pk&&keys.length===1){
-          parts.push('PRIMARY KEY')
-        }
-      }else if(a.pk&&keys.length===1){
-        parts.push('PRIMARY KEY')
-      }
-      if(!a.pk&&a._nn)parts.push('NOT NULL')
-      else if(a.pk&&keys.length>1)parts.push('NOT NULL')
-      if(a._uniq)parts.push('UNIQUE')
-      if(a._default)parts.push('DEFAULT '+safe(a._default))
-      if(a._check)parts.push('CHECK ('+safe(a._check)+')')
-      if(a._comment){
-        if(mysql)parts.push('COMMENT '+lit(a._comment))
-        else if(oracle||(!sqlite&&!mssql))comments.push('COMMENT ON COLUMN '+q(t.name)+'.'+q(a.name)+' IS '+lit(a._comment)+';')
-        else comments.push('-- Comment on '+q(t.name)+'.'+q(a.name)+': '+safe(a._comment))
-      }
-      return parts.join(' ')
-    })
-    if(keys.length>1)lines.push('  PRIMARY KEY ('+keys.map(a=>q(a.name)).join(', ')+')')
-    for(const g of t._uniqueGroups||[])if(g.length){
-      if(!distinct(g)||g.some(name=>!t.attrs.some(a=>a.name===name)))errors.push('Invalid UNIQUE: '+t.name)
-      else lines.push('  UNIQUE ('+g.map(q).join(', ')+')')
-    }
-    for(const chk of t._checks||[])if(chk.trim()){
-      lines.push('  CHECK ('+safe(chk)+')')
-    }
-    const fkNames=new Set<string>()
-    for(const f of collectFkGroups(t)){
-      const r=f.rule
-      if(r.name&&fkNames.has(r.name))errors.push('Duplicate constraint: '+r.name)
-      if(r.name)fkNames.add(r.name)
-      let delClause=''
-      if(r.onDelete&&r.onDelete!=='NO ACTION'){
-        if(mssql&&r.onDelete==='RESTRICT'){
-          delClause=' ON DELETE NO ACTION'
-          notes.push('-- NOTE: SQL Server maps RESTRICT to NO ACTION on '+t.name+' ('+f.cols.join(', ')+')')
-        }else if(oracle&&(r.onDelete==='RESTRICT'||r.onDelete==='SET DEFAULT')){
-          notes.push('-- NOTE: Oracle does not support ON DELETE '+r.onDelete+' on '+t.name+' ('+f.cols.join(', ')+')')
-        }else{
-          delClause=' ON DELETE '+r.onDelete
-        }
-      }
-      let updClause=''
-      if(r.onUpdate&&r.onUpdate!=='NO ACTION'){
-        if(oracle){
-          notes.push('-- NOTE: Oracle does not support ON UPDATE '+r.onUpdate+' on '+t.name+' ('+f.cols.join(', ')+')')
-        }else if(mssql&&r.onUpdate==='RESTRICT'){
-          updClause=' ON UPDATE NO ACTION'
-          notes.push('-- NOTE: SQL Server maps RESTRICT to NO ACTION on '+t.name+' ('+f.cols.join(', ')+')')
-        }else{
-          updClause=' ON UPDATE '+r.onUpdate
-        }
-      }
-      const clause=(r.name?'CONSTRAINT '+q(r.name)+' ':'')+
-        'FOREIGN KEY ('+f.cols.map(q).join(', ')+') REFERENCES '+q(f.target)+' ('+f.refs.map(q).join(', ')+')'+
-        delClause+updClause
-      if(sqlite)lines.push('  '+clause)
-      else constraints.push('ALTER TABLE '+q(t.name)+' ADD '+clause+';')
-    }
-    for(const ix of t._indexes||[])if(ix.columns.length){
-      const ixName=ix.name||('idx_'+t.name.toLowerCase()+'_'+ix.columns.join('_').toLowerCase())
-      indexes.push('CREATE '+(ix.unique?'UNIQUE ':'')+'INDEX '+q(ixName)+' ON '+q(t.name)+' ('+ix.columns.map(q).join(', ')+');')
-    }
-    return 'CREATE TABLE '+q(t.name)+' (\n'+lines.join(',\n')+'\n);'
-  })
-
-  if(errors.length)return errors.map(e=>'-- ERROR: '+safe(e)).join('\n')
-  return [header.join('\n'),...stmts,...constraints,...indexes,...comments,...notes].filter(Boolean).join('\n\n')
+  const mapped:SchemaTable[]=list.filter(t=>t&&typeof t==='object').map(t=>({
+    id:t.id,
+    name:t.name,
+    attrs:(t.attrs||[]).map(a=>({
+      id:a.id,
+      name:a.name,
+      pk:a.pk,
+      _pkOrder:a._pkOrder,
+      fk:a.fk,
+      domainId:a.domainId,
+      _fkGroup:a._fkGroup,
+      _fk:a._fk||undefined,
+      _uniq:a._uniq,
+      _nn:a._nn,
+      _type:a._type,
+      _default:a._default,
+      _check:a._check,
+      _auto:a._auto,
+      _comment:a._comment,
+      _generated:a._generated
+    })),
+    _uniqueGroups:t._uniqueGroups,
+    _indexes:t._indexes,
+    _checks:t._checks,
+    _comment:t._comment,
+    _options:t._options,
+    foreignKeys:t.foreignKeys
+  }))
+  return ddlOf(mapped,modelName,dialect,domains)
 }
 
 export type TableViewHooks={
@@ -275,10 +139,11 @@ export type TableViewHooks={
   onMutate:(table:Table)=>void
   onEditField:(table:Table,field:Field,bind:boolean)=>void
   onDependencies?:(table:Table)=>void
+  onConstraints?:(table:Table)=>void
 }
 
 export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewHooks){
-  const {match:findMatch,t,exam,inputs,onMutate,onEditField,onDependencies}=hooks
+  const {match:findMatch,t,exam,inputs,onMutate,onEditField,onDependencies,onConstraints}=hooks
   if(!tables.length){
     render(h('div',{class:'tr-empty tr-empty-editor'},[
       h('b',t('No tables yet','Nessuna tabella','暂无表')),
@@ -290,6 +155,9 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
   let activeLinkKey=''
   const svgRef:{el:SVGSVGElement|null}={el:null}
   const fields=new Map<string,VNode>()
+  const esc=(v:string)=>typeof CSS!=='undefined'&&typeof CSS.escape==='function'?CSS.escape(v):v.replace(/["\\]/g,'\\$&')
+  const fkEdges:{key:string,srcRow:string,dstRow:string,dstTable:string,label:string}[]=[]
+  const fkEdgeByKey=new Map<string,{key:string,srcRow:string,dstRow:string,dstTable:string,label:string}>()
 
   const highlightLink=(key:string,jumpTo?:{tableId:string,colId:string})=>{
     activeLinkKey=key
@@ -300,9 +168,9 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
       p.style.opacity=key?(on?'1':'0.25'):'0.65'
     })
     if(key){
-      const [srcId,dstId]=key.split('->')
-      const srcEl=host.querySelector<HTMLElement>(`[data-col-row="${srcId}"]`)
-      const dstEl=host.querySelector<HTMLElement>(`[data-col-row="${dstId}"]`)
+      const edge=fkEdgeByKey.get(key)
+      const srcEl=edge?host.querySelector<HTMLElement>(`[data-col-row="${esc(edge.srcRow)}"]`):null
+      const dstEl=edge?host.querySelector<HTMLElement>(`[data-col-row="${esc(edge.dstRow)}"]`):null
       if(srcEl)srcEl.dataset.fkHighlight='source'
       if(dstEl)dstEl.dataset.fkHighlight='target'
       if(srcEl)srcEl.style.background='color-mix(in srgb,var(--accent) 14%,transparent)'
@@ -312,8 +180,8 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
       el.style.removeProperty('background')
     })
     if(jumpTo){
-      const targetRow=host.querySelector<HTMLElement>(`[data-col-row="${jumpTo.tableId}:${jumpTo.colId}"]`)
-        ||host.querySelector<HTMLElement>(`[data-table="${jumpTo.tableId}"]`)
+      const targetRow=host.querySelector<HTMLElement>(`[data-col-row="${esc(jumpTo.tableId+':'+jumpTo.colId)}"]`)
+        ||host.querySelector<HTMLElement>(`[data-table="${esc(jumpTo.tableId)}"]`)
       if(targetRow){
         const reduced=document.documentElement.hasAttribute('data-room-static')
           ||matchMedia('(prefers-reduced-motion:reduce)').matches
@@ -322,7 +190,11 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
     }
   }
 
-  const fkEdges:{key:string,srcRow:string,dstRow:string,dstTable:string,label:string}[]=[]
+  const pushEdge=(edge:{key:string,srcRow:string,dstRow:string,dstTable:string,label:string})=>{
+    if(fkEdgeByKey.has(edge.key))return
+    fkEdgeByKey.set(edge.key,edge)
+    fkEdges.push(edge)
+  }
 
   const cards=tables.map((item,i)=>{
     const linked=findMatch(item.name)
@@ -334,13 +206,41 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
     })
     fields.set(item.id,field)
 
+    // Pre-resolve table-level composite foreign keys for this table
+    const colTableFks=new Map<string,{fk:TableForeignKey,target?:Table,targetCol?:Field,linkKey:string}[]>()
+    for(const fk of item.foreignKeys||[]){
+      const resolved=resolveTableFk(tables,item,fk)
+      const dstTable=resolved.target as Table|undefined
+      resolved.sourceCols.forEach((srcCol,k)=>{
+        if(!srcCol)return
+        const sCol=srcCol as Field
+        const dCol=resolved.targetCols[k] as Field|undefined
+        const rowKey=item.id+':'+sCol.id
+        const dstKey=dstTable&&dCol?(dstTable.id+':'+dCol.id):''
+        const linkKey=dstKey?`${rowKey}->${dstKey}`:''
+        if(linkKey&&dstTable?.id){
+          pushEdge({
+            key:linkKey,
+            srcRow:rowKey,
+            dstRow:dstKey,
+            dstTable:dstTable.id,
+            label:fk.name||(fk.onDelete&&fk.onDelete!=='NO ACTION'?fk.onDelete:'FK')
+          })
+        }
+        const list=colTableFks.get(sCol.id)||[]
+        list.push({fk,target:dstTable,targetCol:dCol,linkKey})
+        colTableFks.set(sCol.id,list)
+      })
+    }
+
+    const primary=primaryFields(item.attrs)
     const rows=item.attrs.map(a=>{
       const refTarget=a.fk?targetOf(tables,a._fk):{t:undefined,a:undefined}
       const rowKey=item.id+':'+a.id
       const dstKey=refTarget.t&&refTarget.a?(refTarget.t.id+':'+refTarget.a.id):''
       const linkKey=dstKey?`${rowKey}->${dstKey}`:''
       if(linkKey&&refTarget.t?.id){
-        fkEdges.push({
+        pushEdge({
           key:linkKey,
           srcRow:rowKey,
           dstRow:dstKey,
@@ -348,6 +248,8 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
           label:(a._fk?.onDelete&&a._fk.onDelete!=='NO ACTION'?a._fk.onDelete:'FK')
         })
       }
+      const tblFkRefs=colTableFks.get(a.id)||[]
+      const hasAnyFk=!!(a.fk||tblFkRefs.length)
       const indexed=columnHasIndex(item,a.name)
       const toggleBtn=(label:string,on:boolean,title:string,onClick:()=>void)=>
         h('button',{
@@ -362,10 +264,10 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
         h('td',[
           h('button',{
             type:'button',
-            class:['tr-chip',a.pk?'pk':'',a.fk?'fk':''],
+            class:['tr-chip',a.pk?'pk':'',hasAnyFk?'fk':''],
             'data-chip':a.id,
             'data-table':item.id
-          },[a.name,a.fk?h('i','(FK)'):null])
+          },[a.name,hasAnyFk?h('i','(FK)'):null])
         ]),
         h('td',[
           h('input',{
@@ -379,11 +281,26 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
         ]),
         h('td',[
           h('div',{style:'display:flex;flex-wrap:wrap;gap:4px'},[
-            toggleBtn('PK',!!a.pk,t('Primary key','Chiave primaria','主键'),()=>{a.pk=!a.pk;if(a.pk)a._nn=true;onMutate(item)}),
+            toggleBtn('PK',!!a.pk,t('Primary key','Chiave primaria','主键'),()=>{a.pk=!a.pk;delete a._pkOrder;if(a.pk)a._nn=true;onMutate(item)}),
+            a.pk&&primary.length>1?h('select',{
+              'aria-label':t('Primary key position','Posizione nella chiave primaria','主键顺序')+' · '+a.name,
+              value:primary.indexOf(a),
+              onChange:(event:Event)=>{
+                const reordered=primary.filter(key=>key!==a)
+                reordered.splice(Number((event.target as HTMLSelectElement).value),0,a)
+                reordered.forEach((field,i)=>field._pkOrder=i)
+                item._columnOrder=true
+                onMutate(item)
+              }
+            },primary.map((_,i)=>h('option',{value:i},'PK '+(i+1)))):null,
             toggleBtn('NN',!!(a._nn||a.pk),'NOT NULL',()=>{if(a.pk)return;a._nn=!a._nn;onMutate(item)}),
             toggleBtn('UQ',!!a._uniq,'UNIQUE',()=>{a._uniq=!a._uniq;onMutate(item)}),
             toggleBtn('AI',!!a._auto,t('Auto-increment / Identity','Auto-incremento / Identity','自增 / Identity'),()=>{a._auto=!a._auto;if(!a._auto)delete a._auto;onMutate(item)}),
-            toggleBtn('IDX',indexed,t('Index','Indice','索引'),()=>{toggleColumnIndex(item,a.name,!!a._uniq);onMutate(item)})
+            toggleBtn('IDX',indexed,t('Index','Indice','索引'),()=>{toggleColumnIndex(item,a.name,!!a._uniq);onMutate(item)}),
+            a._generated?.expr?h('span',{
+              title:`GENERATED ALWAYS AS (${a._generated.expr}) ${a._generated.stored?'STORED':'VIRTUAL'}`,
+              style:'padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--surface-2)'
+            },a._generated.stored?'GEN·S':'GEN·V'):null
           ])
         ]),
         h('td',[
@@ -415,60 +332,84 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
           ])
         ]),
         h('td',[
-          a.fk
-            ?h('div',{style:'display:grid;gap:4px;min-width:140px'},[
-              h('div',{style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'},[
-                refTarget.t&&refTarget.a
-                  ?h('button',{
+          h('div',{style:'display:grid;gap:4px;min-width:140px'},[
+            a.fk
+              ?h(Fragment,null,[
+                h('div',{style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'},[
+                  refTarget.t&&refTarget.a
+                    ?h('button',{
+                      type:'button',
+                      title:t('Jump to target','Vai alla destinazione','跳转并高亮目标字段'),
+                      style:'padding:2px 7px;border-radius:999px;font-size:12px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',
+                      onMouseenter:()=>highlightLink(linkKey),
+                      onMouseleave:()=>highlightLink(''),
+                      onClick:()=>highlightLink(linkKey,{tableId:refTarget.t!.id!,colId:refTarget.a!.id!})
+                    },'→ '+refTarget.t.name+'.'+refTarget.a.name)
+                    :h('span',{style:'color:var(--danger);font-size:12px'},t('Unbound','Non collegata','未绑定')),
+                  h('button',{
                     type:'button',
-                    title:t('Jump to target','Vai alla destinazione','跳转并高亮目标字段'),
-                    style:'padding:2px 7px;border-radius:999px;font-size:12px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',
-                    onMouseenter:()=>highlightLink(linkKey),
-                    onMouseleave:()=>highlightLink(''),
-                    onClick:()=>highlightLink(linkKey,{tableId:refTarget.t!.id!,colId:refTarget.a!.id!})
-                  },'→ '+refTarget.t.name+'.'+refTarget.a.name)
-                  :h('span',{style:'color:var(--danger);font-size:12px'},t('Unbound','Non collegata','未绑定')),
-                h('button',{
-                  type:'button',
-                  class:'btn btn--sm',
-                  style:'padding:1px 6px;min-height:24px;font-size:11px',
-                  onClick:()=>onEditField(item,a,true)
-                },t('Edit','Modifica','编辑'))
-              ]),
-              h('div',{style:'display:flex;gap:4px;flex-wrap:wrap'},[
-                h('select',{
-                  'aria-label':'ON DELETE · '+a.name,
-                  value:a._fk?.onDelete||'NO ACTION',
-                  style:'font-size:11px;padding:2px 4px;border-radius:6px',
-                  onChange:(e:Event)=>{if(a._fk){a._fk.onDelete=(e.target as HTMLSelectElement).value;onMutate(item)}}
-                },fkActions.map(act=>h('option',{value:act},'DEL: '+act))),
-                h('select',{
-                  'aria-label':'ON UPDATE · '+a.name,
-                  value:a._fk?.onUpdate||'NO ACTION',
-                  style:'font-size:11px;padding:2px 4px;border-radius:6px',
-                  onChange:(e:Event)=>{if(a._fk){a._fk.onUpdate=(e.target as HTMLSelectElement).value;onMutate(item)}}
-                },fkActions.map(act=>h('option',{value:act},'UPD: '+act)))
+                    class:'btn btn--sm',
+                    style:'padding:1px 6px;min-height:24px;font-size:11px',
+                    onClick:()=>onEditField(item,a,true)
+                  },t('Edit','Modifica','编辑'))
+                ]),
+                h('div',{style:'display:flex;gap:4px;flex-wrap:wrap'},[
+                  h('select',{
+                    'aria-label':'ON DELETE · '+a.name,
+                    value:a._fk?.onDelete||'NO ACTION',
+                    style:'font-size:11px;padding:2px 4px;border-radius:6px',
+                    onChange:(e:Event)=>{if(a._fk){a._fk.onDelete=(e.target as HTMLSelectElement).value;onMutate(item)}}
+                  },fkActions.map(act=>h('option',{value:act},'DEL: '+act))),
+                  h('select',{
+                    'aria-label':'ON UPDATE · '+a.name,
+                    value:a._fk?.onUpdate||'NO ACTION',
+                    style:'font-size:11px;padding:2px 4px;border-radius:6px',
+                    onChange:(e:Event)=>{if(a._fk){a._fk.onUpdate=(e.target as HTMLSelectElement).value;onMutate(item)}}
+                  },fkActions.map(act=>h('option',{value:act},'UPD: '+act)))
+                ])
               ])
-            ])
-            :h('button',{
-              type:'button',
-              class:'btn btn--sm',
-              style:'padding:2px 8px;min-height:26px;font-size:12px',
-              onClick:()=>onEditField(item,a,false)
-            },t('Settings','Opzioni','设置'))
+              :(!tblFkRefs.length?h('button',{
+                type:'button',
+                class:'btn btn--sm',
+                style:'padding:2px 8px;min-height:26px;font-size:12px;justify-self:start',
+                onClick:()=>onEditField(item,a,false)
+              },t('Settings','Opzioni','设置')):null),
+            ...tblFkRefs.map(entry=>h('div',{style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'},[
+              entry.target&&entry.targetCol
+                ?h('button',{
+                  type:'button',
+                  title:(entry.fk.name?entry.fk.name+': ':'')+'('+entry.fk.columns.join(', ')+') → '+entry.target.name+' ('+entry.fk.refColumns.join(', ')+')',
+                  style:'padding:2px 7px;border-radius:999px;font-size:11.5px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',
+                  onMouseenter:()=>highlightLink(entry.linkKey),
+                  onMouseleave:()=>highlightLink(''),
+                  onClick:()=>highlightLink(entry.linkKey,{tableId:entry.target!.id,colId:entry.targetCol!.id})
+                },'⇒ '+entry.target.name+'.'+entry.targetCol.name+(entry.fk.name?' ['+entry.fk.name+']':''))
+                :h('span',{style:'color:var(--danger);font-size:11.5px'},'⇒ '+entry.fk.refTable+' (?)')
+            ]))
+          ])
         ])
       ])
     })
 
-    const idxCount=item._indexes?.length||0
+    const conCount=(item._indexes?.length||0)+(item._uniqueGroups?.length||0)+(item._checks?.length||0)+(item.foreignKeys?.length||0)+(item._comment?.trim()?1:0)
+    const hasMeta=conCount>0
     return h('div',{key:item.id,class:'tr-table','data-table':item.id},[
       h('div',{class:'tr-table-head'},[
         h('span',{class:'tr-table-idx'},i+1),
         h('input',{class:'tr-table-name','data-table-name':item.id,value:item.name,placeholder:t('Table name','Nome tabella','表名'),spellcheck:false}),
         linked?h('span',{class:'tr-match'},'= '+linked.name):null,
+        onConstraints?h('button',{
+          type:'button',
+          class:'btn btn--sm tr-constraints-btn',
+          'data-tr-constraints':item.id,
+          onClick:()=>onConstraints(item)
+        },[
+          t('Constraints & Indexes','Vincoli e indici','约束与索引'),
+          conCount?h('span',{class:'tr-con-badge'},String(conCount)):null
+        ]):null,
         !exam&&onDependencies?h('button',{
           type:'button',
-          class:'btn btn--sm',
+          class:'btn btn--sm tr-fds-btn',
           onClick:()=>onDependencies(item)
         },t('FDs / BCNF','FD / BCNF','依赖 / BCNF')):null,
         h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
@@ -484,10 +425,19 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
           ].map(label=>h('th',{scope:'col'},label)))]),
           h('tbody',rows)
         ]),
-        idxCount?h('div',{style:'margin-top:6px;font-size:12px;opacity:.85;display:flex;flex-wrap:wrap;gap:6px'},[
-          h('b',t('Indexes','Indici','索引')+':'),
-          ...(item._indexes||[]).map(ix=>h('span',{style:'padding:1px 6px;border-radius:6px;background:color-mix(in srgb,currentColor 7%,transparent)'},
-            (ix.unique?'UNIQUE ':'')+ix.name+' ('+ix.columns.join(', ')+')'
+        hasMeta?h('div',{class:'tr-table-meta'},[
+          item._comment?.trim()?h('span',{class:'tr-meta-pill'},[h('b',t('Comment','Commento','注释')+': '),item._comment.trim()]):null,
+          ...(item._indexes||[]).map(ix=>h('span',{class:'tr-meta-pill'},
+            (ix.unique?'UNIQUE ':'')+'IDX '+ix.name+(ix.method?' ['+ix.method+']':'')+' ('+ix.columns.map((c,idx)=>c+(ix.directions?.[idx]?' '+ix.directions[idx]:'')).join(', ')+')'+(ix.include?.length?' INCLUDE('+ix.include.join(', ')+')':'')+(ix.where?' WHERE '+ix.where:'')
+          )),
+          ...(item._uniqueGroups||[]).map(g=>h('span',{class:'tr-meta-pill'},'UNIQUE ('+g.join(', ')+')')),
+          ...(item._checks||[]).map(c=>{
+            const name=typeof c==='string'?'':(c.name||'')
+            const expr=typeof c==='string'?c:c.expr
+            return h('span',{class:'tr-meta-pill'},(name?name+': ':'')+'CHECK ('+expr+')')
+          }),
+          ...(item.foreignKeys||[]).map(fk=>h('span',{class:'tr-meta-pill'},
+            (fk.name?fk.name+': ':'')+'FK ('+fk.columns.join(', ')+') → '+fk.refTable+' ('+fk.refColumns.join(', ')+')'+(fk.match==='FULL'?' MATCH FULL':'')+(fk.deferrable?' DEFERRABLE':'')
           ))
         ]):null,
         field
@@ -515,9 +465,9 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
     const w=Math.max(host.scrollWidth,hostRect.width)
     const hgt=Math.max(host.scrollHeight,hostRect.height)
     const measured=fkEdges.map((edge,idx)=>{
-      const srcEl=host.querySelector<HTMLElement>(`[data-col-row="${edge.srcRow}"]`)
-      const dstEl=host.querySelector<HTMLElement>(`[data-col-row="${edge.dstRow}"]`)
-        ||host.querySelector<HTMLElement>(`[data-table="${edge.dstTable}"]`)
+      const srcEl=host.querySelector<HTMLElement>(`[data-col-row="${esc(edge.srcRow)}"]`)
+      const dstEl=host.querySelector<HTMLElement>(`[data-col-row="${esc(edge.dstRow)}"]`)
+        ||host.querySelector<HTMLElement>(`[data-table="${esc(edge.dstTable)}"]`)
       if(!srcEl||!dstEl)return null
       const sr=srcEl.getBoundingClientRect(),dr=dstEl.getBoundingClientRect()
       if(!sr.width||!dr.width)return null

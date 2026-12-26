@@ -61,3 +61,28 @@ assert.deepEqual(rows(op('join',[A,B],{cond:'A.id=B.id'}),{A:[{id:null}],B:[{id:
 assert.throws(()=>evaluate(R,'{',(_,it)=>it),/JSON non valido/)
 assert.throws(()=>evaluate(R,'[]',(_,it,zh)=>zh),/请使用关系名/)
 console.log('PASS designQT all operators, set and null semantics, comparison, malformed data and limits')
+const {optimizeAlgebra}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+const pair=op('distinct',[op('distinct',[R])])
+const optimized=optimizeAlgebra(pair)
+assert.deepEqual(optimized.steps,['redundant-distinct'])
+for(const semantics of ['bag','set']){
+ const run=n=>evaluate(n,JSON.stringify(data),en,{semantics}).get(n).rows
+ assert.deepEqual(run(optimized.tree),run(pair))
+}
+// Exercise the entire plan, including intermediate rows and optimizer equivalence.
+const grouped=op('group',[selection],{groupBy:'city',aggs:'COUNT(*) AS total'})
+const ranked=op('project',[grouped],{cols:'city, total, DENSE_RANK() OVER (ORDER BY total DESC) AS place'})
+const ordered=op('sort',[ranked],{cols:'place ASC, city ASC'})
+const chain=op('distinct',[op('distinct',[ordered])])
+for(const semantics of ['bag','set']){
+ const run=tree=>evaluate(tree,JSON.stringify(data),en,{semantics})
+ const steps=run(chain)
+ assert(steps.get(join).rows.length>=steps.get(selection).rows.length)
+ assert.equal(steps.get(grouped).rows.length,2)
+ const expected=semantics==='set'?[['A',1,1],['B',1,1]]:[['A',2,1],['B',1,2]]
+ assert.deepEqual(steps.get(ordered).rows,expected)
+ const {tree,steps:rules}=optimizeAlgebra(chain)
+ assert(rules.length)
+ assert.deepEqual(run(tree).get(tree).rows,steps.get(chain).rows)
+}
+console.log('PASS JOIN, selection, grouping, dense rank, stable sorting and optimization')

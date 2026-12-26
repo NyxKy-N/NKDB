@@ -6,12 +6,13 @@ from edge_probe import observe_edges
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='chrome')
     p=browser.new_page(viewport={'width':1500,'height':920},has_touch=True,service_workers='block',reduced_motion='reduce')
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.set_default_timeout(10000)
     errors=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
     observe_edges(p)
     p.goto(os.environ['TEST_URL']+'#/about')
-    p.wait_for_selector('.info-page')
+    p.wait_for_selector('.release-list summary')
     p.evaluate("""()=>{
       const entities=Array.from({length:200},(_,i)=>({id:'e'+i,name:'Node'+i,
         x:350*(i%14),y:300*Math.floor(i/14),attributes:[{id:'a'+i,name:'One'}],fks:[]}))

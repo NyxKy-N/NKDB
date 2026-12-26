@@ -1,6 +1,8 @@
 import {confirmRemoval} from './removal'
 import {showDialog,closeDialog} from './dialog-motion'
 import {mountPose} from './marker-position'
+import {boardDocument} from './board-document'
+import {boardLayers} from './board-layers'
 import {boardViews} from './board-views'
 import {fields} from './field-tree'
 import {bindBoardKeys} from './keymap'
@@ -20,6 +22,9 @@ type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
 type Mark=XY&{id:string,name:string,author:string,owner?:string,fieldId?:string,edited?:number,at:number,parentId?:string,target:string,color:string,region:boolean,resolved:boolean}
 type Board={
+  focus:(depth:number)=>void,focused:()=>boolean,
+  recent:()=>Item[],
+  groups:ReturnType<typeof boardLayers>,
   views:ReturnType<typeof boardViews>,
   canvas:HTMLElement,distribute:(ids:string[],fieldId:string|null,mode:string)=>void,
   guides:Snap,geometry:()=>Record<string,XY&{w:number,h:number}>,siblings:(id:string)=>XY[],
@@ -62,7 +67,8 @@ function controls(c:Board){
       }
       for(const [key,v] of Object.entries(record)){
         if(!assign&&key.endsWith('Id')&&typeof v==='string'&&map.has(v))record[key]=map.get(v)
-        else if(!assign&&key==='childIds'&&Array.isArray(v))record[key]=v.map(id=>map.get(id)||id)
+        else if(!assign&&['childIds','members','sources'].includes(key)&&Array.isArray(v)&&v.every(id=>typeof id==='string'))
+          record[key]=v.map(id=>map.get(id)??id)
         else walk(v,assign)
       }
     }
@@ -186,6 +192,8 @@ function controls(c:Board){
         items.push(control(t('All comments','Tutti i commenti','全部评论'),()=>{id=undefined;draw()}))
         const rows=[head,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]
         const field=head.fieldId&&findAttr(head.fieldId)
+        const missing=head.target&&!list().some(n=>n.id===head.target)||head.fieldId&&!field
+        if(missing)items.push(h('p',{role:'status'},t('Anchor no longer available','Riferimento non più disponibile','原标注对象已不存在')))
         if(field)items.push(h('strong',field.name))
         seen[head.id]=rows.reduce((v,n)=>Math.max(v,stamp(n)),0)
         WS.set('seenComments',Object.fromEntries(Object.entries(seen).slice(-500)))
@@ -241,7 +249,8 @@ function controls(c:Board){
         items.push(control(t('Locate','Localizza','定位'),()=>{
           const n=get();if(!n)return
           const target=list().find(x=>x.id===n.target)
-          if(target)select(target.participants?'relationship':'entity',target.id,n.fieldId)
+          if(n.target&&!target)return
+          if(target)select(target.participants?'relationship':'entity',target.id,field?field.id:undefined)
           jump((target?.x||0)+n.x,(target?.y||0)+n.y);closeDialog(d)
         }))
       }
@@ -260,12 +269,15 @@ function controls(c:Board){
 
     }
   }
-  async function note(region=false){
-    const text=await c.ask(t('Note / comment','Nota / commento','便签 / 评论'))
+  async function note(region=false,suggestion=false){
+    const model=state.model,n=selected()[0],fieldId=state.selectedAttr
+    const title=t('Design suggestion','Proposta di modifica','设计建议')
+    const text=await c.ask(suggestion?title:t('Note / comment','Nota / commento','便签 / 评论'))
     if(!text?.trim()||!root.isConnected)return
-    const n=selected()[0],p=c.center()
+    if(model!==state.model||n&&!list().includes(n))return
+    const p=c.center()
     const marks=state.model.annotations||=[]
-    marks.push({id:c.uid('note'),owner,...(n&&state.selectedAttr?{fieldId:state.selectedAttr}:{}),name:text,author:c.nickname(),at:Date.now(),target:n?.id||'',x:n?185:p.x,y:n?-44:p.y,
+    marks.push({id:c.uid('note'),owner,...(n&&fieldId?{fieldId}:{}),name:suggestion?'['+title+'] '+text:text,author:c.nickname(),at:Date.now(),target:n?.id||'',x:n?185:p.x,y:n?-44:p.y,
       region,color:config.color||'#fff0ae',resolved:false})
     changed()
   }
@@ -366,6 +378,30 @@ function controls(c:Board){
           ),
     );
     const edit = row();
+    if(!__EXAM__&&DDB.room.active&&nodes.length){
+      const statuses=nodes.map(n=>DDB.room.regionStatus('er',n.id))
+      const names=[...new Set(statuses.flatMap(v=>v?[v.name]:[]))]
+      if(names.length)hint(t('Reserved by','Riservato da','已预留')+' · '+names.join(', '))
+      const reserved=row()
+      btn(t('Reserve positions · 30 s','Riserva posizioni · 30 s','预留位置 · 30 秒'),()=>{
+        if(!DDB.room.active)return
+        const acquired:string[]=[]
+        for(const node of nodes){
+          const mine=DDB.room.regionStatus('er',node.id)?.mine
+          const res=DDB.room.claimRegion('er',node.id,30000)
+          if(!res.ok||!res.owner){
+            for(const id of acquired)if(DDB.room.regionStatus('er',id)?.mine)DDB.room.releaseRegion('er',id)
+            DDB.ui.toast(t('Unavailable','Non disponibile','无法预留')+' · '+(res.owner?.ownerName||node.name))
+            return
+          }
+          if(!mine)acquired.push(node.id)
+        }
+        DDB.ui.toast(t('Reserved for 30 s','Riservato per 30 s','已预留 30 秒'))
+      },reserved,!statuses.some(s=>s&&!s.mine))
+      btn(t('Release positions','Libera posizioni','释放位置'),()=>{
+        for(const node of nodes)if(DDB.room.regionStatus('er',node.id)?.mine)DDB.room.releaseRegion('er',node.id)
+      },reserved,statuses.some(s=>s?.mine))
+    }
     btn(t('Copy', 'Copia', '复制'), copy, edit, count > 0);
     btn(t('Paste', 'Incolla', '粘贴'), paste, edit, clip.length > 0);
     btn(
@@ -377,7 +413,7 @@ function controls(c:Board){
       count > 0,
     );
     if(!__EXAM__){
-      type Component={id:string,name:string,items:Item[],isas?:Isa[]}
+      type Component={id:string,name:string,items:Item[],isas?:Isa[],favorite?:boolean,category?:string}
       function library(){
         const saved=WS.json<Component[]>('erComponents',[])
         return Array.isArray(saved)?saved.filter(v=>v&&typeof v.name==='string'&&Array.isArray(v.items)&&v.items.length&&
@@ -393,8 +429,15 @@ function controls(c:Board){
           closeDialog(box);insert(v.items,true,e&&c.point(e),v.isas)
         })},v.name+' · '+v.items.length)
         let query=''
+        function update(id:string,patch:Partial<Component>){
+          try{
+            WS.set('erComponents',library().map(x=>x.id===id?{...x,...patch}:x))
+            draw()
+          }catch{DDB.ui.toast(t('Component not saved','Componente non salvato','组件保存失败'))}
+        }
         function draw(){
-          const rows=library().filter(v=>[v.name,...v.items.map(item=>item.name)].some(s=>s.toLowerCase().includes(query)))
+          const rows=library().filter(v=>[v.name,v.category||'',...v.items.flatMap(item=>[item.name,...item.attributes.map(a=>a.name)])]
+            .some(s=>String(s).toLowerCase().includes(query))).sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite))
           const button=(label:string,onClick:()=>void)=>h('button',{class:'btn',type:'button',onClick},label)
           render(h('section',[
             h('h2',t('Reusable components','Componenti riutilizzabili','可复用组件')),
@@ -408,10 +451,21 @@ function controls(c:Board){
             h('p',hint),
             ...rows.map(v=>h('div',{class:'ws-row',key:v.id},[
               place(v),
+              h('button',{class:'btn',type:'button','aria-pressed':!!v.favorite,
+                onClick:()=>update(v.id,{favorite:!v.favorite})},
+                v.favorite?t('Unfavorite','Rimuovi dai preferiti','取消收藏'):t('Favorite','Preferito','收藏')),
+              button(v.category||t('Category','Categoria','分类'),async()=>{
+                const category=await c.ask(t('Category','Categoria','分类'),v.category||'')
+                if(box.open&&category!==null)update(v.id,{category:category.trim().slice(0,64)})
+              }),
+              h('details',{class:'ws-fold'},[
+                h('summary',t('Preview','Anteprima','预览')),
+                ...v.items.map(n=>h('p',{key:n.id},[h('strong',n.name),' · '+n.attributes.map(a=>a.name).join(', ')]))
+              ]),
               button(t('Rename','Rinomina','重命名'),async()=>{
                 const name=(await c.ask(t('Component name','Nome componente','组件名称'),v.name))?.trim()
                 if(!box.isConnected||!name)return
-                WS.set('erComponents',library().map(x=>x.id===v.id?{...x,name}:x));draw()
+                update(v.id,{name})
               }),
               button(t('Duplicate','Duplica','复制副本'),()=>{
                 const entries=library()
@@ -469,6 +523,7 @@ function controls(c:Board){
     if(state.model.annotations?.length)btn(t('Comments','Commenti','评论列表'),()=>discussion(),notes);
     btn(t('Add note', 'Aggiungi nota', '添加便签'), () => note(), notes);
     btn(t('Mark an area', 'Delimita area', '标记区域'), () => note(true), notes);
+    if(!__EXAM__)btn(t('Suggest change','Proponi modifica','提出修改建议'),()=>note(false,true),notes,count===1)
     toggle('hideComments',t('Hide annotations','Nascondi annotazioni','隐藏标注'),paint)
     field(t('New annotation color','Colore delle nuove annotazioni','新标注颜色'),
       h('input',{type:'color',value:config.color||'#fff0ae',onInput:(e:Event)=>{
@@ -556,13 +611,35 @@ function controls(c:Board){
     btn(t('Fit diagram', 'Mostra tutto', '适应整张图'), () => fitView(), view);
     btn(
       t('Present', 'Presentazione', '演示模式'),
-      () => document.documentElement.classList.add('ws-focus'),
+      () => c.views.present(nodes.map(n=>n.id)),
       view,
     );
     btn(t('Previous view','Vista precedente','上个视角'),c.views.back,view,c.views.available())
+    heading(t('Focus connections','Isola collegamenti','专注关联'))
+    const depth=row()
+    for(const [i,label] of [t('1 hop','1 livello','一层'),t('2 hops','2 livelli','两层'),t('All','Tutti','全部')].entries())
+      btn(label,()=>c.focus(i===2?Infinity:i+1),depth,nodes.length===1)
+    btn(t('Restore view','Ripristina vista','恢复视角'),()=>c.focus(0),depth,c.focused())
+    const recent:VNode[]=[]
+    for(const n of c.recent())btn(n.name,()=>{
+      ids.clear();select(n.participants?'relationship':'entity',n.id);jump(n.x+80,n.y+40)
+    },recent)
+    if(recent.length)actions.push(h('details',[h('summary',t('Recently selected','Selezionati di recente','最近选中')),h('div',{class:'ct-grid'},recent)]))
+    actions.push(c.groups.menu(nodes.map(n=>n.id),close))
     actions.push(c.views.menu(nodes.map(n=>n.id),close))
+    toggle('density',t('Semantic zoom','Zoom semantico','语义缩放'),paint)
+    toggle('hideFields',t('Hide attributes','Nascondi attributi','隐藏属性层'),paint)
+    if(!__EXAM__&&list().length){
+      heading(count?t('Export selection','Esporta selezione','导出选区'):t('Export diagram','Esporta diagramma','导出整图'))
+      const formats=row()
+      for(const html of [true,false])btn(html?'HTML · '+t('Offline','Offline','离线'):'SVG · '+t('Transparent','Trasparente','透明'),()=>{
+        const value=boardDocument(state.model as Model,nodes.map(n=>n.id),t,html)
+        if(value)void DDB.io.download('designER.'+(html?'html':'svg'),value,html?'text/html':'image/svg+xml',true)
+      },formats)
+    }
     toggle('map', t('Show minimap', 'Mostra minimappa', '显示小地图'), paint);
     heading(t('Connections', 'Collegamenti', '连线'));
+    toggle('crowFoot',t("Crow’s Foot · straight binary links","Crow’s Foot · linee binarie rette","乌鸦脚 · 二元直线关系"),edges)
     toggle('bridges', t('Draw bridges at crossings', 'Mostra ponti agli incroci', '交叉处显示跨线桥'), edges);
     const choices=[t('Straight','Retta','直线'),t('Curve','Curva','曲线'),t('Elbow','Angolo','折线'),t('Avoid nodes','Evita nodi','避让节点')]
     field(t('Line style','Stile delle linee','线条样式'),
@@ -621,7 +698,8 @@ function controls(c:Board){
     showDialog(d)
     d.querySelector<HTMLElement>(search?'input[type=search]':'.ct-tabs button')?.focus()
   }
-  bindBoardKeys(root,{copy,paste,lock,'previous-view':c.views.back,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
+  const bookmarks=Object.fromEntries(Array.from({length:9},(_,i)=>['bookmark-'+(i+1),()=>c.views.open(i)]))
+  bindBoardKeys(root,{...bookmarks,copy,paste,lock,'previous-view':c.views.back,comments:()=>discussion(),search:()=>panel(true),'select-all':()=>{ids.clear();for(const n of list())ids.add(n.id);paint()},'zoom-selection':()=>{const n=selected()[0];if(n)jump(n.x+85,n.y+40)}})
   return {copy,paste,lock,panel,annotations,busy:()=>moving,
     destroy:()=>{for(const d of dialogs)closeDialog(d);elements.clear()}}
 }
@@ -637,7 +715,7 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
   hasCanvas:()=>boolean
 }
 declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
-declare const DDB:{util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
+declare const DDB:{room:ReturnType<typeof import('./room-controller').createRoom>,io:{download:(name:string,value:string,mime:string,feedback:boolean)=>Promise<unknown>},util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
 declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean,fly?:Options['moveView'])=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
 function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
@@ -687,7 +765,8 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
       .filter((x) => x.ntype !== 'isa')
       .map((x) => x.node);
   const selected = () => list().filter((n) => (ids.size ? ids.has(n.id) : n.id === state.selected?.id));
-  const locked = (id:string) => !!(state.model.locked || []).find((x) => x.id === id);
+  const locked = (id:string) => !!(state.model.locked || []).find((x) => x.id === id)||
+    (DDB.room.active&&DDB.room.regionStatus('er',id)?.mine===false);
   const labels = new Map<string,HTMLElement>(), highlights = new Map<string,HTMLElement>();
   function highlight() {
     const selected = new Map<string,string>();
@@ -800,8 +879,29 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
   canvas.addEventListener('pointerup',settleZoom,true)
   canvas.addEventListener('pointercancel',settleZoom,true)
   canvas.addEventListener('keydown',settleZoom,true)
+  const groups=boardLayers({world,t,project:()=>guest()?null:WS.id,
+    load:key=>WS.json(key,[]),save:(key,value)=>WS.set(key,value),select:restore,locked,
+    valid:id=>nodeById.has(id),lock:(keys,value)=>{
+      const next=new Set((state.model.locked??[]).map(l=>l.id))
+      for(const id of keys)if(nodeById.has(id)){if(value)next.add(id);else next.delete(id)}
+      state.model.locked=Array.from(next,id=>({id}))
+      changed()
+    }})
+  let recentIds:string[]=[],recentProject:string|null=null
+  function recent(){
+    const items=new Map(list().map(n=>[n.id,n]))
+    return recentIds.flatMap(id=>items.get(id)??[])
+  }
+  let density=''
   function paint() {
     const v=state.view
+    groups.sync()
+    const scope=guest()?null:WS.id
+    if(recentProject!==scope){recentIds=[];recentProject=scope}
+    const current=state.selected?.id
+    if(current&&current!==recentIds[0])recentIds=[current,...recentIds.filter(id=>id!==current)].slice(0,8)
+    const next=config.hideFields?'hidden':!config.density?'full':v.s<.3?'overview':v.s<.6?'keys':v.s>1?'detail':'full'
+    if(density!==next){density=next;world.dataset.density=next}
     cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
     const zooming=v.s!==previousScale
     previousScale=v.s
@@ -887,7 +987,60 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
     paint();
   }
 
-  const views=boardViews({canvas,geometry,t,project:()=>guest()?null:WS.id,
+  function restore(selection:string[]){
+    const wanted=new Set(selection),matches=list().filter(n=>wanted.has(n.id))
+    if(matches.length!==wanted.size)DDB.ui.toast(t('Some objects no longer exist','Alcuni oggetti non esistono più','部分对象已不存在'))
+    ids.clear()
+    if(matches.length>1)for(const n of matches)ids.add(n.id)
+    const n=matches[0]
+    if(n)select(n.participants?'relationship':'entity',n.id)
+    else {state.selected=null;state.selectedAttr=null;refresh()}
+    paint()
+  }
+  let original:{view:typeof state.view,ids:string[]}|undefined
+  const exit=document.createElement('button')
+  exit.type='button';exit.className='btn btn--sm';exit.hidden=true
+  exit.textContent=t('Restore view','Ripristina vista','恢复视角')
+  tool.after(exit)
+  exit.onclick=()=>focus(0)
+  function focus(depth:number){
+    const nodes=selected()
+    if(!depth){
+      if(!original)return
+      const before=original
+      original=undefined;exit.hidden=true
+      for(const el of world.querySelectorAll('.nk-muted-node'))el.classList.remove('nk-muted-node')
+      restore(before.ids);views.visit(before.view)
+      return
+    }
+    if(nodes.length!==1)return
+    original??={view:{...state.view},ids:nodes.map(n=>n.id)}
+    exit.hidden=false
+    const model=state.model as Model
+    const graph=new Map<string,Set<string>>()
+    function link(a:string,b:string){
+      for(const [from,to] of [[a,b],[b,a]]){
+        if(!graph.has(from))graph.set(from,new Set())
+        graph.get(from)!.add(to)
+      }
+    }
+    for(const r of model.relationships)for(const p of r.participants)link(r.id,p.entityId)
+    for(const i of model.isas){
+      if(i.parentId)link(i.id,i.parentId)
+      for(const id of i.childIds)link(i.id,id)
+    }
+    const seen=new Set([nodes[0].id])
+    let queue=[nodes[0].id]
+    for(let i=0;i<depth*2&&queue.length;i++){
+      const next:string[]=[]
+      for(const a of queue)for(const b of graph.get(a)??[])if(!seen.has(b)){seen.add(b);next.push(b)}
+      queue=next
+    }
+    for(const [id,el] of nodeById)el.classList.toggle('nk-muted-node',!seen.has(id))
+    for(const el of layers.erAttrNodes.querySelectorAll<HTMLElement>('[data-nid]'))
+      el.classList.toggle('nk-muted-node',!seen.has(el.dataset.nid!))
+  }
+  const views=boardViews({restore,canvas,geometry,t,project:()=>guest()?null:WS.id,
     read:()=>state.view,load:key=>WS.json(key,[]),save:(key,rows)=>WS.set(key,rows),
     move:view=>{
       follow=null
@@ -895,7 +1048,7 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
       else {Object.assign(state.view,view);applyView()}
     }
   })
-  const controller=controls({views,canvas,distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
+  const controller=controls({recent,groups,focus,focused:()=>!!original,views,canvas,distribute,guides,geometry,siblings,t,root,ids,list,selected,locked,select,jump,state,config,saveConfig,
       findAttr,resetCache,edges,fitView,changed,paint,marks,point,uid,center,
       ask:(...args)=>WS.ask(...args),members:()=>[...new Set(Array.from(remote.values(),p=>p.name))],nickname:()=>WS.json('nickname',''),uniqueName:DDB.util.uniqueName});
   const {copy,paste,lock,panel}=controller;
@@ -904,9 +1057,15 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
 
   const gestures=bind({previousView:views.back,track,nodeById,guides,geometry,root,canvas,world,state,ids,live,locked,select,findAttr,selected,list,
       paint,refresh,applyView,fitView,edges,changed,copy,paste,lock,panel,jump,occupied,
-      inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null},space:on=>{space=on},
+      inField:e=>DDB.util.inField(e),cancelFollow:()=>{follow=null;beforeFollow=undefined},space:on=>{space=on},
       busy:()=>DDB.ui.toast(t('In use','In uso','其他成员正在拖动'))});
 
+  let beforeFollow:typeof state.view|undefined
+  function leaveFollow(){
+    follow=null
+    if(beforeFollow)views.visit(beforeFollow)
+    beforeFollow=undefined
+  }
   function cursor(id:string,p:Peer|null) {
     const previous = remote.get(id);
     if (!p) {
@@ -914,7 +1073,7 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
       const label=labels.get(id);
       if(label)forgetCursor(label);
       labels.delete(id);
-      if (follow === id) follow = null;
+      if (follow === id) leaveFollow();
     } else {
       remote.set(id, p);
       let el = labels.get(id);
@@ -947,7 +1106,9 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
     locked,
     cursor,
     follow: (id:string) => {
-      follow = follow === id ? null : id;
+      if(follow===id){leaveFollow();paint();return}
+      if(!follow)beforeFollow={...state.view}
+      follow=id
       const view=follow && remote.get(follow)?.view;
       if(view&&moveView)moveView(view);
       else if(view){Object.assign(state.view,view);applyView()}
@@ -961,7 +1122,7 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
       canvas.removeEventListener('pointerup',settleZoom,true)
       canvas.removeEventListener('pointercancel',settleZoom,true)
       canvas.removeEventListener('keydown',settleZoom,true)
-      for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();gestures.destroy();controller.destroy()},
+      for(const el of labels.values())forgetCursor(el);labels.clear();remote.clear();guides.destroy();viewportObserver.disconnect();updateMap.destroy();observer.disconnect();markers.clear();onScreen.clear();pendingMarkers.clear();groups.destroy();views.destroy();exit.remove();gestures.destroy();controller.destroy()},
   };
 };
 Object.assign(window,{boardTools})

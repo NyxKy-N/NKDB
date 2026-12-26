@@ -24,8 +24,9 @@ with sync_playwright() as pw:
           super.postMessage(data,...args)
         }
       }""")
-    page.goto(os.environ["TEST_URL"] + "#/about")
-    page.wait_for_selector(".info-page")
+    page.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
+    page.goto(os.environ["TEST_URL"] + "#/tools/projects")
+    page.wait_for_selector("#nk-save")
     page.evaluate("""() => {
       const entities=Array.from({length:101},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),
@@ -42,7 +43,7 @@ with sync_playwright() as pw:
     assert page.locator('#erEdges path[data-from]').count() == 0
     assert page.evaluate("""()=>{
       window.slot=101*5
-      return inks.length===5&&lines.length===301*5&&lines[slot+4]===2&&lines[slot+9]===3
+      return inks.length===6&&inks[5].stroke===inks[4].stroke&&inks[5].width===1.85&&lines.length===301*5&&lines[slot+4]===2&&lines[slot+9]===3
     }""")
     node = page.locator('#erNodes [data-node=e0]')
     node.dispatch_event("pointerover")
@@ -62,10 +63,17 @@ with sync_playwright() as pw:
     with page.expect_download() as waiting:
         page.locator('[data-act=export-svg]').first.evaluate('b=>b.click()')
     svg = ET.fromstring(waiting.value.path().read_bytes())
-    assert len([p for p in svg.iter() if p.tag.endswith('path') and 'e-line' in p.get('class','').split()]) == 200
+    # Each relationship has one optional route and a pair of strokes
+    # for the mandatory participant. SVG and fallback must match.
+    paths = [p for p in svg.iter() if p.tag.endswith('path') and 'e-line' in p.get('class','').split()]
+    assert len(paths) == 300
+    assert sum('total' in p.get('class').split() for p in paths) == 200
+    assert len(set(p.get('d') for p in paths)) == 300
     page.evaluate("drawingWorker.onerror(new ErrorEvent('error'))")
     check_local_then_lose_context(page)
-    page.wait_for_function("document.querySelectorAll('#erEdges path[data-from]').length===200")
+    page.wait_for_selector('#erEdges path[data-from]', state='attached')
+    assert page.locator('#erEdges path[data-from]').count() == 300
+    assert page.locator('#erEdges path.total[data-from]').count() == 200
     assert page.evaluate("""()=>{
       const d=document.querySelector('#erEdges path[data-to=e0]').getAttribute('d')
       return Math.abs(parseFloat(d.slice(1))-dragged)<.01

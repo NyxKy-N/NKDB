@@ -1,3 +1,4 @@
+import {compareValue} from './query-value'
 import type {Translate} from './projects'
 export type Value=string|number|boolean|null
 export type Column={name:string,src:string}
@@ -19,10 +20,10 @@ function compare(l:Value,op:string,r:Value,t:Translate):Truth{
   switch(op){
     case '=':case '==':return l===r
     case '!=':case '<>':case '≠':return l!==r
-    case '>':return l>r
-    case '<':return l<r
-    case '>=':case '≥':return l>=r
-    case '<=':case '≤':return l<=r
+    case '>':return compareValue(l,r)>0
+    case '<':return compareValue(l,r)<0
+    case '>=':case '≥':return compareValue(l,r)>=0
+    case '<=':case '≤':return compareValue(l,r)<=0
     default:throw Error(t('Expected a comparison','Confronto mancante','缺少比较符'))
   }
 }

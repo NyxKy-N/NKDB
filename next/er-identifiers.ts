@@ -52,13 +52,16 @@ export function inspectKeys(entity:Entity){
   const signatures=new Set<string>()
   if(!entity.weak&&!entity.fks?.some(f=>f.inPk)&&primary.length)signatures.add(JSON.stringify(primary.sort()))
   const names=new Set<string>()
-  return (entity.candidateKeys||[]).map(key=>{
-    const name=key.name.trim().toLowerCase()
-    const signature=JSON.stringify([...key.members].sort())
-    const error=!name||!key.members.length?'empty'
-      :new Set(key.members).size!==key.members.length?'repeat'
-      :key.members.some(id=>!leaves.has(id))?'missing'
-      :key.members.some(id=>!leaves.get(id)?.eligible)?'optional'
+  return (Array.isArray(entity.candidateKeys)?entity.candidateKeys:[]).map(rawKey=>{
+    const key=rawKey&&typeof rawKey==='object'?rawKey:{id:'',name:'',members:[]}
+    const rawName=typeof key.name==='string'?key.name:''
+    const members=Array.isArray(key.members)?key.members.filter((m):m is string=>typeof m==='string'):[]
+    const name=rawName.trim().toLowerCase()
+    const signature=JSON.stringify([...members].sort())
+    const error=!name||!members.length||!Array.isArray(key.members)||members.length!==key.members.length?'empty'
+      :new Set(members).size!==members.length?'repeat'
+      :members.some(id=>!leaves.has(id))?'missing'
+      :members.some(id=>!leaves.get(id)?.eligible)?'optional'
       :names.has(name)||signatures.has(signature)?'duplicate':null
     if(!error){names.add(name);signatures.add(signature)}
     return {key,error}

@@ -21,7 +21,7 @@ function validPart(data, id) {
   const p = data.project;
   return uuid(data.id) && uuid(data.rev) && id === 'nkdbp_' + data.rev && object(p) && p.format === 'deepDB/2' &&
     typeof p.name === 'string' && p.name.trim().length > 0 && object(p.data) &&
-    typeof p.database === 'string' && Array.isArray(p.history) && p.history.length <= 30 && object(p.meta);
+    typeof p.database === 'string' && Array.isArray(p.history) && p.history.length <= 80 && object(p.meta);
 }
 
 function workspace(id) {

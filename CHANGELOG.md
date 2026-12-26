@@ -2,6 +2,12 @@
 
 GitHub Releases · UTC
 
+## [v4.5.0](https://github.com/NyxKy-N/NKDB/releases/tag/v4.5.0) · 2026-12-26
+
+- Explore ER neighborhoods, bookmark selections and present diagrams. Export a selection as transparent SVG or interactive offline HTML.
+- Review model links and name changes, filter design issues and restore selected changes from history.
+- Search saved local models, review sync status and manage linked devices.
+
 ## [v4.0.3](https://github.com/NyxKy-N/NKDB/releases/tag/v4.0.3) · 2026-12-22
 
 ### EN · Menus, motion and workspace controls

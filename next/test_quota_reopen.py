@@ -6,21 +6,25 @@ with sync_playwright() as pw:
     ctx=browser.new_context(service_workers="block")
     page=ctx.new_page()
     page.goto(os.environ["TEST_URL"]+"#/about")
-    page.wait_for_selector(".info-page")
-    assert page.evaluate("""()=>{
+    page.wait_for_selector(".release-list summary")
+    assert page.evaluate("""async()=>{
       const note='原文😀'.repeat(1450000)
       const model={entities:[],relationships:[],isas:[],name:note}
-      return WS.save('er',{model})&&localStorage.getItem('designerdb:v1:draft:er').startsWith('NKDB-DRAFT-1:')
+      if(!WS.save('er',{model}))return false
+      if(localStorage.getItem(DDB.draft.key('er'))!==null)return false
+      await WS.snapshot('large')
+      const sentinel=JSON.parse(localStorage.getItem(DDB.draft.key('er')))
+      return sentinel.__idbDraft===true && sentinel.bytes>=new TextEncoder().encode(note).length && !!sentinel.rev
     }""")
     other=ctx.new_page()
     other.goto(os.environ["TEST_URL"]+"#/about")
-    other.wait_for_selector(".info-page")
+    other.wait_for_selector(".release-list summary")
     assert other.evaluate("""async()=>{
       const packed=await WS.pack()
       return packed.format==='deepDB/2' && packed.data.er.model.name==='原文😀'.repeat(1450000)
     }""")
     page.reload()
-    page.wait_for_selector(".info-page")
+    page.wait_for_selector(".release-list summary")
     assert page.evaluate("async()=> (await WS.pack()).data.er.model.name==='原文😀'.repeat(1450000)")
     assert page.evaluate("""async()=>{
       const k=DDB.draft.key('er')
@@ -32,7 +36,7 @@ with sync_playwright() as pw:
     for broken in ['{"data":', '{}']:
         page.evaluate("raw=>localStorage.setItem(DDB.draft.key('er'),raw)", broken)
         page.reload()
-        page.wait_for_selector(".info-page")
+        page.wait_for_selector(".release-list summary")
         assert page.evaluate("""raw=>{
           DDB.draft.load('er')
           return !DDB.draft.save('er',{model:{name:'empty'}}) &&

@@ -5,7 +5,7 @@ with sync_playwright() as pw:
     b=pw.chromium.launch(channel='chrome')
     p=b.new_page(service_workers='block',viewport={'width':1400,'height':920})
     p.set_default_timeout(12000)
-    p.add_init_script('window.showSaveFilePicker=undefined')
+    p.add_init_script("window.showSaveFilePicker=undefined;localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
     p.goto(os.environ['TEST_URL']+'#/tools/projects')
     launch=p.locator('[data-do=templates]')
     launch.click()
@@ -29,7 +29,9 @@ with sync_playwright() as pw:
     assert not ids.intersection(n['id'] for n in original['data']['er']['model']['entities'])
     assert len(model['relationships'])==2 and all(q['entityId'] in ids for rel in model['relationships'] for q in rel['participants'])
     p.evaluate("location.hash='#/tools/projects'")
+    p.wait_for_selector("#sort")
     launch.click()
+    box.wait_for()
     # Leaving the editor materializes defaults for optional diagram fields.
     normalized = p.evaluate("WS.get('er').model")
     assert {n['id'] for n in normalized['entities']} == ids
@@ -52,10 +54,10 @@ with sync_playwright() as pw:
     box.locator('summary').first.wait_for()
     p.reload()
     launch.click()
-    box.locator('input[type=checkbox]').check()
+    box.locator('input[type=checkbox]:not(fieldset input)').check()
     box.locator('summary').filter(has_text='Library').wait_for()
     assert box.locator('summary').count() == 1
-    box.locator('input[type=checkbox]').uncheck()
+    box.locator('input[type=checkbox]:not(fieldset input)').uncheck()
     box.locator('input[type=search]').fill('Example')
     box.locator('summary').first.click()
     assert box.locator('.ws-preview span').all_text_contents() == [

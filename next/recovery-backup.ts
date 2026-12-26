@@ -3,7 +3,10 @@ import {springOpen} from './container-motion'
 import {syncError} from './recovery-policy'
 import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
+import {MAX_PINNED_MILESTONES,MAX_TOTAL_VERSIONS,MAX_UNPINNED_VERSIONS,retainVersions,type VersionRecord} from './recovery-history'
+import {exportReviewSnapshot,verifyAndImportReviewComments} from './review-snapshot'
 /** Recovery copies never overwrite an open project. */
+declare const __EXAM__:boolean|undefined
 type Fields = Record<string, unknown>
 type Project = {name:string, format:string, data:Fields, database?:string, history?:unknown[]}
 type ElementNode = {id?:string, attributes?:ElementNode[], children?:ElementNode[], participants?:{entityId:string}[]}
@@ -18,12 +21,14 @@ type Services = {
     base64:(bytes:Uint8Array)=>string
     list:()=>{id:string,name:string,migration?:string,deleted?:boolean}[]
     create:(name:string, project:Project, route:null, migration?:string)=>Promise<string>
+    purge?:(id:string)=>Promise<void>
     readProject:(id:string)=>Promise<Pick<Project,'data'|'database'|'history'>>
     check:(value:unknown)=>void
-    file:(key:string)=>Promise<unknown>
+    file:(key:string,value?:unknown)=>Promise<unknown>
     json:<T>(key:string, fallback:T)=>T
     set:(key:string,value:number|Settings)=>void
-    syncSnapshot:()=>Promise<{history?:unknown,data:Fields & {er?:ER}}>
+    syncSnapshot:()=>Promise<{name?:string,format?:string,database?:string,history?:unknown,data:Fields & {er?:ER}}>
+    replaceVersion?:(pid:string,obj:Project,expected:Project,valid:()=>boolean)=>Promise<unknown>
     prefs:()=>void
     mountPreferences:(main:HTMLElement)=>void
   }
@@ -34,10 +39,22 @@ type Services = {
 }
 declare const DEEPDB_VERSION:string
 const record=(v:unknown):v is Fields=>!!v&&typeof v==='object'&&!Array.isArray(v)
+export function validateHistoryEntries(history:unknown):boolean{
+  if(!Array.isArray(history)||history.length>MAX_TOTAL_VERSIONS)return false
+  let pinned=0,unpinned=0
+  for(const row of history){
+    if(!record(row))return false
+    if(row.pinned!==undefined&&typeof row.pinned!=='boolean')return false
+    if(row.milestone!==undefined&&(typeof row.milestone!=='string'||row.milestone.length>120))return false
+    if(row.pinned)pinned++
+    else unpinned++
+  }
+  return pinned<=MAX_PINNED_MILESTONES&&unpinned<=MAX_UNPINNED_VERSIONS
+}
 function project(value:unknown,kinds:readonly string[]):asserts value is Project {
   if(!record(value)||value.format!=='deepDB/2'||!record(value.data)||typeof value.name!=='string'||!value.name.trim())throw Error()
   if(Object.entries(value.data).some(([k,v])=>!kinds.includes(k)||!v||typeof v!=='object'))throw Error()
-  if(value.history!==undefined&&(!Array.isArray(value.history)||value.history.length>30))throw Error()
+  if(value.history!==undefined&&!validateHistoryEntries(value.history))throw Error()
 }
 
 export function createBackup({WS,DDB}:Services){
@@ -88,10 +105,24 @@ export function createBackup({WS,DDB}:Services){
   }
   async function restore(data:unknown,originalName=false,migration?:string){
     project(data,WS.kinds);
-    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),data,null,migration);
-    const copy=await WS.readProject(id);
-    if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',(data.history||[]).slice(0,30)])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
-    return id;
+    const rawHistory=Array.isArray(data.history)
+      ? retainVersions(data.history as VersionRecord[]).map(({outgoing:_o,unconfirmed:_u,...entry})=>entry)
+      : [];
+    const exceedsLegacyLimit=rawHistory.length>MAX_UNPINNED_VERSIONS;
+    const createPayload:Project=exceedsLegacyLimit?{...data,history:undefined}:{...data,history:rawHistory};
+    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),createPayload,null,migration);
+    try{
+      if(exceedsLegacyLimit){
+        await WS.file(id+'/history',rawHistory);
+      }
+      const copy=await WS.readProject(id);
+      const expectedHistory=rawHistory;
+      if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',expectedHistory])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
+      return id;
+    }catch(err){
+      if(WS.purge){try{await WS.purge(id)}catch{}}
+      throw err;
+    }
   }
   function fileChoice(label:string,input:HTMLInputElement){
     const row=document.createElement('div'),target=document.createElement('label')
@@ -179,6 +210,39 @@ export function createBackup({WS,DDB}:Services){
       await restore(data);
       return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');
     }).classList.add('nk-restore');
+    if(typeof __EXAM__==='undefined'||!__EXAM__){
+      const reviewerNote=field(t('Review note (optional)','Nota revisione (facoltativa)','评审说明（可选）'),'text');
+      button(t('Export review snapshot','Esporta snapshot revisione','导出评审快照'),async()=>{
+        const snap=await WS.syncSnapshot();
+        const pkg=await exportReviewSnapshot(
+          {format:snap.format||'deepDB/2',name:snap.name||'Project',data:snap.data},
+          {note:reviewerNote.value}
+        );
+        const base=(pkg.projectName||'project').replace(/[^\w.-]+/g,'_');
+        DDB.io.download(base+'.nkreview.json',JSON.stringify(pkg,null,2),'application/json');
+        reviewerNote.value='';
+        return t('Read-only review snapshot exported','Snapshot revisione in sola lettura esportato','已导出只读评审快照');
+      });
+      const reviewInput=field(t('Review snapshot file (.nkreview.json)','File snapshot revisione (.nkreview.json)','评审快照文件（.nkreview.json）'),'file');
+      reviewInput.accept='.nkreview.json,.json';
+      button(t('Import review comments','Importa commenti revisione','导入评审评论'),async()=>{
+        const file=reviewInput.files?.[0];
+        if(!file||file.size>64*1024*1024)throw Error();
+        const snap=await WS.syncSnapshot();
+        const text=await file.text();
+        const merged=await verifyAndImportReviewComments(snap.data,text);
+        if(WS.replaceVersion){
+          const currentProject:Project={format:snap.format||'deepDB/2',name:snap.name||'Project',data:snap.data,database:snap.database||''};
+          await WS.replaceVersion(WS.id,{...currentProject,data:merged.data},currentProject,()=>box.isConnected);
+        }
+        reviewInput.value='';
+        return t(
+          `Merged comments only (schema untouched): +${merged.added} added, ${merged.updated} updated`,
+          `Commenti uniti (schema invariato): +${merged.added} aggiunti, ${merged.updated} aggiornati`,
+          `仅合并评审评论（模型未改动）：新增 ${merged.added} 条，更新 ${merged.updated} 条`
+        );
+      });
+    }
     button(t('Check ER integrity','Controlla integrità ER','检查 ER 完整性'),async()=>{
       const project=await WS.syncSnapshot();
       WS.check(project.data);

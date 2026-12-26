@@ -86,8 +86,9 @@ def tutorial(p,name):
       }
       requestAnimationFrame(sample)
     }""")
+    p.evaluate('Promise.allSettled(card.getAnimations().map(a=>a.finished))')
     shot(p,'tour-'+name)
-    for n in range(1,5):
+    for n in range(1,3):
         p.evaluate("frames=[];goTour('last')")
         p.wait_for_function('!card.hasAttribute("data-moving")')
         data=p.evaluate('frames')
@@ -96,6 +97,12 @@ def tutorial(p,name):
         assert len(set(tuple(f[1:5]) for f in data))>3 and len(set(tuple(f[5:9]) for f in data))>3
         assert p.evaluate('card.scrollWidth<=card.clientWidth+1')
         print(name,'step',n+1,len(data),'frames',round(data[-1][0]-data[0][0]),'ms')
+    # Navigate across a route boundary and reverse mid-flight on the same live shell.
+    p.evaluate("window.tip=document.querySelector('.nk-tour-pointer');goTour('last')")
+    p.wait_for_function("card.dataset.step==='4' && card.hasAttribute('data-moving')")
+    p.evaluate("goTour('first')")
+    p.wait_for_function("card.dataset.step==='3' && !card.hasAttribute('data-moving')")
+    assert p.evaluate("card.isConnected && ring.isConnected && tip.isConnected && !tip.hidden")
     p.evaluate("goTour('first')")
     p.wait_for_timeout(80)
     p.evaluate("goTour('first')")
@@ -104,7 +111,7 @@ def tutorial(p,name):
     p.set_viewport_size(dict(width=375,height=750))
     p.wait_for_function('!card.hasAttribute("data-moving")')
     p.wait_for_function('card.getBoundingClientRect().right<=innerWidth')
-    assert p.evaluate("card.querySelector('small').innerText.endsWith('4 / 5')")
+    assert p.evaluate("card.querySelector('small').innerText.endsWith('1 / 6') && card.dataset.step==='2'")
     for mode in ('light','dark','contrast','darkContrast'):
         p.evaluate("""mode=>{WS.set('prefs',{dark:mode.startsWith('dark'),contrast:mode.toLowerCase().includes('contrast')});WS.prefs()}""",mode)
         p.wait_for_timeout(150)

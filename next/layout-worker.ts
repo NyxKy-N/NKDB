@@ -9,5 +9,9 @@ self.onmessage=async({data}:MessageEvent<{job:Job,wasm?:string}>)=>{
       if(response.ok)kernel=(await WebAssembly.instantiate(await response.arrayBuffer())).instance
     }catch{ /* The TypeScript solver accepts the same model. */ }
   }
-  self.postMessage(plan(data.job,arrange,kernel))
+  try{
+    self.postMessage(plan(data.job,arrange,kernel))
+  }catch(err){
+    setTimeout(()=>{throw err},0)
+  }
 }

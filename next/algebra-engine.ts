@@ -1,191 +1,50 @@
+import {list,renameRule,parseProjectionItem,parseSortSpecs,compileArithmetic} from './query-expression'
+export * from './query-expression'
+import {compareValue} from './query-value'
+import {windowValues} from './query-window'
 import type {Translate} from './projects'
 import {column,predicate,type Column,type Row,type Value} from './algebra-predicate'
 import {formatAlgebra} from './algebra-text'
 
 export type Expression={id:string,kind:string,name:string,cols:string,pred:string,map:string,cond:string,groupBy:string,aggs:string,children:Expression[]}
+export type EvaluateSemantics='set'|'bag'
+export type EvaluateOptions={semantics?:EvaluateSemantics}
 export type Relation={
   columns:Column[],rows:Row[],
   join?:{pairs:number,probes:number,matches:number},
-  pushdown?:{left:boolean,before:number,after:number}
+  pushdown?:{left:boolean,before:number,after:number},
+  distinct?:{before:number,after:number,removed:number}
 }
 const key=(row:Row)=>JSON.stringify(row)
-const identRe=/^[\p{L}_][\p{L}\d_]*(?:\.[\p{L}_][\p{L}\d_]*)?$/u
 const aliasRe=/^[\p{L}_][\p{L}\d_]*$/u
 const defaultT:Translate=(en)=>en
-
-export function splitTopLevel(s:string,delim=','):string[]{
-  const out:string[]=[]
-  let buf='',depth=0,quote=''
-  const text=String(s||'')
-  for(let i=0;i<text.length;i++){
-    const ch=text[i]
-    if(quote){
-      buf+=ch
-      if(ch===quote){
-        if(text[i+1]===quote){buf+=text[++i]}
-        else quote=''
-      }
-      continue
-    }
-    if(ch==="'"||ch==='"'){quote=ch;buf+=ch;continue}
-    if(ch==='('){depth++;buf+=ch;continue}
-    if(ch===')'){depth=Math.max(0,depth-1);buf+=ch;continue}
-    if(depth===0&&ch===delim){
-      if(buf.trim())out.push(buf.trim())
-      buf=''
-      continue
-    }
-    buf+=ch
-  }
-  if(buf.trim())out.push(buf.trim())
-  return out
-}
-
-export const list=(s:string)=>splitTopLevel(s,',')
-
-export function renameRule(s:string){
-  const m=/^([\p{L}_][\p{L}\d_]*)(?:\s*\(([^()]*)\))?$/u.exec(String(s||'').trim())
-  return m?{src:m[1],names:m[2]===undefined?undefined:list(m[2])}:null
-}
-
-export type ProjectionItem={
-  raw:string
-  expr:string
-  alias?:string
-  simpleRef?:string
-  refs:string[]
-  computed:boolean
-}
-
-export function parseProjectionItem(raw:string):ProjectionItem{
-  const trimmed=raw.trim()
-  let expr=trimmed,alias:string|undefined
-  const asMatch=/^(.*?)\s+AS\s+([\p{L}_][\p{L}\d_]*)$/iu.exec(trimmed)
-  if(asMatch){
-    expr=asMatch[1].trim()
-    alias=asMatch[2].trim()
-  }
-  if(identRe.test(expr)){
-    return {raw:trimmed,expr,alias,simpleRef:expr,refs:[expr],computed:false}
-  }
-  const refs:string[]=[]
-  const tok=/'[^']*'|"[^"]*"|-?(?:\d+(?:\.\d*)?|\.\d+)|([\p{L}_][\p{L}\d_]*(?:\.[\p{L}_][\p{L}\d_]*)?)/gu
-  let m:RegExpExecArray|null
-  while((m=tok.exec(expr))){
-    if(m[1]&&!/^(?:null|true|false|and|or|not|as)$/i.test(m[1]))refs.push(m[1])
-  }
-  return {raw:trimmed,expr,alias,refs:[...new Set(refs)],computed:true}
-}
-
-export type SortSpec={col:string,dir:'ASC'|'DESC'}
-export function parseSortSpecs(raw:string):SortSpec[]|null{
-  const items=list(raw)
-  if(!items.length)return null
-  const out:SortSpec[]=[]
-  for(const item of items){
-    const m=/^([\p{L}_][\p{L}\d_]*(?:\.[\p{L}_][\p{L}\d_]*)?)(?:\s+(ASC|DESC))?$/iu.exec(item)
-    if(!m)return null
-    out.push({col:m[1],dir:(m[2]?.toUpperCase()==='DESC'?'DESC':'ASC')})
-  }
-  return out
-}
-
-function compileArithmetic(source:string,columns:Column[],t:Translate):(row:Row)=>Value{
-  const tokens:string[]=[]
-  const syntax=()=>Error(t('Check projection expression','Controlla espressione di proiezione','请检查投影表达式')+' · '+source)
-  const pat=/\s*([()+\-*/]|(?:\d+(?:\.\d*)?|\.\d+)|'(?:[^']|'')*'|"(?:[^"]|"")*"|[\p{L}_][\p{L}\d_]*(?:\.[\p{L}_][\p{L}\d_]*)?)/uy
-  const text=source.trim()
-  if(!text||text.length>400)throw syntax()
-  while(pat.lastIndex<text.length){
-    const m=pat.exec(text)
-    if(!m||tokens.length>=80)throw syntax()
-    tokens.push(m[1])
-  }
-  let at=0
-  function primary():(r:Row)=>Value{
-    const tok=tokens[at++]
-    if(!tok)throw syntax()
-    if(tok==='('){
-      const inner=addSub()
-      if(tokens[at++]!==')')throw syntax()
-      return inner
-    }
-    if(tok==='-'){
-      const inner=primary()
-      return r=>{
-        const v=inner(r)
-        if(v===null)return null
-        if(typeof v!=='number')throw syntax()
-        return -v
-      }
-    }
-    if(tok[0]==="'"||tok[0]==='"'){
-      const s=tok.slice(1,-1).replaceAll(tok[0]+tok[0],tok[0])
-      return ()=>s
-    }
-    if(/^\d|^\.\d/.test(tok)&&Number.isFinite(Number(tok))){
-      const n=Number(tok)
-      return ()=>n
-    }
-    if(/^null$/i.test(tok))return ()=>null
-    if(/^(true|false)$/i.test(tok))return ()=>/^true$/i.test(tok)
-    const idx=column(columns,tok,t)
-    return r=>r[idx]
-  }
-  function mulDiv():(r:Row)=>Value{
-    let fn=primary()
-    while(tokens[at]==='*'||tokens[at]==='/'){
-      const op=tokens[at++]
-      const rhs=primary(),lhs=fn
-      fn=r=>{
-        const a=lhs(r),b=rhs(r)
-        if(a===null||b===null)return null
-        if(typeof a!=='number'||typeof b!=='number')throw Error(t('Expected numeric operands','Servono operandi numerici','需要数值操作数')+' · '+source)
-        if(op==='/'&&b===0)throw Error(t('Division by zero','Divisione per zero','除数不能为零')+' · '+source)
-        const v=op==='*'?a*b:a/b
-        if(!Number.isFinite(v))throw Error(t('Expected finite numbers','Servono valori numerici finiti','需要有限数值')+' · '+source)
-        return v
-      }
-    }
-    return fn
-  }
-  function addSub():(r:Row)=>Value{
-    let fn=mulDiv()
-    while(tokens[at]==='+'||tokens[at]==='-'){
-      const op=tokens[at++]
-      const rhs=mulDiv(),lhs=fn
-      fn=r=>{
-        const a=lhs(r),b=rhs(r)
-        if(a===null||b===null)return null
-        if(typeof a!=='number'||typeof b!=='number')throw Error(t('Expected numeric operands','Servono operandi numerici','需要数值操作数')+' · '+source)
-        const v=op==='+'?a+b:a-b
-        if(!Number.isFinite(v))throw Error(t('Expected finite numbers','Servono valori numerici finiti','需要有限数值')+' · '+source)
-        return v
-      }
-    }
-    return fn
-  }
-  const fn=addSub()
-  if(at!==tokens.length)throw syntax()
-  return fn
-}
 
 const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)
 const unique=<T>(values:T[])=>new Set(values).size===values.length
 
-function aggregate(source:string,columns:Column[],t:Translate){
-  const match=/^(COUNT|SUM|AVG|MIN|MAX)\s*\(\s*([^()\s]+)\s*\)(?:\s+AS\s+([\p{L}_][\p{L}\d_]*))?$/iu.exec(source)
+export type ParsedAggregate={fn:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX',arg:string,name:string,at:number}
+
+export function parseAggregate(source:string,columns:Column[],t:Translate):ParsedAggregate{
+  const trimmed=String(source||'').trim()
+  const match=/^(COUNT|SUM|AVG|MIN|MAX)\s*\(\s*([^()\s]+)\s*\)(?:\s+AS\s+([\p{L}_][\p{L}\d_]*))?$/iu.exec(trimmed)
   if(!match||match[2]==='*'&&match[1].toUpperCase()!=='COUNT')
     throw Error(t('Expected COUNT, SUM, AVG, MIN or MAX','Usa COUNT, SUM, AVG, MIN o MAX','请输入 COUNT、SUM、AVG、MIN 或 MAX')+' · '+source)
-  const fn=match[1].toUpperCase(),name=match[3]||fn.toLowerCase()
-  const at=match[2]==='*'?-1:column(columns,match[2],t)
+  const fn=match[1].toUpperCase() as ParsedAggregate['fn']
+  const arg=match[2]
+  const name=match[3]||fn.toLowerCase()
+  const at=arg==='*'?-1:column(columns,arg,t)
+  return {fn,arg,name,at}
+}
+
+export function aggregate(source:string,columns:Column[],t:Translate){
+  const {fn,name,at}=parseAggregate(source,columns,t)
   function apply(rows:Row[]):Value{
     if(at<0)return rows.length
     const values=rows.map(row=>row[at]).filter(v=>v!==null)
     if(fn==='COUNT')return values.length
     if(!values.length)return null
-    if(fn==='MIN')return values.reduce((a,b)=>a<b?a:b)
-    if(fn==='MAX')return values.reduce((a,b)=>a>b?a:b)
+    if(fn==='MIN')return values.reduce((a,b)=>compareValue(a,b)<0?a:b)
+    if(fn==='MAX')return values.reduce((a,b)=>compareValue(a,b)>0?a:b)
     let sum=0
     for(const v of values){
       if(typeof v!=='number'||!Number.isFinite(sum+=v))
@@ -223,6 +82,11 @@ export function inferSchema(n:Expression|undefined,depth=0):Column[]|null{
   if(!n||n.kind==='slot'||depth>40)return null
   const c=n.children||[]
   switch(n.kind){
+    case 'unit':return []
+    case 'fixpoint':{
+      const meta=renameRule(n.map.split(';')[0])
+      return meta?.names?.map(name=>({name,src:meta.src}))??null
+    }
     case 'relation':
       return list(n.cols).map(name=>({name,src:n.name||'?'}))
     case 'select':
@@ -307,9 +171,10 @@ export function inferSchema(n:Expression|undefined,depth=0):Column[]|null{
   }
 }
 
-// Bounded, local set algebra. These snapshots are transient lesson data and
-// never participate in a draft, shared edit, undo record or project export.
-export function evaluate(tree:Expression,text:string,t:Translate){
+// Bounded, local relational algebra (set or bag semantics). These snapshots are
+// transient lesson data and never participate in a draft, shared edit, undo record or project export.
+export function evaluate(tree:Expression,text:string,t:Translate,options?:EvaluateOptions){
+  const bag=options?.semantics==='bag'
   const limit=()=>Error(t('Use a smaller teaching dataset','Usa meno dati per la dimostrazione','请减少教学数据量'))
   if(text.length>500000)throw limit()
   let input:unknown
@@ -322,21 +187,27 @@ export function evaluate(tree:Expression,text:string,t:Translate){
   function charge(count:number){
     if((cost+=count)>800000)throw limit()
   }
-  function materialize(columns:Column[],rows:Row[]):Relation{
+  function materialize(columns:Column[],rows:Row[],dedup=!bag):Relation{
     if(columns.length>100)throw limit()
-    const seen=new Set<string>(),out:Row[]=[]
+    const seen=dedup?new Set<string>():null
+    const out:Row[]=[]
     charge(rows.length*(columns.length+1))
     for(const row of rows){
       const k=key(row)
       if((volume+=k.length)>4000000)throw limit()
-      if(seen.has(k))continue
-      seen.add(k)
+      if(seen){
+        if(seen.has(k))continue
+        seen.add(k)
+      }
       out.push(row)
       if(out.length>5000)throw limit()
     }
     return {columns,rows:out}
   }
+  const bindings=new Map<string,Relation>()
   function base(n:Expression){
+    const bound=bindings.get(n.name.toLowerCase())
+    if(bound)return bound
     const src=n.name.trim()
     const values=Object.hasOwn(data,src)?data[src]:null
     if(!src||!Array.isArray(values))throw Error(t('Supply an array of rows','Inserisci un elenco di righe','请提供行数组')+' · '+(src||'?'))
@@ -526,13 +397,18 @@ export function evaluate(tree:Expression,text:string,t:Translate){
         return materialize(indices.map(i=>a.columns[i]),a.rows.map(row=>indices.map(i=>row[i])))
       }
       const outCols:Column[]=[]
-      const evaluators:((row:Row)=>Value)[]=[]
+      const evaluators:((row:Row,index:number)=>Value)[]=[]
       const seenOut=new Set<string>()
       for(const item of items){
         if(item.computed){
           if(!item.alias||!aliasRe.test(item.alias))
             throw Error(t('Computed projection requires AS alias','La proiezione calcolata richiede AS alias','计算投影需要 AS 别名')+' · '+item.raw)
-          const fn=compileArithmetic(item.expr,a.columns,t)
+          let fn:(row:Row,index:number)=>Value
+          if(/\bOVER\s*\(/i.test(item.expr)){
+            charge(a.rows.length*Math.ceil(Math.log2(a.rows.length+2)))
+            const values=windowValues(item.expr,a.rows,find)
+            fn=(_,i)=>values[i]
+          }else fn=compileArithmetic(item.expr,a.columns,t)
           if(seenOut.has(item.alias))throw Error(t('Select distinct columns','Scegli colonne distinte','请选择不重复的列'))
           seenOut.add(item.alias)
           outCols.push({name:item.alias,src:''})
@@ -547,7 +423,7 @@ export function evaluate(tree:Expression,text:string,t:Translate){
           evaluators.push(row=>row[idx])
         }
       }
-      return materialize(outCols,a.rows.map(row=>evaluators.map(fn=>fn(row))))
+      return materialize(outCols,a.rows.map((row,i)=>evaluators.map(fn=>fn(row,i))))
     }
     if(n.kind==='rename'){
       const rule=renameRule(n.map)
@@ -561,19 +437,17 @@ export function evaluate(tree:Expression,text:string,t:Translate){
       const keys=specs.map(s=>({idx:find(s.col),dir:s.dir==='DESC'?-1:1}))
       const sorted=a.rows.slice().sort((r1,r2)=>{
         for(const {idx,dir} of keys){
-          const v1=r1[idx],v2=r2[idx]
-          if(v1===v2)continue
-          if(v1===null)return 1
-          if(v2===null)return -1
-          if(typeof v1==='number'&&typeof v2==='number')return (v1-v2)*dir
-          return String(v1).localeCompare(String(v2))*dir
+          const order=compareValue(r1[idx],r2[idx])
+          if(order)return order*dir
         }
         return 0
       })
       return materialize(a.columns,sorted)
     }
     if(n.kind==='distinct'){
-      return materialize(a.columns,a.rows)
+      const out=materialize(a.columns,a.rows,true)
+      const before=a.rows.length,after=out.rows.length
+      return {...out,distinct:{before,after,removed:before-after}}
     }
     if(n.kind==='group'){
       const by=list(n.groupBy).map(find),functions=list(n.aggs).map(s=>aggregate(s,a.columns,t))
@@ -611,24 +485,70 @@ export function evaluate(tree:Expression,text:string,t:Translate){
       if(!unique(shared))throw Error(t('Check divisor columns','Verifica le colonne del divisore','请检查除数的列'))
       const keep=a.columns.map((_,i)=>i).filter(i=>!shared.includes(i))
       const divisor=new Set(b.rows.map(key))
-      const groups=new Map<string,{values:Row,matches:number}>()
+      const groups=new Map<string,{values:Row,matched:Set<string>}>()
       for(const row of a.rows){
         const values=keep.map(i=>row[i]),k=key(values)
-        const g=groups.get(k)||{values,matches:0}
-        if(divisor.has(key(shared.map(i=>row[i]))))g.matches++
+        const g=groups.get(k)||{values,matched:new Set<string>()}
+        const sk=key(shared.map(i=>row[i]))
+        if(divisor.has(sk))g.matched.add(sk)
         groups.set(k,g)
       }
-      return materialize(keep.map(i=>a.columns[i]),[...groups.values()].filter(g=>g.matches===divisor.size).map(g=>g.values))
+      return materialize(keep.map(i=>a.columns[i]),[...groups.values()].filter(g=>g.matched.size===divisor.size).map(g=>g.values),true)
     }
     if(!['union','intersect','diff'].includes(n.kind)||a.columns.length!==b.columns.length)
       throw Error(t('Check operand schemas','Verifica gli schemi degli operandi','请检查两侧关系的列数'))
     a.columns.forEach((_,i)=>compatible(a,b,i,i,t))
     if(n.kind==='union')return materialize(a.columns,a.rows.concat(b.rows))
-    const right=new Set(b.rows.map(key))
-    return materialize(a.columns,a.rows.filter(row=>right.has(key(row))===(n.kind==='intersect')))
+    // Each right occurrence matches at most one left occurrence. In set mode
+    // both inputs are already distinct, so the same rule applies.
+    const counts=new Map<string,number>()
+    for(const row of b.rows){
+      const k=key(row)
+      counts.set(k,(counts.get(k)??0)+1)
+    }
+    return materialize(a.columns,a.rows.filter(row=>{
+      const k=key(row),remaining=counts.get(k)??0
+      if(remaining)counts.set(k,remaining-1)
+      return (remaining>0)===(n.kind==='intersect')
+    }))
   }
   function visit(n:Expression,depth:number):Relation{
     if(depth>70||++nodes>300)throw limit()
+    if(n.kind==='unit'){
+      const unit=materialize([], [[]])
+      results.set(n,unit)
+      return unit
+    }
+    if(n.kind==='fixpoint'){
+      const [header,mode]=n.map.split(';')
+      const meta=renameRule(header),union=n.children[0]
+      if(!meta?.names?.length||!unique(meta.names)||union?.kind!=='union'||!['ALL','SET'].includes(mode))throw Error('μ: name(columns);ALL/SET')
+      const id=meta.src.toLowerCase(),cols=meta.names.map(name=>({name,src:meta.src}))
+      if(bindings.has(id))throw Error('Nested recursion')
+      const output:Row[]=[],seen=new Set<string>()
+      let batch=visit(union.children[0],depth+1)
+      try{
+        for(let iteration=0;;iteration++){
+          if(iteration>=256||batch.columns.length!==cols.length)throw limit()
+          const delta=batch.rows.filter(row=>{
+            if(mode==='ALL')return true
+            const k=key(row)
+            if(seen.has(k))return false
+            seen.add(k);return true
+          })
+          if(!delta.length)break
+          if(output.length+delta.length>5000)throw limit()
+          output.push(...delta)
+          bindings.set(id,{columns:cols,rows:delta})
+          const start=nodes
+          batch=visit(union.children[1],depth+1)
+          nodes=start
+        }
+      }finally{bindings.delete(id)}
+      const answer=materialize(cols,output,mode==='SET'||!bag)
+      results.set(union,answer);results.set(n,answer)
+      return answer
+    }
     const children=n.children.map(c=>visit(c,depth+1))
     const relation=calculate(n,children)
     results.set(n,relation)
@@ -671,7 +591,7 @@ function matchColumnIndex(cols:Column[],target:string):number{
   if(byName.length===1)return byName[0]
   const ref=refParts(target)
   const fallback=cols.flatMap((c,i)=>(!ref.src||c.src===ref.src)&&c.name===ref.name?[i]:[])
-  return fallback.length?fallback[0]:-1
+  return fallback.length===1?fallback[0]:-1
 }
 
 export function traceColumnLineage(root:Expression,colName:string):ColumnLineage{
@@ -949,6 +869,20 @@ function applyCatalog(node:Expression,catalog?:Record<string,string[]>):Expressi
 export function suggestEquivalences(root:Expression,catalog?:Record<string,string[]>):EquivalenceSuggestion[]{
   if(!root||root.kind==='slot')return []
   const working=applyCatalog(root,catalog)
+  const usedIds=new Set<string>()
+  const collectIds=(node:Expression|undefined,d=0)=>{
+    if(!node||d>70)return
+    if(node.id)usedIds.add(node.id)
+    for(const ch of node.children||[])collectIds(ch,d+1)
+  }
+  collectIds(working)
+  const freshSplitId=(baseId:string)=>{
+    let k=1
+    let candidate=baseId+'_split_'+k
+    while(usedIds.has(candidate)){k++;candidate=baseId+'_split_'+k}
+    usedIds.add(candidate)
+    return candidate
+  }
   const out:EquivalenceSuggestion[]=[]
   let seq=0
   const mkId=(prefix:string)=>prefix+'_'+(++seq)
@@ -963,9 +897,10 @@ export function suggestEquivalences(root:Expression,catalog?:Record<string,strin
       if(parts&&parts.length>=2){
         const head=parts[0]
         const tail=parts.slice(1).join(' AND ')
+        const splitId=freshSplitId(n.id)
         const after=replaceAtPath(working,path,target=>{
           const inner:Expression={
-            id:target.id+'_split_'+(seq+1),kind:'select',name:'',cols:'',
+            id:splitId,kind:'select',name:'',cols:'',
             pred:tail,map:'',cond:'',groupBy:'',aggs:'',
             children:[target.children[0]]
           }
@@ -1140,4 +1075,34 @@ export function suggestEquivalences(root:Expression,catalog?:Record<string,strin
 
   visit(working,[],0)
   return out
+}
+
+// Monotone passes: split only to expose a pushdown, then combine.
+// Never commute operands or drop a DISTINCT on the basis of estimated keys.
+export function optimizeAlgebra(root:Expression,score?:(tree:Expression)=>number){
+  let current=root
+  const steps:EquivalenceRule[]=[]
+  const stack=[root]
+  for(let n=0;stack.length;n++){
+    if(n>=48)throw Error('Optimizer: ≤48 nodes')
+    stack.push(...stack.pop()!.children)
+  }
+  for(const phase of ['push','combine']){
+    while(steps.length<16){
+      const options=suggestEquivalences(current)
+      if(score)options.sort((a,b)=>score(a.after)-score(b.after))
+      let next=phase==='push'?options.find(s=>s.rule==='selection-pushdown'||s.rule==='projection-merge'||s.rule==='redundant-distinct'):
+        options.find(s=>s.rule==='selection-combine')
+      if(!next&&phase==='push'){
+        const split=options.find(s=>s.rule==='selection-split')
+        if(split&&suggestEquivalences(split.after).some(s=>s.rule==='selection-pushdown'))next=split
+      }
+      if(!next)break
+      if(score&&next.rule!=='selection-split'&&score(next.after)>score(current))break
+      current=next.after
+      steps.push(next.rule)
+    }
+  }
+  if(score&&score(current)>score(root))return {tree:root,steps:[]}
+  return {tree:current,steps}
 }

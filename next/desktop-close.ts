@@ -1,5 +1,6 @@
 import {getCurrentWindow} from '@tauri-apps/api/window'
 
+declare const __EXAM__:boolean
 type Disk={needsFlush:boolean,failed:boolean,flush:()=>Promise<void>}
 type Host=Window & {
   __TAURI_INTERNALS__?:{metadata?:{currentWindow?:{label:string}}}
@@ -12,11 +13,11 @@ type Host=Window & {
   }
 }
 
-// Register on the native main window only. Child frames and web installations
-// must never gain their own close handshakes or a second storage owner.
+// Each top-level native editor owns its own pending drafts and close guard.
 export async function protectDesktopClose(disk:Disk,warn:()=>string){
   const host=window as Host
-  if(window.top!==window||host.__TAURI_INTERNALS__?.metadata?.currentWindow?.label!=='main')return
+  const label=host.__TAURI_INTERNALS__?.metadata?.currentWindow?.label||''
+  if(window.top!==window||!(label==='main'||(/^editor-[0-9]+$/.test(label)&&!__EXAM__)))return
   const win=getCurrentWindow()
   let closing=false
   const unlisten=await win.onCloseRequested(async event=>{
@@ -45,6 +46,22 @@ export async function protectDesktopClose(disk:Disk,warn:()=>string){
       if(disk.needsFlush||disk.failed||room?.saveFailed||(!room?.active&&ws?.hasUnsaved())){
         alert(warn())
         return
+      }
+      if(!__EXAM__&&label==='main'&&(window as Window&{nkBackground?:boolean}).nkBackground){
+        await (window as unknown as {__TAURI_INTERNALS__:{invoke:(cmd:string,args:object)=>Promise<void>}}).__TAURI_INTERNALS__.invoke('device_hide',{lang:document.documentElement.lang.split('-')[0]})
+        return
+      }
+      if(!__EXAM__&&label==='main'){
+        const verify=(window as Window&{nkDeviceExit?:()=>Promise<boolean>}).nkDeviceExit
+        if(verify&&!await verify())return
+        if(disk.needsFlush||disk.failed||room?.saveFailed||(!room?.active&&ws?.hasUnsaved()))return
+      }
+      if(!room?.active){
+        const checkpoint=()=>{window.dispatchEvent(new Event('nkdb:confirmed-close'))}
+        // Serialize read/merge/write across WebViews sharing one profile.
+        if(navigator.locks)await navigator.locks.request('nkdb:undo-close',checkpoint)
+        else checkpoint()
+        if(disk.needsFlush||disk.failed||ws?.hasUnsaved())return
       }
       await win.destroy()
       destroyed=true

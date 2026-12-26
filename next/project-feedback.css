@@ -9,7 +9,7 @@
 .ws-versions section:has(>[data-diff])::after{top:16px;left:2px;width:7px;height:7px;border-radius:50%;background:var(--accent);transform-origin:center}
 .ws-versions section:has(>[data-diff]):is(:hover,:focus-within){background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ws-versions section:has(>[data-diff]):is(:hover,:focus-within)::after{scale:1.35}
-#nk-save-state[data-phase]::before{display:inline-block;margin-inline-end:5px;color:var(--accent)}
+#nk-save-state[data-phase]::before{content:'';display:inline-block;width:1em;margin-inline-end:5px;text-align:center;color:var(--accent)}
 #nk-save-state[data-phase=dirty]::before{content:'●'}
 #nk-save-state[data-phase=saving]::before{content:'◌'}
 #nk-save-state[data-phase=saved]::before{content:'✓'}
@@ -25,3 +25,18 @@ html[data-nk-details]:not([data-room-static]) #cloud-state[data-phase=download] 
 @keyframes nk-cloud-down{from{opacity:.3;translate:0 -4px}}
 @keyframes nk-history-in{from{opacity:.35;translate:0 4px}}
 @keyframes nk-track{from{scale:1 0}}
+
+.nk-history-filter{display:flex;flex-wrap:wrap;gap:8px;margin-block:8px}
+.nk-history-filter input{flex:1 1 152px;min-width:0}
+.nk-history-filter select{flex:0 1 auto;max-width:100%}
+.ws-versions section[data-history-row][hidden]{display:none}
+
+.nk-diagnostic-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.nk-diagnostic-tools :is(input,select),.nk-dependency-list input{min-width:0;max-width:100%;flex:1 1 124px}
+.nk-dependency-list,.nk-dependency-list section{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.nk-dependency-list .btn{white-space:normal;height:auto;justify-content:flex-start;text-align:start;overflow-wrap:anywhere}
+.nk-compatibility [data-diagnostic][hidden]{display:none}
+
+.nk-branch-review form,.nk-branch-review section,.nk-branch-review section label{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
+.nk-branch-review :is(select,label){max-width:100%;min-width:0}
+.nk-branch-review .ws-row{flex-wrap:wrap}

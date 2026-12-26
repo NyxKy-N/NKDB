@@ -6,7 +6,7 @@ import {checkSyncGraph} from './sync-graph'
 import {question} from './save-controls'
 import type {Project,Translate} from './projects'
 
-type Version={at:number,manual?:boolean,label?:string,recovery?:boolean,obj:{data:Record<string,unknown>,database?:string}}
+type Version={at:number,manual?:boolean,label?:string,recovery?:boolean,pinned?:boolean,milestone?:string,obj:{data:Record<string,unknown>,database?:string}}
 type Info=Required<Pick<Project,'folder'|'tags'|'description'|'star'|'pinned'>>
 type Pack={format:'deepDB/2',name:string,data:Record<string,unknown>,database:string,history:Version[],meta:Info}
 type Local=Project&{migration?:string}
@@ -27,11 +27,15 @@ const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b)
 const info=(p:Partial<Project>):Info=>({folder:p.folder||'',tags:p.tags||'',description:p.description||'',star:!!p.star,pinned:!!p.pinned})
 const union=(a:Version[],b:Version[])=>{
   const seen=new Set<string>()
-  return [...a,...b].filter(v=>{
+  const merged=[...a,...b].filter(v=>{
     const k=JSON.stringify([v.at,v.obj])
     if(seen.has(k))return false
     seen.add(k);return true
-  }).sort((x,y)=>y.at-x.at).slice(0,30)
+  }).sort((x,y)=>y.at-x.at)
+  const pinned=merged.filter(v=>v.pinned).slice(0,50)
+  const unpinned=merged.filter(v=>!v.pinned).slice(0,30)
+  const kept=new Set<Version>([...pinned,...unpinned])
+  return merged.filter(v=>kept.has(v))
 }
 function validate(raw:unknown):Pack{
   const p=raw as Pack
@@ -44,16 +48,21 @@ function validate(raw:unknown):Pack{
   }
   try{
     if(p?.format!=='deepDB/2'||typeof p.name!=='string'||!p.name.trim()||typeof p.database!=='string'||
-        !Array.isArray(p.history)||p.history.length>30||!p.meta||
+        !Array.isArray(p.history)||p.history.length>80||!p.meta||
         ['folder','tags','description'].some(k=>typeof p.meta[k as keyof Info]!=='string')||
         Object.keys(p.meta).some(k=>!Object.hasOwn(info({}),k))||
         typeof p.meta.star!=='boolean'||typeof p.meta.pinned!=='boolean')throw problem(422)
     WS.check(p);verify(p)
+    let pinnedCount=0,unpinnedCount=0
     for(const v of p.history){
       if(!Number.isFinite(v.at)||'outgoing' in v||'unconfirmed' in v||v.recovery||
-         v.label!==undefined&&typeof v.label!=='string'||v.manual!==undefined&&typeof v.manual!=='boolean')throw problem(422)
+         v.label!==undefined&&typeof v.label!=='string'||v.manual!==undefined&&typeof v.manual!=='boolean'||
+         v.pinned!==undefined&&typeof v.pinned!=='boolean'||
+         v.milestone!==undefined&&(typeof v.milestone!=='string'||v.milestone.length>120))throw problem(422)
+      if(v.pinned)pinnedCount++; else unpinnedCount++
       verify(v.obj)
     }
+    if(pinnedCount>50||unpinnedCount>30)throw problem(422)
   }catch{throw problem(422)}
   // Never spread untrusted keys into the local catalogue (id, deleted,
   // workspaceId and migration are exclusively controlled by this device).
@@ -163,8 +172,9 @@ export function createSpaceCloud(){
     const s=await session(sid),{b,entries,links,server}=s
     let refresh=false
     if(pending(sid))throw problem(409)
-    if(sid==='local'&&localStorage.getItem('deepdb:2:projects')===null)
-      localStorage.setItem('deepdb:2:projects',JSON.stringify(WS.list()))
+    const store=(window as Window&{nkDisk?:{storage?:Storage}}).nkDisk?.storage||localStorage
+    if(sid==='local'&&store.getItem('deepdb:2:projects')===null)
+      store.setItem('deepdb:2:projects',JSON.stringify(WS.list()))
     const valid=(p:Project)=>s.valid()&&!pending(sid)&&!bound(p.id)&&
       WS.list().some(row=>row.id===p.id&&owner(row)===sid&&row.updated===p.updated&&row.name===p.name&&!!row.deleted===!!p.deleted)
     const writable=mode!=='download'

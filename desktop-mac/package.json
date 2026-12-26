@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "prepare:web": "node build/prepare.mjs",
-    "icon": "electron build/make-icon.cjs",
+    "icon": "node build/make-icon.cjs",
     "icon:icns": "electron build/make-icns.cjs",
     "bundle:mac-cross": "node build/make-mac-bundle.cjs",
     "start": "node build/prepare.mjs && electron .",

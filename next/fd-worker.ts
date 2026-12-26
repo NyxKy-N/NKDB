@@ -1,4 +1,5 @@
 /** Exact subset analysis, 3NF Bernstein synthesis, and BCNF decomposition with Chase lossless-join & dependency-preservation verification. Never publish partial keys or a partial normal form. */
+declare const __EXAM__:boolean
 export type Rule={left:number,right:number}
 export type DecompStep={
  relation:string
@@ -51,13 +52,15 @@ function trailingBitIndex(bit:number){
  return 31-Math.clz32(bit)
 }
 
+const inWorker=typeof window==='undefined'&&typeof document==='undefined'&&typeof self!=='undefined'&&typeof postMessage==='function'
+
 function emitProgress(percent:number,onProgress?:(p:number)=>void){
  if(onProgress){onProgress(percent);return}
- if(typeof self!=='undefined'&&typeof postMessage==='function')postMessage({progress:percent})
+ if(inWorker)postMessage({progress:percent})
 }
 
 export function analyze(names:string[],text:string,atomic:boolean,seed:string,maxBudget=8_000_000,onProgress?:(p:number)=>void):AnalysisResult{
- if(names.length>16||text.length>4096)throw Error('budget')
+ if(names.length>18||text.length>4096)throw Error('budget')
  if(!names.length||new Set(names).size!==names.length||names.some(n=>!n||/[,→]|->/.test(n)))throw Error('invalid')
  const set=(s:string)=>s.split(',').reduce((m,x)=>{
   const part=x.trim()
@@ -329,7 +332,7 @@ export function analyze(names:string[],text:string,atomic:boolean,seed:string,ma
  const bcnfBase=buildDecompReport(bcnfFinal)
  const bcnf:BcnfReport={alreadyBcnf:bcnfSteps.length===0,steps:bcnfSteps,...bcnfBase}
 
- const chosen=set(seed)
+ const chosen=seed.trim()?set(seed):0
  return {
   normal:atomic?normal:'?',
   keys:keys.map(label),
@@ -346,7 +349,7 @@ export function analyze(names:string[],text:string,atomic:boolean,seed:string,ma
  }
 }
 
-if(typeof self!=='undefined'&&typeof postMessage==='function'){
+if((typeof __EXAM__==='undefined'||!__EXAM__)&&inWorker){
  self.onmessage=({data})=>{
   try{postMessage({result:analyze(data.names,data.text,data.atomic,data.seed)})}
   catch(e){postMessage({error:e instanceof Error?e.message:'invalid'})}

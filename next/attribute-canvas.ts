@@ -3,14 +3,15 @@ import {spritePass} from './node-pass'
 import {ViewportIndex} from './viewport-index'
 import {captionAnchor,textWidth} from './dimensions'
 type Mark={el:HTMLElement,x:number,y:number,w:number,h:number}
-type Caption={metrics?:{half:number,descent:number},underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string}
-type TextPaint=Pick<Caption,'font'|'underline'|'offset'|'ink'|'bg'|'h'>&{pad:number}
+type Caption={metrics?:{half:number,descent:number},underline:string,offset:number,x:number,y:number,w:number,h:number,text:string,font:string,ink:string,bg:string,pill?:boolean,border?:string}
+type TextPaint=Pick<Caption,'font'|'underline'|'offset'|'ink'|'bg'|'h'|'pill'|'border'>&{pad:number}
 function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
   const labels:Caption[]=[]
   for(const label of el.children){
     if(!(label instanceof HTMLElement))return []
     const badge=label.classList.contains('er-attr-card')
-    if(!badge&&!label.classList.contains('er-attr-name'))return []
+    const isAk=label.classList.contains('er-attr-ak')
+    if(!badge&&!isAk&&!label.classList.contains('er-attr-name'))return []
     const key=el.className+'|'+el.dataset.ownerKind+'|'+label.className
     let paint=styles.get(key)
     if(!paint){
@@ -22,13 +23,22 @@ function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
       const height=parseFloat(style.lineHeight)+2*vertical
       if(!Number.isFinite(pad+height)||!['none','underline'].includes(style.textDecorationLine))return []
       paint={font,pad,h:height,underline:style.textDecorationLine==='underline'?style.textDecorationStyle:'',
-        offset:parseFloat(style.textUnderlineOffset)||2,ink:style.color,bg:style.backgroundColor}
+        offset:parseFloat(style.textUnderlineOffset)||2,ink:style.color,bg:style.backgroundColor,
+        ...(isAk?{pill:true,border:style.borderColor}:{})}
       if(styles.size>=128)styles.clear()
       styles.set(key,paint)
     }
     const text=label.textContent||'',height=paint.h
     const width=textWidth(text,paint.font)+2*paint.pad
-    const anchor=captionAnchor(el.dataset.dir||'up',w,h,badge,height,border)
+    const dir=el.dataset.dir||'up'
+    if(isAk){
+      const side=dir==='left'||dir==='right'
+      const x=side?w/2-width/2:w+4
+      const y=side?-height-3:h/2-height/2
+      labels.push({...paint,text,x,y,w:width})
+      continue
+    }
+    const anchor=captionAnchor(dir,w,h,badge,height,border)
     const [dx,dy]=label.style.translate.split(/\s+/).map(parseFloat)
     const x=w/2+anchor.x+(dx||0)-(anchor.align==='end'?width:anchor.align==='middle'?width/2:0)
     const y=h/2+anchor.y+(dy||0)-height/2
@@ -36,12 +46,15 @@ function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
   }
   return labels
 }
-type Palette={line:string,bg:string,border:number}
+type Palette={line:string,bg:string,border:number,dashed?:boolean}
 const noCaptions:Caption[]=[]
 function paintField(c:CanvasRenderingContext2D,a:number,b:number,w:number,h:number,paint:Palette,labels:Caption[],inner:string){
   const d=paint.border/2
   c.beginPath();c.roundRect(a+d,b+d,w-2*d,h-2*d,h/2)
-  c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill();c.stroke()
+  c.fillStyle=paint.bg;c.strokeStyle=paint.line;c.lineWidth=paint.border;c.fill()
+  if(paint.dashed)c.setLineDash([3.5,2.5])
+  c.stroke()
+  if(paint.dashed)c.setLineDash([])
   if(inner){
     c.beginPath();c.roundRect(a+3,b+3,w-6,h-6,h/2-3)
     c.strokeStyle=inner
@@ -49,7 +62,13 @@ function paintField(c:CanvasRenderingContext2D,a:number,b:number,w:number,h:numb
   }
   for(const l of labels){
     if(c.font!==l.font)c.font=l.font
-    c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
+    if(l.pill){
+      c.beginPath();c.roundRect(a+l.x,b+l.y,l.w,l.h,4)
+      c.fillStyle=l.bg;c.fill()
+      if(l.border&&l.border!=='rgba(0, 0, 0, 0)'){c.strokeStyle=l.border;c.lineWidth=1;c.stroke()}
+    }else{
+      c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
+    }
     c.fillStyle=l.ink;c.fillText(l.text,a+l.x+l.w/2,b+l.y+l.h/2,l.w)
     if(l.underline){
       // The cache already follows text, theme, font and size changes.
@@ -90,7 +109,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   let tiles=new WeakMap<Caption[],ReturnType<typeof sprite>>()
   function release(){pass?.dispose();pass=undefined;tiles=new WeakMap()}
   const marks=new ViewportIndex<HTMLElement,Mark>()
-  const palette=new Map<string,{line:string,bg:string,border:number}>()
+  const palette=new Map<string,Palette>()
   const styles=new Map<string,TextPaint>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
   // Positions and hit sizes come from the same world rows used by the edge
@@ -145,12 +164,13 @@ export function attributes(host:HTMLElement,schedule:()=>void){
         let labels=cache.get(el)
         // Class, caption and editor mutations invalidate this entry. A pure
         // translation leaves relative caption geometry and eligibility intact.
-        if(!overview&&!labels&&(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','selected','dragging'].includes(k))||el.querySelector('[contenteditable=true]')))continue
+        if(!overview&&!labels&&(![...el.classList].every(k=>['er-attr-node','is-composite','is-key','is-key-white','is-partial','is-multi','is-derived','is-ak','selected','dragging'].includes(k))||el.querySelector('[contenteditable=true]')))continue
         const kind=el.className+el.dataset.ownerKind
         let paint=palette.get(kind)
         if(!paint){
           const style=getComputedStyle(el)
-          paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth)}
+          const dashed=el.classList.contains('is-derived')||el.classList.contains('is-partial')||style.borderTopStyle==='dashed'
+          paint={line:style.borderColor,bg:style.backgroundColor,border:parseFloat(style.borderWidth),...(dashed?{dashed:true}:{})}
           if(palette.size>=64)palette.clear()
           palette.set(kind,paint)
         }
@@ -162,7 +182,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
           if(!labels.length)continue
         }
         const inner=el.classList.contains('is-multi')&&h>8?
-          el.matches('.is-key,.is-partial')?(panel??=getComputedStyle(host).getPropertyValue('--panel').trim()||'#fff'):paint.line:''
+          el.matches('.is-key')?(panel??=getComputedStyle(host).getPropertyValue('--panel').trim()||'#fff'):paint.line:''
         if(batch){
           let tile=tiles.get(labels)
           if(!tile||tile.inner!==inner||tile.paint!==paint){

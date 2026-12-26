@@ -71,3 +71,15 @@ compare({data:{}}, {data:JSON.parse('{"__proto__":1}')}, {data:{other:true}})
 compare({data:{ra:[1]}}, {data:{ra:[2]}}, {data:{ra:[3]}})
 assert.throws(()=>createRecoveryMerge({kinds,check(){throw Error('refused')}}).mergeProject(base,local,remote),/refused/)
 console.log('PASS recovery merge',count,'differential cases, both fingerprint formats and validation hook')
+
+{
+ const rows=(...ids)=>({data:{translater:{tables:ids.map(id=>({id,name:id}))}}})
+ const base=rows('a','b','c'),local=rows('b','a','c'),remote=rows('a','x','c','b')
+ remote.data.translater.tables[0].name='new'
+ assert.throws(()=>modern.mergeProject(base,local,remote))
+ const merged=modern.mergeProject(base,local,remote,undefined,()=> 'left')
+ assert.deepEqual(merged.data.translater.tables.map(r=>r.name),['b','new','x','c'])
+ const keys=(...columns)=>({data:{translater:{columns}}})
+ assert.deepEqual(modern.mergeProject(keys('a','b'),keys('b','a'),keys('a','c'),undefined,()=> 'right').data.translater.columns,['a','c'])
+ console.log('PASS order conflict preserves concurrent additions, edits and composite column order')
+}

@@ -22,6 +22,8 @@ with sync_playwright() as pw:
         node.drag_to(page.locator('#diagram'),target_position=dict(x=105,y=150))
         assert before!=line.get_attribute('d'),(name,w,'drag')
         page.locator('#reset').click()
+        # Reset is a reversible GSAP tween. Check its actual endpoint.
+        page.wait_for_function("() => !resetting || resetting.progress()===1")
         assert before==line.get_attribute('d')
         node.press('ArrowRight')
         assert before!=line.get_attribute('d')

@@ -1,3 +1,4 @@
+import {scrollEdges} from './scroll-edges'
 import {allows,effect} from './surface-effect'
 import {flick,resisted,springOpen,springClose,depth} from './container-motion'
 import type {Translate} from './projects'
@@ -146,11 +147,13 @@ const cache:Record<string,HTMLElement>={}
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn--sm ' + (src.classList.contains('btn--primary') ? 'btn--primary' : '');
+      btn.dataset.quickOp=src.dataset.kind
       btn.textContent = src.textContent?.trim()||'';
       btn.addEventListener('click', function () { src.click(); });
       quick.appendChild(btn);
     });
     canvas.appendChild(quick);
+    scrollEdges(quick)
     panelState.get(body)!.handles.push(()=>{
       if(readPanels(body).left&&readPanels(body).right)quick.style.removeProperty('display')
       else quick.style.setProperty('display','none','important')

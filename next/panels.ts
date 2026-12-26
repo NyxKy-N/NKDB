@@ -142,10 +142,20 @@ function mountPanels(tree:HTMLElement,checks:HTMLElement,t:Translate){
 }
 import {Fragment} from 'vue'
 Object.assign(window,{nkPanels:mountPanels,nkEdges:mountEdges})
-type Collection=Item&{fields:{type:string}[]}
+type DocField={type:string,itemType?:string,children?:DocField[]}
+type Collection=Item&{fields:DocField[]}
+function countRefs(items:DocField[],depth=0):number{
+  if(depth>32)return 0
+  let n=0
+  for(const f of items){
+    if(f.type==='ref'||(f.type==='array'&&f.itemType==='ref'))n++
+    if((f.type==='object'||(f.type==='array'&&f.itemType==='object'))&&f.children?.length)n+=countRefs(f.children,depth+1)
+  }
+  return n
+}
 function collections(host:HTMLElement,items:Collection[],active:string,t:Translate){
   render(h(Fragment,null,items.length?items.map(c=>{
-    const refs=c.fields.filter(f=>f.type==='ref').length
+    const refs=countRefs(c.fields)
     return h('div',{key:c.id,class:['outline-item',c.id===active?'active':''],'data-act':'locate','data-id':c.id},[
       h('span',{class:'oi-name'},c.name),
       h('span',{class:'oi-meta'},c.fields.length+(refs?' · '+refs+' ref':'')),

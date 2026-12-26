@@ -51,9 +51,9 @@
           <svg class="edges" id="raEdges" :ref="el=>capture('raEdges',el)" width="4000" height="3000"></svg>
           <div class="nodes" id="raNodes" :ref="el=>capture('raNodes',el)"></div>
         </div>
-        <div class="ra-root-empty" id="raHint" :ref="el=>capture('raHint',el)"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span></div>
-        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out">−</button><span class="zval" id="raZoom" :ref="el=>capture('raZoom',el)">100%</span><button class="icon-btn" data-act="zoom-in">＋</button><button class="icon-btn" data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
-        <div class="canvas-legend">σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ ∩ − 集合运算 · γ 聚合</div>
+        <div class="ra-root-empty" id="raHint" :ref="el=>capture('raHint',el)"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span><button class="btn btn--sm" data-act="add-op" data-kind="relation" @pointerdown.stop>{{ t('＋ Relation','＋ Relazione','＋ 关系') }}</button></div>
+        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out" :aria-label="t('Zoom out','Riduci','缩小')">−</button><span class="zval" id="raZoom" :ref="el=>capture('raZoom',el)">100%</span><button class="icon-btn" data-act="zoom-in" :aria-label="t('Zoom in','Ingrandisci','放大')">＋</button><button class="icon-btn" data-act="zoom-fit" :aria-label="t('Fit diagram','Mostra tutto','适应画布')" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
+        <details class="qt-key" @pointerdown.stop @click.stop @keydown.esc="e=>{e.currentTarget.open=false;e.currentTarget.firstElementChild.focus()}"><summary :aria-label="t('Operators','Operatori','算子图例')">?</summary><div class="canvas-legend">σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接 · × 积 · ∪ ∩ − 集合运算 · γ 聚合</div></details>
       </div>
     </div>
     <aside class="tool-right">

@@ -15,7 +15,7 @@
 #intro{mix-blend-mode:normal}
 #export h2{font-size:6vw}
 @media(max-width:760px){
-.logo b{display:none}header{inset:2svh 3vw auto}.logo{font-size:17px}
+.logo .nk-brand-mark{display:none}header{inset:2svh 3vw auto}.logo{font-size:17px}
 #bridge h2{font-size:11vw;transform:translateY(-14svh)}
 #export h2,#edit h2{font-size:10vw}
 #edit h2{font-size:min(9vw,7svh)}

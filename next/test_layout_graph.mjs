@@ -30,4 +30,15 @@ for(let i=1;i<path.length;i++){
   assert.ok((p.x===q.x||p.y===q.y)&&!blocked(p,q))
 }
 assert.equal(detour(a,b,[box],()=>true),undefined)
+const clutter=Array.from({length:24},(_,i)=>({x:10*i,y:20+i,w:4,h:4}))
+const wall={x:180,y:0,w:60,h:240}
+const intersects=(p,q)=>Math.max(p.x,q.x)>=138&&Math.min(p.x,q.x)<=222&&Math.max(p.y,q.y)>=-132&&Math.min(p.y,q.y)<=132
+const around=detour(a,b,[...clutter,wall],intersects)
+assert.ok(around&&around.length>=4)
+assert.deepEqual(around,detour(a,b,[wall,...clutter.reverse()],intersects))
+for(let i=1;i<around.length;i++)assert.ok(!intersects(around[i-1],around[i]))
+const fixed={id:'pin',x:200,y:300}
+const job={model:{entities:[fixed,{id:'move',x:200,y:140}],relationships:[],locked:[fixed]},geo:{pin:{w:100,h:52},move:{w:100,h:52}},mode:'smart',selected:[],spacing:1}
+assert.deepEqual(plan(job,()=>{}),[{id:'move',x:200,y:100}])
+assert.deepEqual(fixed,{id:'pin',x:200,y:300})
 console.log('PASS layered layout, cycles, locks, selection and obstacle detours')

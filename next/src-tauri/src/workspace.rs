@@ -1,6 +1,12 @@
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::collections::HashMap;
+#[cfg(test)]
+use std::io::Write;
 use std::path::Path;
+#[cfg(test)]
+use std::path::{Component, PathBuf};
 use tauri::Manager;
 type Result<T> = std::result::Result<T, String>;
 
@@ -432,6 +438,373 @@ pub async fn workspace_commit(
     .await
     .map_err(|_| "save interrupted")?
 }
+
+#[cfg(test)]
+const MAX_PROJECT_FILES: usize = 256;
+#[cfg(test)]
+const MAX_PROJECT_FILE_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(test)]
+const MAX_PROJECT_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+#[cfg(test)]
+const MAX_PROJECT_WALK_DEPTH: usize = 4;
+
+#[cfg(test)]
+fn is_allowed_project_ext(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "json" | "sql" | "md"))
+}
+
+#[cfg(test)]
+fn is_windows_reserved_name(seg: &str) -> bool {
+    let stem = seg.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+#[cfg(test)]
+fn validate_project_rel_path(raw: &str) -> Result<PathBuf> {
+    if raw.is_empty()
+        || raw.len() > 240
+        || raw.contains('\0')
+        || raw.contains('\\')
+        || raw.starts_with('/')
+        || raw.contains(':')
+    {
+        return Err("invalid project file path".into());
+    }
+    let mut out = PathBuf::new();
+    let mut seg_count = 0usize;
+    for seg in raw.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.starts_with('.')
+            || seg.ends_with(' ')
+            || seg.ends_with('.')
+            || is_windows_reserved_name(seg)
+            || seg.chars().any(|c| c.is_control())
+        {
+            return Err("unsafe path segment".into());
+        }
+        seg_count += 1;
+        if seg_count > MAX_PROJECT_WALK_DEPTH + 1 {
+            return Err("path nesting too deep".into());
+        }
+        out.push(seg);
+    }
+    if out.is_absolute()
+        || out
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err("path must be relative".into());
+    }
+    if !is_allowed_project_ext(&out) {
+        return Err("disallowed file extension".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+fn ensure_no_symlink_ancestors(path: &Path) -> Result<()> {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        cur.push(comp);
+        if matches!(comp, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("symlinks are not allowed".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err("cannot inspect target path".into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn ensure_no_symlink_in_chain(root: &Path, rel: &Path) -> Result<()> {
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("symlinks are not allowed".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(_) => return Err("cannot inspect target path".into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn export_folder_to_disk(dir: &Path, files: &HashMap<String, String>) -> Result<usize> {
+    if dir.as_os_str().is_empty() {
+        return Err("target directory is required".into());
+    }
+    if files.len() > MAX_PROJECT_FILES {
+        return Err("too many project files".into());
+    }
+    ensure_no_symlink_ancestors(dir)?;
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err("symlinks are not allowed".into());
+        }
+        if !meta.is_dir() {
+            return Err("target path is not a directory".into());
+        }
+    } else {
+        std::fs::create_dir_all(dir).map_err(|_| "cannot create export directory")?;
+    }
+    let canonical_root =
+        std::fs::canonicalize(dir).map_err(|_| "cannot resolve export directory")?;
+
+    let mut total_bytes: usize = 0;
+    let mut validated: Vec<(PathBuf, &str)> = Vec::with_capacity(files.len());
+    for (rel_str, content) in files {
+        let rel = validate_project_rel_path(rel_str)?;
+        let len = content.len();
+        if len > MAX_PROJECT_FILE_BYTES {
+            return Err("project file exceeds size limit".into());
+        }
+        total_bytes = total_bytes
+            .checked_add(len)
+            .ok_or("project bundle exceeds size limit")?;
+        if total_bytes > MAX_PROJECT_TOTAL_BYTES {
+            return Err("project bundle exceeds size limit".into());
+        }
+        ensure_no_symlink_in_chain(&canonical_root, &rel)?;
+        validated.push((rel, content.as_str()));
+    }
+
+    for (rel, content) in &validated {
+        ensure_no_symlink_in_chain(&canonical_root, rel)?;
+        let target = canonical_root.join(rel);
+        let parent = target.parent().ok_or("invalid file parent")?;
+        let file_name = rel.file_name().ok_or("invalid file name")?;
+        std::fs::create_dir_all(parent).map_err(|_| "cannot create subdirectory")?;
+        let canonical_parent =
+            std::fs::canonicalize(parent).map_err(|_| "cannot resolve subdirectory")?;
+        if !canonical_parent.starts_with(&canonical_root) {
+            return Err("path escapes target directory".into());
+        }
+        let safe_target = canonical_parent.join(file_name);
+        if let Ok(meta) = std::fs::symlink_metadata(&safe_target) {
+            if meta.file_type().is_symlink() || meta.is_dir() {
+                return Err("cannot overwrite symlink or directory".into());
+            }
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&canonical_parent)
+            .map_err(|_| "cannot create temporary file")?;
+        tmp.write_all(content.as_bytes())
+            .map_err(|_| "cannot write file")?;
+        tmp.as_file()
+            .sync_all()
+            .map_err(|_| "cannot flush file")?;
+        if let Ok(meta) = std::fs::symlink_metadata(&safe_target) {
+            if meta.file_type().is_symlink() || meta.is_dir() {
+                return Err("cannot overwrite symlink or directory".into());
+            }
+        }
+        tmp.persist(&safe_target).map_err(|_| "cannot finalize file")?;
+    }
+    Ok(validated.len())
+}
+
+#[cfg(test)]
+fn walk_import_dir(
+    canonical_root: &Path,
+    current_dir: &Path,
+    rel_prefix: &str,
+    depth: usize,
+    total_bytes: &mut usize,
+    out: &mut HashMap<String, String>,
+) -> Result<()> {
+    use std::io::Read;
+    if depth > MAX_PROJECT_WALK_DEPTH {
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(current_dir).map_err(|_| "cannot read directory")?;
+    for entry in entries {
+        let entry = entry.map_err(|_| "cannot read directory entry")?;
+        let file_name = entry.file_name();
+        let Some(name_str) = file_name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| "cannot inspect file")?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let rel = if rel_prefix.is_empty() {
+            name_str.to_string()
+        } else {
+            format!("{rel_prefix}/{name_str}")
+        };
+        if meta.is_dir() {
+            walk_import_dir(canonical_root, &path, &rel, depth + 1, total_bytes, out)?;
+        } else if meta.is_file() {
+            if !is_allowed_project_ext(&path) {
+                continue;
+            }
+            if out.len() >= MAX_PROJECT_FILES {
+                return Err("too many project files".into());
+            }
+            let size = usize::try_from(meta.len()).map_err(|_| "file too large")?;
+            if size > MAX_PROJECT_FILE_BYTES {
+                return Err("project file exceeds size limit".into());
+            }
+            let canonical_file = std::fs::canonicalize(&path).map_err(|_| "cannot resolve file")?;
+            if !canonical_file.starts_with(canonical_root) {
+                return Err("file escapes project directory".into());
+            }
+            let file = std::fs::File::open(&canonical_file).map_err(|_| "cannot open file")?;
+            let mut buf = Vec::with_capacity(size.min(64 * 1024));
+            file.take((MAX_PROJECT_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut buf)
+                .map_err(|_| "cannot read file")?;
+            if buf.len() > MAX_PROJECT_FILE_BYTES {
+                return Err("project file exceeds size limit".into());
+            }
+            *total_bytes = total_bytes
+                .checked_add(buf.len())
+                .ok_or("project folder exceeds size limit")?;
+            if *total_bytes > MAX_PROJECT_TOTAL_BYTES {
+                return Err("project folder exceeds size limit".into());
+            }
+            let content =
+                String::from_utf8(buf).map_err(|_| "project file must be valid UTF-8")?;
+            out.insert(rel, content);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn import_folder_from_disk(dir: &Path) -> Result<HashMap<String, String>> {
+    if dir.as_os_str().is_empty() {
+        return Err("source directory is required".into());
+    }
+    ensure_no_symlink_ancestors(dir)?;
+    let meta = std::fs::symlink_metadata(dir).map_err(|_| "directory not found")?;
+    if meta.file_type().is_symlink() {
+        return Err("symlinks are not allowed".into());
+    }
+    if !meta.is_dir() {
+        return Err("source path is not a directory".into());
+    }
+    let canonical_root =
+        std::fs::canonicalize(dir).map_err(|_| "cannot resolve source directory")?;
+    let mut total_bytes: usize = 0;
+    let mut files = HashMap::new();
+    walk_import_dir(
+        &canonical_root,
+        &canonical_root,
+        "",
+        0,
+        &mut total_bytes,
+        &mut files,
+    )?;
+    Ok(files)
+}
+
+#[derive(Serialize)]
+struct IntegrityCounts {
+    records: i64,
+    drafts: i64,
+    histories: i64,
+    delta_bases: i64,
+    migrations: i64,
+    backup_tables: i64,
+}
+
+#[derive(Serialize)]
+struct IntegrityReport {
+    ok: bool,
+    integrity: Vec<String>,
+    schema_version: i64,
+    counts: IntegrityCounts,
+}
+
+fn verify_integrity_at(root: &Path) -> Result<String> {
+    let db = connect(root)?;
+    let mut stmt = db
+        .prepare("PRAGMA integrity_check")
+        .map_err(|_| "integrity check failed")?;
+    let integrity = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|_| "integrity check failed")?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|_| "integrity check failed")?;
+    let ok = integrity.len() == 1 && integrity[0] == "ok";
+    let schema_version = schema(&db)?;
+    let count_sql = |sql: &str| -> Result<i64> {
+        db.query_row(sql, [], |r| r.get::<_, i64>(0))
+            .map_err(|_| "count query failed".into())
+    };
+    let counts = IntegrityCounts {
+        records: count_sql("SELECT COUNT(*) FROM records")?,
+        drafts: count_sql("SELECT COUNT(*) FROM records WHERE key LIKE 'designerdb:v1:draft:%'")?,
+        histories: count_sql("SELECT COUNT(*) FROM records WHERE key LIKE 'file:%/history'")?,
+        delta_bases: count_sql("SELECT COUNT(*) FROM delta_base")?,
+        migrations: count_sql("SELECT COUNT(*) FROM migration")?,
+        backup_tables: count_sql(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'before_%'",
+        )?,
+    };
+    let report = IntegrityReport {
+        ok,
+        integrity,
+        schema_version,
+        counts,
+    };
+    serde_json::to_string(&report).map_err(|_| "cannot serialize integrity report".into())
+}
+
+#[tauri::command]
+pub async fn verify_workspace_integrity(app: tauri::AppHandle) -> Result<String> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "storage unavailable")?;
+    tauri::async_runtime::spawn_blocking(move || verify_integrity_at(&root))
+        .await
+        .map_err(|_| "integrity check interrupted")?
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,5 +1162,70 @@ mod tests {
             .unwrap();
         assert!(commit(&mut db, vec![entry("draft:er", 0, "bad")], false).is_err());
         assert!(load(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_folder_export_import_and_path_guards() {
+        let d = tempfile::tempdir().unwrap();
+        let mut files = HashMap::new();
+        files.insert("project.json".into(), r#"{"format":"deepDB/2","name":"Demo"}"#.into());
+        files.insert("er/model.json".into(), r#"{"entities":[]}"#.into());
+        files.insert("translater/tables.sql".into(), "CREATE TABLE t(id INT);".into());
+        files.insert("README.md".into(), "# Demo\n".into());
+
+        let count = export_folder_to_disk(d.path(), &files).unwrap();
+        assert_eq!(count, 4);
+        let imported = import_folder_from_disk(d.path()).unwrap();
+        assert_eq!(imported, files);
+
+        // Path traversal, absolute paths, and non-allowlisted extensions must be rejected
+        for bad_path in [
+            "../escape.json",
+            "er/../../escape.json",
+            "/abs/path.json",
+            "C:/windows.json",
+            "er\\back.json",
+            ".hidden.json",
+            "CON.json",
+            "nul.sql",
+            "LPT1.md",
+            "er/aux.json",
+            "model.json ",
+            "er /model.json",
+            "er./model.json",
+            "script.sh",
+            "payload.exe",
+            "notes.txt",
+        ] {
+            let mut bad = HashMap::new();
+            bad.insert(bad_path.into(), "{}".into());
+            assert!(
+                export_folder_to_disk(d.path(), &bad).is_err(),
+                "expected rejection for {bad_path}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_integrity_check_reports_counts() {
+        let d = tempfile::tempdir().unwrap();
+        let mut db = connect(d.path()).unwrap();
+        let draft = entry("draft:er", 0, r#"{"data":{"model":{}}}"#);
+        let history = Entry {
+            key: "file:local/history".into(),
+            revision: 0,
+            value: Some(r#"{"pool":[],"rows":[]}"#.into()),
+        };
+        commit(&mut db, vec![draft, history], false).unwrap();
+        drop(db);
+
+        let raw = verify_integrity_at(d.path()).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["schema_version"], 2);
+        assert_eq!(report["counts"]["records"], 2);
+        assert_eq!(report["counts"]["drafts"], 1);
+        assert_eq!(report["counts"]["histories"], 1);
+        assert!(report["counts"]["backup_tables"].as_i64().unwrap() >= 1);
     }
 }

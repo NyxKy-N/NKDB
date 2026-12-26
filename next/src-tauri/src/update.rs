@@ -60,7 +60,7 @@ pub fn desktop_open_update(app: tauri::AppHandle, version: String) -> Result<(),
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn open_in_browser(url: String) -> Result<(), ()> {
+pub(crate) fn open_in_browser(url: String) -> Result<(), ()> {
     #[cfg(windows)]
     let opener =
         std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or(())?).join("explorer.exe");
@@ -77,7 +77,7 @@ fn open_in_browser(url: String) -> Result<(), ()> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn open_in_browser(_: String) -> Result<(), ()> {
+pub(crate) fn open_in_browser(_: String) -> Result<(), ()> {
     Err(())
 }
 

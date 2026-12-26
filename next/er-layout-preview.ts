@@ -101,6 +101,15 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     const motion=window.nkMotion
     const style=getComputedStyle(dialog),accent=style.getPropertyValue('--accent')||style.color
     const ink=style.color
+    // Resolve endpoints once per proposal, not on every preview frame.
+    const byId=new Map(bounds.map(n=>[n.id,n]))
+    const links=model.relationships.flatMap(rel=>{
+      const a=byId.get(rel.id)!
+      return rel.participants.flatMap(field=>{
+        const b=byId.get(field.entityId)
+        return b?[[a,b] as const]:[]
+      })
+    })
     const tick=(progress:number)=>{
     const remaining=1-approach(progress)
     const scale=goal.scale+(origin.scale-goal.scale)*remaining
@@ -112,15 +121,11 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     }
     ctx.resetTransform();ctx.clearRect(0,0,940,500)
     ctx.translate(470,250);ctx.scale(scale,scale);ctx.translate(-camera.x,-camera.y)
-    const byId=new Map(bounds.map(n=>[n.id,n]))
     ctx.strokeStyle=ink;ctx.globalAlpha=.5;ctx.lineWidth=2/scale
     ctx.beginPath()
-    for(const rel of model.relationships){
-      const a=byId.get(rel.id)!
-      for(const field of rel.participants){
-        const b=byId.get(field.entityId)
-        if(b){ctx.moveTo(a.x+a.w/2,a.y+a.h/2);ctx.lineTo(b.x+b.w/2,b.y+b.h/2)}
-      }
+    for(const [a,b] of links){
+      ctx.moveTo(a.x+a.w/2,a.y+a.h/2)
+      ctx.lineTo(b.x+b.w/2,b.y+b.h/2)
     }
     ctx.stroke();ctx.globalAlpha=1
     for(let i=0;i<bounds.length;i++){

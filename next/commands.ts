@@ -23,7 +23,8 @@ type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg
   state:ERState,drawEdges:()=>void
   live:{toggle:()=>void,active:boolean},applySample?:(model:ERModel)=>void,resetLayout:()=>void
   sampleModel?:()=>ERModel,DDB:{sqlUnlocked:()=>boolean},io:IO
-  schemaTextOf?:(schema:Schema)=>string,schemaSqlOf?:(schema:Schema)=>string,fileBaseName:()=>string
+  schemaTextOf?:(schema:Schema)=>string,schemaSqlOf?:(schema:Schema,dialect?:string)=>string,fileBaseName:()=>string
+  getSqlDialect?:()=>string,setSqlDialect?:(dialect:string)=>void,sendToNoer?:Action
   addEntity:(options:{focusName:boolean})=>void,getEntity:(id:string)=>Entity|undefined
   getRel:(id:string)=>Relationship|undefined,getIsa:(id:string)=>Isa|undefined
   getNode:(kind:string,id:string)=>Item|undefined,startLink:(kind:string,item:Owner)=>void
@@ -87,13 +88,23 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
         });
         break;
       }
+      case 'schema-dialect': {
+        if (!DDB.sqlUnlocked()) break;
+        const val = btn instanceof HTMLSelectElement || btn instanceof HTMLInputElement ? btn.value : '';
+        if (val) services.setSqlDialect?.(val);
+        break;
+      }
       case 'export-sql': {
         if (!DDB.sqlUnlocked()) break;
-        const sql = state.schema && schemaSqlOf?.(state.schema);
+        const dialect = services.getSqlDialect?.();
+        const sql = state.schema && schemaSqlOf?.(state.schema, dialect);
         if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
         io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql',true);
         break;
       }
+      case 'send-noer':
+        services.sendToNoer?.();
+        break;
     }
   }
   switch(act){
@@ -115,6 +126,30 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if (!ent) break;
       if (state.linking === 'isa' && state.linkFrom && state.linkFrom.id === ent.id) { cancelLink(); ui.toast('已取消链接'); break; }
       startLink('isa', ent);
+      break;
+    }
+    case 'new-isa-group': {
+      const ent = getEntity(d.parentId || d.id);
+      if (!ent) break;
+      if (state.linking === 'isa-new' && state.linkFrom && state.linkFrom.id === ent.id) { cancelLink(); ui.toast('已取消链接'); break; }
+      startLink('isa-new', ent);
+      break;
+    }
+    case 'link-isa-child': {
+      const isa = getIsa(d.isaId);
+      const parent = isa?.parentId ? getEntity(isa.parentId) : undefined;
+      if (!isa || !parent) break;
+      const mode = 'isa-group:' + isa.id;
+      if (state.linking === mode && state.linkFrom && state.linkFrom.id === parent.id) { cancelLink(); ui.toast('已取消链接'); break; }
+      startLink(mode, parent);
+      break;
+    }
+    case 'toggle-identifying': {
+      const rel = getRel(d.relId || d.id);
+      if (!rel) break;
+      rel.identifying = !rel.identifying;
+      commitChange();
+      refresh();
       break;
     }
     case 'link-part': {
@@ -320,7 +355,9 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if(d.attrId){
         const field=findAttrModel(d.attrId)
         if(!field)break
-        Object.assign(field,range,{multi:range.max==='N'||Number(range.max)>1,nocard:false})
+        const multi=range.max==='N'||Number(range.max)>1
+        Object.assign(field,range,{multi,nocard:false})
+        if(multi||(d.owner==='rel'&&range.min===0))field.key=false
       }else{
         const part=getRel(d.relId)?.participants.find(p=>p.id===d.pid)
         if(!part)break
@@ -372,9 +409,9 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       if(v==='range')break
       delete a.max
       if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
-      else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; }
-      else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; }
-      else { a.nocard = false; a.multi = true; a.min = 0; }
+      else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; if (d.owner === 'rel') a.key = false; }
+      else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; a.key = false; }
+      else { a.nocard = false; a.multi = true; a.min = 0; a.key = false; }
       commitChange(); refresh();
       ui.toast(a.nocard ? WS.t('Set to required (1,1)','Impostato obbligatorio (1,1)','已设为普通必填 (1,1)') : (a.multi ? WS.t('Set to multivalued (' + a.min + ',N)','Impostato multivalore (' + a.min + ',N)','已设为多值属性 (' + a.min + ',N)') : WS.t('Set to optional (0,1)','Impostato facoltativo (0,1)','已设为可选单值 (0,1)')));
       break;
@@ -731,11 +768,17 @@ const nkCommands={er,noer,ra,translater}
 export type { nkCommands }
 Object.assign(window,{nkCommands})
 export {}
-type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_fk?:{group?:string},_ord?:number}
-type ChipTable={id:string,attrs:Chip[]}
+type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_fk?:{group?:string,tableId?:string,columnId?:string,table?:string,column?:string},_ord?:number}
+type ChipTable={
+  id:string,name?:string,attrs:Chip[],
+  _indexes?:{name?:string,columns:string[],include?:string[],directions?:string[]}[],
+  _uniqueGroups?:string[][],
+  foreignKeys?:{columns?:string[],columnIds?:string[],refTable?:string,refTableId?:string,refColumns?:string[],refColumnIds?:string[]}[],
+  dependencies?:{left:string[],right:string[]}[]
+}
 async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   tableById:(id:string)=>ChipTable|null,hideMenu:()=>void,ui:UI,orderAttrs:(t:ChipTable)=>void,
-  state:{checked:boolean},renderTables:()=>void,renderOut:()=>void,clear:()=>void
+  state:{checked:boolean,tables?:ChipTable[]},renderTables:()=>void,renderOut:()=>void,clear:()=>void
 }){
   if(!entry||!act)return
   const {a,t}=entry
@@ -761,7 +804,42 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
     c.hideMenu()
     if(!await prompt||current()!==field)return
     const owner=c.tableById(t.id)!
+    const removedName=field.name
     owner.attrs=owner.attrs.filter(x=>x.id!==a.id)
+    if(Array.isArray(owner._indexes)){
+      owner._indexes=owner._indexes
+        .filter(ix=>!Array.isArray(ix?.columns)||!ix.columns.includes(removedName))
+        .map(ix=>Array.isArray(ix?.include)?{...ix,include:ix.include.filter(col=>col!==removedName)}:ix)
+    }
+    if(Array.isArray(owner._uniqueGroups)){
+      owner._uniqueGroups=owner._uniqueGroups.filter(g=>!Array.isArray(g)||!g.includes(removedName))
+    }
+    if(Array.isArray(owner.foreignKeys)){
+      owner.foreignKeys=owner.foreignKeys.filter(fk=>
+        !fk?.columnIds?.includes(a.id)&&!fk?.columns?.includes(removedName)
+      )
+    }
+    if(Array.isArray(owner.dependencies)){
+      owner.dependencies=owner.dependencies.filter(fd=>
+        !fd?.left?.includes(removedName)&&!fd?.right?.includes(removedName)
+      )
+    }
+    for(const other of c.state.tables||[]){
+      for(const col of other.attrs||[]){
+        const ref=col._fk
+        if(!ref)continue
+        const hitTable=ref.tableId?ref.tableId===owner.id:(!!owner.name&&ref.table===owner.name)
+        const hitCol=ref.columnId?ref.columnId===a.id:ref.column===removedName
+        if(hitTable&&hitCol){col.fk=false;delete col._fk;col._fkGroup=''}
+      }
+      if(Array.isArray(other.foreignKeys)){
+        other.foreignKeys=other.foreignKeys.filter(fk=>{
+          const hitTable=fk.refTableId?fk.refTableId===owner.id:(!!owner.name&&fk.refTable===owner.name)
+          if(!hitTable)return true
+          return !fk.refColumnIds?.includes(a.id)&&!fk.refColumns?.includes(removedName)
+        })
+      }
+    }
   }else return
   const owner=c.tableById(t.id)
   if(!owner)return

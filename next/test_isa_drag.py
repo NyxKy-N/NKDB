@@ -8,7 +8,7 @@ with sync_playwright() as pw:
     p = browser.new_page(service_workers='block',viewport={'width':1600,'height':920})
     observe_edges(p)
     p.goto(os.environ['TEST_URL']+'#/about')
-    p.wait_for_selector('.info-page')
+    p.wait_for_selector('.release-list summary')
     p.evaluate("""()=>{
       const entities=[[350,100],[120,500],[650,500]].map(([x,y],i)=>({
         id:'n'+i,name:'Node '+i,x,y,attributes:[],fks:[]}))

@@ -1,19 +1,32 @@
 import {moveCursor,forgetCursor} from './peer-motion'
 import {sameSnapshot as same} from '../tools/collab/snapshot'
+import {CollabAuditLedger,requestHostImportApproval,type AuditTranslate,type CollabAuditJson,type HostImportDecision,type HostImportProposal,type RegionOwnership} from '../tools/collab/audit'
 import {peerColor,type App,type Workspace,type Binding,type Model,type Room,type Cursor,type Runtime} from './room-types'
 declare const window:Runtime, DDB:App, WS:Workspace
+type AuditedRoom = Room & {
+  auditSummary?:(t?:AuditTranslate)=>{markdown:string,json:CollabAuditJson}
+  claimRegion?:(tool:string,targetId:string,ttlMs?:number)=>{ok:boolean,owner:RegionOwnership}
+  releaseRegion?:(tool:string,targetId:string)=>boolean
+  regionOwner?:(tool:string,targetId:string)=>RegionOwnership|null
+  setImportApprover?:(fn:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null)=>void
+  requireHostImportApproval?:(enabled:boolean)=>void
+  requestImportApproval?:(proposal:HostImportProposal)=>Promise<HostImportDecision>
+}
 export function createRoom(){
   const tools:Record<string,string> = { er: 'designER', translater: 'translatER', noer: 'noER', ra: 'designQT' };
   const editors = new Map<string,Binding>(),
     personal = new Map<string,unknown>(),
     buffers = new Map<string,Model|null>(),
     timers = new Map<string,number>();
-  let session:Room|null = null,
+  let session:AuditedRoom|null = null,
     guest = false,
     applying = false,
     source:Model|null = null,
     readSource:(()=>Model)|undefined,
-    entry:HTMLButtonElement|null = null;
+    entry:HTMLButtonElement|null = null,
+    entryObserver:MutationObserver|undefined,
+    hostImportGate = false,
+    importApprover:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null = null;
   const clone = structuredClone;
   function materializeSource(){
     if(readSource){
@@ -200,9 +213,13 @@ export function createRoom(){
     resetER?.();
     for (const id of pointers.keys()) pointer(id,null);
   }
+  let localRegionPeer:string|undefined
   function begin(s:Room, isGuest:boolean, er:()=>Model, clearER?:()=>void) {
     resetER=clearER;
-    session = s;
+    localRegionPeer=undefined
+    session = s as AuditedRoom;
+    if(importApprover)session.setImportApprover?.(importApprover);
+    if(hostImportGate)session.requireHostImportApproval?.(true);
     guest = isGuest;
     source = null;
     readSource = isGuest ? undefined : er;
@@ -215,6 +232,7 @@ export function createRoom(){
     for (const k of bars.keys()) refresh(k);
   }
   function end() {
+    localRegionPeer=undefined
     session = null;
     following = null;
     clearCursors();
@@ -277,10 +295,15 @@ export function createRoom(){
     let btn = bar.querySelector<HTMLButtonElement>('[data-act=live]')!;
     if (k === 'er') {
       entry = btn;
-      new MutationObserver(() => {
+      entryObserver?.disconnect();
+      entryObserver = new MutationObserver(() => {
         if (bars.size <= 1) return;
-        for (const key of bars.keys()) if (key !== 'er') refresh(key);
-      }).observe(entry, { childList: true, attributes: true, attributeFilter: ['title'] });
+        for (const [key, item] of bars.entries()) {
+          if (!item.btn.isConnected) { bars.delete(key); continue; }
+          if (key !== 'er') refresh(key);
+        }
+      });
+      entryObserver.observe(entry, { childList: true, attributes: true, attributeFilter: ['title'] });
       if (pending) {
         const previous = pending;
         pending = false;
@@ -364,6 +387,41 @@ export function createRoom(){
     },
     history: (k:string) => session?.history(k),
     lease: (id:string) => session?.lease(id) ?? true,
+    auditSummary(t:AuditTranslate = WS.t) {
+      if (session?.auditSummary) return session.auditSummary(t);
+      const empty = new CollabAuditLedger();
+      return { markdown: empty.formatAuditMarkdown(t), json: empty.exportAuditJson() };
+    },
+    claimRegion(tool:string, targetId:string, ttlMs?:number):{ok:boolean,owner:RegionOwnership|null} {
+      if (session?.claimRegion){
+        const result=session.claimRegion(tool,targetId,ttlMs)
+        if(result.ok)localRegionPeer=result.owner.ownerPeerId
+        return result
+      }
+      return { ok: true, owner: null };
+    },
+    releaseRegion(tool:string, targetId:string):boolean {
+      return session?.releaseRegion?.(tool, targetId) ?? false;
+    },
+    regionStatus(tool:string,targetId:string){
+      const owner=session?.regionOwner?.(tool,targetId)
+      return owner&&owner.expiresAt>Date.now()?{mine:owner.ownerPeerId===localRegionPeer,name:owner.ownerName}:null
+    },
+    regionOwner(tool:string, targetId:string):RegionOwnership|null {
+      return session?.regionOwner?.(tool, targetId) ?? null;
+    },
+    setImportApprover(fn:((proposal:HostImportProposal)=>boolean|Promise<boolean>)|null) {
+      importApprover = fn;
+      session?.setImportApprover?.(fn);
+    },
+    requireHostImportApproval(enabled:boolean) {
+      hostImportGate = !!enabled;
+      session?.requireHostImportApproval?.(hostImportGate);
+    },
+    requestImportApproval(proposal:HostImportProposal):Promise<HostImportDecision> {
+      if (session?.requestImportApproval) return session.requestImportApproval(proposal);
+      return requestHostImportApproval(proposal, importApprover);
+    },
     yieldDrag(id:string) {
       for (const a of editors.values()) a.cancelDrag?.(id);
     },

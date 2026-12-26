@@ -45,6 +45,27 @@ with sync_playwright() as pw:
     page.locator('#noerTabInsp .ty').last.select_option('object')
     page.locator('#noerTabInsp [data-act=add-child]').first.click()
     assert page.locator('#noerTabInsp .attr-children input.nm').count()==1
+    # At readable zoom, small documents intentionally keep text in the DOM.
+    page.locator('#noerCanvas').click(position={'x':40,'y':60})
+    assert page.locator('#noerNodes .noer-card').first.is_visible()
+    assert page.locator('#noerCanvas .nk-card-sheet').is_hidden()
+    # Exercise the actual dense overview threshold, retaining pixel assertions.
+    go('er')
+    page.evaluate('''()=>{
+      const draft=structuredClone(WS.get('noer'))
+      const base=draft.model.collections[0]
+      draft.model.collections=Array.from({length:81},(_,i)=>({...base,id:'collection'+i,
+        name:'Orders'+i,x:300*(i%9),y:260*Math.floor(i/9),
+        fields:[{id:'field'+i,name:'id',type:'string',children:[]}]}))
+      draft.view={x:20,y:20,s:.35}
+      DDB.draft.save('noer',draft)
+      dispatchEvent(new Event('nkdb:flush'))
+    }''')
+    page.wait_for_function("WS.get('noer').model.collections.length===81")
+    page.reload()
+    page.wait_for_selector('#erCanvas')
+    go('noer')
+    page.wait_for_function("document.querySelectorAll('#noerNodes > [data-col]').length===81")
     raster('noer')
     go('ra')
     page.locator('[data-kind=relation]').first.click()

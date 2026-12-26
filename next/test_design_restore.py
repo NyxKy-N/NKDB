@@ -3,6 +3,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='chrome')
     page=browser.new_page(service_workers='block')
+    page.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     page.set_default_timeout(7000)
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
@@ -21,7 +22,7 @@ with sync_playwright() as pw:
     page.locator('dialog.nk-confirm button[value=ok]').click()
     page.wait_for_function('()=>WS.get("er").model.entities[0].x===10',timeout=4000)
     assert page.evaluate('WS.get("er").model.entities[0].y')==90
-    page.locator('.ws-cards .ws-fold summary').first.click()
+    page.locator('.ws-cards .nk-manage > summary').first.click()
     page.locator('[data-do^="dictionary:"]').first.click()
     sheet=page.locator('dialog[open]').last
     sheet.get_by_text('Domain',exact=True).click()

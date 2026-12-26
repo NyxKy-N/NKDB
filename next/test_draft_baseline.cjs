@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const vm = require('node:vm')
 const {join} = require('node:path')
 const {buildSync} = require('esbuild')
-const code = buildSync({entryPoints:[join(__dirname,'workspace-controller.ts')],write:false,bundle:true,format:'iife'}).outputFiles[0].text
+const code = buildSync({entryPoints:[join(__dirname,'workspace-controller.ts')],define:{__EXAM__:'false',__NEXT__:'true'},write:false,bundle:true,format:'iife'}).outputFiles[0].text
 const key = k=>'designerdb:v1:draft:'+k
 const model = name=>({model:{name}})
 const legacy = name=>JSON.stringify({data:model(name)})

@@ -39,10 +39,10 @@
       </div>
       <div class="canvas-tools">
         <div class="zoom-chip">
-          <button data-act="zoom-out" title="缩小">−</button>
+          <button data-act="zoom-out" :aria-label="t('Zoom out','Riduci','缩小')" title="缩小">−</button>
           <span class="zval" id="noerZoom" :ref="el=>capture('noerZoom',el)">100%</span>
-          <button data-act="zoom-in" title="放大">＋</button>
-          <button data-act="zoom-fit" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
+          <button data-act="zoom-in" :aria-label="t('Zoom in','Ingrandisci','放大')" title="放大">＋</button>
+          <button data-act="zoom-fit" :aria-label="t('Fit diagram','Mostra tutto','适应画布')" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button>
         </div>
       </div>
       <div class="canvas-legend">

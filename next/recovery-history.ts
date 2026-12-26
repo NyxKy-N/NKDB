@@ -2,6 +2,51 @@ import {confirmRemoval} from './removal'
 import {boundedBody} from './response-body'
 import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
+import {exportReviewSnapshot,verifyAndImportReviewComments} from './review-snapshot'
+
+declare const __EXAM__:boolean|undefined
+
+import {retainVersions,MAX_PINNED_MILESTONES,MAX_TOTAL_VERSIONS,MAX_UNPINNED_VERSIONS} from './history-policy'
+export {retainVersions,MAX_PINNED_MILESTONES,MAX_TOTAL_VERSIONS,MAX_UNPINNED_VERSIONS}
+export interface VersionRecord {
+  revisionId?:string
+  at?:number
+  author?:string
+  label?:string
+  manual?:boolean
+  recovery?:boolean
+  pinned?:boolean
+  milestone?:string
+  unconfirmed?:boolean
+  outgoing?:{id:string,uid:string}
+  obj?:Snapshot
+}
+
+export function togglePinVersion<T extends VersionRecord>(
+  history:T[],
+  index:number,
+  opts:{pinned?:boolean,milestone?:string}={}
+):T[]{
+  if(index<0||index>=history.length)return history.slice()
+  const next=history.map((item,i)=>{
+    if(i!==index)return item
+    const nextPinned=opts.pinned!==undefined?!!opts.pinned:!item.pinned
+    const tag=(opts.milestone!==undefined?opts.milestone:item.milestone||'').trim().slice(0,120)
+    const updated:T={...item}
+    if(nextPinned){
+      updated.pinned=true
+      if(tag)updated.milestone=tag
+      else delete updated.milestone
+    }else{
+      delete updated.pinned
+      if(opts.milestone!==undefined&&tag)updated.milestone=tag
+      else if(opts.milestone===undefined)delete updated.milestone
+    }
+    return updated
+  })
+  return retainVersions(next)
+}
+
 // Immutable version payloads share one conditional index per workspace.
 // The getter keeps every asynchronous boundary tied to the live connection.
 export interface HistoryBinding {
@@ -20,9 +65,9 @@ export interface HistoryBinding {
   historyRetry?:number
 }
 type Snapshot={format:string,name:string,data:Record<string,unknown>,history?:unknown}
-type Version={obj:Snapshot,at:number,label:string,manual?:boolean,recovery?:boolean}
+export type Version={revisionId?:string,obj:Snapshot,at:number,label:string,manual?:boolean,recovery?:boolean,pinned?:boolean,milestone?:string}
 type Pending=Version & {outgoing:{id:string,uid:string}}
-type Row={id:string,at:number,label:string,auto?:boolean,size?:number,removing?:boolean}
+type Row={id:string,at:number,label:string,auto?:boolean,size?:number,removing?:boolean,pinned?:boolean,milestone?:string}
 type Index={rows:Row[],tag:string|null}
 type Env={
   WS:{
@@ -30,9 +75,11 @@ type Env={
     json:(key:string,fallback:boolean)=>unknown
     set:(key:string,value:boolean)=>void
     check:(data:Record<string,unknown>)=>unknown
-    file:(key:string)=>Promise<{uid?:string}|null|undefined>
+    file:(key:string,value?:unknown)=>Promise<unknown>
     nextVersion:(uid:string)=>Promise<Pending|null|undefined>
     ackVersion:(id:string)=>Promise<unknown>
+    syncSnapshot?:()=>Promise<Snapshot>
+    replaceVersion?:(pid:string,obj:Snapshot,expected:Snapshot,valid:()=>boolean)=>Promise<unknown>
   }
   held:()=>boolean
   readonly binding:HistoryBinding|null|undefined
@@ -59,6 +106,156 @@ function normalizeTag(raw:string|null):string|null{
 }
 function statusOf(error:unknown) {
   return error && typeof error==='object' && 'status' in error && typeof error.status==='number' ? error.status : 0
+}
+
+export function mountMilestonesPanel(
+  body:HTMLElement,
+  history:Version[],
+  opts:{
+    t:(en:string,it:string,zh:string)=>string
+    persist?:(next:Version[],previous:Version,updated:Version)=>Promise<unknown>
+    onExportReview?:(version:Version)=>Promise<void>
+    onImportReview?:(file:File)=>Promise<string>
+  }
+){
+  const {t}=opts
+  const panel=document.createElement('details')
+  panel.className='ws-fold ws-milestones'
+  const summary=document.createElement('summary')
+  const status=document.createElement('p')
+  status.setAttribute('role','status')
+  const listEl=document.createElement('div')
+  listEl.style.cssText='display:grid;gap:6px;margin-top:6px'
+
+  let current=history.slice()
+  const isExam=typeof __EXAM__!=='undefined'&&__EXAM__
+
+  let busy=false
+  async function commit(idx:number,pinned:boolean,milestone:string){
+    if(busy)return false
+    busy=true
+    try{
+      if(!pinned&&current.filter(v=>!v.pinned).length>=MAX_UNPINNED_VERSIONS){
+        status.textContent=t('Free a regular history slot first','Libera prima uno spazio nella cronologia','请先腾出一个普通版本名额')
+        return false
+      }
+      const next=togglePinVersion(current,idx,{pinned,milestone})
+      if(opts.persist)await opts.persist(next,current[idx],next[idx])
+      current=next
+      history.splice(0,history.length,...current)
+      panel.dispatchEvent(new CustomEvent('nk:history-updated',{bubbles:true}))
+      return true
+    }catch{
+      status.textContent=t('History not updated. Reopen to retry.','Cronologia non aggiornata. Riapri e riprova.','历史未更新，请重新打开后重试。')
+      renderList()
+      return false
+    }finally{busy=false}
+  }
+  function renderList(){
+    const pinnedCount=current.filter(v=>v.pinned).length
+    summary.textContent=t('Pinned milestones','Milestone fissate','置顶里程碑')+` (${pinnedCount} / ${MAX_PINNED_MILESTONES})`
+    listEl.replaceChildren()
+    if(!panel.open)return
+    if(!current.length){
+      const empty=document.createElement('small')
+      empty.textContent=t('No saved versions yet.','Nessuna versione salvata.','暂无已保存版本。')
+      listEl.append(empty)
+      return
+    }
+    const ordered=current.map((v,idx)=>({v,idx})).sort((a,b)=>Number(!!b.v.pinned)-Number(!!a.v.pinned)||b.v.at-a.v.at)
+    for(const {v,idx} of ordered){
+      const row=document.createElement('section')
+      row.style.cssText='display:grid;gap:6px;padding:6px 8px;border:1px solid var(--border);border-radius:8px'
+      const head=document.createElement('div')
+      head.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between'
+      const title=document.createElement('b')
+      title.textContent=(v.pinned?'★ ':'')+v.label+(v.milestone?' · '+v.milestone:'')
+      const time=document.createElement('small')
+      time.textContent=new Date(v.at).toLocaleString()
+      head.append(title,time)
+
+      const controls=document.createElement('div')
+      controls.className='ws-row'
+      const tagInput=document.createElement('input')
+      tagInput.type='text'
+      tagInput.maxLength=120
+      tagInput.value=v.milestone||''
+      tagInput.placeholder=t('Milestone tag (e.g. v1.0)','Etichetta milestone (es. v1.0)','里程碑标签（如 v1.0）')
+      tagInput.setAttribute('aria-label',t('Milestone tag','Etichetta milestone','里程碑标签'))
+      const pinBtn=document.createElement('button')
+      pinBtn.type='button'
+      pinBtn.className='btn btn--sm'
+      pinBtn.textContent=v.pinned?t('Unpin milestone','Rimuovi blocco','取消置顶'):t('Pin milestone','Fissa milestone','置顶为里程碑')
+      pinBtn.onclick=async e=>{
+        e.stopPropagation()
+        if(!v.pinned&&current.filter(x=>x.pinned).length>=MAX_PINNED_MILESTONES){
+          status.textContent=t('Milestone limit reached','Limite milestone raggiunto','已达置顶里程碑上限')
+          return
+        }
+        if(!await commit(idx,!v.pinned,tagInput.value))return
+        status.textContent=!v.pinned?t('Milestone pinned','Milestone fissata','已置顶里程碑'):t('Milestone unpinned','Milestone rimossa','已取消置顶')
+        renderList()
+      }
+      tagInput.onchange=async e=>{
+        e.stopPropagation()
+        if(!v.pinned)return
+        if(!await commit(idx,true,tagInput.value))return
+        status.textContent=t('Milestone tag updated','Etichetta aggiornata','已更新里程碑标签')
+        renderList()
+      }
+      controls.append(tagInput,pinBtn)
+      if(!isExam&&opts.onExportReview){
+        const reviewBtn=document.createElement('button')
+        reviewBtn.type='button'
+        reviewBtn.className='btn btn--sm'
+        reviewBtn.textContent=t('Export review snapshot','Esporta snapshot revisione','导出评审快照')
+        reviewBtn.onclick=async e=>{
+          e.stopPropagation()
+          try{
+            await opts.onExportReview!(v)
+            status.textContent=t('Review snapshot exported','Snapshot di revisione esportato','已导出只读评审快照')
+          }catch{
+            status.textContent=t('Export failed','Esportazione non riuscita','导出失败')
+          }
+        }
+        controls.append(reviewBtn)
+      }
+      row.append(head,controls)
+      listEl.append(row)
+    }
+  }
+
+  panel.append(summary,status)
+  if(!isExam&&opts.onImportReview){
+    const bar=document.createElement('div')
+    bar.className='ws-row'
+    const fileInput=document.createElement('input')
+    fileInput.type='file'
+    fileInput.accept='.nkreview.json,.json'
+    fileInput.hidden=true
+    const importBtn=document.createElement('button')
+    importBtn.type='button'
+    importBtn.className='btn btn--sm'
+    importBtn.textContent=t('Import review comments','Importa commenti revisione','导入评审评论')
+    importBtn.onclick=e=>{e.stopPropagation();fileInput.click()}
+    fileInput.onchange=async()=>{
+      const file=fileInput.files?.[0]
+      fileInput.value=''
+      if(!file)return
+      try{
+        status.textContent=await opts.onImportReview!(file)
+      }catch{
+        status.textContent=t('Invalid or tampered review snapshot','Snapshot revisione non valido o manomesso','评审快照无效或已被篡改')
+      }
+    }
+    bar.append(importBtn,fileInput)
+    panel.append(bar)
+  }
+  panel.append(listEl)
+  panel.addEventListener("toggle",renderList)
+  renderList()
+  body.prepend(panel)
+  return panel
 }
 
 export function createHistory(env:Env) {
@@ -132,7 +329,9 @@ export function createHistory(env:Env) {
     }
     if(!strong(etag)||!Array.isArray(rows)||rows.length>100||rows.some(row=>
       typeof row?.id!=='string'||!/^nkdbv_[a-f0-9]{32}$/.test(row.id)||
-      !Number.isSafeInteger(row.at)||typeof row.label!=='string'||row.label.length>160))throw problem(422)
+      !Number.isSafeInteger(row.at)||typeof row.label!=='string'||row.label.length>160||
+      (row.pinned!==undefined&&typeof row.pinned!=='boolean')||
+      (row.milestone!==undefined&&(typeof row.milestone!=='string'||row.milestone.length>120))))throw problem(422)
     if(new Set(rows.map(r=>r.id)).size!==rows.length)throw problem(422)
     return {rows,tag:etag}
   }
@@ -169,8 +368,15 @@ export function createHistory(env:Env) {
       const {obj:previous}=await readVersion(job,id);
       if(JSON.stringify(previous)!==JSON.stringify(payload))throw problem(409);
     }
-    const row={id,label:String(v.label).slice(0,160),at:v.at,auto:v.manual===false&&!v.recovery,
-      size:bytes(JSON.stringify(payload)).length};
+    const row:Row={
+      id,
+      label:String(v.label).slice(0,160),
+      at:v.at,
+      auto:v.manual===false&&!v.recovery&&!v.pinned,
+      size:bytes(JSON.stringify(payload)).length,
+      ...(v.pinned?{pinned:true}:{}),
+      ...(v.milestone?{milestone:String(v.milestone).slice(0,120)}:{})
+    };
     for(let i=0;i<4;i++){
       if(index.rows.some(r=>r.id===id))return;
       if(index.rows.length>=100)throw problem(507);
@@ -195,8 +401,9 @@ export function createHistory(env:Env) {
         const v=await WS.nextVersion(job.uid);
         if(!v){if(job.scan)continue;break;}
         const key=job.private?privateSlot(WS.id):slot;
-        if((await WS.file(key))?.uid!==job.uid)throw problem(409)
-        if(job.history==='manual'&&(v.manual===false||v.recovery)){
+        const stored=await WS.file(key) as {uid?:string}|null|undefined;
+        if(stored?.uid!==job.uid)throw problem(409)
+        if(job.history==='manual'&&(v.manual===false||v.recovery)&&!v.pinned){
           job.historyError=t('Automatic snapshots paused','Versioni automatiche in pausa','自动版本已暂停同步')
           return
         }
@@ -254,6 +461,39 @@ export function createHistory(env:Env) {
     }
   }
   function remoteHistory(body:HTMLElement,history:Version[]){
+    // Always mount local pinned milestones + review snapshot controls in version history dialog
+    if(!body.querySelector('.ws-milestones')){
+      mountMilestonesPanel(body,history,{
+        t,
+        persist:async (next,previous,updated)=>{
+          const wsPin=(WS as unknown as {pinHistory?:(pid:string,updates:VersionRecord[])=>Promise<unknown>}).pinHistory
+          if(wsPin)await wsPin(WS.id,[{...updated,previous} as VersionRecord])
+          else await WS.file(WS.id+'/history',retainVersions(next))
+        },
+        onExportReview:async v=>{
+          const pkg=await exportReviewSnapshot(v.obj,{title:v.milestone?`${v.obj.name} · ${v.milestone}`:`${v.obj.name} · ${v.label}`})
+          const blob=new Blob([JSON.stringify(pkg,null,2)],{type:'application/json'})
+          const link=document.createElement('a')
+          link.href=URL.createObjectURL(blob)
+          link.download=(v.obj.name||'project').replace(/[^\w.-]+/g,'_')+'.nkreview.json'
+          link.click()
+          setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+        },
+        onImportReview:async file=>{
+          if(file.size>64*1024*1024)throw new Error('File too large')
+          if(!WS.syncSnapshot||!WS.replaceVersion)throw new Error('Unavailable')
+          const currentProject=await WS.syncSnapshot()
+          const text=await file.text()
+          const merged=await verifyAndImportReviewComments(currentProject.data,text)
+          await WS.replaceVersion(WS.id,{...currentProject,data:merged.data},currentProject,()=>body.isConnected)
+          return t(
+            `Imported review comments: +${merged.added} added, ${merged.updated} updated`,
+            `Commenti importati: +${merged.added} aggiunti, ${merged.updated} aggiornati`,
+            `已导入评审评论：新增 ${merged.added} 条，更新 ${merged.updated} 条`
+          )
+        }
+      })
+    }
     const job=env.binding;
     if(!job)return;
     const host=document.createElement('details'),head=document.createElement('summary');
@@ -263,7 +503,7 @@ export function createHistory(env:Env) {
     status.setAttribute('role','status');
     const select=document.createElement('select');
     select.setAttribute('aria-label',t('Local version','Versione locale','本地版本'));
-    history.forEach((v,i)=>select.add(new Option(v.label+' · '+new Date(v.at).toLocaleString(),String(i))));
+    history.forEach((v,i)=>select.add(new Option((v.pinned?'★ ':'')+v.label+(v.milestone?' ['+v.milestone+']':'')+' · '+new Date(v.at).toLocaleString(),String(i))));
     const action=(parent:HTMLElement,text:string,fn:()=>Promise<string|undefined>)=>{
       const btn=document.createElement('button');
       btn.className='btn';btn.type='button';btn.textContent=text;
@@ -289,13 +529,14 @@ export function createHistory(env:Env) {
       if(signature===lastList)return count;
       lastList=signature;
       rows.replaceChildren();
-      const auto=list.filter(r=>r.auto===true);
+      // Never include pinned milestones in automatic autosave cleanup
+      const auto=list.filter(r=>r.auto===true&&!r.pinned);
       if(auto.length)action(rows,t('Clear shared autosaves','Elimina salvataggi automatici condivisi','清理共享自动版本'),async()=>{
         await removeVersions(job,auto);return refresh();
       });
       for(const row of list){
         const line=document.createElement('section');
-        line.textContent=row.label+' · '+new Date(row.at).toLocaleString()+' ';
+        line.textContent=(row.pinned?'★ ':'')+row.label+(row.milestone?' ['+row.milestone+']':'')+' · '+new Date(row.at).toLocaleString()+' ';
         if(Number.isSafeInteger(row.size))line.append(' · '+((row.size??0)/1048576).toFixed(2)+' MiB');
         if(!row.removing)action(line,t('Restore as copy','Ripristina copia','恢复为副本'),async()=>{
           const {obj}=await readVersion(job,row.id);

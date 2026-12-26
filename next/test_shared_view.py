@@ -27,6 +27,10 @@ with sync_playwright() as pw:
     visit("home","#nk-landing")
     page.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     visit("projects","#sort")
+    # Explicitly finish first-use guidance before activating the underlying card.
+    if page.locator('.nk-workspace-tour').count():
+        page.keyboard.press('Escape')
+        page.locator('.nk-workspace-tour').wait_for(state='detached')
     page.evaluate("""() => {
         nkMotion.configure({mode:'full',speed:0.5,disabled:[]})
         const observer=new MutationObserver(()=>{

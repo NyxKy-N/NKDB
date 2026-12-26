@@ -4,6 +4,29 @@ html body :is(#erEdgeMenu,#erMenu,#cpkPop,.tr-chip-menu,.chip-menu,.node-menu)[d
 html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on{position:relative;isolation:isolate}
 html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on:before{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:var(--accent);border-radius:inherit;animation:nk-bound var(--nk-normal) var(--nk-ease)}
 @keyframes nk-bound{from{transform:translateX(var(--from,0));opacity:.3}to{opacity:0}}
+@media(min-width:701px) and (min-height:541px){
+  .tool-canvas{--nk-zoom-inset:24px;--nk-qt-inset:12px}
+  @media(max-width:1024px){.tool-canvas{--nk-zoom-inset:78px;--nk-qt-inset:78px}}
+  /* The canvas border sits 12px inside the positioning container. */
+  html body .tool-canvas .canvas-tools:has(.zoom-chip){bottom:var(--nk-zoom-inset)!important;left:24px!important}
+  /* In designQT the controls and long operator legend live inside the canvas. */
+  html body[data-route=ra] .tool-canvas .canvas-tools:has(.zoom-chip){bottom:var(--nk-qt-inset)!important;left:12px!important}
+  html body[data-route=ra] .tool-canvas .canvas-legend{
+    right:12px!important;bottom:var(--nk-qt-inset)!important;max-width:calc(100% - 260px)!important;
+    box-sizing:border-box;white-space:normal;overflow-wrap:anywhere
+  }
+  html body:is([data-route=er],[data-route=noer]) .tool-canvas>.canvas-legend{
+    right:24px!important;bottom:var(--nk-zoom-inset)!important;max-width:calc(100% - 264px);flex-wrap:wrap;row-gap:4px
+  }
+}
+@media(max-width:700px),(max-height:540px){
+  html body .tool-canvas .canvas-tools:has(.zoom-chip){left:max(24px,env(safe-area-inset-left))!important}
+}
+html body .canvas-tools .zoom-chip{padding:3px 4px;gap:2px;box-sizing:border-box}
+html body .canvas-tools .zoom-chip>button{display:grid;place-items:center;box-sizing:border-box;width:32px;height:32px;padding:0}
+@media(pointer:coarse){
+  html body .canvas-tools .zoom-chip>button{width:40px;height:40px}
+}
 html body .zoom-chip .zval{position:relative;padding-inline-end:0;box-sizing:content-box;min-width:57px}
 html body .zoom-chip .zval select{box-sizing:border-box!important;padding-inline-end:15px!important}
 html body .zoom-chip .zval:has(select)::after{content:'';position:absolute;right:5px;top:50%;width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none}
@@ -14,3 +37,44 @@ html body .zoom-chip .zval:has(select)::after{content:'';position:absolute;right
 .nk-digit{display:inline-block;animation:nk-roll var(--nk-normal) var(--nk-pop)}
 @keyframes nk-roll{from{translate:0 var(--dy,8px);opacity:.2}}
 html[data-nk-hover] .side-toggle:hover .side-glyph:before{translate:1px 0}
+/* Keep the zoom chip and the operator key in separate lanes. */
+.qt-key {display:contents}
+.qt-key>summary {display:none}
+@media(min-width:701px) and (min-height:541px){
+  .qt-key::details-content {content-visibility:visible;display:contents}
+}
+@media(max-height:540px),(max-width:700px){
+  html body[data-route=ra] .tool-canvas .qt-key {
+    display:block;position:absolute;right:12px;bottom:76px;z-index:8;
+  }
+  .qt-key>summary {display:grid;place-items:center;cursor:pointer;width:44px;height:44px;
+    background:var(--glass-chip);border:1px solid var(--glass-edge);border-radius:50%}
+  html body[data-route=ra] .tool-canvas .qt-key[open] .canvas-legend {
+    display:block!important;position:absolute!important;bottom:52px!important;right:0!important;
+    width:min(340px,78vw);max-width:none!important;max-height:30vh;overflow:auto;pointer-events:auto;
+    white-space:normal;line-height:1.55;background:var(--glass-menu);transform:none!important
+  }
+}
+html body[data-route]:not([data-route=home]) :is(.tool-bar,#nk-save,.tool-bar .btn,.tool-bar summary,#query,.ra-ops button,.m-quick button){
+  -webkit-backdrop-filter:none;backdrop-filter:none
+}
+html body[data-route] :is(#erHint,#raHint) button {display:block;pointer-events:auto;margin:8px auto 0}
+@media(pointer:coarse){
+  html body[data-route] :is(#erHint,#raHint) button {min-height:44px}
+}
+@media(max-height:540px) and (min-width:701px){
+  html[data-theme] body[data-route=ra] .tool #raHint{width:min(310px,calc(100% - 476px))!important;left:57%!important}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+  html body[data-route]:not([data-route=home]) :is(button,input,summary,.canvas-legend,.qt-key>summary){
+    -webkit-backdrop-filter:none!important;backdrop-filter:none!important
+  }
+  .qt-key>summary {background:Canvas;color:CanvasText}
+}
+#erWorld .nk-muted-node:not(:focus-within):not(:hover){opacity:.22}
+html[data-nk-motion]:not([data-room-static]) #erWorld .nk-muted-node{transition:opacity var(--nk-normal) var(--nk-ease)}
+#erWorld .nk-data-type{display:none}
+#erWorld[data-density=detail] .nk-data-type{display:inline}
+#erWorld[data-density=hidden] #erAttrNodes:not(:focus-within){visibility:hidden}
+#erWorld[data-density=overview] [data-attr-node]:not(:is(:focus-within,:hover,.selected)),
+#erWorld[data-density=keys] [data-attr-node]:not(:is(:focus-within,:hover,.selected,.is-key,.is-key-white,.is-ak)){opacity:.12}

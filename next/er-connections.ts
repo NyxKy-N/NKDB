@@ -5,14 +5,14 @@ import {ViewportIndex} from './viewport-index'
 type Point={x:number,y:number}
 type Shape=Point&{w:number,h:number,ntype?:string}
 type Geo=Record<string,Shape>
-import type {Entity,Relation,Field} from './er-types'
+import type {Entity,Relation,Field,SemanticConstraint} from './er-types'
 type Owner=Entity|Relation
 type Participant={id:string,entityId:string,min:number,max:number|string,role?:string,bendX?:number,bendY?:number,labelX?:number,labelY?:number}
 type Link={pa:Point,pb:Point,lbl:Point,ctrl:Point|null}
 type Key={p:Point,u:Point,pb?:Point,lbl?:Point,isExternal:boolean}
 type Primitive={setAttribute:(name:string,value:string)=>void,dataset:{[key:string]:string|undefined}}
 type Tag='line'|'path'|'circle'|'polygon'
-type Recording={createElementNS:(namespace:string,tag:Tag)=>Primitive,appendChild:(item:Primitive)=>void,labels:(Point&{text:string,total?:boolean,role?:string,isa?:boolean})[]}
+type Recording={createElementNS:(namespace:string,tag:Tag)=>Primitive,appendChild:(item:Primitive)=>void,labels:(Point&{text:string,total?:boolean,role?:string,isa?:boolean,constraint?:boolean})[]}
 type Stem={cls:string,parent:Shape,attr:Shape,line?:Primitive,p1:Point,p2:Point}
 type MakeLine=(x:number,y:number,u:number,v:number,cls:string)=>Primitive
 type Isa={id:string,parentId:string|null,childIds:string[]}
@@ -22,12 +22,12 @@ type IsaPath={id:string,d:string,filled:boolean}
 import type {RouteSegment,ScenePath} from './edges'
 import type {KeyHit} from './hits'
 type Hooks<Entry extends {fk:unknown}>={
-  state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[]},selected:Selection}
+  state:{model:{entities:Entity[],relationships:Relation[],isas:Isa[],constraints?:SemanticConstraint[]},selected:Selection}
   edgesEl:SVGElement,overlayEl:HTMLElement,setScene?:(keys:KeyHit[],isas:IsaPath[])=>void,
-  board:{track:(el:HTMLElement,x:number,y:number)=>void,cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean}},
+  board:{track:(el:HTMLElement,x:number,y:number)=>void,cardViewport:(render:(bounds?:CardBounds)=>void)=>void,stemLayer:(rows:Record<string,Stem>|null,routes?:RouteSegment[],scene?:ScenePath[])=>void,paint:()=>void,config:{lines?:string,bridges?:boolean,crowFoot?:boolean}},
   connections?:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void
   raster?:{nativeStems:boolean,onFailure:(fn:()=>void)=>void,update:(stems:Record<string,Stem>,routes:RouteSegment[],scene:ScenePath[])=>void},
-  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Shape,b:Shape,c:Shape)=>Point,
+  computeGeo:()=>Geo,layoutAttrs:(geo:Geo)=>Geo,edgePoint:(a:Point,b:Point,c:Shape)=>Point,
   externalIdRelIds:(o:Entity)=>{relId:string,labels:string[]}[],
   keyNamesOf:(o:Owner)=>string[],fkEntries:(o:Entity)=>Entry[],
   fkIsIdentifying:(o:Entity,fk:Entry['fk'])=>boolean,fkLabel:(entry:Entry)=>string
@@ -156,6 +156,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
     const cards=cardinalities(overlayEl)
     board.cardViewport(cards.render)
     const isaLabels=new Map<string,HTMLButtonElement>()
+    const constraintLabels=new Map<string,HTMLDivElement>()
     function patchDrawing(layer:Element, next:DocumentFragment, start:ChildNode|null = layer.firstChild) {
       if (!layer.firstChild) { layer.append(next); return; }
       let current=start;
@@ -256,7 +257,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           descendants(a);
         });
       });
-      function routePath(d:string,role:'keychain'|'total'|'route',owner?:string){
+      function routePath(d:string,role:'keychain'|'total'|'route'|'constraint',owner?:string){
         if(scene){
           scene.push(owner?{d,role,from:owner}:{d,role,...participantIds})
           return
@@ -267,11 +268,79 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         path.setAttribute('fill','none')
         emit(path)
       }
+      function offsetPolyline(pts:Point[],offset:number):Point[]{
+        const out:Point[]=[]
+        const normals:Point[]=[]
+        for(let i=0;i<pts.length-1;i++){
+          const dx=pts[i+1].x-pts[i].x,dy=pts[i+1].y-pts[i].y,len=Math.hypot(dx,dy)||1
+          normals.push({x:-dy/len,y:dx/len})
+        }
+        for(let i=0;i<pts.length;i++){
+          if(i===0){
+            out.push({x:pts[0].x+normals[0].x*offset,y:pts[0].y+normals[0].y*offset})
+          }else if(i===pts.length-1){
+            const n=normals[normals.length-1]
+            out.push({x:pts[i].x+n.x*offset,y:pts[i].y+n.y*offset})
+          }else{
+            const n1=normals[i-1],n2=normals[i]
+            const denom=Math.max(.5,1+n1.x*n2.x+n1.y*n2.y)
+            const mx=(n1.x+n2.x)/denom,my=(n1.y+n2.y)/denom
+            const scale=Math.min(2,Math.hypot(mx,my)||1)/(Math.hypot(mx,my)||1)
+            out.push({x:pts[i].x+mx*scale*offset,y:pts[i].y+my*scale*offset})
+          }
+        }
+        return out
+      }
+      function polylineD(pts:Point[]){
+        return pts.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+      }
+      function offsetQuad(p0:Point,p1:Point,p2:Point,offset:number){
+        const l0=Math.hypot(p1.x-p0.x,p1.y-p0.y)||1
+        const l2=Math.hypot(p2.x-p1.x,p2.y-p1.y)||1
+        const n0={x:-(p1.y-p0.y)/l0,y:(p1.x-p0.x)/l0}
+        const n2={x:-(p2.y-p1.y)/l2,y:(p2.x-p1.x)/l2}
+        const denom=Math.max(.5,1+n0.x*n2.x+n0.y*n2.y)
+        const n1={x:(n0.x+n2.x)/denom,y:(n0.y+n2.y)/denom}
+        const q0={x:p0.x+n0.x*offset,y:p0.y+n0.y*offset}
+        const q1={x:p1.x+n1.x*offset,y:p1.y+n1.y*offset}
+        const q2={x:p2.x+n2.x*offset,y:p2.y+n2.y*offset}
+        return 'M'+q0.x.toFixed(1)+','+q0.y.toFixed(1)+' Q'+q1.x.toFixed(1)+','+q1.y.toFixed(1)+' '+q2.x.toFixed(1)+','+q2.y.toFixed(1)
+      }
       // Per-paint index shared by live routing and export. Expand by maximum extent
       // to retain crossings and boxes spanning a tile boundary.
       const crossings=board.config.bridges?new ViewportIndex<number,Point&{a:Point,b:Point}>():null;
       let bridgeId=0, reachX=0, reachY=0;
       const obstacles=board.config.lines==='avoid'||board.config.lines==='elbow'?new ViewportIndex<string,Shape&{id:string}>():null;
+      // Score a small set of alternatives against the actual earlier segments,
+      // including double participation. Never change a manually placed bend.
+      const occupied=obstacles?new ViewportIndex<number,Point&{a:Point,b:Point}>():null
+      let strokeNo=0,halfW=0,halfH=0
+      function remember(a:Point,b:Point){
+        if(!occupied)return
+        halfW=Math.max(halfW,Math.abs(a.x-b.x)/2)
+        halfH=Math.max(halfH,Math.abs(a.y-b.y)/2)
+        occupied.set(strokeNo++,{x:(a.x+b.x)/2,y:(a.y+b.y)/2,a,b})
+      }
+      function intersects(start:Point,end:Point){
+        if(!occupied||!strokeNo)return false
+        const dx=end.x-start.x,dy=end.y-start.y
+        let budget=96
+        for(const {a,b} of occupied.near(Math.min(start.x,end.x)-halfW,Math.min(start.y,end.y)-halfH,
+            Math.max(start.x,end.x)+halfW,Math.max(start.y,end.y)+halfH)){
+          if(--budget<0)break
+          const ex=b.x-a.x,ey=b.y-a.y,x=a.x-start.x,y=a.y-start.y,det=dx*ey-dy*ex
+          if(Math.abs(det)<.01){
+            if(Math.abs(x*dy-y*dx)>.01)continue
+            const axis=Math.abs(dx)>Math.abs(dy)?'x':'y'
+            if(Math.min(Math.max(a[axis],b[axis]),Math.max(start[axis],end[axis]))-
+               Math.max(Math.min(a[axis],b[axis]),Math.min(start[axis],end[axis]))>12)return true
+          }else{
+            const u=(x*ey-y*ex)/det,v=(x*dy-y*dx)/det
+            if(u>0&&u<1&&v>0&&v<1)return true
+          }
+        }
+        return false
+      }
       let marginX=0,marginY=0;
       if(obstacles)for(const [id,g] of Object.entries(geo)){
         obstacles.set(id,{...g,id});
@@ -302,12 +371,25 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           reachY=Math.max(reachY,Math.abs(dy)/2+1);
         }
         const pt=(s:number,o=0)=>(start.x+(dx*s-dy*o)/len)+','+(start.y+(dy*s+dx*o)/len);
-        let d='M'+pt(0),last=-16;
-        for(const h of hits.sort((a,b)=>a-b)){
-          if(h-last<15)continue;
-          d+=' L'+pt(h-6)+' Q'+pt(h,11)+' '+pt(h+6);last=h;
+        const sortedHits=hits.sort((a,b)=>a-b);
+        const shifts=total?[-2,2]:[0];
+        for(const shift of shifts){
+          let d='M'+pt(0,shift),last=-16;
+          for(const h of sortedHits){
+            if(h-last<15)continue;
+            d+=' L'+pt(h-6,shift)+' Q'+pt(h,shift+11)+' '+pt(h+6,shift);last=h;
+          }
+          routePath(d+' L'+pt(len,shift),total?'total':'route')
         }
-        routePath(d+' L'+pt(len),total?'total':'route')
+      }
+      function emitPolyline(pts:Point[],total:boolean){
+        if(occupied)for(let i=1;i<pts.length;i++)remember(pts[i-1],pts[i])
+        if(total&&!crossings&&pts.length>=2){
+          routePath(polylineD(offsetPolyline(pts,-2)),'total')
+          routePath(polylineD(offsetPolyline(pts,2)),'total')
+          return
+        }
+        for(let i=1;i<pts.length;i++)segment(pts[i-1],pts[i],total)
       }
       function drawRelationLink(pa:Point,pb:Point,double:boolean,curveOffset:number,participant:Participant,relId:string) {
         const dx = pb.x - pa.x, dy = pb.y - pa.y;
@@ -315,7 +397,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         const nx = -dy / len, ny = dx / len;
         if(participant.bendX||participant.bendY){
           const corner={x:(pa.x+pb.x)/2+(participant.bendX||0),y:(pa.y+pb.y)/2+(participant.bendY||0)};
-          segment(pa,corner,double);segment(corner,pb,double);
+          emitPolyline([pa,corner,pb],double);
           return {x:corner.x+12,y:corner.y-12,ctrl:null};
         }
         if(!curveOffset&&obstacles){
@@ -330,36 +412,69 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             }
             return false;
           };
+          const routeAround=()=>{
+            const local=obstacles.near(Math.min(pa.x,pb.x)-marginX-64,Math.min(pa.y,pb.y)-marginY-64,
+              Math.max(pa.x,pb.x)+marginX+64,Math.max(pa.y,pb.y)+marginY+64)
+            const entityId=participant.entityId
+            function* nearby(){
+              for(const g of local)if(g.id!==relId&&g.id!==entityId)yield g
+            }
+            const path=detour(pa,pb,nearby(),blocked)
+            if(!path||path.length<2)return
+            let mid=pa,longest=0
+            for(let i=1;i<path.length;i++){
+              const a=path[i-1],b=path[i],length=Math.abs(a.x-b.x)+Math.abs(a.y-b.y)
+              if(length>longest){longest=length;mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+            }
+            emitPolyline(path,double)
+            return {x:mid.x+8,y:mid.y-12,ctrl:null}
+          }
           if(board.config.lines==='elbow'){
             const x=(pa.x+pb.x)/2,start={x,y:pa.y},end={x,y:pb.y}
             if(blocked(pa,start)||blocked(start,end)||blocked(end,pb)){
-              const local=obstacles.near(Math.min(pa.x,pb.x)-marginX-64,Math.min(pa.y,pb.y)-marginY-64,
-                Math.max(pa.x,pb.x)+marginX+64,Math.max(pa.y,pb.y)+marginY+64)
-              const path=detour(pa,pb,local,blocked)
-              if(path&&path.length>1){
-                let mid=pa,longest=0
-                for(let i=1;i<path.length;i++){
-                  const a=path[i-1],b=path[i],length=Math.abs(a.x-b.x)+Math.abs(a.y-b.y)
-                  if(length>longest){longest=length;mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
-                  segment(a,b,double)
-                }
+              const result=routeAround()
+              if(result)return result
+            }
+            else if(intersects(pa,start)||intersects(start,end)||intersects(end,pb)){
+              const my=(pa.y+pb.y)/2,a={x:pa.x,y:my},b={x:pb.x,y:my}
+              if(!blocked(pa,a)&&!blocked(a,b)&&!blocked(b,pb)&&!intersects(pa,a)&&!intersects(a,b)&&!intersects(b,pb)){
+                emitPolyline([pa,a,b,pb],double)
+                return {x:x+8,y:my-12,ctrl:null}
+              }
+            }
+          }else if(blocked(pa,pb)){
+            // Prefer a short diagonal. For staggered obstacles a single
+            // midpoint cannot reach a clear lane near either endpoint.
+            for(const step of [24,48,80,128,192,288,384,496]){
+              if(step===128){
+                const result=routeAround()
+                if(result)return result
+              }
+              for(const sign of [1,-1]){
+                const mid={x:(pa.x+pb.x)/2+nx*step*sign,y:(pa.y+pb.y)/2+ny*step*sign}
+                if(blocked(pa,mid)||blocked(mid,pb))continue
+                emitPolyline([pa,mid,pb],double)
                 return {x:mid.x+8,y:mid.y-12,ctrl:null}
               }
             }
-          }else if(blocked(pa,pb))for(let i=1;i<=16;i++){
-            const mid={x:(pa.x+pb.x)/2+nx*Math.ceil(i/2)*62*(i%2?1:-1),y:(pa.y+pb.y)/2+ny*Math.ceil(i/2)*62*(i%2?1:-1)};
-            if(blocked(pa,mid)||blocked(mid,pb))continue;
-            segment(pa,mid,double);segment(mid,pb,double);
-            return {x:mid.x+8,y:mid.y-12,ctrl:null};
+          }else if(intersects(pa,pb)){
+            for(const step of [24,-24,48,-48,80,-80]){
+              if(Math.abs(step)>len*.45)continue
+              const mid={x:(pa.x+pb.x)/2+nx*step,y:(pa.y+pb.y)/2+ny*step}
+              if(blocked(pa,mid)||blocked(mid,pb)||intersects(pa,mid)||intersects(mid,pb))continue
+              emitPolyline([pa,mid,pb],double)
+              return {x:mid.x+8,y:mid.y-12,ctrl:null}
+            }
           }
         }
         if (!curveOffset && board.config.lines==='elbow') {
           const mx=(pa.x+pb.x)/2;
-          for(const [x,y,u,v] of [[pa.x,pa.y,mx,pa.y],[mx,pa.y,mx,pb.y],[mx,pb.y,pb.x,pb.y]])segment({x,y},{x:u,y:v},double);
+          emitPolyline([{x:pa.x,y:pa.y},{x:mx,y:pa.y},{x:mx,y:pb.y},{x:pb.x,y:pb.y}],double);
           return {x:mx+16,y:(pa.y+pb.y)/2-12,ctrl:null};
         }
         if(!curveOffset && board.config.lines==='curve')curveOffset=54;
         if (!curveOffset) {
+          remember(pa,pb)
           segment(pa,pb,double);
           const t = 0.58;
           const mx = pa.x + dx * t, my = pa.y + dy * t;
@@ -367,7 +482,12 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         }
         const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
         const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
-        routePath('M'+pa.x.toFixed(1)+','+pa.y.toFixed(1)+' Q'+cx.toFixed(1)+','+cy.toFixed(1)+' '+pb.x.toFixed(1)+','+pb.y.toFixed(1),double?'total':'route')
+        if(double){
+          routePath(offsetQuad(pa,{x:cx,y:cy},pb,-2),'total')
+          routePath(offsetQuad(pa,{x:cx,y:cy},pb,2),'total')
+        }else{
+          routePath('M'+pa.x.toFixed(1)+','+pa.y.toFixed(1)+' Q'+cx.toFixed(1)+','+cy.toFixed(1)+' '+pb.x.toFixed(1)+','+pb.y.toFixed(1),'route')
+        }
         const t = 0.5, mt = 0.5;
         const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
         const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
@@ -390,9 +510,32 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           const pa = edgePoint(a, b, a);
           const pb = edgePoint(b, a, b);
           participantIds={from:rel.id,to:p.entityId};participant=p
-          const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset,p,rel.id);
+          // Participation belongs to this role in Chen, but describes the
+          // opposite endpoint in a binary Crow's Foot relationship.
+          const other=rel.participants[0]===p?rel.participants[1]:rel.participants[0]
+          const length=Math.hypot(pa.x-pb.x,pa.y-pb.y)
+          const crow=board.config.crowFoot&&rel.participants.length===2&&other&&
+            !curveOffset&&!p.bendX&&!p.bendY&&length>38&&
+            (!board.config.lines||board.config.lines==='straight')&&
+            (String(other.max)==='1'||other.max==='N')&&(other.min===0||other.min===1)
+          const lbl = drawRelationLink(pa, pb, !crow&&p.min >= 1, curveOffset,p,rel.id);
+          if(crow){
+            const ux=(pa.x-pb.x)/length,uy=(pa.y-pb.y)/length
+            const pt=(d:number,s:number)=>({x:pb.x+ux*d-uy*s,y:pb.y+uy*d+ux*s})
+            const mark=(points:Point[])=>routePath(polylineD(points),'route')
+            mark(other.max==='N'?[pt(1,-6),pt(12,0),pt(1,6)]:[pt(9,-6),pt(9,6)])
+            if(other.min)mark([pt(18,-6),pt(18,6)])
+            else mark(Array.from({length:17},(_,j)=>pt(19+4*Math.cos(j*Math.PI/8),4*Math.sin(j*Math.PI/8))))
+          }
           participantIds=undefined;participant=undefined
           const x=lbl.x+(p.labelX||0),y=lbl.y+(p.labelY||0),text='('+p.min+','+p.max+')'
+          if(obstacles){
+            const w=Math.min(240,Math.max(44,(p.role?.length??0)*9+12))
+            const h=p.role?36:20
+            const id='label:'+rel.id+':'+p.id
+            obstacles.set(id,{id,x,y,w,h})
+            marginX=Math.max(marginX,w/2+13);marginY=Math.max(marginY,h/2+13)
+          }
           if(record)record.labels.push({x,y,text,total:p.min>=1,role:p.role})
           else mounted?.add(x,y,text,p.min>=1,rel.id,p.id,p.role)
           const stemKey = rel.id + ':' + p.entityId;
@@ -473,8 +616,9 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
         };
         const stems:Key[]=[];
         const usedAttrStems:Record<string,boolean> = Object.create(null);
-        (owner.attributes || []).forEach(function (a) {
-          if (a.key && attrStems[a.id]) {
+        const isWeakOwner=rootKind==='entity'&&'weak' in owner&&owner.weak
+        ;(owner.attributes || []).forEach(function (a) {
+          if ((a.key || (isWeakOwner && a.partial)) && attrStems[a.id]) {
             const st = attrStems[a.id];
             const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
             const d = Math.min(22, Math.max(12, u.len * 0.46), Math.max(8, u.len - 6));
@@ -486,7 +630,7 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
             usedAttrStems[a.id] = true;
           }
           fields(a.children || []).forEach(function (c) {
-            if (!c.key) return;
+            if (!c.key && !(isWeakOwner && c.partial)) return;
             const st = attrStems[c.id] || (!usedAttrStems[a.id] && attrStems[a.id]);
             if (!st) return;
             const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
@@ -736,9 +880,76 @@ export function createConnections<Entry extends {fk:unknown}>(hooks:Hooks<Entry>
           return move
         }
       },scene)
+      const usedConstraints=new Set<string>()
+      if(state.model.constraints?.length){
+        const tagMap:Record<string,string>={inclusion:'INCL',exclusion:'EXCL',equality:'EQ',xor:'XOR',total:'TOT',identifying:'ID'}
+        const isaById=new Map(state.model.isas.map(i=>[i.id,i]))
+        const targetAnchor=(tid:string):Shape|null=>{
+          const g=geo[tid]
+          if(g&&(g.w>0||g.h>0))return g
+          const isa=isaById.get(tid)
+          if(isa&&isa.parentId&&geo[isa.parentId]){
+            const pg=geo[isa.parentId]
+            const kids=isa.childIds.map(cid=>geo[cid]).filter(Boolean)
+            if(kids.length){
+              const cx=(pg.x+kids.reduce((s,k)=>s+k.x,0)/kids.length)/2
+              const cy=(pg.y+kids.reduce((s,k)=>s+k.y,0)/kids.length)/2
+              return {x:cx,y:cy,w:24,h:20,ntype:'isa'}
+            }
+            return pg
+          }
+          return g||null
+        }
+        for(const c of state.model.constraints){
+          const boxes=c.targets.map(targetAnchor).filter((b):b is Shape=>!!b)
+          if(!boxes.length)continue
+          const tag=tagMap[c.kind]||String(c.kind).toUpperCase()
+          let mid:Point
+          if(boxes.length===1){
+            const b=boxes[0]
+            mid={x:b.x,y:b.y-b.h/2-24}
+            const ep=edgePoint(b,mid,b)
+            routePath('M'+ep.x.toFixed(1)+','+ep.y.toFixed(1)+' L'+mid.x.toFixed(1)+','+(mid.y+10).toFixed(1),'constraint')
+          }else{
+            const ax=boxes.reduce((s,b)=>s+b.x,0)/boxes.length
+            const ay=boxes.reduce((s,b)=>s+b.y,0)/boxes.length
+            if(boxes.length===2){
+              const dx=boxes[1].x-boxes[0].x,dy=boxes[1].y-boxes[0].y,len=Math.hypot(dx,dy)||1
+              mid={x:ax+(-dy/len)*24,y:ay+(dx/len)*24}
+            }else{
+              mid={x:ax,y:ay}
+            }
+            for(const b of boxes){
+              const ep=edgePoint(b,mid,b)
+              routePath('M'+ep.x.toFixed(1)+','+ep.y.toFixed(1)+' L'+mid.x.toFixed(1)+','+mid.y.toFixed(1),'constraint')
+            }
+          }
+          if(record){
+            record.labels.push({x:mid.x,y:mid.y,text:tag,role:c.name||undefined,constraint:true})
+          }else{
+            usedConstraints.add(c.id)
+            let el=constraintLabels.get(c.id)
+            if(!el){
+              el=document.createElement('div')
+              el.className='er-constraint-pill'
+              el.dataset.constraintId=c.id
+              constraintLabels.set(c.id,el)
+            }
+            if(el.parentNode!==overlayEl)overlayEl.append(el)
+            if(el.textContent!==tag)el.textContent=tag
+            const tip=(c.name||tag)+(c.note?' — '+c.note:'')
+            if(el.title!==tip)el.title=tip
+            const lx=Math.round(mid.x),ly=Math.round(mid.y)
+            if(el.style.left!==lx+'px')el.style.left=lx+'px'
+            if(el.style.top!==ly+'px')el.style.top=ly+'px'
+            board.track(el,lx,ly)
+          }
+        }
+      }
       if(!(batch instanceof DocumentFragment))return
       if(!scene)patchDrawing(edgesEl,batch,cursor)
       for(const [id,el] of isaLabels)if(!used.has(id)){el.remove();isaLabels.delete(id)}
+      for(const [id,el] of constraintLabels)if(!usedConstraints.has(id)){el.remove();constraintLabels.delete(id)}
       mounted?.finish()
       // Index the complete frame once, including freshly reconciled cardinalities.
       // Painting before labels arrive invalidates the index on the next camera event.

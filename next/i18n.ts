@@ -326,26 +326,14 @@ function walk(root:Node) {
 }
 
 
-let switchTimer:number|undefined;
 function setLang(next:string) {
   if (next !== 'zh' && next !== 'en' && next !== 'it') return;
-  var reduce = document.documentElement.getAttribute('data-motion') === 'off';
-  try { if (!reduce) reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
-  if (!reduce) {
-    document.body.classList.add('lang-switching');
-    window.clearTimeout(switchTimer);
-  }
   lang = next;
   saveLang(lang);
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : (lang === 'it' ? 'it' : 'en');
   pending.clear();
   applying = true;
   try { walk(document.body); } finally { applying = false; }
-  if (!reduce) {
-    switchTimer = window.setTimeout(function () {
-      document.body.classList.remove('lang-switching');
-    }, 180);
-  }
   try { window.dispatchEvent(new CustomEvent('ddb:lang', { detail: { lang: lang } })); } catch (e) { }
 }
 

@@ -9,6 +9,7 @@ with sync_playwright() as pw:
     p.set_default_timeout(22000)
     errors=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.goto(base)
     p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert not p.evaluate("!!window.nkMotion")
@@ -67,7 +68,7 @@ with sync_playwright() as pw:
         }while(document.body.dataset.route!==(key==='about'?'changelog':key.split('/').pop()))
       }
     }""")
-    p.wait_for_timeout(650)
+    p.wait_for_function("nkMotion.count()===0&&!document.querySelector('.nk-motion-shell,.nk-highlight')",timeout=3000)
     assert p.evaluate("nkMotion.count()===0&&!document.querySelector('.nk-motion-shell,.nk-highlight')")
     p.goto(base+'#/tools/ra')
     p.locator('[data-kind=relation]').first.click()

@@ -9,7 +9,7 @@ with sync_playwright() as pw:
     errors=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
     p.goto(os.environ['TEST_URL']+'#/about')
-    p.wait_for_selector('.info-page')
+    p.wait_for_function("location.hash==='#/changelog' && typeof window.WS?.save==='function'")
     p.evaluate("""()=>{
       const entities=Array.from({length:3},(_,i)=>({id:'e'+i,type:'entity',weak:false,name:'Node'+i,
         x:350*i,y:160,attributes:[],fks:[]}))
@@ -40,6 +40,18 @@ with sync_playwright() as pw:
     assert camera()!=initial
     p.keyboard.press('Shift+V')
     assert camera()==initial,(camera(),initial)
+    p.keyboard.press('Alt+Shift+2')
+    assert camera()!=initial
+    p.keyboard.press('Alt+Shift+1')
+    assert camera()==initial
+    p.locator('[data-board=tools]').first.click()
+    p.locator('.board-toolbox .ct-tabs button').nth(2).click()
+    p.get_by_text('Present',exact=True).click()
+    p.locator('[data-end-presentation]').wait_for()
+    p.keyboard.press('Alt+Shift+2')
+    assert camera()!=initial
+    p.locator('[data-end-presentation]').click()
+    assert camera()==initial
     p.reload()
     p.wait_for_selector('#erNodes [data-node=e0]')
     panel()

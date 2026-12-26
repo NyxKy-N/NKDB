@@ -385,10 +385,8 @@ function liveShare(button:HTMLButtonElement,editor:HostEditor) {
           ))
         )
           return;
-        panel.remove();
-        room.stop();
-        active = null;
-        previous = null;
+        dismiss();
+        stop();
         start();
       });
     const hide = action('', () => {

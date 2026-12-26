@@ -119,6 +119,13 @@ def exercise(browser, port):
         assert page.locator('.er-entity').count() == 2
     assert view(host) == view(guest)
     assert view(host)['entities'][1]['fks'][0]['refAttrId'] == 'first'
+    assert host.evaluate("DDB.room.claimRegion('er','student',30000).ok")
+    guest.wait_for_function("DDB.room.regionStatus('er','student')?.mine===false")
+    assert not guest.evaluate("DDB.room.claimRegion('er','student',30000).ok")
+    assert host.evaluate("DDB.room.regionStatus('er','student').mine")
+    assert host.evaluate("DDB.room.releaseRegion('er','student')")
+    guest.wait_for_function("!DDB.room.regionStatus('er','student')")
+    print('PASS position reservation, competing claim and release',flush=True)
     assert guest.evaluate("WS.get('er').model.name") == 'PRIVATE'
     print('PASS cancellation, stale confirmation, disk failure, guest import, same link, snapshot and privacy', flush=True)
 

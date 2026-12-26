@@ -9,8 +9,9 @@ with sync_playwright() as pw:
     page.set_default_timeout(9000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
     page.goto(os.environ['TEST_URL'] + '#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-list summary')
     page.evaluate("""() => {
       const attributes=[{id:'a',name:'A',composite:true,children:[
         {id:'b',name:'B',composite:true,children:[{id:'c',name:'C'},{id:'d',name:'C'}]}]}]

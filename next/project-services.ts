@@ -1,14 +1,16 @@
+import {retainVersions,pendingVersion,MAX_UNPINNED_VERSIONS} from './history-policy'
 import {confirmAction} from './dialog-motion'
 import {draftData} from './draft-port'
+import {deleteDraftFromIdb,flushIdbDrafts,hydrateDraftsFromIdb,isIdbSentinel} from './idb-drafts'
 import {checkSyncGraph} from './sync-graph'
-type HistoryRow={at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
+type HistoryRow={revisionId?:string,at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,pinned?:boolean,milestone?:string,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
-type Project={name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
+type Project={branch?:{parent:string,revisionId:string},name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
 type Archive={name?:string,data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
   retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
-type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string,workspaceId?:string,temporary?:boolean},id:string)=>void,disk?:Disk,storage:Storage,id:string,original:(kind:string)=>string,kinds:string[],
+type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string,workspaceId?:string,temporary?:boolean},id:string)=>void,disk?:Disk,storage:Storage,rawStorage?:Storage,id:string,original:(kind:string)=>string,kinds:string[],
   list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 // Old readers can attach version-specific metadata to database wrappers.
 // The public API still exposes a base64 string, but a read-modify-write
@@ -40,18 +42,8 @@ function publicHistory(rows:HistoryRow[]){
   return Array.isArray(rows)?rows.map(({outgoing,unconfirmed,...entry})=>entry):rows
 }
 function retain(history:HistoryRow[]){
-  while(history.length>30){
-    let i=history.length-1
-    while(i>0&&(history[i].outgoing||history[i].unconfirmed||history[i].recovery||(history[i].manual??history[i].label!=='Auto')))i--
-    if(!i&&!history[0].unconfirmed&&!history[0].outgoing&&history[0].manual===false&&!history[0].recovery)return history.slice(1)
-    if(!i)i=history.length-1
-    while(i>0&&(history[i].outgoing||history[i].unconfirmed))i--
-    if(!i){
-      if(!history[0].manual&&!history[0].recovery&&!history[0].unconfirmed&&!history[0].outgoing)return history.slice(1)
-      throw Error('Pending history is full')
-    }
-    history.splice(i,1)
-  }
+  const next=retainVersions(history)
+  history.splice(0,history.length,...next)
   return history
 }
 function base64(bytes:Uint8Array){
@@ -59,7 +51,10 @@ function base64(bytes:Uint8Array){
   for(let i=0;i<bytes.length;i+=16000)parts.push(String.fromCharCode(...bytes.slice(i,i+16000)))
   return btoa(parts.join(''))
 }
-function services({key,author,meta,disk,storage,id,original,kinds,list,current,data,t}:Services){
+function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,list,current,data,t}:Services){
+  // Web runtime only: hydrate oversized IndexedDB drafts into the synchronous cache
+  // on boot using the RAW localStorage (never the draftPort proxy!).
+  const idbHydration=!disk?hydrateDraftsFromIdb(rawStorage??storage).catch(()=>0):Promise.resolve(0)
   let connection:Promise<IDBDatabase>|undefined
   function db(){
     if(!connection){
@@ -111,17 +106,67 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         if(automatic&&wait>0&&wait<=interval)return {result:wait}
       }
       row.at=Date.now()
+      row.revisionId=crypto.randomUUID?.()??[row.at,Math.random()].join('-')
       rows.unshift(row)
       if(retain(rows)[0]!==row)return {result:-1}
       return {write:true,result:0}
     })
   }
+  // Revision IDs survive reordering. Legacy archives must match exactly
+  // once, including the snapshot, before a destructive operation is allowed.
+  function locate(rows:HistoryRow[],expected:HistoryRow){
+    const hits=rows.filter(row=>expected.revisionId?row.revisionId===expected.revisionId:
+      !row.revisionId&&JSON.stringify(publicHistory([row])[0])===JSON.stringify(expected))
+    if(hits.length!==1)throw Error('History changed')
+    return hits[0]
+  }
+  function protectBranchBase(pid:string,row?:HistoryRow){
+    if(list().some(p=>p.branch?.parent===pid&&(!row||p.branch.revisionId===row.revisionId)))
+      throw Error(t('A branch still needs this milestone.','Un ramo richiede ancora questa milestone.','仍有分支依赖此里程碑。'))
+  }
+  function branchBase(pid:string,expected:HistoryRow){
+    return historyTx(pid,rows=>{
+      const row=locate(rows,expected)
+      if(!row.obj?.data||!!row.pinned!==!!expected.pinned||
+         JSON.stringify(row.obj)!==JSON.stringify(expected.obj))throw Error(t(
+           'Version changed. Review again.','Versione modificata. Ricontrolla.','版本已变化，请重新核对。'))
+      const write=!row.pinned||!row.revisionId
+      row.pinned=true
+      row.revisionId??=crypto.randomUUID?.()??[row.at,Math.random()].join('-')
+      if(write)retain(rows)
+      return {write,result:row.revisionId}
+    })
+  }
+  function pinHistory(pid:string,updates:(HistoryRow & {previous?:HistoryRow})[]){
+    return historyTx(pid,rows=>{
+      for(const u of updates){
+        const row=locate(rows,u.previous??u)
+        if(u.previous&&(!!u.previous.pinned!==!!row.pinned||u.previous.milestone!==row.milestone))throw Error('History changed')
+        if(u.pinned){
+          row.pinned=true
+          const tag=u.milestone?.trim().slice(0,120)
+          if(tag)row.milestone=tag
+          else delete row.milestone
+        }else{
+          protectBranchBase(pid,row)
+          if(row.pinned&&rows.filter(r=>!r.pinned).length>=MAX_UNPINNED_VERSIONS)throw Error('History is full')
+          delete row.pinned
+          delete row.milestone
+        }
+      }
+      retain(rows)
+      return {write:!!updates.length}
+    })
+  }
   function cleanLocal(pid:string,selected:HistoryRow[]){
-    const keys=new Set(selected.map(v=>JSON.stringify(v)))
     return historyTx(pid,rows=>{
       let count=0
-      for(let i=rows.length-1;i>=0;i--){
-        if(!rows[i].outgoing&&keys.delete(JSON.stringify(publicHistory([rows[i]])[0]))){rows.splice(i,1);count++}
+      for(const expected of selected){
+        const row=locate(rows,expected)
+        if(pendingVersion(row)||!!row.pinned!==!!expected.pinned||!!row.recovery!==!!expected.recovery)continue
+        protectBranchBase(pid,row)
+        rows.splice(rows.indexOf(row),1)
+        count++
       }
       return {write:!!count,result:count}
     })
@@ -138,7 +183,14 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       tx.onabort=()=>no(tx.error)
     })
     if(native&&write)await disk.flush([k])
-    return history&&!write?publicHistory(expandHistory(result as HistoryRow[])):result
+    if(!history||write)return result
+    const rows=expandHistory(result as HistoryRow[])
+    const visible=publicHistory(rows)
+    // Let local cleanup count pending rows without exporting device IDs.
+    if(Array.isArray(visible))visible.forEach((v,i)=>{
+      if(pendingVersion(rows[i]))Object.defineProperty(v,'unconfirmed',{value:true,enumerable:false})
+    })
+    return visible
   }
   async function snapshot(pid:string,includeHistory:boolean){
     const [bytes,history]=await Promise.all([file(pid+'/db'),includeHistory?file(pid+'/history'):undefined])
@@ -205,7 +257,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
             throw Object.assign(Error('Draft changed'),{status:412});
           // Never let an old editor's pagehide handler re-save its stale model.
           if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route||'')) hooks.replacing(true);
-          const rollback = {at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
+          const rollback = {revisionId:crypto.randomUUID?.()??[at,Math.random()].join("-"),at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:author(), obj:before};
           store.put(compactHistory(retain([rollback,...expandHistory(history.result || [])])),pid + '/history');
           if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
@@ -233,9 +285,14 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       const persist=()=>disk.flush([pid+'/db',pid+'/history'])
       try{await persist()}catch{await hooks.retryNative(persist,previousProject,obj)}
     }
+    if(!disk){
+      await flushIdbDrafts()
+      if(keys.some((k,i)=>storage.getItem(k)!==next[i]))throw Error('Draft changed during restore')
+    }
     if(pid===id)hooks.complete()
   }
   async function purge(pid:string){
+    protectBranchBase(pid)
     const expired=()=>list().some(p=>p.id===pid&&p.deleted&&p.deletedAt&&Date.now()-p.deletedAt>=30*86400000)
     if(pid===id||!expired())throw Error('Protected project')
     const d=disk?.db||await db()
@@ -265,7 +322,11 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         for(const path of files)tx.objectStore('files').delete(path)
         if(!disk)tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
         write(key+'projects',JSON.stringify(list().filter(p=>p.id!==pid)))
-        for(const kind of kinds)write(original(kind)+(pid==='local'?'':':'+pid),null)
+        for(const kind of kinds){
+          const draftKey=original(kind)+(pid==='local'?'':':'+pid)
+          write(draftKey,null)
+          if(!disk)void deleteDraftFromIdb(draftKey)
+        }
         write(key+'dav-active-'+pid,null)
       }catch(e){error=e;tx.abort()}
     })
@@ -280,6 +341,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
       })
     }
+    window.dispatchEvent(new CustomEvent('nkdb:purged',{detail:pid}))
   }
   type Draft={model?:unknown,tables?:unknown}
   function controller({leave,flush,uid,hasTabs,set,tabs,toast,stored,baseline}:{
@@ -305,6 +367,7 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       set('current', pid);
       if(hasTabs())set('tabs',[...new Set([...tabs().map(p=>p.id),pid])].slice(-12));
       if(disk)await disk.flush();
+      else await flushIdbDrafts();
       const u = new URL(location.href);
       u.searchParams.set('project', pid);
       u.hash = '/tools/' + route;
@@ -324,12 +387,14 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
       }
       if(obj.database)attachments.set(pid+'/db',Uint8Array.from(atob(obj.database),c=>c.charCodeAt(0)))
       if(Array.isArray(obj.history)){
-        if(obj.history.length>30)throw Error('Too many history entries')
+        let pinnedCount=0,unpinnedCount=0
+        for(const h of obj.history){if(h?.pinned)pinnedCount++; else unpinnedCount++}
+        if(obj.history.length>80||pinnedCount>50||unpinnedCount>30)throw Error('Too many history entries')
         attachments.set(pid+'/history',compactHistory(publicHistory(obj.history)))
       }
       // Do not publish a partial project or a migration ID before its files
       // have been staged. All native records share one SQLite transaction.
-      const publish=()=>{
+      const publish=async()=>{
         if(list().some(p=>p.id===pid))throw Error('Project ID already exists')
         const written:string[]=[]
         try{
@@ -338,6 +403,8 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
             storage.setItem(target,value)
             written.push(target)
           }
+          if(!disk)await flushIdbDrafts()
+          if(written.some(target=>storage.getItem(target)!==drafts.get(target)))throw Error('Project changed during import')
           meta({name:name.trim(),updated:at,...opts,...(migration?{migration}:{}),
             preview:obj.data?.er?.model?.entities?.slice(0,8).map(e=>e.name)},pid)
         }catch(error){
@@ -354,14 +421,14 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
           try{for(const [path,value] of attachments)store.add(value,path)}
           catch(error){tx.abort();no(error)}
         })
-        try{publish()}catch(error){
+        try{await publish()}catch(error){
           // All keys were newly inserted by the successful add-only transaction.
           const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
           for(const path of attachments.keys())store.delete(path)
           await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error)})
           throw error
         }
-      }else publish()
+      }else await publish()
       if(disk)await disk.flush([...attachments.keys()])
       if (route) await (firstOpen?navigate:open)(pid, route);
       return pid;
@@ -369,10 +436,16 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
     function conflict(k:string,value:Draft|null) {
       const raw = stored(k);
       if (baseline.has(k) && baseline.get(k) === raw) return false;
-      const currentData=draftData(raw,t)
-      if (!baseline.has(k)) { baseline.set(k,raw); return false; }
+      const staleIdb = !!isIdbSentinel(raw);
+      if (!baseline.has(k)) {
+        if (staleIdb) throw Error(t('Unreadable draft','Bozza illeggibile','草稿无法读取'));
+        draftData(raw,t);
+        baseline.set(k,raw);
+        return false;
+      }
+      const currentData=staleIdb?null:draftData(raw,t)
       const next = JSON.stringify(value);
-      if (next === JSON.stringify(currentData)) { baseline.set(k,raw); return false; }
+      if (!staleIdb && next === JSON.stringify(currentData)) { baseline.set(k,raw); return false; }
       // A stale tab that only changed its zoom must not replace a newer model.
       const base = JSON.parse(baseline.get(k)||"null")?.data ?? null;
       if (next === JSON.stringify(base) || (value?.model && k !== 'translater' &&
@@ -403,12 +476,15 @@ function services({key,author,meta,disk,storage,id,original,kinds,list,current,d
         'Another tab changed this draft. Your edits are in Projects under Recovered edits. Reload before continuing.',
         'Un’altra scheda ha modificato la bozza. Trovi le tue modifiche in Progetti, sotto Modifiche recuperate. Ricarica prima di continuare.',
         '其他标签页已修改草稿。本页编辑已在项目中另存为“恢复的编辑”，请刷新后继续。'),'warn');
+      // A tab-local pointer lets Projects compare the recovered tool only.
+      // No model, account or credential data is copied into session storage.
+      try{sessionStorage.setItem('nkdb:recovery-source:'+copy,JSON.stringify([id,k]))}catch{/* optional shortcut */}
       forks.set(k,{id:copy,content:next,raw:saved});
       return true;
     }
     return {open,create,conflict,canLeave,navigate}
   }
-  return {controller,purge,restore:replaceVersion,db,historyTx,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check}
+  return {controller,purge,restore:replaceVersion,db,historyTx,branchBase,pinHistory,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check,idbHydration,flushIdbDrafts}
 }
 export {services as nkProjectServices,type Archive,type Disk,type Project}
 export {}

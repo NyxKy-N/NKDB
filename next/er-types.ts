@@ -4,7 +4,8 @@ export type Field={id:string,name:string,labelDir?:string,type:string,key?:boole
 export type FK={id:string,refEntityId:string,refAttrId:string,relId:string,inPk:boolean|null}
 export type Owner=Point&{id:string,name:string,type:string,attributes:Field[]}
 export type Entity=Owner&{weak:boolean,candidateKeys?:{id:string,name:string,members:string[]}[],fks:FK[]}
-export type Relation=Owner&{participants:{id:string,entityId:string,labelX?:number,labelY?:number,min:number,max:string,role:string,bendX:number,bendY:number}[]}
+export type RelMapping='auto'|'fk-first'|'fk-second'|'merge'
+export type Relation=Owner&{identifying?:boolean,mapping?:RelMapping,onDelete?:string,onUpdate?:string,participants:{id:string,entityId:string,labelX?:number,labelY?:number,min:number,max:string,role:string,bendX:number,bendY:number}[]}
 export type IsaStrategy='parent-child'|'single-table'|'concrete-subtypes'
 export type ConstraintKind='inclusion'|'exclusion'|'equality'|'xor'|'total'|'identifying'
 export type SemanticConstraint={id:string,name:string,kind:ConstraintKind,targets:string[],note?:string,logical?:boolean}
@@ -26,7 +27,7 @@ export type Bind={t:string,f:string,id:string,owner:string,ownerId:string,attrId
 export type Refresh={keepView?:boolean,keepInspector?:boolean}
 export type Geometry=Record<string,Point&{w:number,h:number,ntype?:string}>
 export type Draft=Pick<State,'model'|'view'>
-type History={canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
+type History={resume?(key:string,normalize?:(model:unknown)=>unknown):void,canUndo():boolean,canRedo():boolean,undo():boolean,redo():boolean,push():void,reset():void}
 type Live={importTarget():{shared:boolean,current():boolean,apply(m:Model):Promise<boolean>},toggle:()=>void,lease:(id:string|string[])=>boolean,cursor:(p:Point&{selected:string,view:Point,editing:boolean})=>void,active:boolean,guest:boolean,undo?:History,join:()=>void,stop:()=>void,update:(force?:boolean)=>void,suffix:string}
 export type Translate=(en:string,it:string,zh:string)=>string
 export interface Runtime {

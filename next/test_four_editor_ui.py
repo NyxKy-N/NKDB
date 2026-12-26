@@ -1,0 +1,87 @@
+import os
+from playwright.sync_api import sync_playwright
+base=os.getenv('TEST_URL','http://localhost:4174/')
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(channel='chrome')
+    p=browser.new_page(service_workers='block',reduced_motion='reduce')
+    p.set_default_timeout(5500)
+    errors=[]
+    p.on('pageerror',lambda e: errors.append(str(e)))
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done');localStorage.setItem('designerdb:v1:lang','en')")
+    p.goto(base+'#/tools/projects')
+    p.wait_for_selector('#sort')
+    p.evaluate("""()=>WS.save('er',{model:{name:'Nested',entities:[{id:'a',name:'Person',x:200,y:200,fks:[],attributes:[
+      {id:'pk',name:'id',key:true,type:'INT'},
+      {id:'profile',name:'profile',composite:true,children:[
+        {id:'addresses',name:'addresses',multi:true,min:1,max:'5',composite:true,children:[
+          {id:'city',name:'city',type:'TEXT',nocard:true}]}]}]}],relationships:[],isas:[]}})""")
+    p.goto(base+'#/tools/er')
+    p.locator('#erAttrNodes [data-attr-id=profile]').first.click()
+    p.locator('[data-act=flatten-composite][data-attr-id=profile]').click()
+    p.get_by_text('Keep this repeated group',exact=False).first.wait_for()
+    assert p.evaluate("WS.get('er').model.entities[0].attributes[1].children[0].multi")
+    print('PASS designER blocked nested flatten')
+    p.wait_for_selector('#erCanvas')
+    p.evaluate("""()=>{DDB.setSqlUnlocked(true)
+      DDB.draft.save('translater',{model:null,dialect:'SQLite',tables:[{name:'T',id:'t',_columnOrder:true,
+      attrs:[{id:'n',name:'note',pk:false,fk:false,_type:'TEXT'},{id:'a',name:'a',pk:true,_pkOrder:1,fk:false,_type:'INT'},{id:'b',name:'b',pk:true,_pkOrder:0,fk:false,_type:'INT'}]}]})
+    }""")
+    p.goto(base+'#/tools/translater')
+    p.locator('.tr-view-toggle').click()
+    key=p.locator('select[aria-label="Primary key position · a"]')
+    assert key.input_value()=='1'
+    key.select_option('0')
+    p.wait_for_function("()=>DDB.draft.load('translater').tables[0].attrs[1]._pkOrder===0")
+    p.reload()
+    p.locator('.tr-view-toggle').click()
+    assert key.input_value()=='0'
+    assert p.evaluate("DDB.draft.load('translater').tables[0].attrs.map(a=>a.name)")==['note','a','b']
+    p.locator('.dd-file-sum').first.click()
+    p.get_by_text('SQLite · 4NF',exact=True).click()
+    p.get_by_text('Check SQL column and key order',exact=True).click()
+    p.locator('dialog pre[role=status]').get_by_text('Column, primary, unique and foreign key order match',exact=True).wait_for()
+    p.keyboard.press('Escape')
+    print('PASS key position, reload and SQL consistency check')
+    p.goto(base+'#/tools/noer')
+    p.wait_for_selector('#noerCanvas')
+    p.evaluate("""()=>{DDB.io.pickFile=async()=>({name:'Probe.json',text:'{"scores":[1,null,3],"mixed":[true,1]}'})}""")
+    p.locator('[data-act=infer-json]').first.evaluate('b=>b.click()')
+    p.get_by_text('Samples validated.',exact=False).first.wait_for()
+    p.get_by_role('button',name='Add',exact=True).click()
+    p.wait_for_function("()=>DDB.draft.load('noer')?.model.collections.some(c=>c.name==='Probe')")
+    p.reload()
+    p.wait_for_selector('#noerCanvas')
+    fields=p.evaluate("DDB.draft.load('noer').model.collections.find(c=>c.name==='Probe').fields")
+    assert fields[0]['itemNullable'] and fields[1]['itemTypes']==['boolean','integer']
+    p.locator('#noerNodes').get_by_text('Probe',exact=True).first.click()
+    p.locator('[data-act=validate-json]').first.click()
+    out=p.locator('[data-vj-out]')
+    out.get_by_text('Valid document',exact=False).wait_for()
+    sample=p.locator('[data-vj-input]')
+    sample.fill('{"scores":"invalid"}')
+    assert not out.inner_text()
+    p.locator('[data-vj-run]').click()
+    out.get_by_text('validation error',exact=False).wait_for()
+    sample.fill('{"scores":[1,null,3],"mixed":[true,1]}')
+    p.locator('[data-vj-run]').click()
+    out.get_by_text('Valid document',exact=False).wait_for()
+    p.locator('[data-vj-close]').click()
+    print('PASS JSON import, reload, sample generation, invalidation and revalidation')
+    p.evaluate("""()=>DDB.draft.save('ra',{model:{name:'Example',version:1,root:{id:'u',kind:'union',children:['R','S'].map(name=>({id:name,name,kind:'relation',cols:'x'}))}}})""")
+    p.goto(base+'#/tools/ra')
+    p.wait_for_selector('#raNodes [data-node=u]',state='attached')
+    def click(action):p.locator('[data-tour='+action+']').click()
+    click('start')
+    click('data')
+    p.locator('#qt-rows').fill('{"R":[{"x":1},{"x":1},{"x":1}],"S":[{"x":1},{"x":1}]}')
+    click('run')
+    click('semantics')
+    click('next')
+    click('next')
+    assert p.locator('.qt-result tbody tr').count()==5
+    assert '2 / 1 → 4' in p.locator('.qt-result').inner_text()
+    click('semantics')
+    assert p.locator('.qt-result tbody tr').count()==1
+    assert not errors,errors
+    browser.close()
+    print('PASS set/bag toggle and duplicate counts')

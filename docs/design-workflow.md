@@ -27,3 +27,11 @@
 ## 本地验证
 
 从仓库根执行 npm --prefix next run build 与 npm --prefix next run exam。静态服务指向 next/dist，将 TEST_URL 设为 http://localhost:4174/。运行 next/test_design_index.py、next/test_design_restore.py、next/test_er_identifiers.py、next/test_tr_reference.py，另用 Node 执行 next/test_schema_merge.mjs、next/test_er_extraction.mjs、next/test_noer_schema.mjs、next/test_algebra_text.mjs 与 next/test_tr_import.mjs。旧 test_serializers.py 仍需单独对照，不能用新测试替代。
+
+## NKDB 4.x 一致性检查补充
+
+- designER 的字段名推断用于缺少显式类型时。检查复合键和外键转换时，核对源 ID、列序及显式类型，不能只比字段名。
+- translatER 的 DDL 在本地解析。导入前核对限定名与复合外键规则。相同名称、不同限定作用域不自动合并。用户输入不作为数据库执行样例。
+- noER 字符串长度按 Unicode 码点计数。组合字符可能占多个码点。生成结果经同一验证器复核，超过预算或没有找到合法样例时保留原输入。
+- designQT 升序按 NULL、布尔、数值、字符串排序。字符串逐 Unicode 码点比较，不做区域排序或归一化。相同键保留原次序，排名按排序键判断并列。SQLite BINARY 对照使用合法 Unicode 文本，布尔与数字保持不同类型。
+- 在项目根目录运行 node next/test_quality.mjs 检查上述固定样例。浏览器回归见 next/test_ddl_merge_ui.py 和 next/test_version_pair.py。

@@ -106,7 +106,7 @@ function captureViewSnapshot(menu=false){
       }
     }
     // 4. Copy up to 8 visible card/section silhouettes for non-canvas pages
-    const cards=Array.from(view.querySelectorAll<HTMLElement>('.ws-cards>article,.noer-card,.ra-node,.tr-table,.about-card,.release-list>details,.ws-report>section,#paperBody')).slice(0,8)
+    const cards=Array.from(view.querySelectorAll<HTMLElement>('.ws-cards>article,.noer-card,.ra-node,.tr-table,.about-card,.release-list>details,.ws-report>section,#paperBody,.nk-account-body,.nk-profile,.nk-metrics,.nk-security,.nk-device-card')).slice(0,8)
     for(const c of cards){
       const r=c.getBoundingClientRect()
       if(!visibleBox(r)||r.width<40||r.height<24)continue
@@ -116,7 +116,7 @@ function captureViewSnapshot(menu=false){
         background:cs.backgroundColor==='rgba(0, 0, 0, 0)'?'var(--panel,#fff)':cs.backgroundColor,
         border:'1px solid '+(cs.borderTopColor||'var(--border,#e2e0ec)'),borderRadius:cs.borderRadius||'14px',
         padding:'12px 16px',boxSizing:'border-box',overflow:'hidden',color:'var(--ink)',font:'600 14px/1.4 system-ui'})
-      const h=menu?null:c.querySelector<HTMLElement>('.tr-table-name')||c.querySelector<HTMLElement>('h1,h2,h3,summary,.tr-table-head,.noer-title,.ra-title')
+      const h=menu||c.closest('.nk-account')?null:c.querySelector<HTMLElement>('.tr-table-name')||c.querySelector<HTMLElement>('h1,h2,h3,summary,.tr-table-head,.noer-title,.ra-title')
       if(h){
         const title=document.createElement('div')
         const txt=h instanceof HTMLInputElement?h.value:h.textContent
@@ -256,19 +256,79 @@ type Origin={route:string,source?:Source,x:number,y:number,focus?:WeakRef<HTMLEl
 export const homeEntry:{last?:{id:string,scroll:number}}={}
 const origins=new Map<string,Origin>()
 const parents=new Map<number,Source>()
-const tiers=[['home'],['projects','report'],['er','translater','noer','ra'],['about','changelog']]
+const accountRoutes=['account','login','devices']
+let accountEntry:Source|undefined
+let accountSlide:{key:string,sign:number,tab?:DOMRect}|undefined
+function revealAccount(key:string){
+  const slide=accountSlide
+  accountSlide=undefined
+  const m=window.nkMotion
+  const body=document.querySelector<HTMLElement>('#view .nk-account-body')
+  if(slide?.key===key&&body&&m&&allowed()){
+    const tab=body.querySelector<HTMLElement>('nav [aria-current=page]')
+    const rect=tab?.getBoundingClientRect()
+    // The profile and navigation are shared landmarks. Only the changing
+    // panels enter, with a bounded stagger in the direction of travel.
+    const content=body.querySelectorAll<HTMLElement>(':scope > header h1,:scope > section:not(.nk-profile)')
+    let index=0
+    for(const node of content){
+      const move=m.track(node.animate([{opacity:.32,transform:'translateX('+slide.sign*(index?18:8)+'px)'},{opacity:1,transform:'none'}],
+        {duration:m.ms(240),delay:m.ms(Math.min(index++,3)*18),fill:'backwards',easing:springOpen}))
+      move.id='nk-account-slide'
+    }
+    const flow=body.querySelector<HTMLElement>('.nk-profile-flow')
+    if(flow&&m.enabled('decoration')&&flow.offsetWidth){
+      const drift=m.track(flow.animate([{transform:'translateX('+(-slide.sign*24)+'px)'},{transform:'none'}],
+        {duration:m.ms(380),easing:springOpen}))
+      drift.id='nk-profile-flow'
+    }
+    if(tab&&rect&&slide.tab&&visibleBox(rect)&&visibleBox(slide.tab)){
+      const marker=document.createElement('i')
+      marker.ariaHidden='true'
+      marker.className='nk-account-flight'
+      tab.append(marker)
+      const from=slide.tab
+      const a=m.track(marker.animate([{transform:'translate('+(from.x-rect.x)+'px,'+(from.y-rect.y)+'px) scale('+from.width/rect.width+','+from.height/rect.height+')'},{transform:'none'}],{duration:m.ms(240),easing:springOpen}))
+      const clean=()=>marker.remove()
+      a.finished.then(clean,clean)
+    }
+    return true
+  }
+  // Keep the original stagger on direct entry. Sibling travel above owns
+  // those same panels, so the two effects never compete for opacity.
+  if(body&&m&&key!=='login'&&m.enabled('page')&&!document.querySelector('.nk-workspace-tour[data-moving]')){
+    const sections=body.querySelectorAll<HTMLElement>('.nk-identity,:scope > section:not(.nk-profile)')
+    sections.forEach((section,i)=>{
+      const enter=m.track(section.animate([{opacity:.42,translate:'0 7px'},{opacity:1,translate:'0 0'}],
+        {duration:m.ms(225),delay:m.ms(Math.min(i,4)*24),easing:springOpen,fill:'backwards'}))
+      enter.id='nk-account-enter'
+    })
+  }
+  const source=accountEntry
+  accountEntry=undefined
+  if(!source||!allowed()||Date.now()-source.time>5000)return false
+  container(key,source.anchor,false)
+  return true
+}
+const tiers=[['home'],['projects','report'],['er','translater','noer','ra'],['about','changelog',...accountRoutes]]
 const tier=(key:string)=>tiers.findIndex(row=>row.includes(key))
 let mode:'enter'|'return'|'sibling'|undefined
 let direction=1
 let restore:Origin|undefined
 export function leaveView(from:string|null,to:string){
+  accountSlide=undefined
   restore=back=mode=navStart=undefined
+  // The authentication guard may replace the route before the first surface mounts.
+  if(!from||!accountRoutes.includes(from)||!accountRoutes.includes(to))accountEntry=undefined
   clearSnap()
   if(typeof WeakRef==='undefined'||!from||from===to||document.documentElement.dataset.roomStatic==='1')return
   navStart=allowed()&&!pending?.cardId&&['projects','report'].includes(to)?document.querySelector('.ws-shell>aside>a.current')?.getBoundingClientRect():undefined
   const a=tier(from),b=tier(to)
   mode=a===b?'sibling':b<a?'return':'enter'
   if(mode==='sibling'&&a>=0)direction=tiers[a].indexOf(to)>tiers[a].indexOf(from)?1:-1
+  if(allowed()&&((from==='account'&&to==='devices')||(from==='devices'&&to==='account'))){
+    accountSlide={key:to,sign:direction,tab:document.querySelector('.nk-account nav [aria-current=page]')?.getBoundingClientRect()}
+  }
   const focused=document.activeElement
   const focus=focused instanceof HTMLElement&&focused!==document.body?focused:undefined
   const panes:Origin['panes']=[]
@@ -284,11 +344,16 @@ export function leaveView(from:string|null,to:string){
   if(to==='home')homeEntry.last??={id:'landing-0',scroll:0}
   restore=origins.get(to)
   if(mode==='enter'){
+    if(accountRoutes.includes(to))accountEntry=state.source
     if(state.source)parents.set(b,state.source)
     else parents.delete(b)
   }else if(mode==='return'){
     back=parents.get(b+1)
-    if(to==='projects'&&a>=2){
+    const accountReturn=accountRoutes.includes(from)&&parents.get(a)
+    if(accountReturn&&accountRoutes.includes(accountReturn.key))back=accountReturn
+    else if(to==='projects'&&accountRoutes.includes(from)){
+      back={key:from,time:Date.now(),selector:'.nk-project-menu>summary',anchor:{rect:new DOMRect(),radius:'14px',bg:'',edge:'',label:''}}
+    }else if(to==='projects'&&a>=2){
       const id=(window as Window&{WS?:{id?:string}}).WS?.id
       const card=parents.get(2)
       if(id&&card?.cardId!==id)back={key:from,time:Date.now(),selector:'[data-card="'+CSS.escape(id)+'"]',cardId:id,
@@ -296,7 +361,7 @@ export function leaveView(from:string|null,to:string){
     }
     for(const level of parents.keys())if(level>b)parents.delete(level)
   }
-  if(allowed()&&(mode==='return'||state.source||mode==='sibling'&&a>1))captureViewSnapshot(mode==='sibling'||state.source?.selector==='[data-menu-trigger]')
+  if(!accountSlide&&allowed()&&(mode==='return'||state.source||mode==='sibling'&&a>1))captureViewSnapshot(mode==='sibling'||state.source?.selector==='[data-menu-trigger]')
 }
 export function restoreView(key:string){
   const origin=restore
@@ -327,6 +392,10 @@ export function restoreView(key:string){
 }
 export function installSharedView(signal?:AbortSignal){
   if(!signal)return
+  // The motion and app entry points are bundled independently.
+  window.addEventListener('nk:account-ready',e=>{
+    if(revealAccount((e as CustomEvent<string>).detail))e.preventDefault()
+  },{signal})
   // Read the real link before the document-level menu handler closes its details.
   window.addEventListener('click',e=>{
     pending=undefined
@@ -337,11 +406,12 @@ export function installSharedView(signal?:AbortSignal){
       action.getAttribute('href')?.split('#/')[1]?.replace(/^tools\//,'').split(/[/?]/)[0]
     if(!key||key===document.body.dataset.route)return
     const card=action.closest<HTMLElement>('[data-card]')
-    const source=card||action
+    const accountMenu=accountRoutes.includes(key)?action.closest('.nk-project-menu,.nk-navigation'):null
+    const source=accountMenu?.querySelector<HTMLElement>('summary')||card||action
     const anchor=capture(source)
     if(card)anchor.label=card.querySelector('h2')?.textContent?.slice(0,80)||''
     if(!visibleBox(anchor.rect))return
-    const selector=action.closest('.nk-navigation')?'[data-menu-trigger]':card?'[data-card="'+CSS.escape(card.dataset.card!)+'"]':
+    const selector=accountMenu?.matches('.nk-project-menu')?'.nk-project-menu>summary':action.closest('.nk-navigation')?'[data-menu-trigger]':card?'[data-card="'+CSS.escape(card.dataset.card!)+'"]':
       'a[href="'+CSS.escape(action.getAttribute('href')||'')+'"]'
     const time=Date.now(),rect=anchor.rect
     pending={anchor,time,key,selector,cardId:card?.dataset.card}
@@ -350,7 +420,7 @@ export function installSharedView(signal?:AbortSignal){
       sessionStorage.setItem(slot,JSON.stringify([time,rect.x,rect.y,rect.width,rect.height,key,card.getAttribute('data-card'),card.querySelector('h2')?.textContent?.slice(0,160)]))
     }catch{}
   },{capture:true,signal})
-  const clear=()=>{reset();clearSnap();pending=back=undefined;restore=undefined;origins.clear();parents.clear()}
+  const clear=()=>{accountSlide=accountEntry=undefined;reset();clearSnap();pending=back=undefined;restore=undefined;origins.clear();parents.clear()}
   signal.addEventListener('abort',()=>{reset();if(location.hash==='#/'||!location.hash){pending=back=undefined;restore=undefined;origins.clear();parents.clear()}},{once:true})
   window.addEventListener('pagehide',clear,{signal})
   window.addEventListener('nk:room-motion',clear,{signal})
@@ -389,6 +459,11 @@ export function sharedView(key:string){
   pending=undefined
   const travel=mode
   mode=undefined
+  if(document.querySelector('.nk-workspace-tour[data-moving]')){
+    accountEntry=undefined
+    clearSnap()
+    return
+  }
   if(navMoved){clearSnap();return}
   try{
     const raw=sessionStorage.getItem(slot)
@@ -404,6 +479,7 @@ export function sharedView(key:string){
     }
   }catch{}
   if(!allowed()||key==='home')return
+  if(accountEntry&&accountRoutes.includes(key))return
   if(travel==='sibling'){
     const layer=outgoingSnap?.el
     clearSnap()
@@ -414,7 +490,11 @@ export function sharedView(key:string){
         {opacity:0,transform:'translateX('+(-18*direction)+'px)',clipPath:direction>0?'inset(0 6% 0 0 round 12px)':'inset(0 0 0 6% round 12px)'}],205)
     }
     const target=document.getElementById('view')
-    if(target)window.nkMotion!.track(target.animate([{opacity:.55,transform:'translateX('+(16*direction)+'px)'},{opacity:1,transform:'none'}],{duration:window.nkMotion!.ms(205),easing:springOpen}))
+    // Async account surfaces own their entrance once their data is ready.
+    if(target&&!['login','account','devices'].includes(key)){
+      const animation=window.nkMotion!.track(target.animate([{opacity:.55,transform:'translateX('+(16*direction)+'px)'},{opacity:1,transform:'none'}],{duration:window.nkMotion!.ms(205),easing:springOpen}))
+      animation.id='nk-sibling'
+    }
     return
   }
   if(reverse){

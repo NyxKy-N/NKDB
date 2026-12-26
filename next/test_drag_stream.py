@@ -24,7 +24,7 @@ with sync_playwright() as pw:
         }
       }""")
     page.goto(os.environ['TEST_URL']+'#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-list summary')
     page.evaluate("""()=>{
       const entities=[0,1,2].map(i=>({id:'e'+i,name:'E'+i,x:300*i,y:i===1?290:0,attributes:[],fks:[]}))
       const relationships=[{id:'r',name:'R',x:300,y:120,attributes:[],
@@ -33,6 +33,9 @@ with sync_playwright() as pw:
       location.hash='#/tools/er'
     }""")
     page.wait_for_selector('canvas[data-edge-renderer=worker]',state='attached',timeout=8000)
+    # A worker canvas is attached before the incoming editor is visible.
+    page.wait_for_selector('#erNodes [data-node=e0]',state='visible',timeout=8000)
+    page.wait_for_function('framesShown>0',timeout=8000)
     count=page.evaluate("""async()=>{
       const node=document.querySelector('#erNodes [data-node=e0]')
       const rect=node.getBoundingClientRect()

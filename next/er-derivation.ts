@@ -10,7 +10,7 @@ export function derivationError(items:Field[],field:Field,sources:string[]){
     seen.add(id)
     const source=map.get(id)
     if(!source)return 'missing'
-    if(source.derived)for(const next of source.derived.sources)pending.push(next)
+    if(source.derived&&Array.isArray(source.derived.sources))for(const next of source.derived.sources)if(typeof next==='string')pending.push(next)
   }
   return null
 }

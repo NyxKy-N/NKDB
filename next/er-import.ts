@@ -41,6 +41,8 @@ function attribute(item:RecordValue,id:string):Field{
 function convert(items:unknown[]){
   const entities=new Map<string,Entity>(),relationships=new Map<string,Relationship>()
   const attrs=new Map<string,Field>(),children=new Map<string,Set<string>>()
+  const seenParticipations=new Set<string>(),seenGeneralizations=new Set<string>()
+  const attrParents=new Map<string,string>()
   const isas:Generalization[]=[]
   const rows=items.filter(record)
   // Resolve references in a second pass so item order never controls ownership.
@@ -49,16 +51,17 @@ function convert(items:unknown[]){
     const base={name:String(item._name||item.__type),x:Number(item._x)||0,y:Number(item._y)||0}
     switch(item.__type){
       case 'Entity':
-        if(!id||entities.has(id))throw Error('Duplicate or missing entity ID')
+        if(!id||entities.has(id)||relationships.has(id))throw Error('Duplicate or missing entity ID')
         entities.set(id,{...base,id:'ent_er'+id,type:'entity',weak:!!item._weak,attributes:[]})
         break
       case 'Relationship':
-        if(!id||relationships.has(id))throw Error('Duplicate or missing relationship ID')
+        if(!id||relationships.has(id)||entities.has(id))throw Error('Duplicate or missing relationship ID')
         relationships.set(id,{...base,id:'rel_er'+id,type:'relationship',attributes:[],participants:[]})
         break
       case 'Attribute':
         if(!id||attrs.has(id))throw Error('Duplicate or missing attribute ID')
         attrs.set(id,attribute(item,id))
+        attrParents.set(id,key(item._parentId))
         break
       case 'GeneralizationChild':{
         const gen=key(item._generalizationId)
@@ -73,6 +76,8 @@ function convert(items:unknown[]){
     const id=key(item._id)
     switch(item.__type){
       case 'Participation':{
+        if(!id||seenParticipations.has(id))throw Error('Duplicate or missing participation ID')
+        seenParticipations.add(id)
         const rel=relationships.get(key(item._relationshipId)),entity=entities.get(key(item._entityId))
         if(!rel||!entity)continue
         if(item._externalIdentifier)entity.weak=true
@@ -87,6 +92,13 @@ function convert(items:unknown[]){
         else{
           const parent=attrs.get(owner)
           if(!parent)continue
+          let curr:string|undefined=owner
+          const seen=new Set([id])
+          while(curr){
+            if(seen.has(curr))throw Error('Circular attribute nesting')
+            seen.add(curr)
+            curr=entities.has(curr)||relationships.has(curr)?undefined:attrParents.get(curr)
+          }
           parent.composite=true
           field.key=false
           parent.children.push(field)
@@ -94,12 +106,17 @@ function convert(items:unknown[]){
         break
       }
       case 'Generalization':{
+        if(!id||seenGeneralizations.has(id))throw Error('Duplicate or missing generalization ID')
+        seenGeneralizations.add(id)
         const parent=entities.get(key(item._entityId))
         if(!parent)continue
         const childIds:string[]=[]
         for(const child of children.get(id)??[]){
           const entity=entities.get(child)
-          if(entity)childIds.push(entity.id)
+          if(entity){
+            if(entity.id===parent.id)throw Error('Self-parent generalization')
+            childIds.push(entity.id)
+          }
         }
         if(!childIds.length)continue
         const kind=String(item._type||'t_e')
@@ -131,6 +148,13 @@ export function importModel<T extends Diagram>(raw:unknown,normalize:(source:Rec
   const model=normalize(source)
   const nodes=[...model.entities,...model.relationships,...model.isas]
   if(new Set(nodes.map(node=>node.id)).size!==nodes.length)throw Error('Duplicate ID')
+  const partIds=new Set<string>()
+  for(const rel of model.relationships as (Point&{participants?:{id?:string}[]})[]){
+    for(const p of rel.participants||[]){
+      if(!p?.id||partIds.has(p.id))throw Error('Duplicate ID')
+      partIds.add(p.id)
+    }
+  }
   originals.forEach((point,i)=>{
     if(point.x==null||point.y==null){
       nodes[i].x=40+i%4*270

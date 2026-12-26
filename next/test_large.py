@@ -13,7 +13,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(12000)
     observe_edges(page)
     page.goto(os.environ["TEST_URL"] + "#/about")
-    page.wait_for_selector(".info-page")
+    page.wait_for_selector(".release-list summary")
     page.evaluate("""size => {
       const entities=Array.from({length:size},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),

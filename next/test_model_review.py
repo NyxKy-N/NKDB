@@ -11,7 +11,7 @@ with sync_playwright() as pw:
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(os.environ["TEST_URL"] + "#/about")
-    page.wait_for_selector(".info-page")
+    page.wait_for_function("()=>location.hash==='#/changelog' && typeof window.WS?.save==='function'")
     page.evaluate("""() => {
       const sample={name:'Review',entities:[
         {id:'a',name:' A ',x:40,y:100,attributes:[{id:'keyA',name:'id',key:true,type:'INT'}],fks:[]},
@@ -41,7 +41,7 @@ with sync_playwright() as pw:
     # implementation into a separate context solely for a differential oracle.
     frame=browser.new_page(service_workers="block")
     frame.goto(os.environ["TEST_URL"] + "#/about")
-    frame.wait_for_selector(".info-page")
+    frame.wait_for_function("()=>location.hash==='#/changelog' && typeof window.WS?.save==='function'")
     frame.evaluate("window.ERSCHEMA=null")
     frame.add_script_tag(path=str(Path(__file__).resolve().parents[1]/"assets/js/er-schema.js"))
     assert frame.evaluate("typeof window.ERSCHEMA?.checks==='function'")
@@ -50,7 +50,23 @@ with sync_playwright() as pw:
         for weak in (False,True):
             sample['entities'][0]['weak']=weak
             derive="""([m,l])=>{document.documentElement.lang=l;return [ERSCHEMA.checks(m),ERSCHEMA.build(m)]}"""
-            assert page.evaluate(derive,[sample,locale])==frame.evaluate(derive,[sample,locale])
+            current=page.evaluate(derive,[sample,locale])
+            expected=frame.evaluate(derive,[sample,locale])
+            # NKDB 4 adds explicit referential actions, participant identity
+            # for weak owners and a warning per total 1:N participation.
+            refs=[c['fk'] for table in expected[1]['tables'] for c in table['columns'] if c['fk']]
+            assert len(refs)==2
+            for fk in refs:
+                fk.update(onDelete='CASCADE',onUpdate='CASCADE')
+                if fk['group']=='weak:r0:SELECT':
+                    fk['group']='weak:r0:p01:SELECT'
+            warning={
+                'en':'1:N relationship "Contains": total participation (min=1) on the many-side "SELECT" cannot be enforced by SQL FKs alone (use a trigger or application check).',
+                'it':'Relazione 1:N "Contains": la partecipazione totale (min=1) sul lato N "SELECT" non può essere garantita dalle sole FK SQL (usa un trigger o controllo applicativo).',
+                'zh':'1:N 关系「Contains」中多端「SELECT」为完全参与 (min=1)，仅靠 A 上的 SQL 外键无法强制保证（需触发器或应用校验）。'
+            }
+            expected[1]['warnings'].extend([warning[locale]]*(1 if weak else 2))
+            assert current==expected,(locale,weak,current[1]['warnings'])
     assert not errors,errors
     browser.close()
     print("PASS optional checks, rename preview and undo, six legacy schema comparisons")
