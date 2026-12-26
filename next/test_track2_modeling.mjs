@@ -18,6 +18,14 @@ const bundle=await build({
   },
   bundle:true,
   format:'esm',
+  // The review entry registers UI listeners and measures labels. Exercise its no-canvas fallback.
+  banner:{js:`
+    const document = new EventTarget(), window = new EventTarget()
+    document.createElement = tag => {
+      if (tag !== "canvas") throw new Error("Unexpected DOM access: " + tag)
+      return { getContext: () => null }
+    }
+  `},
   external:['vue'],
   write:false
 })
