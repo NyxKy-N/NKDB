@@ -85,27 +85,21 @@ def assessment(app):
 
 def fixture_theme(edition, dark):
     """Set the NKDB preference only in the hosted test user's freshly created WebKit store."""
-    root = Path.home()/'Library/WebKit'/EDITIONS[edition]
     if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or not os.environ.get('NKDB_MAC_WINDOW'):
         return 'default'
-    assert root.resolve()==root
-    for candidate in root.rglob('*.sqlite3'):
-        if candidate.name.lower()!='localstorage.sqlite3' or candidate.resolve()!=candidate:
-            continue
-        try:
-            with closing(sqlite3.connect(candidate.as_uri()+'?mode=rw',uri=True)) as conn:
-                # Only change the origin the application populated. Never create an origin.
-                row = conn.execute("SELECT typeof(value) FROM ItemTable WHERE key LIKE 'deepdb:2:%' OR key LIKE 'nkdb:%' LIMIT 1").fetchone()
-                if not row or row[0] not in ('text','blob'):
-                    continue
-                value = json.dumps({'auto':False,'dark':dark})
-                conn.execute('INSERT OR REPLACE INTO ItemTable(key,value) VALUES(?,?)',
-                             ('deepdb:2:prefs',value.encode('utf-16le') if row[0]=='blob' else value))
-                conn.commit()
-                return 'dark' if dark else 'light'
-        except sqlite3.OperationalError as err:
-            print('WebKit fixture preference unavailable',err.sqlite_errorname,flush=True)
-    return 'default'
+    mode = 'dark' if dark else 'light'
+    with tempfile.TemporaryDirectory(prefix='nk-theme-') as tmp:
+        bundle = Path(tmp)/'Theme.app/Contents'
+        binary = bundle/'MacOS/Theme'
+        binary.parent.mkdir(parents=True)
+        (bundle/'Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleIdentifier': EDITIONS[edition], 'CFBundleExecutable':'Theme',
+            'CFBundleName':'Theme','CFBundlePackageType':'APPL','CFBundleVersion':'1'
+        }))
+        run('swiftc',Path(__file__).with_name('mac-theme.swift'),'-o',binary)
+        subprocess.run([binary,mode],check=True,timeout=30)
+    print('PASS WebKit preference',edition,mode,flush=True)
+    return mode
 
 
 def titlebar(proc, edition, phase):
@@ -122,7 +116,14 @@ def titlebar(proc, edition, phase):
             raise RuntimeError('Test window not visible')
         with tempfile.TemporaryDirectory() as tmp:
             full = Path(tmp)/'window.png'
-            run('screencapture','-x','-o','-l'+window,full)
+            # Wait for the app to apply its preference after the importer commits.
+            from mac_compat_evidence import title_pixels
+            for _ in range(25):
+                run('screencapture','-x','-o','-l'+window,full)
+                with Image.open(full) as frame:
+                    if title_pixels(frame,phase.endswith('-dark'))[0]:
+                        break
+                time.sleep(.25)
             with Image.open(full) as screen:
                 w,h = screen.size
                 assert w>=600 and h>=350

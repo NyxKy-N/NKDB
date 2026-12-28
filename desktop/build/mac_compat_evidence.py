@@ -7,21 +7,27 @@ import re
 import runpy
 
 
+def title_pixels(image,dark):
+    from PIL import ImageStat
+    gray = image.convert('L')
+    w, h = gray.size
+    if w < 600 or h < 100:
+        return False, None
+    # Sample the native chrome away from traffic lights, rounded corners
+    # and the centered application name. Web page colours are irrelevant.
+    bg = ImageStat.Stat(gray.crop((w//4, 6, w//3, 21))).median[0]
+    title = ImageStat.Stat(gray.crop((w//2-85, 3, w//2+85, 25)))
+    return title.stddev[0] >= 2 and (bg <= 120 if dark else bg >= 165), bg
+
+
 def check_titles(folder, editions):
-    from PIL import Image, ImageStat
+    from PIL import Image
     for edition in editions:
         for phase, dark in [('1-light', False), ('3-dark', True)]:
             file = folder / f'{edition}-{phase}.png'
             with Image.open(file) as image:
-                gray = image.convert('L')
-                w, h = gray.size
-                if w < 600 or h < 100:
-                    raise ValueError(f'Truncated capture {file}')
-                # Sample the native chrome away from traffic lights, rounded corners
-                # and the centered application name. Web page colours are irrelevant.
-                bg = ImageStat.Stat(gray.crop((w//4, 6, w//3, 21))).median[0]
-                title = ImageStat.Stat(gray.crop((w//2-85, 3, w//2+85, 25)))
-                if title.stddev[0] < 2 or (bg > 120 if dark else bg < 165):
+                valid, bg = title_pixels(image,dark)
+                if not valid:
                     raise ValueError(f'Unexpected title or brightness in {file}, gray={bg}')
                 print('PASS native title', file.name, bg)
 
@@ -35,10 +41,12 @@ def verify(root, run, archive):
     with archive.open('rb') as stream:
         digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     jobs = json.loads((root/f'jobs-{run}.json').read_text('utf8'))['jobs']
-    assert len(jobs)==3 and {j['run_id'] for j in jobs}=={run}
+    # A replay can download the exact same preflighted ZIP from another run.
+    # The per-job digest check below is mandatory in either case.
+    assert len(jobs) in (2,3) and {j['run_id'] for j in jobs}=={run}
     assert len({j['head_sha'] for j in jobs})==1
     assert all(j['conclusion']=='success' for j in jobs)
-    assert sum(j['name']=='candidate' for j in jobs)==1
+    assert sum(j['name']=='candidate' for j in jobs)==len(jobs)-2
     candidate = archive.name.removeprefix('NKDB-').removesuffix('-macOS-Universal.zip')
     assert candidate.startswith('5.')
     for cpu in ['arm64','x86_64']:
