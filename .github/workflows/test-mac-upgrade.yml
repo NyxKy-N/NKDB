@@ -34,7 +34,12 @@ jobs:
           npm ci --prefix next --no-audit --no-fund
           npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
           npm install --prefix desktop/dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
-          python3 -m pip install dmgbuild pymupdf
+      - name: Install prebuilt disk image and manual checks for both host architectures
+        run: |
+          python3 -m pip install --only-binary=:all: dmgbuild==2.0.0 pymupdf==1.28.2
+      - name: Compile geometry WebAssembly
+        run: |
+          set -euo pipefail
           npm --prefix next run wasm
       - name: Build and verify both editions and the disk image
         run: |
