@@ -354,6 +354,11 @@ def main():
                             dest = saved/path.relative_to(Path.home()/'Library')
                             dest.parent.mkdir(parents=True,exist_ok=True)
                             path.rename(dest)
+    if os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('NKDB_MAC_WINDOW'):
+        # Validate all four screenshots after the data checks, so a failed
+        # capture cannot silently pass or hide the remaining rollback results.
+        from mac_compat_evidence import check_titles
+        check_titles(Path(os.environ['RUNNER_TEMP'])/'mac-title',EDITIONS)
 
 
 if __name__ == '__main__':
