@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing, contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -13,9 +14,11 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 
 EDITIONS = {'NKDB': 'app.nkdb.desktop', 'NKDB Exam': 'app.nkdb.exam'}
 MARKER = 'deepdb:2:electron-import-v1'
+HISTORY = 'file:local/history'
 READER = 'Resources/reader/Electron.app'
 RELEASE_SHA256 = {
     '4.0.0':'89261e18f7ee426f37ec1a98a43e44859df4839bf97fbcaa1d5f6ec05f3fe6b1',
@@ -80,6 +83,31 @@ def assessment(app):
             print(label,app.name,'timed out',flush=True)
 
 
+def fixture_theme(edition, dark):
+    """Set the NKDB preference only in the hosted test user's freshly created WebKit store."""
+    root = Path.home()/'Library/WebKit'/EDITIONS[edition]
+    if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or not os.environ.get('NKDB_MAC_WINDOW'):
+        return 'default'
+    assert root.resolve()==root
+    for candidate in root.rglob('*.sqlite3'):
+        if candidate.name.lower()!='localstorage.sqlite3' or candidate.resolve()!=candidate:
+            continue
+        try:
+            with closing(sqlite3.connect(candidate.as_uri()+'?mode=rw',uri=True)) as conn:
+                # Only change the origin the application populated. Never create an origin.
+                row = conn.execute("SELECT typeof(value) FROM ItemTable WHERE key LIKE 'deepdb:2:%' OR key LIKE 'nkdb:%' LIMIT 1").fetchone()
+                if not row or row[0] not in ('text','blob'):
+                    continue
+                value = json.dumps({'auto':False,'dark':dark})
+                conn.execute('INSERT OR REPLACE INTO ItemTable(key,value) VALUES(?,?)',
+                             ('deepdb:2:prefs',value.encode('utf-16le') if row[0]=='blob' else value))
+                conn.commit()
+                return 'dark' if dark else 'light'
+        except sqlite3.OperationalError as err:
+            print('WebKit fixture preference unavailable',err.sqlite_errorname,flush=True)
+    return 'default'
+
+
 def titlebar(proc, edition, phase):
     """Only take process-specific screenshots in a disposable hosted session."""
     if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or not os.environ.get('NKDB_MAC_WINDOW'):
@@ -140,6 +168,37 @@ def read(db):
         return dict(conn.execute('SELECT key,value FROM records'))
 
 
+def fixture_edit(conn, phase, original):
+    """Model an intervening save while the app is closed, only in the synthetic store."""
+    history = json.loads(original[HISTORY])
+    if phase == 1:
+        history += [
+            {'at': n, 'revisionId': f'compat-{n}', 'pinned': n == 1,
+             'label': f'版本 {n}', 'obj': {'data': {'notes': {'text': f'保存 {n}'}}}}
+            for n in range(70-len(history),0,-1)
+        ]
+    else:
+        assert phase == 3 and len(history) == 70
+        history = [{'at':100,'revisionId':'rollback','label':'Edited in 4.x',
+                    'obj':{'data':{'notes':{'text':'回退编辑'}}}}] + history[:29]
+    text = json.dumps(history,ensure_ascii=False,separators=(',',':'))
+    assert conn.execute(
+        'UPDATE records SET value=?, revision=revision+1 WHERE key=? AND value=?',
+        (text,HISTORY,original[HISTORY])).rowcount == 1
+    return text
+
+
+def verify_mirror(db, archived, current):
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as conn:
+        copies = []
+        for active,value,crc in conn.execute('SELECT active,value,crc FROM history_v5 WHERE key=?',(HISTORY,)):
+            assert zlib.crc32(value.encode()) == crc
+            copies.append((active,value))
+    assert (0,archived) in copies, 'original history not recoverable'
+    assert [value for active,value in copies if active] == [current], 'rollback edit missing'
+    print('PASS history archive 70 and rollback 30 including new edit',flush=True)
+
+
 def roundtrip(temp, old, new, edition, diagnostics):
     support = Path.home() / 'Library/Application Support'
     db = support / EDITIONS[edition] / 'workspace.sqlite3'
@@ -165,9 +224,16 @@ def roundtrip(temp, old, new, edition, diagnostics):
             # this installed release actually read and wrote the shared store.
             with closing(sqlite3.connect(db.as_uri()+'?mode=rw',uri=True)) as conn:
                 assert conn.execute('DELETE FROM records WHERE key=?',(MARKER,)).rowcount == 1
+                if i==1:
+                    original[HISTORY] = fixture_edit(conn,i,original)
+                    expected = original.copy()
+                elif i==3:
+                    expected[HISTORY] = fixture_edit(conn,i,original)
                 conn.commit()
             run('ditto',volume/app,install/app)
         binary = verify(install,edition,version)
+        if diagnostics and i in (1,3):
+            appearance = fixture_theme(edition,i==3)
         print('Launching',edition,version,flush=True)
         proc = subprocess.Popen([binary])
         try:
@@ -193,12 +259,14 @@ def roundtrip(temp, old, new, edition, diagnostics):
                 assert sum(k.endswith('/history') for k in rows) >= 2
                 original = {k:v for k,v in rows.items() if k.startswith(('file:', 'designerdb:v1:draft:'))}
                 assert any(k.startswith('designerdb:v1:draft:notes') for k in original)
-            assert all(rows.get(k)==v for k,v in original.items())
             if i:
+                assert all(rows.get(k)==v for k,v in expected.items())
                 backup = read(snapshot)
                 assert all(backup.get(k)==v for k,v in original.items())
+            if i==3:
+                verify_mirror(db,original[HISTORY],expected[HISTORY])
             if diagnostics and i in (1,3):
-                titlebar(proc,edition,i)
+                titlebar(proc,edition,f'{i}-{appearance}')
             print('PASS installed',edition,version,'migrated and preserved original',flush=True)
         finally:
             if proc.poll() is None:
@@ -251,21 +319,25 @@ def main():
     *releases,candidate = args.archives
     if len(releases)>1 and os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         parser.error('Batch mode requires a disposable GitHub runner')
-    for index,previous in enumerate(releases):
-        disposable_account(args.disposable_user)
-        with tempfile.TemporaryDirectory(prefix='nkdb-mac-',dir=os.environ.get('RUNNER_TEMP')) as folder:
-            temp = Path(folder)
-            with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
-                for edition in EDITIONS:
-                    roundtrip(temp,old,new,edition,index==0)
-        if index+1<len(releases):
-            # Only in the hosted batch, after confirming all paths absent before launch.
-            saved = Path(tempfile.mkdtemp(prefix='nkdb-tested-',dir=os.environ['RUNNER_TEMP']))
-            for path in profile_paths():
-                if os.path.lexists(path):
-                    dest = saved/path.relative_to(Path.home()/'Library')
-                    dest.parent.mkdir(parents=True,exist_ok=True)
-                    path.rename(dest)
+    disposable_account(args.disposable_user)
+    with tempfile.TemporaryDirectory(prefix='nkdb-candidate-',dir=os.environ.get('RUNNER_TEMP')) as staging:
+        with mounted(candidate,Path(staging)/'new','5') as new:
+            for index,previous in enumerate(releases):
+                if index:
+                    disposable_account(args.disposable_user)
+                with tempfile.TemporaryDirectory(prefix='nkdb-mac-',dir=os.environ.get('RUNNER_TEMP')) as folder:
+                    temp = Path(folder)
+                    with mounted(previous,temp/'old','4') as old:
+                        for edition in EDITIONS:
+                            roundtrip(temp,old,new,edition,index==0)
+                if index+1<len(releases):
+                    # Only in the hosted batch, after confirming every path absent before launch.
+                    saved = Path(tempfile.mkdtemp(prefix='nkdb-tested-',dir=os.environ['RUNNER_TEMP']))
+                    for path in profile_paths():
+                        if os.path.lexists(path):
+                            dest = saved/path.relative_to(Path.home()/'Library')
+                            dest.parent.mkdir(parents=True,exist_ok=True)
+                            path.rename(dest)
 
 
 if __name__ == '__main__':

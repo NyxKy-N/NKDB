@@ -3,6 +3,7 @@ import {springOpen} from './container-motion'
 import {syncError} from './recovery-policy'
 import {confirmAction} from './dialog-motion'
 import {readJson} from './json-reader'
+import {backupSizeError,decodeBase64 as decode,MAX_BACKUP_BYTES} from './backup-file'
 import {invoke,isTauri} from '@tauri-apps/api/core'
 import {archiveWarning} from './archive-compatibility'
 import {MAX_PINNED_MILESTONES,MAX_TOTAL_VERSIONS,MAX_UNPINNED_VERSIONS,retainVersions,type VersionRecord} from './recovery-history'
@@ -17,6 +18,10 @@ type Settings = Record<string, boolean | string | number>
 type Services = {
   WS: {
     id:string
+    rollbackHistory?:{
+      list():Promise<{id:string,projectId:string,at:number}[]>
+      restore(id:string):Promise<string>
+    }
     upgradeBackup?:{
       status():Promise<{at:number,projects:{id:string,name:string}[]}|null>
       restore(id:string):Promise<string>
@@ -27,8 +32,7 @@ type Services = {
     t:(en:string,it:string,zh:string)=>string
     base64:(bytes:Uint8Array)=>string
     list:()=>{id:string,name:string,migration?:string,deleted?:boolean}[]
-    create:(name:string, project:Project, route:null, migration?:string)=>Promise<string>
-    purge?:(id:string)=>Promise<void>
+    create:(name:string, project:Project, route:null, migration?:string, options?:{verifyRecovery:(pid:string)=>Promise<void>})=>Promise<string>
     readProject:(id:string)=>Promise<Pick<Project,'data'|'database'|'history'>>
     check:(value:unknown)=>void
     file:(key:string,value?:unknown)=>Promise<unknown>
@@ -67,18 +71,25 @@ function project(value:unknown,kinds:readonly string[]):asserts value is Project
 export function createBackup({WS,DDB}:Services){
   const {t, create, list} = WS;
   const bytes = (s:string) => new TextEncoder().encode(s);
-  const b64=(data:Uint8Array|ArrayBuffer)=>WS.base64(new Uint8Array(data));
-  const decode=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  const b64=(data:Uint8Array|ArrayBuffer)=>WS.base64(data instanceof Uint8Array?data:new Uint8Array(data));
   const digest=async (s:string)=>b64(await crypto.subtle.digest('SHA-256',bytes(s)));
   async function key(password:string,salt:Uint8Array<ArrayBuffer>){
     const material=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveKey']);
     return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
   }
-  async function encode(data:unknown,password=""){
-    const raw=JSON.stringify(data);
-    if(!password)return {format:'nkdb/backup-1',data,hash:await digest(raw)};
+  async function encode(data:unknown,password="",maxBytes=Infinity){
+    const text=JSON.stringify(data)
+    if(text.length>maxBytes)throw new RangeError()
+    const raw=bytes(text)
+    // Check wire size before allocating the ciphertext or the second JSON
+    // string. AES-GCM adds a 16-byte tag and base64 uses padded 4-byte groups.
+    const wireSize=password
+      ? JSON.stringify({format:'nkdb/locked-1',salt:'',iv:'',cipher:''}).length+24+16+4*Math.ceil((raw.length+16)/3)
+      : JSON.stringify({format:'nkdb/backup-1',data:null,hash:''}).length-4+raw.length+44
+    if(wireSize>maxBytes)throw new RangeError()
+    if(!password)return {format:'nkdb/backup-1',data,hash:b64(await crypto.subtle.digest('SHA-256',raw))};
     const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(password,salt),bytes(raw));
+    const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(password,salt),raw);
     return {format:'nkdb/locked-1',salt:b64(salt),iv:b64(iv),cipher:b64(cipher)};
   }
   async function unpack(file:unknown,password=""):Promise<unknown>{
@@ -118,16 +129,22 @@ export function createBackup({WS,DDB}:Services){
     // Stage milestones with the other attachments before publishing the
     // catalogue entry. A second write after create could leave an empty
     // history on interruption and block retry via the migration fingerprint.
-    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),{...data,history:rawHistory},null,migration);
-    try{
-      const copy=await WS.readProject(id);
-      const expectedHistory=rawHistory;
-      if(JSON.stringify([copy.data,copy.database,copy.history])!==JSON.stringify([Object.fromEntries(Object.keys(copy.data).map(k=>[k,data.data[k]])),data.database||'',expectedHistory])||Object.keys(copy.data).length!==Object.keys(data.data).length)throw Error();
-      return id;
-    }catch(err){
-      if(WS.purge){try{await WS.purge(id)}catch{}}
-      throw err;
+    // Verify staged rows before publication, while create still owns rollback.
+    // Compare attachments directly and serialize one record at a time.
+    let verified:string|undefined
+    const verifyRecovery=async(pid:string)=>{
+      const copy=await WS.readProject(pid)
+      const history=copy.history
+      if(copy.database!==(data.database||'')||!Array.isArray(history)||history.length!==rawHistory.length||
+          Object.keys(copy.data).length!==Object.keys(data.data).length||
+          Object.keys(data.data).some(k=>JSON.stringify(copy.data[k])!==JSON.stringify(data.data[k]))||
+          history.some((row,i)=>JSON.stringify(row)!==JSON.stringify(rawHistory[i])))throw Error('Recovery copy verification failed')
+      verified=pid
     }
+    const id=await create(originalName?data.name:data.name+' · '+t('Recovered','Recuperato','已恢复'),{...data,history:rawHistory},null,migration,{verifyRecovery})
+    // Older workspace adapters do not provide the staging hook.
+    if(verified!==id)await verifyRecovery(id)
+    return id
   }
   function fileChoice(label:string,input:HTMLInputElement){
     const row=document.createElement('div'),target=document.createElement('label')
@@ -190,9 +207,12 @@ export function createBackup({WS,DDB}:Services){
   }
   async function downloadBackup(value:unknown,password:HTMLInputElement,filename:string){
     const secret=password.value
-    const raw=JSON.stringify(await encode(value,secret))
-    if(new Blob([raw]).size>64*1024*1024)
-      return t('Over 64 MiB. Keep the local copy.','Oltre 64 MiB. Conserva la copia locale.','超过 64 MiB，请保留本地副本。')
+    let raw:string
+    try{raw=JSON.stringify(await encode(value,secret,MAX_BACKUP_BYTES))}
+    catch(error){
+      if(error instanceof RangeError)return backupSizeError(t)
+      throw error
+    }
     if(await DDB.io.download(filename,raw,'application/json')===false)
       return t('Backup not saved.','Backup non salvato.','备份未保存。')
     if(password.value===secret)password.value=''
@@ -210,6 +230,38 @@ export function createBackup({WS,DDB}:Services){
       'Per tornare alla 4.0.x, conserva un backup completo e apri una copia in un profilo separato. Le bozze grandi e oltre 30 versioni non sono supportate.',
       '回退到 4.0.x 前，请保留完整备份并用独立环境打开副本。旧版无法读取部分大草稿，最多保留 30 条历史。')
     body.append(rollback,note)
+    // Keep scanning stored histories off the startup and settings-open paths.
+    const history=WS.rollbackHistory
+    if(history){
+      const panel=document.createElement('div')
+      panel.dataset.rollbackHistory=''
+      let epoch=0
+      box.addEventListener('toggle',async()=>{
+        const request=++epoch
+        if(!box.open)return
+        panel.replaceChildren()
+        try{
+          const entries=await history.list()
+          if(epoch!==request||!entries.length)return
+          const names=new Map(list().map(p=>[p.id,p.name]))
+          const label=document.createElement('label'),select=document.createElement('select')
+          for(const row of entries){
+            const date=new Date(row.at).toLocaleString(document.documentElement.lang||undefined)
+            select.add(new Option([names.get(row.projectId),row.projectId,date].filter(Boolean).join(' · '),row.id))
+          }
+          label.append(t('5.x history before external changes','Cronologia 5.x prima di modifiche esterne','外部修改前的 5.x 历史'),select)
+          panel.append(label)
+          button(t('Restore history to a separate project','Ripristina la cronologia in un progetto separato','将历史恢复到独立项目'),async()=>{
+            await history.restore(select.value)
+            return t('Copy available in Projects.','Copia disponibile in Progetti.','已在项目中心创建副本。')
+          },panel)
+        }catch{
+          if(epoch===request)panel.textContent=t('Cannot read 5.x history. Reopen to retry.',
+            'Cronologia 5.x non disponibile. Riapri per riprovare.','无法读取 5.x 历史，请重新展开重试。')
+        }
+      })
+      body.append(panel)
+    }
     const empty=t('No earlier workspace was backed up here.','Qui non è stato salvato alcun archivio precedente.','这里没有升级前的备份。')
     async function load(){
       if(desktop){
@@ -270,7 +322,8 @@ export function createBackup({WS,DDB}:Services){
     }).classList.add('btn--primary');
     const input=field(t('Backup file','File di backup','备份文件'),'file');input.accept='.nkdb,.deepdb,.json';
     button(t('Verify and restore a copy','Verifica e ripristina una copia','校验并恢复副本'),async()=>{
-      const file=input.files?.[0];if(!file||file.size>64*1024*1024)throw Error();
+      const file=input.files?.[0];if(!file)throw Error();
+      if(file.size>MAX_BACKUP_BYTES)return backupSizeError(t)
       const data=await unpack(await readJson(file,2),pw.value);pw.value='';
       await restore(data);
       return t('Recovered in Projects','Copia disponibile in Progetti','已恢复至项目中心');

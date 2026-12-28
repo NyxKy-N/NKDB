@@ -1,3 +1,6 @@
+import {invoke} from '@tauri-apps/api/core'
+import {decodeRows} from './history-decode'
+import {listMirrors,readMirror,type ProtectedHistory} from './history-mirror'
 import {checksum,draftData} from './draft-port'
 import {isIdbSentinel} from './idb-drafts'
 import {lockedCatalogue} from './workspace-state'
@@ -19,6 +22,56 @@ type Copy=Archive&{history:HistoryRow[],name:string}
 type Restore={
   create:(name:string,archive:Copy,recovery:Map<string,unknown>,verify:(id:string)=>Promise<void>)=>Promise<string|undefined>,
   readProject:(id:string)=>Promise<{data:Record<string,unknown>,database:string,history?:unknown}>
+}
+
+async function recoverCopy({create,readProject}:Restore,id:string,archive:Copy,history:HistoryRow[],recovery:Map<string,unknown>,suffix:string){
+  const verify=async(pid:string)=>{
+    if(pid===id)throw Error('Recovery ID collision')
+    const restored=await readProject(pid)
+    const versions=restored.history
+    if(restored.database!==archive.database||Object.keys(restored.data).length!==Object.keys(archive.data).length||
+       Object.keys(archive.data).some(k=>JSON.stringify(restored.data[k])!==JSON.stringify(archive.data[k]))||
+       !Array.isArray(versions)||versions.length!==archive.history.length||
+       versions.some((r,i)=>JSON.stringify(r)!==JSON.stringify(archive.history[i])))throw Error('Recovery copy verification failed')
+  }
+  const copy=await create(archive.name+' · '+suffix,{...archive,history},recovery,verify)
+  if(!copy)throw Error('No recovery copy created')
+  return copy
+}
+
+// Keep the old editor's changes in place. Restoring a saved 5.x timeline
+// always creates a new local project, even in a linked workspace.
+export function rollbackHistory(source:Pick<Source,'db'|'list'|'publicHistory'|'expandHistory'|'t'>&{projectDrafts:(pid:string)=>Record<string,unknown>},native:boolean,restore:Restore){
+  const {t}=source
+  const list=async()=>{
+    const entries=native?await invoke<ProtectedHistory[]>('workspace_history_backups')
+      :await listMirrors(await source.db(),source.list().map(p=>p.id),source.projectDrafts)
+    return entries.sort((a,b)=>b.at-a.at)
+  }
+  async function unpack(id:string){
+    const loadNative=async()=>{
+      const saved=JSON.parse(await invoke<string>('workspace_history_backup',{id}))
+      const raw=saved.current
+      const current=raw?{name:undefined,data:Object.fromEntries(
+        Object.entries(raw.drafts).map(([key,v])=>[key,draftData(String(v),t)])),database:String(raw.database??'')}:undefined
+      return {rows:decodeRows(saved),current}
+    }
+    const {rows,current}=native?await loadNative():await readMirror(await source.db(),id)
+    const history=source.publicHistory(rows)
+    const expanded=source.expandHistory(history.map(entry=>entry.obj?{...entry,obj:{...entry.obj}}:entry))
+    const last=current??expanded[0]?.obj
+    const database=typeof last?.database==='object'?last.database?.value:last?.database
+    if(!last?.data||typeof last.data!=='object'||Array.isArray(last.data)||
+      database!=null&&typeof database!=='string')throw Error('Unreadable rollback history')
+    const archive:Copy={format:'deepDB/2',name:last.name||expanded[0]?.obj?.name||'NKDB',data:last.data as Copy['data'],
+      database:database??'',history:expanded}
+    return {archive,history}
+  }
+  return {list,archive:async(id:string)=>(await unpack(id)).archive,
+    restore:(id:string)=>lockedCatalogue(async()=>{
+      const {archive,history}=await unpack(id)
+      return recoverCopy(restore,id,archive,history,new Map(),t('Before rollback','Prima del ripristino','回退前'))
+    })}
 }
 
 // Keep this independent of both legacy databases. No schema bump, store
@@ -173,17 +226,7 @@ export function browserUpgrade(source:Source){
     return {status,exportProject:async(id:string)=>(await unpack(id)).archive,
       restore:async(id:string)=>lockedCatalogue(async()=>{
         const {archive,history,recovery}=await unpack(id)
-        const verify=async(pid:string)=>{
-          if(pid===id)throw Error('Recovery ID collision')
-          const restored=await readProject(pid)
-          const versions=restored.history
-          if(restored.database!==archive.database||JSON.stringify(restored.data)!==JSON.stringify(archive.data)||
-             !Array.isArray(versions)||versions.length!==archive.history.length||
-             versions.some((r,i)=>JSON.stringify(r)!==JSON.stringify(archive.history[i])))throw Error('Recovery copy verification failed')
-        }
-        const copy=await create(archive.name+' · '+t('Before 5.0','Prima di 5.0','升级至 5.0 前'),{...archive,history},recovery,verify)
-        if(!copy)throw Error('No recovery copy created')
-        return copy
+        return recoverCopy({create,readProject},id,archive,history,recovery,t('Before 5.0','Prima di 5.0','升级至 5.0 前'))
       })}
   }
   return {prepare,actions}

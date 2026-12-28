@@ -1,3 +1,4 @@
+import {beforeHistoryChange,mirrorHistory} from './history-mirror'
 export type HistoryTiming={
   historyRequested?:number, historyRead?:number, historyProcessed?:number, historyCommitted?:number
 }
@@ -9,7 +10,7 @@ export type DatabaseCapture={accept:(bytes:unknown)=>void,timing?:HistoryTiming}
 export function transactHistory<T,Row>(
   db:IDBDatabase,pid:string,
   change:(stored:Row[])=>{result?:T,next?:unknown[]},
-  capture?:DatabaseCapture
+  capture?:DatabaseCapture,protect=false,checkpoint=false
 ){
   return new Promise<{result?:T,write:boolean}>((resolve,reject)=>{
     const timing=capture?.timing
@@ -17,6 +18,7 @@ export function transactHistory<T,Row>(
     const tx=db.transaction('files','readwrite')
     const store=tx.objectStore('files'),key=pid+'/history'
     const database=capture?store.get(pid+'/db'):undefined
+    const compare=protect?beforeHistoryChange(store,pid):undefined
     const history=store.get(key)
     let result:T|undefined,write:IDBRequest<IDBValidKey>|undefined,error:unknown
     history.onsuccess=()=>{
@@ -24,9 +26,14 @@ export function transactHistory<T,Row>(
         if(timing)timing.historyRead=performance.now()
         if(database?.error)throw database.error
         if(capture&&database)capture.accept(database.result)
+        const current=compare?.(history.result)
         const update=change(history.result||[])
         result=update.result
-        if(update.next)write=store.put(update.next,key)
+        if(update.next){
+          write=store.put(update.next,key)
+          if(protect)mirrorHistory(store,pid,update.next,checkpoint?
+            (update.next[0] as {obj?:import('./history-mirror').Current})?.obj:current)
+        }
         if(timing)timing.historyProcessed=performance.now()
       }catch(e){error=e;tx.abort()}
     }

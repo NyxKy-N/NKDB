@@ -8,10 +8,11 @@ import {catalogueWrites} from './catalogue-writes'
 import {savePipeline} from './save-pipeline'
 import {catalogue,lockedCatalogue,owner,type Move} from './workspace-state'
 import {question,saveControls,type SaveTiming} from './save-controls'
-import {draftPort,draftData,draftRecord} from './draft-port'
+import {draftPort,draftData,draftRecord,recoverDisplacedDrafts} from './draft-port'
 import {compareDiagram,compareProjectSnapshots} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
-import {backupFailure,browserUpgrade} from './upgrade-backup'
+import {backupFailure,browserUpgrade,rollbackHistory} from './upgrade-backup'
+import {protectOnOpen} from './history-mirror'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
@@ -91,12 +92,20 @@ async function initializeWorkspace() {
   DDB.draft.key = (k) => original(k) + (id === 'local' ? '' : ':' + id);
   const flushDisk=()=>disk?.flush()??Promise.resolve()
   const registry=catalogue(localStorage,list,id,t,flushDisk)
-  const {controller,purge,restore,db,historyTx,branchBase,pinHistory,compactHistory,expandHistory,publicHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check,idbHydration,flushIdbDrafts}=nkProjectServices({key,spaces:()=>registry.spaces(),author:()=>json("nickname","Local"),meta,disk,storage:localStorage,rawStorage:disk?.storage??window.localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  const {controller,projectDrafts,purge,restore,db,historyTx,branchBase,pinHistory,compactHistory,expandHistory,publicHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check,idbHydration,flushIdbDrafts}=nkProjectServices({key,spaces:()=>registry.spaces(),author:()=>json("nickname","Local"),meta,disk,storage:localStorage,rawStorage:disk?.storage??window.localStorage,id,original,kinds,list,current,data:()=>data(),t});
   const upgrade=disk?undefined:browserUpgrade({storage:localStorage,kinds,list,original,db,base64,t,expandHistory,publicHistory})
   if(upgrade){
     // Nothing that can mutate a project (including unload listeners) is
     // registered until both the legacy payloads and backup have settled.
-    try{await idbHydration;await upgrade.prepare()}
+    try{
+      await idbHydration
+      await recoverDisplacedDrafts(window.localStorage,db,list,kinds,t)
+      await upgrade.prepare()
+      // Old editors may update just a draft or an attachment without taking
+      // a checkpoint. Preserve the last saved copy before enabling writes.
+      const local=await db().catch(()=>null)
+      if(local)await protectOnOpen(local,id,projectDrafts)
+    }
     catch(error){backupFailure(t);throw error}
   }
   const get = (k:string) => DDB.draft.load(k);
@@ -900,9 +909,11 @@ async function initializeWorkspace() {
   });
   prefs();
   header();
+  const restorePort:Parameters<typeof rollbackHistory>[2]={readProject,create:(name,archive,recoveryDrafts,verifyRecovery)=>
+    create(name,archive,null,undefined,{workspaceId:'local',recoveryDrafts,verifyRecovery})}
   window.WS = {
-    upgradeBackup:upgrade?.actions({readProject,create:(name,archive,recoveryDrafts,verifyRecovery)=>
-      create(name,archive,null,undefined,{workspaceId:'local',recoveryDrafts,verifyRecovery})}),
+    upgradeBackup:upgrade?.actions(restorePort),
+    rollbackHistory:rollbackHistory({db,list,projectDrafts,publicHistory,expandHistory,t},!!disk,restorePort),
     beginModel(k:string, model:Model) { initialModels.set(k, content({model})); },
     t,
     id,

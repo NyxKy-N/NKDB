@@ -9,6 +9,7 @@ use std::path::Path;
 use std::path::{Component, PathBuf};
 use tauri::Manager;
 pub(crate) mod upgrade;
+pub(crate) mod history;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -95,9 +96,13 @@ fn restore(db: &Connection, entry: &mut Entry) -> Result<()> {
     let Some(text) = entry.value.as_deref().and_then(|s| s.strip_prefix(PATCH)) else {
         return Ok(());
     };
+    let old = base(db, &entry.key)?.ok_or("missing workspace base")?;
+    entry.value = Some(expand_delta(text, &old)?);
+    Ok(())
+}
+fn expand_delta(text: &str, old: &[u8]) -> Result<String> {
     let (left, right, crc, insert): (usize, usize, u32, Vec<u8>) =
         serde_json::from_str(text).map_err(|_| "invalid workspace delta")?;
-    let old = base(db, &entry.key)?.ok_or("missing workspace base")?;
     if left > old.len() || right > old.len() - left {
         return Err("invalid workspace splice".into());
     }
@@ -107,17 +112,17 @@ fn restore(db: &Connection, entry: &mut Entry) -> Result<()> {
     if crc32fast::hash(&bytes) != crc {
         return Err("workspace delta damaged".into());
     }
-    entry.value = Some(String::from_utf8(bytes).map_err(|_| "invalid workspace text")?);
-    Ok(())
+    String::from_utf8(bytes).map_err(|_| "invalid workspace text".into())
 }
-fn encode(db: &Connection, key: &str, value: Option<&str>) -> Result<Option<String>> {
+// The flag lets an independent history mirror reuse its own base for small splices.
+fn encode(db: &Connection, key: &str, value: Option<&str>) -> Result<(Option<String>, bool)> {
     if !eligible(key) {
-        return Ok(None);
+        return Ok((None, false));
     }
     let Some(raw) = value.filter(|s| s.len() >= 65536) else {
         db.execute("DELETE FROM delta_base WHERE key=?1", [key])
             .map_err(|_| "write failed")?;
-        return Ok(None);
+        return Ok((None, false));
     };
     let bytes = raw.as_bytes();
     let crc = crc32fast::hash(bytes);
@@ -133,7 +138,7 @@ fn encode(db: &Connection, key: &str, value: Option<&str>) -> Result<Option<Stri
         if insert.len() <= bytes.len() / 8 && old.len() <= bytes.len() * 2 {
             let delta = serde_json::to_string(&(left, right, crc, insert))
                 .map_err(|_| "cannot encode delta")?;
-            return Ok(Some(format!("{PATCH}{delta}")));
+            return Ok((Some(format!("{PATCH}{delta}")), false));
         }
     }
     db.execute(
@@ -141,7 +146,7 @@ fn encode(db: &Connection, key: &str, value: Option<&str>) -> Result<Option<Stri
         params![key, bytes, crc],
     )
     .map_err(|_| "write failed")?;
-    Ok(Some(format!("{PATCH}[{},0,{},[]]", bytes.len(), crc)))
+    Ok((Some(format!("{PATCH}[{},0,{},[]]", bytes.len(), crc)), true))
 }
 fn load(db: &Connection) -> Result<Vec<Entry>> {
     let tx = db.unchecked_transaction().map_err(|_| "read failed")?;
@@ -279,6 +284,7 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         tx.execute_batch("CREATE TABLE IF NOT EXISTS before_electron AS SELECT key,revision,value FROM records WHERE key='deepdb:2:projects' OR key LIKE 'designerdb:v1:index:%';")
             .map_err(|_| "cannot preserve catalog")?;
     }
+    history::before_batch(&tx, &changes)?;
     for Entry {
         key,
         revision,
@@ -298,8 +304,8 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
             tx.execute("INSERT INTO migration VALUES(?1,?2)", params![key, value])
                 .map_err(|_| "migration failed")?;
         }
-        let patch = encode(&tx, key, value.as_deref())?;
-        let value = patch.as_ref().or(value.as_ref());
+        let (patch, rebased) = encode(&tx, key, value.as_deref())?;
+        let value = patch.as_deref().or(value.as_deref());
         let written = if *revision == 0 {
             tx.execute(
                 "INSERT OR IGNORE INTO records VALUES(?1,1,?2)",
@@ -315,7 +321,9 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         if written != 1 {
             return Err("revision conflict".into());
         }
+        history::mirror(&tx, key, revision + 1, value, rebased)?;
     }
+    history::purge(&tx, &changes)?;
     // A later insert (including the marker) may have affected earlier rows.
     // Verify the final state inside the same transaction before publishing it.
     if migration || importing {
@@ -351,7 +359,11 @@ pub async fn workspace_load(app: tauri::AppHandle) -> Result<Vec<Entry>> {
         .path()
         .app_local_data_dir()
         .map_err(|_| "storage unavailable")?;
-    tauri::async_runtime::spawn_blocking(move || load(&connect(&root)?))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = connect(&root)?;
+        history::reconcile(&mut db)?;
+        load(&db)
+    })
         .await
         .map_err(|_| "load interrupted")?
 }
@@ -957,7 +969,8 @@ mod tests {
         commit(&mut db, vec![entry("draft:er", 0, &initial)], true).unwrap();
         let count = db.total_changes();
         commit(&mut db, vec![entry("draft:er", 1, &changed)], false).unwrap();
-        assert_eq!(db.total_changes() - count, 1);
+        // One live splice and one protected mirror. Neither base is rewritten.
+        assert_eq!(db.total_changes() - count, 2);
         assert!(
             db.query_row("SELECT length(value) FROM records", [], |r| r
                 .get::<_, usize>(0))

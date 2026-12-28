@@ -4,7 +4,7 @@ import {defaultIdbDraftStore,isIdbSentinel,makeIdbSentinel,utf8ByteLength,type I
 // Older projects may omit kind/savedAt. Only the data envelope is required.
 export function draftData(raw:string|null,t:(en:string,it:string,zh:string)=>string){
   if(raw===null)return null
-  const rec=JSON.parse(raw)
+  const rec=JSON.parse(raw.startsWith(prefix)?decode(raw):raw)
   if(!rec || typeof rec!=='object' || !Object.hasOwn(rec,'data') || !rec.data || typeof rec.data!=='object')
     throw Error(t('Unreadable draft','Bozza illeggibile','草稿无法读取'))
   return rec.data
@@ -12,6 +12,42 @@ export function draftData(raw:string|null,t:(en:string,it:string,zh:string)=>str
 export function draftRecord(kind:string,data:unknown){
   if(!data || typeof data!=='object')throw Error('Invalid draft')
   return JSON.stringify({kind,data,savedAt:Date.now()})
+}
+
+// Keep both sides of a downgrade. Never replace the draft edited in 4.x.
+// The existing recovery dialog supports comparison, export and copy creation.
+export async function recoverDisplacedDrafts(storage:Storage,db:()=>Promise<IDBDatabase>,
+    list:()=>{id:string,name:string}[],kinds:string[],t:(en:string,it:string,zh:string)=>string){
+  await defaultIdbDraftStore.reconcile(storage,async(key,token,raw)=>{
+    const match=/^designerdb:v1:draft:([^:]+)(?::([^/]+))?$/.exec(key)
+    const marker=isIdbSentinel(token)
+    if(!match||!marker?.rev||!/^[-\w.]+$/.test(marker.rev)||!kinds.includes(match[1]))return false
+    const [,kind,id='local']=match
+    const project=list().find(p=>p.id===id)
+    if(!project)return false
+    const record=JSON.parse(raw)
+    if(record?.kind&&record.kind!==kind)throw Error('Mismatched draft')
+    if(!record?.data||typeof record.data!=='object'||utf8ByteLength(raw)!==marker.bytes)
+      throw Error('Invalid rollback draft')
+    const draft=record.kind?raw:JSON.stringify({...record,kind})
+    const path=id+'/unsaved/rollback-'+marker.rev+'/'+kind
+    const name=project.name+' · '+t('Before version change','Prima del cambio di versione','切换版本前')
+    const target=await db()
+    // The source is retired only after this transaction commits. A crash
+    // between databases must not duplicate or overwrite a recovery entry.
+    await new Promise<void>((ok,no)=>{
+      const tx=target.transaction('files','readwrite',{durability:'strict'})
+      const files=tx.objectStore('files')
+      const prior=files.get(path)
+      prior.onsuccess=()=>{
+        if(prior.result===undefined)files.add({name,at:marker.updatedAt,raw:draft},path)
+        else if(prior.result?.raw!==draft)tx.abort()
+      }
+      tx.oncomplete=()=>ok()
+      tx.onabort=()=>no(tx.error??Error('Recovery copy conflict'))
+    })
+    return true
+  })
 }
 
 // The project interchange format stays plain JSON. This encoding is local

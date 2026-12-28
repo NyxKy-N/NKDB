@@ -1,0 +1,110 @@
+import type {HistoryRow} from './project-services'
+import {encodeBase64} from './backup-file'
+
+// Use the existing files transaction. An old binary can replace /history but
+// never needs a schema upgrade or a new connection to read the project.
+export type ProtectedHistory={id:string,projectId:string,at:number}
+export type Current={name?:string,data?:Record<string,unknown>,database?:string|{value:string}}
+type Mirror=ProtectedHistory&{rows:HistoryRow[],current?:Current}
+const prefix=(pid:string)=>pid+'/rollback5/'
+const head=(pid:string)=>prefix(pid)+'head'
+const saved=(pid:string)=>prefix(pid)+'saved/'
+const range=(key:string)=>IDBKeyRange.bound(key,key+'\uffff')
+// An unrelated IDB error handler may call preventDefault. A failed backup
+// must still abort the whole write, including the live history.
+function strict<T>(request:IDBRequest<T>){
+  request.onerror=()=>request.transaction?.abort()
+  return request
+}
+export function clearMirrors(store:IDBObjectStore,pid:string){
+  strict(store.delete(range(prefix(pid))))
+}
+
+// Compare stored values before expandHistory mutates the wrappers. IDs alone
+// miss edits to old milestones, attachments, flags and rows without IDs.
+function equal(a:unknown,b:unknown,seen=new WeakMap<object,object>()):boolean{
+  if(a===b)return true
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false
+  if(seen.get(a)===b)return true
+  seen.set(a,b)
+  const keys=Object.keys(a)
+  return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&
+    equal((a as Record<string,unknown>)[k],(b as Record<string,unknown>)[k],seen))
+}
+export function mirrorHistory(store:IDBObjectStore,pid:string,next:unknown,current?:Current){
+  if(!Array.isArray(next))throw Error('Invalid project history')
+  if(!next.length&&!current){strict(store.delete(head(pid)));return}
+  const at=Date.now()
+  const id=saved(pid)+at+'-'+(crypto.randomUUID?.()??Math.random().toString(36).slice(2))
+  strict(store.put({id,at,projectId:pid,rows:next,current},head(pid)))
+}
+export function beforeHistoryChange(store:IDBObjectStore,pid:string){
+  const previous=strict(store.get(head(pid)))
+  return (current:unknown,diverged?:(original:Current)=>boolean)=>{
+    const mirror:Mirror|undefined=previous.result
+    if(!mirror)return
+    if(mirror.projectId!==pid||!mirror.id.startsWith(saved(pid))||!Array.isArray(mirror.rows))
+      throw Error('Invalid rollback history')
+    if(!equal(mirror.rows,current??[])||mirror.current&&diverged?.(mirror.current)){
+      strict(store.add(mirror,mirror.id))
+      strict(store.delete(head(pid)))
+      return
+    }
+    return mirror.current
+  }
+}
+
+type Drafts=(pid:string)=>Record<string,unknown>
+export async function protectOnOpen(db:IDBDatabase,projectId:string,drafts:Drafts){
+  const found=await new Promise<boolean>((resolve,reject)=>{
+    const tx=db.transaction('files')
+    const key=strict(tx.objectStore('files').getKey(head(projectId)))
+    tx.oncomplete=()=>resolve(key.result!==undefined)
+    tx.onabort=()=>reject(tx.error)
+  })
+  if(found)await listProject(db,projectId,drafts)
+}
+export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts){
+  return new Promise<ProtectedHistory[]>((resolve,reject)=>{
+    const tx=db.transaction('files','readwrite')
+    const store=tx.objectStore('files')
+    const compare=beforeHistoryChange(store,projectId)
+    const bytes=strict(store.get(projectId+'/db'))
+    const current=strict(store.get(projectId+'/history'))
+    let items:ProtectedHistory[]=[]
+    current.onsuccess=()=>{
+      try{
+        compare(current.result,original=>{
+          const database=typeof original.database==='object'?original.database.value:original.database
+          return !equal(original.data,drafts(projectId))||
+            (database??'')!==(bytes.result?encodeBase64(new Uint8Array(bytes.result)):'')
+        })
+        const keys=strict(store.getAllKeys(range(saved(projectId))))
+        keys.onsuccess=()=>{
+          items=keys.result.map(String).map(id=>({id,projectId,at:Number(id.slice(saved(projectId).length).split('-')[0])}))
+        }
+      }catch{tx.abort()}
+    }
+    tx.oncomplete=()=>resolve(items)
+    tx.onabort=()=>reject(tx.error??Error('Rollback history unavailable'))
+  })
+}
+export async function listMirrors(db:IDBDatabase,ids:string[],drafts:Drafts){
+  const result:ProtectedHistory[]=[]
+  for(const id of ids)result.push(...await listProject(db,id,drafts))
+  return result
+}
+export function readMirror(db:IDBDatabase,id:string){
+  return new Promise<Mirror>((resolve,reject)=>{
+    if(!/^[^/]+\/rollback5\/saved\/\d+-[\w-]+$/.test(id))throw Error('Invalid history key')
+    const tx=db.transaction('files')
+    const req=tx.objectStore('files').get(id)
+    tx.oncomplete=()=>{
+      const entry:Mirror|undefined=req.result
+      if(!entry||entry.id!==id||!id.startsWith(saved(entry.projectId))||!Array.isArray(entry.rows))
+        reject(Error('Missing rollback history'))
+      else resolve(entry)
+    }
+    tx.onabort=()=>reject(tx.error)
+  })
+}

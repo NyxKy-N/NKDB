@@ -2,6 +2,7 @@ import {currentProfile,economical} from './performance-profile'
 // Files and immutable Blobs are shared by structured clone, without first
 // allocating the complete input string on the UI thread.
 type Job={file:Blob,priority:number,run:(worker?:Worker)=>void}
+const pooledBytes=32*1024*1024
 function pool(){
 
   const queue:Job[]=[]
@@ -21,7 +22,7 @@ function pool(){
       if(blocked){queue.shift();job.run();continue}
       // A downgrade must also bound previously created idle workers.
       if(count-idle.size>=limit)return
-      if(bytes&&bytes+job.file.size>32*1024*1024)return
+      if(bytes&&bytes+job.file.size>pooledBytes)return
       let worker=idle.keys().next().value
       if(worker){
         clearTimeout(idle.get(worker))
@@ -79,7 +80,10 @@ function pool(){
         active=worker
         worker.onmessage=({data})=>{
           if(done)return
-          end(true)
+          // A large parsed backup can occupy several times its size as text,
+          // worker objects and a structured clone. Release that worker heap
+          // immediately before verifying or decrypting on the caller's side.
+          end(file.size<=pooledBytes)
           if(data.ok)resolve(data.value)
           else reject(new SyntaxError('Invalid JSON'))
         }

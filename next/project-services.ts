@@ -1,6 +1,8 @@
+import {beforeHistoryChange,mirrorHistory,clearMirrors} from './history-mirror'
 import {retainVersions,pendingVersion,MAX_UNPINNED_VERSIONS} from './history-policy'
 import {confirmAction} from './dialog-motion'
 import {draftData} from './draft-port'
+import {decodeBase64,encodeBase64 as base64} from './backup-file'
 import {deleteDraftFromIdb,flushIdbDrafts,hydrateDraftsFromIdb,isIdbSentinel} from './idb-drafts'
 import {checkSyncGraph} from './sync-graph'
 import {transactHistory,type DatabaseCapture} from './history-transaction'
@@ -48,11 +50,6 @@ function retain(history:HistoryRow[]){
   history.splice(0,history.length,...next)
   return history
 }
-function base64(bytes:Uint8Array){
-  const parts:string[]=[]
-  for(let i=0;i<bytes.length;i+=16000)parts.push(String.fromCharCode(...bytes.slice(i,i+16000)))
-  return btoa(parts.join(''))
-}
 function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,list,spaces,current,data,t}:Services){
   // Web runtime only: hydrate oversized IndexedDB drafts into the synchronous cache
   // on boot using the RAW localStorage (never the draftPort proxy!).
@@ -80,13 +77,13 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
   // transaction, project read or checkpoint happens until the caller asks.
   // A denied or closed connection is discarded by db() and retried on use.
   if(!disk)void db().catch(()=>{})
-  async function historyTx<T>(pid:string,change:(rows:HistoryRow[])=>{result?:T,write?:boolean},capture?:DatabaseCapture){
+  async function historyTx<T>(pid:string,change:(rows:HistoryRow[])=>{result?:T,write?:boolean},capture?:DatabaseCapture,saving=false){
     const d=disk?.db||await db()
     const result=await transactHistory<T,HistoryRow>(d,pid,stored=>{
       const rows=expandHistory(stored)
       const update=change(rows)
       return {result:update.result,next:update.write?compactHistory(rows):undefined}
-    },capture)
+    },capture,!disk,saving)
     if(result.write&&disk)await disk.flush([pid+'/history'])
     return result.result
   }
@@ -108,7 +105,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       rows.unshift(row)
       if(retain(rows)[0]!==row)return {result:-1}
       return {write:true,result:0}
-    },capture)
+    },capture,true)
   }
   // Revision IDs survive reordering. Legacy archives must match exactly
   // once, including the snapshot, before a destructive operation is allowed.
@@ -176,6 +173,23 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const d=native?disk.db:await db()
     const result=await new Promise<unknown>((ok,no)=>{
       const tx=d.transaction('files',write?'readwrite':'readonly'),store=tx.objectStore('files')
+      if(write&&!disk&&(history||k.endsWith('/db'))){
+        const project=k.slice(0,k.lastIndexOf('/'))
+        const compare=beforeHistoryChange(store,project)
+        const bytes=history?store.get(project+'/db'):undefined
+        const prior=store.get(project+'/history')
+        prior.onsuccess=()=>{
+          try{
+            compare(prior.result)
+            const dbBytes=history?bytes?.result:value
+            const data=projectDrafts(project)
+            const name=list().find(p=>p.id===project)?.name
+            mirrorHistory(store,project,history?(value??[]):(prior.result??[]),{
+              name,data,database:dbBytes?base64(new Uint8Array(dbBytes as ArrayBuffer)):''
+            })
+          }catch{tx.abort()}
+        }
+      }
       const q=!write?store.get(k):value===null?store.delete(k):store.put(value,k)
       tx.oncomplete=()=>ok(q.result)
       tx.onabort=()=>no(tx.error)
@@ -198,13 +212,17 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const saved=await snapshot(id,includeHistory)
     return {format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:data(),...saved}
   }
-  async function readProject(pid:string,includeHistory=true){
-    if(pid===id)return pack({includeHistory})
+  function projectDrafts(pid:string){
     const content:Record<string,unknown>={}
     for(const k of kinds){
       const value=draftData(storage.getItem(original(k)+(pid==='local'?'':':'+pid)),t)
       if(value!==null)content[k]=value
     }
+    return content
+  }
+  async function readProject(pid:string,includeHistory=true){
+    if(pid===id)return pack({includeHistory})
+    const content=projectDrafts(pid)
     return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,includeHistory)}
   }
   function check(o:unknown,depth=0){
@@ -227,7 +245,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     if(expected&&!hooks.manual)checkSyncGraph(obj.data.er)
     hooks.flush();
     if (hooks.failed()) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
-    const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;
+    const bytes = obj.database ? decodeBase64(obj.database) : null;
     const d = disk?.db||await db();
     const prefix = pid === 'local' ? '' : ':' + pid;
     const keys = kinds.map(k => original(k) + prefix);
@@ -237,6 +255,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const put = (k:string,v:string|null) => v == null ? storage.removeItem(k) : storage.setItem(k,v);
     await new Promise<void>((resolve,reject) => {
       const tx = d.transaction('files','readwrite'), store = tx.objectStore('files');
+      const compare=disk?undefined:beforeHistoryChange(store,pid)
       const history = store.get(pid + '/history'), database = store.get(pid + '/db');
       const writes:[string,string|null,string|null][] = [];
       let error:unknown;
@@ -257,7 +276,10 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
           if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route||'')) hooks.replacing(true);
           const rollback = {revisionId:crypto.randomUUID?.()??[at,Math.random()].join("-"),at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:author(), obj:before};
-          store.put(compactHistory(retain([rollback,...expandHistory(history.result || [])])),pid + '/history');
+          compare?.(history.result)
+          const updated=compactHistory(retain([rollback,...expandHistory(history.result || [])]))
+          store.put(updated,pid+'/history')
+          if(!disk)mirrorHistory(store,pid,updated,{name:obj.name,data:obj.data,database:obj.database})
           if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
           keys.forEach((k,i) => {
             if (old[i] === next[i]) return;
@@ -318,6 +340,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       try{
         if(!expired())return tx.abort()
         for(const path of files)tx.objectStore('files').delete(path)
+        if(!disk)clearMirrors(tx.objectStore('files'),pid)
         if(!disk)tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
         write(key+'projects',JSON.stringify(list().filter(p=>p.id!==pid)))
         for(const kind of kinds){
@@ -412,7 +435,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       for(const kind of kinds)if(obj.data?.[kind]){
         drafts.set(original(kind)+':'+pid,JSON.stringify({kind,data:obj.data[kind],savedAt:at}))
       }
-      if(obj.database)attachments.set(pid+'/db',Uint8Array.from(atob(obj.database),c=>c.charCodeAt(0)))
+      if(obj.database)attachments.set(pid+'/db',decodeBase64(obj.database))
       if(Array.isArray(obj.history)){
         let pinnedCount=0,unpinnedCount=0
         for(const h of obj.history){if(h?.pinned)pinnedCount++; else unpinnedCount++}
@@ -449,13 +472,18 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
           throw error
         }
       }
-      if(attachments.size){
+      const protectCurrent=!disk&&(!!obj.database||!!obj.data&&Object.keys(obj.data).length>0)
+      if(attachments.size||protectCurrent){
         const d=disk?.db||await db()
         await new Promise<void>((ok,no)=>{
           const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
           tx.onabort=()=>no(tx.error||Error('Project import failed'))
           tx.oncomplete=()=>ok()
-          try{for(const [path,value] of attachments)store.add(value,path)}
+          try{
+            for(const [path,value] of attachments)store.add(value,path)
+            if(!disk&&(protectCurrent||attachments.has(pid+'/history')))mirrorHistory(store,pid,
+              attachments.get(pid+'/history')??[],{name,data:obj.data??{},database:obj.database})
+          }
           catch(error){tx.abort();no(error)}
         })
         try{await publish()}catch(error){
@@ -465,7 +493,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
               const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
               tx.oncomplete=()=>ok()
               tx.onabort=()=>no(tx.error||Error('Attachment cleanup aborted'))
-              try{for(const path of attachments.keys())store.delete(path)}
+              try{for(const path of attachments.keys())store.delete(path);if(!disk)clearMirrors(store,pid)}
               catch(failure){tx.abort();no(failure)}
             })
           }catch(failure){
@@ -529,7 +557,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     }
     return {open,create,conflict,canLeave,navigate}
   }
-  return {controller,purge,restore:replaceVersion,db,historyTx,branchBase,pinHistory,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check,idbHydration,flushIdbDrafts}
+  return {controller,projectDrafts,purge,restore:replaceVersion,db,historyTx,branchBase,pinHistory,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check,idbHydration,flushIdbDrafts}
 }
 export {services as nkProjectServices,type Archive,type Disk,type Project,type HistoryRow}
 export {}

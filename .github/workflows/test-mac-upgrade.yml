@@ -1,39 +1,78 @@
 name: NKDB macOS upgrade and rollback
 on:
+  workflow_call:
+  workflow_dispatch:
   push:
     branches: ['compat-test/nkdb5-*']
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
+  candidate:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare WebAssembly, universal Rust targets and packaging dependencies
+        run: |
+          set -euo pipefail
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
+          npm ci --prefix next --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          npm install --prefix desktop/dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
+          python3 -m pip install dmgbuild pymupdf
+          npm --prefix next run wasm
+      - name: Build and verify both editions and the disk image
+        run: |
+          bash desktop/build/mac4.sh
+          python3 desktop/build/test-mac-upgrade.py --inspect-only out/*-macOS-Universal.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-compat-candidate
+          path: out/*-macOS-Universal.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
   upgrade:
+    needs: candidate
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: macos-15
             cpu: arm64
-            versions: '4.5.0 4.0.0 4.0.1 4.0.2'
+            versions: '4.5.0 4.0.0 4.0.1 4.0.2 4.0.3'
           - runner: macos-15-intel
             cpu: x86_64
-            versions: '4.0.3'
+            versions: '4.0.3 4.0.0 4.0.1 4.0.2 4.5.0'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: mac-compat-candidate
           path: candidate
-          github-token: ${{ github.token }}
-          run-id: 52355015609
       - name: Prepare isolated native window capture
         run: |
           test "$(uname -m)" = "${{ matrix.cpu }}"
@@ -54,7 +93,7 @@ jobs:
           done
           python3 -u desktop/build/test-mac-upgrade.py "${archives[@]}" candidate/*-macOS-Universal.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: mac-title-${{ matrix.cpu }}

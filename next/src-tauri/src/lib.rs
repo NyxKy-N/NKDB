@@ -17,6 +17,8 @@ pub fn run() {
             storage::read_project,
             storage::list_projects,
             workspace::workspace_load,
+            workspace::history::workspace_history_backups,
+            workspace::history::workspace_history_backup,
             workspace::upgrade::workspace_snapshot_available,
             workspace::upgrade::workspace_recover_copy,
             electron::workspace_electron,

@@ -17,6 +17,7 @@ import {boundedBody} from './response-body'
 import {problem} from './recovery-merge'
 import {manager} from './space-manager'
 import {readJson} from './json-reader'
+import {MAX_BACKUP_BYTES,backupSizeError} from './backup-file'
 import {reviewProjects} from './compatibility'
 import {archiveWarning,legacyCopy} from './archive-compatibility'
 import {templates,copyModelSet,type Archive} from './templates'
@@ -188,7 +189,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw,allowResume}:P
           !o.data || typeof o.data !== 'object' || Array.isArray(o.data)) throw Error(invalidProject());
     };
     const importOne = async (f:File) => {
-      if(f.size>64*1024*1024)throw Error(invalidProject());
+      if(f.size>MAX_BACKUP_BYTES)throw Error(backupSizeError(t));
 
       let o;
       try { o = await readJson(f,2); } catch { throw Error(invalidProject()); }
