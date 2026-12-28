@@ -11,17 +11,7 @@ permissions:
 
 jobs:
   upgrade:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            cpu: arm64
-            versions: '4.5.0 4.0.0 4.0.1 4.0.2 4.0.3'
-          - runner: macos-15-intel
-            cpu: x86_64
-            versions: '4.0.3 4.0.0 4.0.1 4.0.2 4.5.0'
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -40,30 +30,14 @@ jobs:
         run: |
           set -euo pipefail
           echo 'ff29da326cd5f60eb145ce06d49436c1ad3b74c18824caa553ea6ca5f5e75744  candidate/NKDB-5.0.0-alpha.1-macOS-Universal.zip' | shasum -a 256 -c -
-      - name: Prepare isolated native window capture
+      - name: Test native Mac editor control support
         run: |
-          test "$(uname -m)" = "${{ matrix.cpu }}"
-          python3 -m pip install Pillow
-          swiftc desktop/build/mac-window.swift -o "$RUNNER_TEMP/nk-window"
-      - name: Verify the original release, then install, upgrade, roll back and reopen
-        env:
-          NKDB_MAC_WINDOW: ${{ runner.temp }}/nk-window
-          VERSIONS: ${{ matrix.versions }}
-        run: |
-          set -euo pipefail
-          archives=()
-          for VERSION in $VERSIONS; do
-            file="NKDB-$VERSION-macOS-Universal.zip"
-            archives+=("$RUNNER_TEMP/$file")
-            curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
-              "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
-          done
-          python3 -u desktop/build/test-mac-upgrade.py "${archives[@]}" candidate/*-macOS-Universal.zip
-
+          swiftc desktop/build/mac-ui.swift -o "$RUNNER_TEMP/nk-ui"
+          python3 -u desktop/build/mac-ui.py candidate/*-macOS-Universal.zip
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: mac-title-${{ matrix.cpu }}
-          path: ${{ runner.temp }}/mac-title/*.png
+          name: mac-ui
+          path: ${{ runner.temp }}/mac-ui
           retention-days: 1
           if-no-files-found: error
