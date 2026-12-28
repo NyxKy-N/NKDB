@@ -9,12 +9,12 @@ permissions:
 
 jobs:
   upgrade:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        version: ['4.5.0']
+        version: ['4.0.0', '4.0.1', '4.0.2', '4.0.3']
     steps:
       - uses: actions/checkout@v4
         with:
