@@ -55,6 +55,17 @@ export function beforeHistoryChange(store:IDBObjectStore,pid:string){
 }
 
 type Drafts=(pid:string)=>Record<string,unknown>
+function savedEntries(projectId:string,keys:IDBValidKey[]){
+  return keys.map(String).map(id=>({id,projectId,at:Number(id.slice(saved(projectId).length).split('-')[0])}))
+}
+function frozen(db:IDBDatabase,projectId:string){
+  return new Promise<ProtectedHistory[]>((resolve,reject)=>{
+    const tx=db.transaction('files')
+    const keys=strict(tx.objectStore('files').getAllKeys(range(saved(projectId))))
+    tx.oncomplete=()=>resolve(savedEntries(projectId,keys.result))
+    tx.onabort=()=>reject(tx.error)
+  })
+}
 export async function protectOnOpen(db:IDBDatabase,projectId:string,drafts:Drafts){
   const found=await new Promise<boolean>((resolve,reject)=>{
     const tx=db.transaction('files')
@@ -81,7 +92,7 @@ export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts)
         })
         const keys=strict(store.getAllKeys(range(saved(projectId))))
         keys.onsuccess=()=>{
-          items=keys.result.map(String).map(id=>({id,projectId,at:Number(id.slice(saved(projectId).length).split('-')[0])}))
+          items=savedEntries(projectId,keys.result)
         }
       }catch{tx.abort()}
     }
@@ -89,9 +100,18 @@ export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts)
     tx.onabort=()=>reject(tx.error??Error('Rollback history unavailable'))
   })
 }
-export async function listMirrors(db:IDBDatabase,ids:string[],drafts:Drafts){
+export async function listMirrors(db:IDBDatabase,ids:string[],drafts:Drafts,unavailable?:(id:string)=>void){
   const result:ProtectedHistory[]=[]
-  for(const id of ids)result.push(...await listProject(db,id,drafts))
+  for(const id of ids){
+    try{result.push(...await listProject(db,id,drafts))}
+    catch(error){
+      // An unreadable current draft must not hide this project's previous
+      // generations or prevent another project from being restored.
+      if(!unavailable)throw error
+      unavailable(id)
+      result.push(...await frozen(db,id))
+    }
+  }
   return result
 }
 export function readMirror(db:IDBDatabase,id:string){

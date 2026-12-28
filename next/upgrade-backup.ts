@@ -43,9 +43,9 @@ async function recoverCopy({create,readProject}:Restore,id:string,archive:Copy,h
 // always creates a new local project, even in a linked workspace.
 export function rollbackHistory(source:Pick<Source,'db'|'list'|'publicHistory'|'expandHistory'|'t'>&{projectDrafts:(pid:string)=>Record<string,unknown>},native:boolean,restore:Restore){
   const {t}=source
-  const list=async()=>{
+  const list=async(unavailable?:(id:string)=>void)=>{
     const entries=native?await invoke<ProtectedHistory[]>('workspace_history_backups')
-      :await listMirrors(await source.db(),source.list().map(p=>p.id),source.projectDrafts)
+      :await listMirrors(await source.db(),source.list().map(p=>p.id),source.projectDrafts,unavailable)
     return entries.sort((a,b)=>b.at-a.at)
   }
   async function unpack(id:string){

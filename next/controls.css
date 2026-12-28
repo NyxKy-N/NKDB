@@ -236,6 +236,23 @@
   .workspace-prefs>details[open]>summary{margin-bottom:12px;color:var(--accent)}
   .workspace-prefs>details[open]>summary::after{transform:translateY(2px) rotate(225deg)}
   .workspace-prefs>details.nk-section>div{padding-top:0}
+  /* Keep each recovery action beside its own source, including long project names. */
+  .workspace-prefs [data-upgrade-backup]>div,
+  .workspace-prefs [data-upgrade-backup] [data-rollback-history]{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);
+    gap:12px;align-items:end;min-width:0
+  }
+  .workspace-prefs [data-upgrade-backup] :is(p,[data-rollback-history]){
+    grid-column:1/-1;overflow-wrap:anywhere
+  }
+  .workspace-prefs [data-upgrade-backup] [data-rollback-history]:empty{display:none}
+  .workspace-prefs [data-upgrade-backup] :is(select,input){width:100%}
+  .workspace-prefs [data-upgrade-backup] button{max-width:16rem}
+  @media(max-width:640px){
+    .workspace-prefs [data-upgrade-backup]>div,
+    .workspace-prefs [data-upgrade-backup] [data-rollback-history]{grid-template-columns:minmax(0,1fr);gap:8px}
+    .workspace-prefs [data-upgrade-backup] button{max-width:100%;width:100%}
+  }
   .workspace-prefs>.ws-prefs-group{font-size:var(--nk-ui-heading);letter-spacing:0;margin:10px 0 2px}
   .workspace-prefs>article>h2{font-size:var(--nk-ui-heading);line-height:1.4}
   .workspace-prefs>article:has(#font){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px}

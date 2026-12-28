@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   candidate:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -40,6 +40,15 @@ jobs:
         run: |
           bash desktop/build/mac4.sh
           python3 desktop/build/test-mac-upgrade.py --inspect-only out/*-macOS-Universal.zip
+      - name: Assess local distribution readiness without submitting to Apple
+        run: |
+          set -euo pipefail
+          # This ad hoc test build is for upgrade testing only. Distribution
+          # must pass this same check separately, without the diagnostic fallback.
+          if ! python3 desktop/build/check-mac-distribution.py --archive out/*-macOS-Universal.zip; then
+            echo "::warning::Distribution blocked. This candidate may only be used for compatibility tests."
+            echo "Distribution blocked. See the local signature, Gatekeeper and ticket checks." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: mac-compat-candidate

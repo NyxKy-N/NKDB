@@ -19,7 +19,7 @@ type Services = {
   WS: {
     id:string
     rollbackHistory?:{
-      list():Promise<{id:string,projectId:string,at:number}[]>
+      list(unavailable?:(id:string)=>void):Promise<{id:string,projectId:string,at:number}[]>
       restore(id:string):Promise<string>
     }
     upgradeBackup?:{
@@ -241,9 +241,19 @@ export function createBackup({WS,DDB}:Services){
         if(!box.open)return
         panel.replaceChildren()
         try{
-          const entries=await history.list()
-          if(epoch!==request||!entries.length)return
+          const skipped:string[]=[]
+          const entries=await history.list(id=>skipped.push(id))
+          if(epoch!==request)return
           const names=new Map(list().map(p=>[p.id,p.name]))
+          if(skipped.length){
+            const alert=document.createElement('p')
+            alert.setAttribute('role','alert')
+            alert.textContent=t('Could not check the latest changes for these projects. Earlier backups are still listed.',
+              'Non è stato possibile verificare le ultime modifiche di questi progetti. I backup precedenti restano disponibili.',
+              '无法核对以下项目的最新改动，仍可使用先前的备份。')+' '+skipped.map(id=>names.get(id)||id).join(' · ')
+            panel.append(alert)
+          }
+          if(!entries.length)return
           const label=document.createElement('label'),select=document.createElement('select')
           for(const row of entries){
             const date=new Date(row.at).toLocaleString(document.documentElement.lang||undefined)
