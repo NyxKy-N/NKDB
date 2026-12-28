@@ -108,7 +108,10 @@ def roundtrip(temp, old, new, edition):
     install = temp / 'Applications'
     install.mkdir(exist_ok=True)
     app = edition + '.app'
-    helper = old[0] / app / 'Contents' / READER / 'Contents/MacOS/Electron'
+    # Run the fixture from the installed bundle too. Never launch a helper
+    # directly from a read-only disk image.
+    run('ditto',old[0]/app,install/app)
+    helper = install / app / 'Contents' / READER / 'Contents/MacOS/Electron'
     with tempfile.TemporaryDirectory(prefix='nkdb-import-') as profile:
         flags = ['--fixture'] + (['--nkdb-exam'] if edition=='NKDB Exam' else [])
         run(helper,*flags,profile)
@@ -123,10 +126,13 @@ def roundtrip(temp, old, new, edition):
             with closing(sqlite3.connect(db.as_uri()+'?mode=rw',uri=True)) as conn:
                 assert conn.execute('DELETE FROM records WHERE key=?',(MARKER,)).rowcount == 1
                 conn.commit()
-        run('ditto',volume/app,install/app)
+            run('ditto',volume/app,install/app)
         binary = verify(install,edition,version)
+        print('Launching',edition,version,flush=True)
         proc = subprocess.Popen([binary])
         try:
+            rows = {}
+            last_error = None
             deadline = time.monotonic()+90
             while time.monotonic() < deadline:
                 assert proc.poll() is None, (edition,version,'early exit')
@@ -135,10 +141,12 @@ def roundtrip(temp, old, new, edition):
                         rows = read(db)
                         if MARKER in rows:
                             break
-                    except sqlite3.OperationalError:
-                        pass  # first-launch transaction
+                    except sqlite3.OperationalError as err:
+                        last_error = err.sqlite_errorname
                 time.sleep(.25)
             else:
+                print('Database exists',db.exists(),'rows',len(rows),'sqlite',last_error,flush=True)
+                run('ps','-p',str(proc.pid),'-o','stat,etime,comm')
                 raise TimeoutError((edition,version,'migration failed'))
             if not i:
                 assert rows['file:local/db'] == 'AH//' and 'Legacy' in rows['file:local/history']
@@ -191,7 +199,7 @@ def main():
         return
     disposable_account(args.disposable_user)
     previous,candidate = args.archives
-    with tempfile.TemporaryDirectory(prefix='nkdb-mac-') as folder:
+    with tempfile.TemporaryDirectory(prefix='nkdb-mac-',dir=os.environ.get('RUNNER_TEMP')) as folder:
         temp = Path(folder)
         with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
             for edition in EDITIONS:
