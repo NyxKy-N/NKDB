@@ -9,8 +9,18 @@ permissions:
 
 jobs:
   upgrade:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            cpu: arm64
+            versions: '4.5.0 4.0.0 4.0.1 4.0.2'
+          - runner: macos-15-intel
+            cpu: x86_64
+            versions: '4.0.3'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,12 +34,30 @@ jobs:
           path: candidate
           github-token: ${{ github.token }}
           run-id: 52355015609
+      - name: Prepare isolated native window capture
+        run: |
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          python3 -m pip install Pillow
+          swiftc desktop/build/mac-window.swift -o "$RUNNER_TEMP/nk-window"
       - name: Verify the original release, then install, upgrade, roll back and reopen
+        env:
+          NKDB_MAC_WINDOW: ${{ runner.temp }}/nk-window
+          VERSIONS: ${{ matrix.versions }}
         run: |
           set -euo pipefail
-          for VERSION in 4.0.0 4.0.1 4.0.2; do
+          archives=()
+          for VERSION in $VERSIONS; do
             file="NKDB-$VERSION-macOS-Universal.zip"
+            archives+=("$RUNNER_TEMP/$file")
             curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
               "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
           done
-          python3 -u desktop/build/test-mac-upgrade.py "$RUNNER_TEMP"/NKDB-4.*-macOS-Universal.zip candidate/*-macOS-Universal.zip
+          python3 -u desktop/build/test-mac-upgrade.py "${archives[@]}" candidate/*-macOS-Universal.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-title-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/mac-title/*.png
+          retention-days: 1
+          if-no-files-found: error

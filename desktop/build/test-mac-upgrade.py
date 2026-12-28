@@ -66,6 +66,46 @@ def run(*args, **kw):
     subprocess.run(args, check=True, timeout=180, **kw)
 
 
+def assessment(app):
+    """Assess without changing host policy or removing quarantine attributes."""
+    for label,command in (
+        ('Gatekeeper',('spctl','--assess','--type','execute','--verbose=4',app)),
+        ('Stapled ticket',('xcrun','stapler','validate',app)),
+    ):
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=90)
+            print(label,app.name,'exit',result.returncode,
+                  (result.stdout+result.stderr).strip()[-500:],flush=True)
+        except subprocess.TimeoutExpired:
+            print(label,app.name,'timed out',flush=True)
+
+
+def titlebar(proc, edition, phase):
+    """Only take process-specific screenshots in a disposable hosted session."""
+    if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted' or not os.environ.get('NKDB_MAC_WINDOW'):
+        return
+    try:
+        from PIL import Image,ImageStat
+        out = Path(os.environ['RUNNER_TEMP'])/'mac-title'
+        out.mkdir(exist_ok=True)
+        window = subprocess.check_output([os.environ['NKDB_MAC_WINDOW'],str(proc.pid)],
+                                          timeout=18,text=True).strip()
+        if not window.isdigit() or int(window)<=0 or proc.poll() is not None:
+            raise RuntimeError('Test window not visible')
+        with tempfile.TemporaryDirectory() as tmp:
+            full = Path(tmp)/'window.png'
+            run('screencapture','-x','-o','-l'+window,full)
+            with Image.open(full) as screen:
+                w,h = screen.size
+                assert w>=600 and h>=350
+                region = screen.crop((0,0,w,min(140,h)))
+                assert ImageStat.Stat(region.convert('L')).stddev[0] > 2
+                region.save(out/f'{edition}-{phase}.png')
+                print('PASS window capture',edition,phase,w,h,flush=True)
+    except Exception as exc:
+        print('Window capture unavailable',edition,phase,exc,flush=True)
+
+
 def verify(folder, edition, version):
     app = folder / (edition+'.app')
     root = app / 'Contents'
@@ -100,7 +140,7 @@ def read(db):
         return dict(conn.execute('SELECT key,value FROM records'))
 
 
-def roundtrip(temp, old, new, edition):
+def roundtrip(temp, old, new, edition, diagnostics):
     support = Path.home() / 'Library/Application Support'
     db = support / EDITIONS[edition] / 'workspace.sqlite3'
     snapshot = db.with_name('workspace.pre-v5.sqlite3')
@@ -157,11 +197,15 @@ def roundtrip(temp, old, new, edition):
             if i:
                 backup = read(snapshot)
                 assert all(backup.get(k)==v for k,v in original.items())
+            if diagnostics and i in (1,3):
+                titlebar(proc,edition,i)
             print('PASS installed',edition,version,'migrated and preserved original',flush=True)
         finally:
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait(timeout=15)
+    if diagnostics:
+        assessment(install/app)
 
 
 def profile_paths():
@@ -213,7 +257,7 @@ def main():
             temp = Path(folder)
             with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
                 for edition in EDITIONS:
-                    roundtrip(temp,old,new,edition)
+                    roundtrip(temp,old,new,edition,index==0)
         if index+1<len(releases):
             # Only in the hosted batch, after confirming all paths absent before launch.
             saved = Path(tempfile.mkdtemp(prefix='nkdb-tested-',dir=os.environ['RUNNER_TEMP']))
