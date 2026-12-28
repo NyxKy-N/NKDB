@@ -9,12 +9,8 @@ permissions:
 
 jobs:
   upgrade:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ['4.5.0']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,11 +25,11 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 52355015609
       - name: Verify the original release, then install, upgrade, roll back and reopen
-        env:
-          VERSION: ${{ matrix.version }}
         run: |
           set -euo pipefail
-          file="NKDB-$VERSION-macOS-Universal.zip"
-          curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
-            "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
-          python3 -u desktop/build/test-mac-upgrade.py "$RUNNER_TEMP/$file" candidate/*-macOS-Universal.zip
+          for VERSION in 4.0.0 4.0.1 4.0.2 4.5.0; do
+            file="NKDB-$VERSION-macOS-Universal.zip"
+            curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
+              "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
+          done
+          python3 -u desktop/build/test-mac-upgrade.py "$RUNNER_TEMP"/NKDB-4.*-macOS-Universal.zip candidate/*-macOS-Universal.zip

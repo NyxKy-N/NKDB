@@ -164,6 +164,17 @@ def roundtrip(temp, old, new, edition):
                 proc.wait(timeout=15)
 
 
+def profile_paths():
+    library = Path.home() / 'Library'
+    for sub in ('Application Support','WebKit','Caches','Preferences','Saved Application State'):
+        root = library / sub
+        if root.resolve()!=root:
+            raise SystemExit('Refusing redirected profile directory')
+        for name in (*EDITIONS,*EDITIONS.values(),'deepDB','deepDB Clean'):
+            for suffix in ('','.plist','.savedState'):
+                yield root/(name+suffix)
+
+
 def disposable_account(opt_in):
     if sys.platform!='darwin':
         raise SystemExit('Requires macOS, or use --inspect-only')
@@ -174,14 +185,8 @@ def disposable_account(opt_in):
     if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         if not opt_in or opt_in!=user.pw_name:
             raise SystemExit('Use --disposable-user NAME only in a fresh macOS test account')
-    library = Path.home() / 'Library'
-    for sub in ('Application Support','WebKit','Caches','Preferences','Saved Application State'):
-        root = library / sub
-        if root.resolve()!=root:
-            raise SystemExit('Refusing redirected profile directory')
-        for name in (*EDITIONS,*EDITIONS.values(),'deepDB','deepDB Clean'):
-            if any(os.path.lexists(root/(name+suffix)) for suffix in ('','.plist','.savedState')):
-                raise SystemExit('Refusing to touch existing application profiles')
+    if any(os.path.lexists(p) for p in profile_paths()):
+        raise SystemExit('Refusing to touch existing application profiles')
 
 
 def main():
@@ -197,13 +202,26 @@ def main():
         for archive in args.archives:
             inspect(archive)
         return
-    disposable_account(args.disposable_user)
-    previous,candidate = args.archives
-    with tempfile.TemporaryDirectory(prefix='nkdb-mac-',dir=os.environ.get('RUNNER_TEMP')) as folder:
-        temp = Path(folder)
-        with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
-            for edition in EDITIONS:
-                roundtrip(temp,old,new,edition)
+    if len(args.archives)<2:
+        parser.error('Supply a historical archive followed by the candidate')
+    *releases,candidate = args.archives
+    if len(releases)>1 and os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        parser.error('Batch mode requires a disposable GitHub runner')
+    for index,previous in enumerate(releases):
+        disposable_account(args.disposable_user)
+        with tempfile.TemporaryDirectory(prefix='nkdb-mac-',dir=os.environ.get('RUNNER_TEMP')) as folder:
+            temp = Path(folder)
+            with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
+                for edition in EDITIONS:
+                    roundtrip(temp,old,new,edition)
+        if index+1<len(releases):
+            # Only in the hosted batch, after confirming all paths absent before launch.
+            saved = Path(tempfile.mkdtemp(prefix='nkdb-tested-',dir=os.environ['RUNNER_TEMP']))
+            for path in profile_paths():
+                if os.path.lexists(path):
+                    dest = saved/path.relative_to(Path.home()/'Library')
+                    dest.parent.mkdir(parents=True,exist_ok=True)
+                    path.rename(dest)
 
 
 if __name__ == '__main__':
