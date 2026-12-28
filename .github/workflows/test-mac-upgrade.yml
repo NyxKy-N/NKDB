@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   upgrade:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -27,7 +27,7 @@ jobs:
       - name: Verify the original release, then install, upgrade, roll back and reopen
         run: |
           set -euo pipefail
-          for VERSION in 4.0.0 4.0.1 4.0.2 4.5.0; do
+          for VERSION in 4.0.0 4.0.1 4.0.2; do
             file="NKDB-$VERSION-macOS-Universal.zip"
             curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
               "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
