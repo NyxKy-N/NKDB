@@ -23,9 +23,10 @@ fn init(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS history_v5(
             id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, revision INTEGER NOT NULL,
-            project TEXT NOT NULL, generation INTEGER,
+            project TEXT NOT NULL, generation INTEGER, expected INTEGER,
             at INTEGER NOT NULL, active INTEGER NOT NULL, value TEXT NOT NULL, crc INTEGER NOT NULL);
          CREATE UNIQUE INDEX IF NOT EXISTS history_v5_current ON history_v5(key) WHERE active=1;
+         CREATE INDEX IF NOT EXISTS history_v5_by_project ON history_v5(project,active);
          CREATE INDEX IF NOT EXISTS history_v5_backup ON history_v5(generation) WHERE active=0;
          CREATE TABLE IF NOT EXISTS history_base_v5(id INTEGER PRIMARY KEY, body BLOB NOT NULL, crc INTEGER NOT NULL);",
     ).map_err(|_| FAILED.to_owned())
@@ -167,31 +168,36 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
                 value: stored(tx, &key)?,
             };
             restore(tx, &mut current)?;
-            if current.value.as_ref() == Some(&decode(tx, id, true)?) {
+            if current.value.is_some() && current.value == decode(tx, id, true).ok() {
                 // A legacy rewrite may have selected a new base for the same JSON.
                 mirror(tx, &key, revision, stored(tx, &key)?.as_deref(), true)?;
                 continue;
             }
         }
         // Every frozen group owns disjoint, never-reused SQLite row IDs.
-        let generation: Option<i64> = tx
+        let (generation, count): (Option<i64>, i64) = tx
             .query_row(
-                "SELECT max(id) FROM history_v5 WHERE project=?1 AND active=1",
+                "SELECT max(id),count(*) FROM history_v5 WHERE project=?1 AND active=1",
                 [pid],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|_| FAILED)?;
         if let Some(id) = generation {
             tx.execute(
-                "UPDATE history_v5 SET active=0,generation=?2 WHERE project=?1 AND active=1",
-                params![pid, id],
+                "UPDATE history_v5 SET active=0,generation=?2,expected=?3 WHERE project=?1 AND active=1",
+                params![pid, id,count],
             )
             .map_err(|_| FAILED)?;
         }
         refresh.insert(pid.to_owned());
     }
     if !refresh.is_empty() {
-        let mut stmt=tx.prepare("SELECT key,revision FROM records WHERE (key GLOB 'file:*' OR key GLOB 'designerdb:v1:draft:*') AND value IS NOT NULL").map_err(|_|FAILED)?;
+        let mut stmt = tx
+            .prepare(
+                "SELECT key,revision FROM records
+             WHERE (key GLOB 'file:*' OR key GLOB 'designerdb:v1:draft:*') AND value IS NOT NULL",
+            )
+            .map_err(|_| FAILED)?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
             .map_err(|_| FAILED)?;
@@ -208,26 +214,45 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
 // Protect against another application writing between load and the current
 // batch, including when its edit affected a different key in this project.
 pub(super) fn before_batch(tx: &Transaction<'_>, changes: &[Entry]) -> Result<()> {
-    if !changes.iter().any(|r| project(&r.key).is_some()) {
-        return Ok(());
-    }
-    sync(tx)
-}
-
-// A history-only clear or a failed restore is not a permanent project purge.
-// Require removal from the project catalog in the same commit.
-pub(super) fn purge(tx: &Transaction<'_>, changes: &[Entry]) -> Result<()> {
-    let Some(catalog) = changes
+    let catalog = changes
         .iter()
         .find(|r| r.key == "deepdb:2:projects")
-        .and_then(|r| r.value.as_deref())
-    else {
+        .and_then(|r| r.value.as_deref());
+    if catalog.is_none() && !changes.iter().any(|r| project(&r.key).is_some()) {
+        return Ok(());
+    }
+    sync(tx)?;
+    // An empty trashed project may no longer have live keys to clear. Require
+    // an explicit transition from trash to absent in the same transaction.
+    let Some(catalog) = catalog else {
         return Ok(());
     };
-    let mut removed: BTreeSet<_> = changes
+    if !tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM history_v5 WHERE active=0)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|_| FAILED)?
+    {
+        return Ok(());
+    }
+    let previous: Option<String> = tx
+        .query_row(
+            "SELECT value FROM records WHERE key='deepdb:2:projects' AND value IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|_| FAILED)?;
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    let old: Vec<serde_json::Value> = serde_json::from_str(&previous).map_err(|_| FAILED)?;
+    let mut removed: BTreeSet<_> = old
         .iter()
-        .filter(|r| r.value.is_none())
-        .filter_map(|r| project(&r.key))
+        .filter(|r| r["deleted"] == true)
+        .filter_map(|r| r["id"].as_str())
         .collect();
     if removed.is_empty() {
         return Ok(());
@@ -276,26 +301,47 @@ pub struct Backup {
 }
 
 fn list(db: &Connection) -> Result<Vec<Backup>> {
-    db.prepare("SELECT generation,project,max(at) FROM history_v5 WHERE active=0 GROUP BY generation,project ORDER BY max(at) DESC,generation DESC")
-      .map_err(|_|FAILED)?.query_map([],|r|{
-          Ok(Backup{id:r.get::<_,i64>(0)?.to_string(),project_id:r.get(1)?,at:r.get(2)?})
-      }).map_err(|_|FAILED)?.collect::<rusqlite::Result<Vec<_>>>().map_err(|_|FAILED.into())
+    db.prepare(
+        "SELECT generation,project,max(at) FROM history_v5 WHERE active=0
+        GROUP BY generation,project ORDER BY max(at) DESC,generation DESC",
+    )
+    .map_err(|_| FAILED)?
+    .query_map([], |r| {
+        Ok(Backup {
+            id: r.get::<_, i64>(0)?.to_string(),
+            project_id: r.get(1)?,
+            at: r.get(2)?,
+        })
+    })
+    .map_err(|_| FAILED)?
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .map_err(|_| FAILED.into())
 }
 
 fn archive(db: &Connection, generation: i64) -> Result<String> {
     let mut stmt = db
-        .prepare("SELECT id,key FROM history_v5 WHERE generation=?1 AND active=0")
+        .prepare("SELECT id,key,expected FROM history_v5 WHERE generation=?1 AND active=0")
         .map_err(|_| INVALID)?;
     let rows = stmt
         .query_map([generation], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, usize>(2)?,
+            ))
         })
         .map_err(|_| INVALID)?;
     let mut history = None;
     let mut database = None;
     let mut drafts = BTreeMap::new();
+    let mut expected = None;
+    let mut count = 0;
     for row in rows {
-        let (id, key) = row.map_err(|_| INVALID)?;
+        let (id, key, total) = row.map_err(|_| INVALID)?;
+        if *expected.get_or_insert(total) != total {
+            return Err(INVALID.into());
+        }
+        count += 1;
         let data = decode(db, id, false)?;
         if let Some((kind, _)) = draft_parts(&key) {
             drafts.insert(kind.to_owned(), data);
@@ -306,6 +352,9 @@ fn archive(db: &Connection, generation: i64) -> Result<String> {
         } else {
             return Err(INVALID.into());
         }
+    }
+    if expected != Some(count) {
+        return Err(INVALID.into());
     }
     if drafts.is_empty() && database.is_none() {
         return history.ok_or(INVALID.into());
@@ -422,6 +471,16 @@ mod tests {
         let id = rows[0].id.parse().unwrap();
         assert_eq!(decode(&db, id, false).unwrap(), latest);
         assert!(decode(&db, id, true).is_err());
+        commit(
+            &mut db,
+            vec![Entry {
+                key: "deepdb:2:projects".into(),
+                value: Some(r#"[{"id":"local","deleted":true}]"#.into()),
+                revision: 0,
+            }],
+            false,
+        )
+        .unwrap();
         db.execute_batch("CREATE TRIGGER fail_purge BEFORE DELETE ON history_v5 BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();
         assert!(write(&mut db, 3, None).is_err());
         assert_eq!(decode(&db, id, false).unwrap(), latest);
@@ -438,7 +497,7 @@ mod tests {
                 Entry {
                     key: "deepdb:2:projects".into(),
                     value: Some("[]".into()),
-                    revision: 0,
+                    revision: 1,
                 },
             ],
             false,
@@ -509,6 +568,9 @@ mod tests {
             serde_json::from_str(&archive(&db, rows[0].id.parse().unwrap()).unwrap()).unwrap();
         assert_eq!(restored["current"]["drafts"]["notes"], draft);
         assert_eq!(restored["current"]["database"], "AA==");
+        db.execute("DELETE FROM history_v5 WHERE active=0 AND key=?1", [notes])
+            .unwrap();
+        assert!(archive(&db, rows[0].id.parse().unwrap()).is_err());
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::{Component, PathBuf};
 use tauri::Manager;
-pub(crate) mod upgrade;
 pub(crate) mod history;
+pub(crate) mod upgrade;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -323,7 +323,6 @@ fn commit(db: &mut Connection, changes: Vec<Entry>, migration: bool) -> Result<(
         }
         history::mirror(&tx, key, revision + 1, value, rebased)?;
     }
-    history::purge(&tx, &changes)?;
     // A later insert (including the marker) may have affected earlier rows.
     // Verify the final state inside the same transaction before publishing it.
     if migration || importing {
