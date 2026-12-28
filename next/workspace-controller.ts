@@ -1,28 +1,35 @@
+import {renameRevision} from './rename-revision'
+import {archiveWarning} from './archive-compatibility'
+import {workspaceUI} from './workspace-runtime'
 import {commands,type Command} from './command-palette'
 import {confirmAction,showDialog,noticeDialog,closeDialog} from './dialog-motion'
 import {createSpaceCloud} from './space-cloud'
-import {catalogue,lockedCatalogue,owner} from './workspace-state'
-import {question,saveControls} from './save-controls'
+import {catalogueWrites} from './catalogue-writes'
+import {savePipeline} from './save-pipeline'
+import {catalogue,lockedCatalogue,owner,type Move} from './workspace-state'
+import {question,saveControls,type SaveTiming} from './save-controls'
 import {draftPort,draftData,draftRecord} from './draft-port'
 import {compareDiagram,compareProjectSnapshots} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
+import {backupFailure,browserUpgrade} from './upgrade-backup'
+import {getCurrentWindow} from '@tauri-apps/api/window'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
 type Model={entities?:Entity[],relationships?:Entity[]}
 type Draft={model?:Model,tables?:unknown}
-type Room={guest:boolean,active:boolean,saveFailed:boolean,currentER:()=>Model,checkpoint:()=>Promise<void>,saveTogether:(name?:string)=>Promise<{saved:number,total:number}|undefined>}
+type Room={guest:boolean,active:boolean,saveFailed:boolean,updateToken?:()=>()=>boolean,currentER:()=>Model,checkpoint:()=>Promise<void>,saveTogether:(name?:string)=>Promise<{saved:number,total:number}|undefined>}
 declare const DDB:{draft:{key:(k:string)=>string,load:(k:string)=>Draft|null,save:(k:string,v:Draft,initial?:boolean)=>boolean,clear:(k:string)=>boolean},
  store:{save:(k:string,name:string,model:Model)=>boolean},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
- ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>void}}
+ ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>Promise<boolean>}}
 declare const DDB_BOOT:{theme:(prefs:object)=>void}
 declare const __EXAM__:boolean
-declare const WS:{focusResult:object,renameProject(pid:string,to:string):void}
+declare const WS:{focusResult:object,renameProject(pid:string,to:string,expected?:string):void}
 declare const window:Window & typeof globalThis & {
   nkDisk?:Disk&{storage:Storage,committedDrafts?:()=>Promise<Map<string,string|null>>},WS:object,StudioExtras:unknown,deepdbDesktop?:{platform:string},
-  NKStorage?:{isLinked:()=>boolean,syncMode:()=>string,saveAndUpload:()=>Promise<void>,queueVersion:(manual?:boolean)=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
+  NKStorage?:{uploadOwner?:()=>string,uploadState?:()=> 'pending'|'conflict'|'synced'|'failed'|undefined,isLinked:()=>boolean,syncMode:()=>string,saveAndUpload:()=>Promise<void>,queueVersion:(manual?:boolean)=>{id:string,uid:string}|undefined},nkStore?:(id:string,data:unknown)=>Promise<void>
 }
 /* Lightweight workspace state, loaded before the router. */
-(() => {
+async function initializeWorkspace() {
   'use strict';
   const disk=window.nkDisk;
   const localStorage=disk?.storage||draftPort(window.localStorage);
@@ -44,6 +51,9 @@ declare const window:Window & typeof globalThis & {
     .find(candidate=>available.some(p=>p.id===candidate)) || available[0]?.id || 'local';
   sessionStorage.setItem(key + 'project', id);
   type Item=Project&{updated:number,preview?:string[]}
+  // A new profile has no stored index yet. Re-reading its implicit project
+  // must not invent a new revision during a copy or a confirmation dialog.
+  const initialRevision=Date.now()
   const list = ():Item[] => {
     const raw=localStorage.getItem(key+'projects')
     if(raw!==null){
@@ -52,7 +62,7 @@ declare const window:Window & typeof globalThis & {
       return rows
     }
     return json<Item[]>('projects', [
-      { id: 'local', name: t('My workspace', 'Il mio spazio', '我的工作区'), updated: Date.now() },
+      { id: 'local', name: t('My workspace', 'Il mio spazio', '我的工作区'), updated: initialRevision },
     ]);
   }
   const current = () => list().find((p) => p.id === id) || { id, name: 'NKDB' } as Item;
@@ -79,10 +89,15 @@ declare const window:Window & typeof globalThis & {
   ];
   const original = DDB.draft.key;
   DDB.draft.key = (k) => original(k) + (id === 'local' ? '' : ':' + id);
-  const {controller,purge,restore,db,historyTx,branchBase,pinHistory,compactHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check,idbHydration,flushIdbDrafts}=nkProjectServices({key,author:()=>json("nickname","Local"),meta,disk,storage:localStorage,rawStorage:disk?.storage??window.localStorage,id,original,kinds,list,current,data:()=>data(),t});
-  if(!disk){
-    const w=window as Window&{nkReady?:Promise<unknown>}
-    w.nkReady=Promise.resolve(w.nkReady).then(()=>idbHydration).then(()=>{})
+  const flushDisk=()=>disk?.flush()??Promise.resolve()
+  const registry=catalogue(localStorage,list,id,t,flushDisk)
+  const {controller,purge,restore,db,historyTx,branchBase,pinHistory,compactHistory,expandHistory,publicHistory,retain,checkpoint,cleanLocal,file,readProject,pack,base64,check,idbHydration,flushIdbDrafts}=nkProjectServices({key,spaces:()=>registry.spaces(),author:()=>json("nickname","Local"),meta,disk,storage:localStorage,rawStorage:disk?.storage??window.localStorage,id,original,kinds,list,current,data:()=>data(),t});
+  const upgrade=disk?undefined:browserUpgrade({storage:localStorage,kinds,list,original,db,base64,t,expandHistory,publicHistory})
+  if(upgrade){
+    // Nothing that can mutate a project (including unload listeners) is
+    // registered until both the legacy payloads and backup have settled.
+    try{await idbHydration;await upgrade.prepare()}
+    catch(error){backupFailure(t);throw error}
   }
   const get = (k:string) => DDB.draft.load(k);
 
@@ -93,14 +108,22 @@ declare const window:Window & typeof globalThis & {
 
   let dropping=false
   const staged=new Map<string,{raw:string|null,base:string|null}>()
-  let committing:Promise<void>|undefined,dispatching:Promise<boolean>|undefined,leaving=false
-  const flushDisk=()=>disk?.flush()??Promise.resolve()
-  const registry=catalogue(localStorage,list,id,t,flushDisk)
-  const isTemporary=()=>!!current().temporary
-  const autoSaveEnabled=()=>!!registry.active()?.auto
+  let committing:Promise<void>|undefined,leaving=false
+  const isTemporary=()=>registry.saveContext().temporary
+  const autoSaveEnabled=()=>registry.saveContext().auto
   const manualMode=()=>isTemporary()||!autoSaveEnabled()||staged.size>0
   const hasUnsaved=()=>!!(isTemporary()||unconfirmed.size||staged.size||failed.size||pendingNames.size)
   const pendingNames=new Map<string,{from:string,to:string}>()
+  let writingNames:typeof pendingNames|undefined,editEpoch=0
+  for(const name of ['nkdb:changed','nkdb:room','nkdb:write-failed'])addEventListener(name,()=>{editEpoch++})
+  const saveOwner=()=>{
+    const {sid,uid}=registry.saveContext()
+    return JSON.stringify([id,sid,uid??window.NKStorage?.uploadOwner?.()??'',!!DDB.room?.active,!!DDB.room?.guest])
+  }
+  const uploadState=()=>{
+    const {sid,cloud}=registry.saveContext()
+    return cloud?window.nkSpaces?.uploadState?.(sid):window.NKStorage?.uploadState?.()
+  }
   const state=()=>dispatchEvent(new Event('nkdb:save-state'))
   const conflictError=()=>Error(t('Changed in another window. Keep this page open and export your edits.',
     'Modificato in un’altra finestra. Esporta le modifiche prima di chiudere.','其他窗口已修改数据，请保持页面打开并导出当前修改。'))
@@ -108,70 +131,102 @@ declare const window:Window & typeof globalThis & {
     const prior=staged.get(kind)
     staged.set(kind,{raw,base:prior?prior.base:localStorage.getItem(DDB.draft.key(kind))})
   }
-  async function saveLocal(label?:string){
+  async function saveForMove(plans:Move[]){
+    const review={plans}
+    await saveLocal(undefined,undefined,review)
+    if(hasUnsaved()||JSON.stringify(review.plans)!==JSON.stringify(registry.plans()))throw conflictError()
+    return review.plans
+  }
+  async function saveLocal(label?:string,timing?:SaveTiming,review?:{plans:Move[]}){
+    if(review&&(committing||JSON.stringify(review.plans)!==JSON.stringify(registry.plans())))throw conflictError()
     flush()
     if(committing)return committing
     if(replacing||nativePending||failed.size||DDB.room?.guest)throw conflictError()
+    // Bind manual drafts and revision markers when the user requests a
+    // save. A competing window can hold the catalogue lock across new edits.
+    const requestedSpace=registry.saveContext().sid,request=saveOwner(),revision=editEpoch
+    const work=new Map(staged),names=new Map(pendingNames),pending=new Map(unconfirmed)
+    const requestedDraft=(k:string)=>draftData(work.has(k)?work.get(k)!.raw:localStorage.getItem(DDB.draft.key(k)),t)
     const save=async()=>{
-      const work=new Map(staged),names=new Map(pendingNames)
-      const rows=list(),originalCatalog=localStorage.getItem(key+'projects')
+      if(timing)timing.acquired=performance.now()
+      if(request!==saveOwner()||revision!==editEpoch&&autoSaveEnabled()&&!work.size&&!isTemporary())throw conflictError()
+      const originalCatalog=localStorage.getItem(key+'projects'),rows=list()
+      if(new Set(rows.map(p=>p.id)).size!==rows.length)throw conflictError()
+      const moveKey=key+'moves'
+      const originalMoves=review||work.size||names.size?localStorage.getItem(moveKey):null
+      const plans:Move[]=originalMoves===null?[]:JSON.parse(originalMoves)
+      if(review&&JSON.stringify(review.plans)!==JSON.stringify(plans))throw conflictError()
+      const revisions=new Map<string,{from:string,before:number,after:number}>()
+      function touch(row:Item){
+        if(revisions.has(row.id))return
+        const after=Math.max(Date.now(),(row.updated||0)+1)
+        revisions.set(row.id,{from:owner(row),before:row.updated,after})
+        row.updated=after
+      }
       const project=rows.find(p=>p.id===id)
       const space=registry.active()
-      if(!project||project.deleted||!space||space.archived||space.deleted||DDB.room?.guest)throw conflictError()
+      if(!project||project.deleted||!space||space.id!==requestedSpace||owner(project)!==requestedSpace||space.archived||space.deleted||DDB.room?.guest||failed.size||nativePending||replacing)throw conflictError()
       for(const [pid,{from,to}] of names){
         const row=rows.find(p=>p.id===pid)
-        if(!row||row.name!==from||row.deleted||owner(row)!==registry.current())throw conflictError()
-        row.name=to;row.updated=Date.now()
+        if(!row||row.name!==from||row.deleted||owner(row)!==space.id)throw conflictError()
+        row.name=to;touch(row)
       }
-      const writes=new Map<string,{before:string|null,after:string|null}>()
+      const tx=catalogueWrites(localStorage,conflictError)
       for(const [kind,{base,raw}] of work){
         const slot=DDB.draft.key(kind)
         if(localStorage.getItem(slot)!==base)throw conflictError()
-        writes.set(slot,{before:base,after:raw})
+        tx.stage(slot,base,raw)
       }
       if(work.size||project.temporary||names.size){
         if(work.size||project.temporary){
-          project.updated=Date.now()
-          const model=checkedDraft('er')?.model
+          touch(project)
+          const model=requestedDraft('er')?.model
           if(model?.entities)project.preview=model.entities.slice(0,8).map((e:Entity)=>e.name)
         }
         delete project.temporary
-        writes.set(key+'projects',{before:originalCatalog,after:JSON.stringify(rows)})
+        tx.stageJSON(key+'projects',originalCatalog,rows)
       }
-      const replace=(k:string,v:string|null)=>v===null?localStorage.removeItem(k):localStorage.setItem(k,v)
-      const applied:string[]=[]
+      // A manual rename and its pending move share the same revision. Only
+      // advance plans whose exact source revision was written by this save.
+      const refreshed=registry.refreshPlans(plans,revisions)
+      if(refreshed.some((move,i)=>move.updated!==plans[i].updated))tx.stageJSON(moveKey,originalMoves,refreshed)
+      const captured={pending,data:Object.fromEntries(kinds.map(k=>[k,requestedDraft(k)]).filter(x=>x[1])),name:project.name}
       try{
-        for(const [k,{before,after}] of writes){
-          if(localStorage.getItem(k)!==before)throw conflictError()
-          replace(k,after);applied.push(k)
-          if(localStorage.getItem(k)!==after)throw conflictError()
-        }
+        tx.apply()
         // Finish the asynchronous draft fallback before publishing a history row.
         if(!disk)await flushIdbDrafts()
-        await snapshot(label?.trim()||t('Manual save','Salvataggio manuale','手动保存'),true)
+        await snapshot(label?.trim()||t('Manual save','Salvataggio manuale','手动保存'),true,timing,captured)
         if(disk?.needsFlush)await flushDisk()
-        // An older tab can write outside Web Locks while IndexedDB commits.
-        for(const [kind,{raw}] of work)if(localStorage.getItem(DDB.draft.key(kind))!==raw)throw conflictError()
-        if(writes.size){
-          const latest=new Map(list().map(row=>[row.id,row]))
-          const saved=latest.get(id)
-          if(!saved||saved.temporary||saved.deleted||owner(saved)!==space.id)throw conflictError()
-          for(const [pid,{to}] of names)if(latest.get(pid)?.name!==to)throw conflictError()
-        }
+        tx.verify()
+        if(review)review.plans=refreshed
       }catch(error){
-        for(const k of applied.reverse()){
-          const {before,after}=writes.get(k)!
-          if(localStorage.getItem(k)===after)replace(k,before)
+        const failures=tx.rollback()
+        try{if(disk)await flushDisk();else await flushIdbDrafts()}catch(problem){failures.push(problem)}
+        for(const [pid,entry] of names){
+          const next=pendingNames.get(pid)
+          if(!next)continue
+          try{
+            const row=list().find(p=>p.id===pid)
+            if(row?.name===entry.to&&row&&!row.deleted&&owner(row)===space.id)next.from=entry.to
+            else if(row?.name===entry.from)next.from=entry.from
+          }catch(problem){failures.push(problem)}
         }
         for(const [kind,entry] of work){
           // A staged revision remains retryable after a failed IndexedDB write.
           // Never acknowledge another revision or bypass a changed storage base.
-          if(staged.get(kind)===entry&&failed.has(kind)&&localStorage.getItem(DDB.draft.key(kind))===entry.base)
-            failed.delete(kind)
-          const raw=staged.get(kind)?.raw
-          if(raw){unconfirmed.set(kind,Symbol());recovery.keep(kind,raw)}
+          const next=staged.get(kind)
+          try{
+            const slot=DDB.draft.key(kind),actual=localStorage.getItem(slot)
+            if(next&&actual===entry.raw&&tx.applied(slot)&&!failed.has(kind))next.base=actual
+            if(next&&actual===next.base)failed.delete(kind)
+          }catch(problem){failures.push(problem)}
+          if(next?.raw){
+            unconfirmed.set(kind,Symbol())
+            try{recovery.keep(kind,next.raw)}catch(problem){failures.push(problem)}
+          }
         }
         unconfirmed.set('checkpoint',Symbol())
+        if(failures.length)throw new AggregateError(failures,'Save rollback incomplete',{cause:error})
         throw error
       }
       for(const [kind,entry] of work){
@@ -179,82 +234,106 @@ declare const window:Window & typeof globalThis & {
         if(next===entry)staged.delete(kind)
         else if(next)next.base=entry.raw
       }
-      for(const [pid,entry] of names)if(pendingNames.get(pid)===entry)pendingNames.delete(pid)
-      header()
-      if(!DDB.room?.active&&!dispatching)dispatchEvent(new Event('nkdb:local-committed'))
+      for(const [pid,entry] of names){
+        const next=pendingNames.get(pid)
+        if(next===entry||next?.to===entry.to)pendingNames.delete(pid)
+        else if(next)next.from=entry.to
+      }
+      if(timing)timing.persisted=performance.now()
+      if(tx.size)header()
+      if(!DDB.room?.active&&!saves.pending)dispatchEvent(new Event('nkdb:local-committed'))
     }
-    committing=lockedCatalogue(save).finally(()=>{committing=undefined;state()})
+    if(timing)timing.requested=performance.now()
+    writingNames=names
+    committing=lockedCatalogue(save).finally(()=>{writingNames=undefined;committing=undefined;state()})
     state()
     return committing
   }
-  async function manualSave(label?:string) {
-    try {await saveLocal(label);return true}
+  async function manualSave(label?:string,timing?:SaveTiming) {
+    try {await saveLocal(label,timing);return true}
     catch {
       unconfirmed.set('checkpoint',Symbol())
       DDB.ui.toast(t('Save failed. Export a copy before closing.','Salvataggio fallito. Esporta una copia prima di chiudere.','保存失败，请在关闭前导出副本。'),'err')
       state()
     }
   }
-  const linked=()=>!!registry.active()?.cloud||!!window.NKStorage?.isLinked?.()&&window.NKStorage?.syncMode?.()!=='local'
-  function saveAll(label?:string){
-    if(dispatching)return dispatching
-    const run=async()=>{
+  const linked=()=>registry.saveContext().cloud||!!window.NKStorage?.isLinked?.()&&window.NKStorage?.syncMode?.()!=='local'
+  const saves=savePipeline({
+    owner:saveOwner,epoch:()=>editEpoch,dirty:hasUnsaved,linked,state,flush:()=>flush(),
+    room:()=>DDB.room?.active?DDB.room:undefined,
+    prepare(){
       const focus=document.activeElement
-      // The project filter is not an edit that needs flushing.
       if(focus instanceof HTMLElement&&focus.matches('input,textarea,[contenteditable=true]')&&
         !focus.matches('body[data-route=projects] .ws-shell #query'))focus.blur()
-      flush()
-      if(DDB.room?.active){const result=await DDB.room.saveTogether(label);return !!result&&result.saved===result.total}
-      if(!await manualSave(label))return false
-      if(hasUnsaved())return false
-      if(linked()){
-        try{
-          if(registry.active()?.cloud)await window.nkSpaces!.sync(registry.current(),'save')
-          else await window.NKStorage!.saveAndUpload()
-        }
-        catch{
-          DDB.ui.toast(t('Saved locally. Upload pending.','Salvato in locale. Caricamento in attesa.','已保存到本地，等待上传。'),'warn')
-          return false
-        }
-      }
-      if(document.body.dataset.route!=='projects'||!document.getElementById('nk-save-state'))DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
+    },
+    local:manualSave,
+    async upload(){
+      if(registry.active()?.cloud)await window.nkSpaces!.sync(registry.current(),'save')
+      else await window.NKStorage!.saveAndUpload()
+    },
+    uploadFailed:()=>DDB.ui.toast(t('Saved locally. Upload pending.','Salvato in locale. Caricamento in attesa.','已保存到本地，等待上传。'),'warn'),
+    failed:()=>DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err'),
+    confirmed(feedback){
+      // Toolbar saves already have a live region and animation.
+      if((feedback==='default'&&document.body.dataset.route!=='projects')||!document.getElementById('nk-save-state'))
+        DDB.ui.toast(t('Saved','Salvato','已保存'),'ok')
       if(document.body.dataset.route==='projects')document.querySelector('.view-tool .ws-shell>section>main')?.dispatchEvent(new Event('ws:committed'))
-      return true
     }
-    dispatching=run().catch(()=>{DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err');return false})
-      .finally(()=>{dispatching=undefined;state()})
-    state()
-    return dispatching
-  }
-  async function leave(){
+  })
+  const saveAll=saves.save
+  async function leave(beforeDiscard?:()=>Promise<boolean>){
     if(leaving)return false
     leaving=true
     try{
       flush()
-      if(dispatching)await dispatching
+      if(saves.pending)await saves.pending
       if(committing)await committing
       if(!hasUnsaved())return true
       if(DDB.room?.active){await DDB.room.checkpoint();return !failed.size}
       if(!manualMode()&&!pendingNames.size){await saveLocal();return !hasUnsaved()}
+      const epoch=editEpoch,request=saveOwner(),before=localStorage.getItem(key+'projects')
+      const stable=()=>epoch===editEpoch&&!failed.size&&!committing&&!saves.pending&&!nativePending&&!replacing
       const result=await question(t,t('Save changes before leaving?','Salvare le modifiche prima di uscire?','离开前保存当前更改？'))
       if(result===0){
         if(await saveAll())return !hasUnsaved()
-        return !hasUnsaved()&&await confirmAction(t,t('Saved locally. Leave with upload pending?','Salvato in locale. Uscire senza caricare?','已在本地保存，上传尚未完成，仍要离开吗？'))
+        if(hasUnsaved()||!await confirmAction(t,t('Saved locally. Leave with upload pending?','Salvato in locale. Uscire senza caricare?','已在本地保存，上传尚未完成，仍要离开吗？')))return false
+        flush()
+        return stable()&&request===saveOwner()&&!hasUnsaved()
       }
-      if(result!==1||failed.size)return false
+      if(result!==1||beforeDiscard&&!await beforeDiscard())return false
+      flush()
+      if(!stable()||request!==saveOwner()||localStorage.getItem(key+'projects')!==before)return false
+      const discard=()=>{
+        for(const k of staged.keys())recovery.clear(k)
+        dropping=true
+        staged.clear();pendingNames.clear();unconfirmed.clear();baseline.clear()
+        state()
+      }
       if(isTemporary()){
-        const rows=list()
-        const index=rows.findIndex(row=>row.id===id&&row.temporary)
-        if(index<0)return false
-        rows.splice(index,1)
-        if(!rows.length)return false
-        set('projects',rows)
-        await flushDisk()
-      }
-      for(const k of staged.keys())recovery.clear(k)
-      dropping=true
-      staged.clear();pendingNames.clear();unconfirmed.clear();baseline.clear()
-      state()
+        await lockedCatalogue(async()=>{
+          flush()
+          if(!before||!stable()||request!==saveOwner()||localStorage.getItem(key+'projects')!==before)throw conflictError()
+          const rows=list()
+          const index=rows.findIndex(row=>row.id===id&&row.temporary)
+          if(index<0||rows.length===1)throw conflictError()
+          const [removed]=rows.splice(index,1)
+          set('projects',rows)
+          try{
+            await flushDisk()
+            flush()
+            if(!stable()||localStorage.getItem(key+'projects')!==JSON.stringify(rows))throw conflictError()
+            discard()
+          }catch(error){
+            const latest=list()
+            if(!latest.some(row=>row.id===id)){
+              latest.splice(index,0,removed)
+              set('projects',latest)
+              await flushDisk()
+            }
+            throw error
+          }
+        })
+      }else discard()
       return true
     }catch{DDB.ui.toast(t('Save failed','Salvataggio fallito','保存失败'),'err');return false}
     finally{leaving=false}
@@ -284,35 +363,60 @@ declare const window:Window & typeof globalThis & {
     nativePending=true
     dispatchEvent(new Event('nkdb:write-failed'))
     return new Promise<void>(resolve=>{
-      const dialog=document.createElement('dialog'),message=document.createElement('p')
+      const dialog=document.createElement('dialog')
       dialog.className='nk-section'
       dialog.style.maxWidth='min(92vw,480px)'
       dialog.setAttribute('aria-labelledby','nk-restore-error')
       dialog.oncancel=e=>e.preventDefault()
-      message.id='nk-restore-error'
-      message.setAttribute('role','alert')
       const warning=t('Restore not saved to disk. Export both copies before closing, or retry.',
         'Ripristino non salvato su disco. Esporta entrambe le copie prima di chiudere o riprova.',
         '恢复结果未写入磁盘。关闭前请导出两份副本，或重试写入。')
-      message.textContent=warning
-      dialog.append(message)
-      function action(label:string,run:()=>void){
-        const button=document.createElement('button')
-        button.type='button';button.className='btn btn--sm'
-        button.textContent=label;button.onclick=run
-        dialog.append(button)
-        return button
-      }
-      const retry=action(t('Retry','Riprova','重试'),async()=>{
-        retry.disabled=true
-        message.textContent='…'
-        try{await write()}catch{retry.disabled=false;message.textContent=warning;return}
+      const runtime=workspaceUI()
+      let pending=false
+      async function retry(){
+        if(pending)return
+        pending=true
+        paint()
+        try{await write()}catch{pending=false;paint();return}
         nativePending=false
-        dialog.close();dialog.remove();resolve()
-      })
+        dialog.close()
+        runtime?.mount(null,dialog)
+        dialog.remove()
+        resolve()
+      }
       const exportCopy=(file:string,obj:unknown)=>DDB.io.download(file,JSON.stringify(obj),'application/json')
-      action(t('Export previous','Esporta precedente','导出恢复前副本'),()=>exportCopy('NKDB-before.json',before))
-      action(t('Export restored','Esporta ripristinato','导出恢复后副本'),()=>exportCopy('NKDB-restored.json',after))
+      const actions=[
+        {label:t('Retry','Riprova','重试'),run:retry},
+        {label:t('Export previous','Esporta precedente','导出恢复前副本'),run:()=>exportCopy('NKDB-before.json',before)},
+        {label:t('Export restored','Esporta ripristinato','导出恢复后副本'),run:()=>exportCopy('NKDB-restored.json',after)}
+      ]
+      function paint(){
+        const message=pending?'…':warning
+        if(runtime){
+          const {reactElement,ActionButton,Fragment}=runtime
+          runtime.mount(reactElement(Fragment,null,
+            reactElement('p',{id:'nk-restore-error',role:'alert'},message),
+            actions.map(({label,run},i)=>reactElement(ActionButton,{key:i,type:'button',
+              className:'btn btn--sm',disabled:!i&&pending,onClick:run},label))),dialog)
+          return
+        }
+        // Keep disk-recovery actions available even if next.js failed to load.
+        if(!dialog.childElementCount){
+          const note=document.createElement('p')
+          note.id='nk-restore-error'
+          note.setAttribute('role','alert')
+          dialog.append(note)
+          for(const {label,run} of actions){
+            const button=document.createElement('button')
+            button.type='button';button.className='btn btn--sm'
+            button.textContent=label;button.onclick=run
+            dialog.append(button)
+          }
+        }
+        dialog.firstElementChild!.textContent=message
+        dialog.querySelector('button')!.disabled=pending
+      }
+      paint()
       document.body.append(dialog)
       dialog.showModal()
     })
@@ -326,12 +430,12 @@ declare const window:Window & typeof globalThis & {
       }
     })
   }
-  async function snapshot(label?:string, manual = !!label) {
+  async function snapshot(label?:string, manual = !!label,timing?:SaveTiming,captured?:{pending:Map<string,symbol>,data:ReturnType<typeof data>,name:string}) {
     if(replacing||nativePending)throw Error('Project restore in progress')
     if(!label&&manualMode())return
     if(label&&!committing&&manualMode()&&!DDB.room?.guest){await saveLocal(label);return}
     if (label&&!committing) flush();
-    const pending = new Map(unconfirmed);
+    const pending = captured?.pending??new Map(unconfirmed);
     if (label && failed.size) throw Error(t('Draft write failed', 'Salvataggio bozza fallito', '草稿写入失败'));
     if (failed.size) return;
     const minutes = json('backupMinutes',1);
@@ -367,19 +471,26 @@ declare const window:Window & typeof globalThis & {
       return;
     }
     verifyCapturedDrafts()
-    const savedData = data();
+    const savedData = captured?.data??data();
     let outgoing:{uid:string,id:string}|null|undefined=null
     try{outgoing=(!label||manual) ? (window.NKStorage?.queueVersion(manual) as {uid:string,id:string}|null|undefined) : null}catch{outgoing=null}
 
-    const name=current().name
+    const name=captured?.name??current().name
     saving++
     const task=writes.then(async()=>{
       if(!disk)await flushIdbDrafts()
       if(failed.size)throw Error('Draft write failed')
-      const bytes=await file(id+'/db')
+      // Desktop still reads through its native adapter. Shared and queued
+      // cloud versions retain their existing upload and checkpoint sequence.
+      const captureDatabase=!disk&&manual&&!!label&&!outgoing&&!DDB.room?.active&&!linked()
+      const bytes=captureDatabase?undefined:await file(id+'/db')
       const obj={format:'deepDB/2',name,created:new Date().toISOString(),data:savedData,database:bytes?base64(bytes as Uint8Array):''}
       verifyCapturedDrafts()
-      const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft))??-1
+      const capture=captureDatabase?{timing,accept:(value:unknown)=>{
+        obj.database=value?base64(value as Uint8Array):''
+        verifyCapturedDrafts()
+      }}:undefined
+      const delay=await checkpoint({manual,label:label||'Auto',author:json('nickname','Local'),obj,...(outgoing?{outgoing}:{})},!label,interval,v=>content(v as Draft),capture)??-1
       if(delay>0){clearTimeout(timer);timer=setTimeout(autoCheckpoint,delay+20)}
       if(delay>0){confirmWebDraft();return}
       lastSnapshot = Date.now();
@@ -441,12 +552,7 @@ declare const window:Window & typeof globalThis & {
   })
   window.addEventListener('storage', e => {
     if (e.key === key + 'prefs') prefs();
-    if (e.key === key + 'tabs') header();
-    if (e.key === key + 'projects') {
-      header();
-      const page = document.querySelector('body[data-route="projects"] .view-tool');
-      if (page && !page.contains(document.activeElement)) page.dispatchEvent(new Event('ws:refresh'));
-    }
+    if (e.key === key + 'tabs'||e.key === key + 'projects') header();
   });
   // Local drafts survive closing. A named save is a separate user checkpoint.
   const unconfirmed = new Map<string,symbol>(), failed = new Set<string>(), initialModels = new Map<string,string>();
@@ -508,15 +614,23 @@ declare const window:Window & typeof globalThis & {
     return ok;
   };
   const clear = DDB.draft.clear;
+  function reportDraftFailure(k:string){
+    failed.add(k)
+    dispatchEvent(new Event('nkdb:write-failed'))
+    DDB.ui.toast(t('Draft not saved. Export a copy.',
+      'Bozza non salvata. Esporta una copia.','草稿未保存，请导出副本。'),'err')
+    return false
+  }
   DDB.draft.clear = function(k) {
     if(dropping||replacing||nativePending)return false
     try {
       if (conflict(k,null)) return false;
       const ok = manualMode()?(stage(k,null),true):clear(k);
-      record(k, null, ok);
-      if (ok) { recovery.clear(k); baseline.set(k,null); dispatchEvent(new Event('nkdb:changed')); }
-      return ok;
-    } catch { return false; }
+      if(!ok)return reportDraftFailure(k)
+      record(k, null, true);
+      recovery.clear(k); baseline.set(k,null); dispatchEvent(new Event('nkdb:changed'))
+      return true
+    } catch { return reportDraftFailure(k) }
   };
   let timer:number|undefined,
     changed = false;
@@ -536,19 +650,7 @@ declare const window:Window & typeof globalThis & {
       baseline.set(k,raw)
       ok=true
     } catch { ok = false; }
-    if (!ok) {
-      failed.add(k);
-      dispatchEvent(new Event('nkdb:write-failed'));
-      DDB.ui.toast(
-        t(
-          'Draft not saved. Export a copy.',
-          'Bozza non salvata. Esporta una copia.',
-          '草稿未保存，请导出副本。',
-        ),
-        'err',
-      );
-      return false;
-    }
+    if (!ok)return reportDraftFailure(k)
     alertStatus(current().name);
     dispatchEvent(new Event('nkdb:changed'));
     if(!initial&&(unconfirmed.has(k)||staged.has(k))&&!DDB.room?.guest){
@@ -597,6 +699,7 @@ declare const window:Window & typeof globalThis & {
     await load('assets/vendor/extras.js');
     return window.StudioExtras;
   }
+  let titleTheme:'dark'|'light'|null|undefined
   function prefs() {
     const p = json<Record<string,string|boolean>>('prefs', {});
     if (p.auto) p.dark = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -607,6 +710,17 @@ declare const window:Window & typeof globalThis & {
     const custom=!p.dark&&!p.contrast&&/^#[a-f0-9]{6}$/i.test(String(p.bg))&&!['#f8f6f0','#fafafc'].includes(String(p.bg));
     document.documentElement.style.setProperty('--ws-bg',custom?String(p.bg):'var(--canvas)');
     DDB_BOOT.theme(p);
+    if(disk){
+      // Let the OS track automatic changes. Forcing a resolved colour in
+      // auto mode can feed the WebView's colour preference back to itself.
+      const theme=p.auto||matchMedia('(forced-colors: active)').matches?null:p.dark?'dark':'light'
+      if(theme!==titleTheme){
+        titleTheme=theme
+        void getCurrentWindow().setTheme(theme).catch(()=>{
+          if(titleTheme===theme)titleTheme=undefined
+        })
+      }
+    }
   }
   function compareER(before:Model, after:Model, title:string) {
     compareDiagram(before,after,title,t)
@@ -628,30 +742,55 @@ declare const window:Window & typeof globalThis & {
     const dialog=document.createElement('dialog');
     dialog.className='ws-dialog';
     dialog.dataset.i18nSkip='';
-    const form=document.createElement('form');
-    form.method='dialog';
-    const title=document.createElement('label'),field=document.createElement('input');
-    title.textContent=label;
-    field.autofocus=true;
-    field.value=value;
-    field.type=secret?'password':'text';
-    field.autocomplete=secret?'new-password':'off';
-    title.append(field);
-    form.append(title);
-    for(const [key,text] of [['ok',t('Confirm','Conferma','确认')],['cancel',t('Cancel','Annulla','取消')]]){
-      const b=document.createElement('button');
-      b.value=key;
-      b.className=key==='ok'?'btn btn--primary':'btn';
-      b.textContent=text;
-      form.append(b);
+    const runtime=workspaceUI()
+    const choices=[['ok',t('Confirm','Conferma','确认')],['cancel',t('Cancel','Annulla','取消')]]
+    const type=secret?'password':'text',autocomplete=secret?'new-password':'off'
+    if(runtime){
+      const {reactElement,ActionButton}=runtime
+      runtime.mount(reactElement('form',{method:'dialog'},
+        reactElement('label',null,label,reactElement('input',{autoFocus:true,
+          type,autoComplete:autocomplete})),
+        choices.map(([key,text])=>reactElement(ActionButton,{key,value:key,type:'submit',
+          className:key==='ok'?'btn btn--primary':'btn'},text))),dialog)
+    }else{
+      // The standalone room invite can request a password before next.js.
+      const form=document.createElement('form')
+      form.method='dialog'
+      const title=document.createElement('label'),field=document.createElement('input')
+      title.textContent=label
+      field.autofocus=true
+      field.type=type
+      field.value=value
+      field.autocomplete=autocomplete
+      title.append(field)
+      form.append(title)
+      for(const [key,text] of choices){
+        const button=document.createElement('button')
+        button.value=key
+        button.className=key==='ok'?'btn btn--primary':'btn'
+        button.textContent=text
+        form.append(button)
+      }
+      dialog.append(form)
     }
-    dialog.append(form);
-    document.body.append(dialog);
-    return new Promise(resolve=>{
-      dialog.onclose=()=>dialog.remove()
-      showDialog(dialog,origin,key=>resolve(key==='ok'?field.value:null))
-      field.select();
-    });
+    const field=dialog.querySelector('input')!
+    // Keep an initial private value off the form's serialized attributes.
+    field.value=value
+    field.autofocus=true
+    const route=location.hash
+    document.body.append(dialog)
+    return new Promise<string|null>(resolve=>{
+      const life=new AbortController()
+      addEventListener('hashchange',()=>{if(location.hash!==route)closeDialog(dialog)},{signal:life.signal})
+      dialog.onclose=()=>{
+        life.abort()
+        if(secret)field.value=''
+        runtime?.mount(null,dialog)
+        dialog.remove()
+      }
+      showDialog(dialog,origin,key=>resolve(key==='ok'&&location.hash===route?field.value:null))
+      field.select()
+    })
   }
   function palette() {
     if(document.querySelector('dialog[open]'))return
@@ -668,32 +807,37 @@ declare const window:Window & typeof globalThis & {
     entries.push({key:'save',group:4,label:t('Save','Salva','保存'),run:()=>saveAll()})
     for(const p of registry.projects())if(!p.deleted){
       const key='project:'+p.id,run=()=>open(p.id)
-      entries.push({key,group:2,label:p.name,run,more:[
+      const visibleName=pendingNames.get(p.id)?.to??p.name
+      entries.push({key,group:2,label:visibleName,scope:'project',detail:p.id,run,more:[
         {key,group:4,label:t('Open in designER','Apri in designER','在 designER 中打开'),run},
         {key:key+':report',group:4,label:modules.report(),run:()=>open(p.id,'report')},
         {key:key+':rename',group:4,label:t('Rename','Rinomina','重命名'),run:async()=>{
-          const name=await ask(t('Project name','Nome progetto','项目名'),p.name)
-          if(typeof name==='string'&&name.trim()){WS.renameProject(p.id,name);document.querySelector('.ws-shell')?.dispatchEvent(new Event('ws:refresh',{bubbles:true}))}
+          const name=await ask(t('Project name','Nome progetto','项目名'),visibleName)
+          if(typeof name==='string'&&name.trim()){WS.renameProject(p.id,name,visibleName);document.querySelector('.ws-shell')?.dispatchEvent(new Event('ws:refresh',{bubbles:true}))}
         }}
       ]})
     }
-    for(const kind of ['entity','relationship'])for(const node of model?.[kind==='entity'?'entities':'relationships']||[]){
-      const add=(name:string,attr?:string)=>{
+    for(const kind of ['entity','relationship'] as const)for(const node of model?.[kind==='entity'?'entities':'relationships']||[]){
+      const add=(name:string,attr?:string,leaf=name)=>{
         const run=()=>{
           WS.focusResult={kind,id:node.id,attr}
           if(document.body.dataset.route==='er')dispatchEvent(new Event('nkdb:focus'))
           else location.hash='#/tools/er'
         }
         const key=kind+':'+node.id+':'+(attr||'')
-        entries.push({key,label:name,group:3,run,more:[
+        const scope=attr?'attribute':kind
+        const detail=Math.round(node.x)+', '+Math.round(node.y)+' · '+(attr||node.id)
+        const path:Command[] = attr?[{key:key+':path',group:4,label:t('Copy path','Copia percorso','复制路径'),run:()=>navigator.clipboard.writeText(name)}]:[]
+        entries.push({key,label:name,leaf,scope,detail,group:3,run,more:[
           {key,group:4,label:t('Locate','Trova','定位'),run},
-          {key:key+':copy',group:4,label:t('Copy name','Copia nome','复制名称'),run:()=>navigator.clipboard.writeText(name)}
+          ...path,
+          {key:key+':copy',group:4,label:t('Copy name','Copia nome','复制名称'),run:()=>navigator.clipboard.writeText(leaf)}
         ]})
       }
       add(node.name)
       for(const a of node.attributes||[]){
-        add(node.name+' / '+a.name,a.id)
-        for(const c of a.children||[])add(node.name+' / '+a.name+' / '+c.name,c.id)
+        add(node.name+' / '+a.name,a.id,a.name)
+        for(const c of a.children||[])add(node.name+' / '+a.name+' / '+c.name,c.id,c.name)
       }
     }
     commands(t,entries,error=>DDB.ui.toast(String(error),'err'))
@@ -721,11 +865,13 @@ declare const window:Window & typeof globalThis & {
   function header() {
     const link = document.querySelector<HTMLElement>('#wsGo');
     if (link) {
-      link.hidden=true;
-      link.textContent=modules.projects();
+      if(!link.hidden)link.hidden=true
+      const label=modules.projects()
+      if(link.textContent!==label)link.textContent=label
       const projectLink=document.querySelector('.nk-navigation a[href="#/tools/projects"] span')
-      if(projectLink)projectLink.textContent=modules.projects()
-      link.title = current().name + ' · Ctrl+K';
+      if(projectLink&&projectLink.textContent!==label)projectLink.textContent=label
+      const title=current().name+' · Ctrl+K'
+      if(link.title!==title)link.title=title
       let picker=document.querySelector<HTMLSelectElement>('#ws-tab-switch');
       if(!picker){
         picker=document.createElement('select');
@@ -734,10 +880,17 @@ declare const window:Window & typeof globalThis & {
         picker.onchange=event=>{const el=event.currentTarget as HTMLSelectElement;const dest=el.value;el.value=id;open(dest);};
         link.after(picker);
       }
-      picker.setAttribute('aria-label',t('Project tabs','Schede progetto','项目标签'));
-      const items=tabs();
-      picker.hidden=items.length<2;
-      picker.replaceChildren(...items.map(p=>new Option(p.name,p.id,false,p.id===id)));
+      const titleTabs=t('Project tabs','Schede progetto','项目标签')
+      if(picker.getAttribute('aria-label')!==titleTabs)picker.setAttribute('aria-label',titleTabs)
+      const items=tabs()
+      if(picker.hidden!==(items.length<2))picker.hidden=items.length<2
+      // Retain focus, native selection and the associated custom popover
+      // across an ordinary save that has not changed the project list.
+      const options=picker.options
+      if(options.length!==items.length||items.some((item,i)=>
+        options[i].value!==item.id||options[i].textContent!==item.name)){
+        picker.replaceChildren(...items.map(p=>new Option(p.name,p.id,false,p.id===id)))
+      }else if(picker.value!==id)picker.value=id
     }
   }
   addEventListener('ddb:lang', header);
@@ -748,18 +901,27 @@ declare const window:Window & typeof globalThis & {
   prefs();
   header();
   window.WS = {
+    upgradeBackup:upgrade?.actions({readProject,create:(name,archive,recoveryDrafts,verifyRecovery)=>
+      create(name,archive,null,undefined,{workspaceId:'local',recoveryDrafts,verifyRecovery})}),
     beginModel(k:string, model:Model) { initialModels.set(k, content({model})); },
     t,
     id,
-    get dropped(){return dropping},list, tabs, purge, registry, saveLocal, saveAll,hasUnsaved,isTemporary,autoSaveEnabled,leave,
+    get dropped(){return dropping},list, tabs, purge, registry, saveLocal, saveForMove, saveAll,hasUnsaved,isTemporary,autoSaveEnabled,leave,
     get workspaceId(){return registry.current()},
     workspaceProjects:()=>registry.projects().map(p=>pendingNames.has(p.id)?{...p,name:pendingNames.get(p.id)!.to}:p),
-    renameProject(pid:string,to:string){
+    renameProject(pid:string,to:string,expected?:string){
       const p=registry.projects().find(p=>p.id===pid)
-      if(!p||p.deleted||!to.trim())throw conflictError()
-      if(autoSaveEnabled()&&!p.temporary){meta({name:to.trim(),updated:Date.now()},pid);dispatchEvent(new Event('nkdb:changed'))}
-      else if(to.trim()===p.name)pendingNames.delete(pid)
-      else pendingNames.set(pid,{from:p.name,to:to.trim()})
+      const writing=writingNames?.get(pid),prior=pendingNames.get(pid)
+      const revision=renameRevision(p,writing&&p?.name===writing.to&&prior?{...prior,from:writing.to}:prior,to,expected)
+      if(!p||!revision)throw conflictError()
+      editEpoch++
+      if(writing)pendingNames.set(pid,revision)
+      else if(autoSaveEnabled()&&!p.temporary){
+        meta({name:revision.to,updated:Date.now()},pid)
+        pendingNames.delete(pid)
+        dispatchEvent(new Event('nkdb:changed'))
+      }else if(revision.to===revision.from)pendingNames.delete(pid)
+      else pendingNames.set(pid,revision)
       state()
     },
     async editTemplates<T extends {id:string}>(entry:T|string){
@@ -839,12 +1001,26 @@ declare const window:Window & typeof globalThis & {
     async saveForUpdate() {
       flush();
       const room = DDB.room;
-      if (room.active) await room.checkpoint();
-      // Guests must never replace their personal workspace with shared data.
-      if (!room.guest) {
-        if(!room.active&&hasUnsaved())await saveLocal(t('Before site update','Prima dell’aggiornamento','网站更新前'));
-        if (unconfirmed.size || failed.size) throw Error('New edits while saving');
-      } else if (!room.active) throw Error('Still joining');
+      const roomReady=room.updateToken?.()??(()=>true)
+      const request=saveOwner(),revision=editEpoch,route=location.href
+      const same=()=>request===saveOwner()&&revision===editEpoch&&DDB.room===room&&location.href===route
+      if(saves.pending&&!await saves.pending)throw conflictError()
+      if(committing)await committing
+      if(saving)await writes
+      if(!same()||room.guest&&!room.active)throw conflictError()
+      if(room.active){
+        await room.checkpoint()
+        if(!roomReady()||!same()||room.saveFailed)throw conflictError()
+      }
+      if(!room.guest&&hasUnsaved())await saveLocal(t('Before site update','Prima dell’aggiornamento','网站更新前'))
+      if(disk?.needsFlush&&!room.guest)await flushDisk()
+      const ready=()=>{
+        flush()
+        return same()&&roomReady()&&!hasUnsaved()&&!room.saveFailed&&!disk?.failed&&!disk?.needsFlush&&
+          !nativePending&&!replacing&&!saving&&!committing&&!saves.pending&&!dropping
+      }
+      if(!ready())throw conflictError()
+      return ready
     },
     json,
     set,
@@ -863,7 +1039,11 @@ declare const window:Window & typeof globalThis & {
       }
       if((e as CustomEvent).detail==='export'){
         flush();
-        DDB.io.download(current().name+'.nkdb',JSON.stringify(await pack()),'application/json');
+        const archive=await pack()
+        if(await DDB.io.download(archive.name+'.nkdb',JSON.stringify(archive),'application/json')){
+          const warning=archiveWarning(archive,t)
+          if(warning)DDB.ui.toast(warning)
+        }
       }
     } catch(err){ DDB.ui.toast(String(err),'err'); }
   });
@@ -900,9 +1080,9 @@ declare const window:Window & typeof globalThis & {
     })
     for(const name of ['nk:route-ready','ddb:lang','nkdb:room','nkdb:save-state'])window.addEventListener(name,()=>queueMicrotask(place))
   }
-  const startControls=()=>document.querySelector('#view')&&saveControls({t,save:saveAll,leave,dirty:hasUnsaved,room:()=>!!DDB.room?.active,
-    busy:()=>!!(committing||dispatching||saving),linked,failed:()=>!!(failed.size||disk?.failed||unconfirmed.has('checkpoint')),
-    name:()=>current().name})
+  const startControls=()=>document.querySelector('#view')&&saveControls({autoSaveEnabled,t,save:timing=>saveAll(undefined,'control',timing),leave,dirty:hasUnsaved,room:()=>!!DDB.room?.active,
+    busy:()=>!!(committing||saves.pending||saving),linked,failed:()=>!!(failed.size||disk?.failed||unconfirmed.has('checkpoint')),
+    owner:saveOwner,uploadState,updated:()=>current().updated,name:()=>current().name})
   // Register before the router. A cached route can render synchronously on
   // window.hashchange and overwrite the source URL before the leave guard runs.
   if(document.querySelector('#view'))startControls()
@@ -929,10 +1109,13 @@ declare const window:Window & typeof globalThis & {
   });
   Object.assign(window.WS,{words});
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', prefs);
+  if(disk)matchMedia('(forced-colors: active)').addEventListener('change',prefs)
   if (
     location.protocol === 'https:' ||
     location.hostname === 'localhost' ||
     location.hostname === '127.0.0.1'
   )
     navigator.serviceWorker?.register('./sw.js').catch(() => {});
-})();
+}
+if(window.nkDisk)void initializeWorkspace()
+else Object.assign(window,{nkReady:initializeWorkspace()})

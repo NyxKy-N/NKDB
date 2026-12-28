@@ -55,7 +55,8 @@ function pool(){
         if(active){
           bytes-=file.size
           const w=active
-          w.onerror=w.onmessage=w.onmessageerror=null
+          w.onerror=w.onmessage=null
+          w.removeEventListener('messageerror',fallback)
           if(reuse)idle.set(w,window.setTimeout(()=>release(w),8000))
           else release(w)
         }
@@ -83,7 +84,7 @@ function pool(){
           else reject(new SyntaxError('Invalid JSON'))
         }
         worker.onerror=e=>{e.preventDefault();blocked=true;fallback()}
-        worker.onmessageerror=fallback
+        worker.addEventListener('messageerror',fallback)
         timer=window.setTimeout(fallback,30000)
         try{worker.postMessage(file)}catch{fallback()}
       }}

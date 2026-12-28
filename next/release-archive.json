@@ -1,5 +1,42 @@
 [
   {
+    "version": "4.5.0",
+    "date": "2026-12-26",
+    "title": "Model review and diagram navigation",
+    "changes": [
+      {
+        "category": "improvement",
+        "text": "Explore ER neighborhoods, bookmark selections and present diagrams. Export a selection as transparent SVG or interactive offline HTML."
+      },
+      {
+        "category": "improvement",
+        "text": "Review model links and name changes, filter design issues and restore selected changes from history."
+      },
+      {
+        "category": "improvement",
+        "text": "Search saved local models, review sync status and manage linked devices."
+      }
+    ],
+    "translations": {
+      "zh": {
+        "title": "模型审查与画布导航",
+        "changes": [
+          "聚焦 ER 关联对象、收藏选区并演示图表。支持将选区导出为透明 SVG 或交互式离线 HTML。",
+          "预览模型映射和名称变更，筛选设计问题，按需恢复历史版本中的多项改动。",
+          "搜索已保存的本地模型，查看同步状态并管理关联设备。"
+        ]
+      },
+      "it": {
+        "title": "Revisione dei modelli e navigazione nei diagrammi",
+        "changes": [
+          "Esplora le relazioni ER, salva selezioni e presenta i diagrammi. Esporta la selezione in SVG trasparente o HTML interattivo offline.",
+          "Verifica le corrispondenze e le modifiche ai nomi, filtra i problemi e ripristina modifiche dalla cronologia.",
+          "Cerca modelli locali salvati, controlla la sincronizzazione e gestisci i dispositivi collegati."
+        ]
+      }
+    }
+  },
+  {
     "version": "4.0.3",
     "date": "2026-12-22",
     "title": "Menus, motion and workspace controls",

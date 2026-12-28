@@ -1,6 +1,6 @@
 import {springOpen} from './container-motion'
 import {showDialog,closeDialog} from './dialog-motion'
-import {frame as shareFrame,shared} from './shared-frame'
+import {frame as shareFrame,shared,stopFrame} from './shared-frame'
 import type {Translate} from './projects'
 import {monitorLabel,openMonitor} from './runtime-monitor'
 declare const WS:{t:Translate}
@@ -28,9 +28,17 @@ function dockIcon(id:keyof typeof icons){
   return svg
 }
 const stylesheet=`
+/* Track sizes are local to the grid. Inheriting even a derived slot width
+   invalidates every edit target and label during a window resize. */
+@property --lbw{syntax:"<length>";inherits:false;initial-value:224px}
+@property --rbw{syntax:"<length>";inherits:false;initial-value:356px}
+@property --left-slot{syntax:"*";inherits:false;initial-value:0px}
+@property --right-slot{syntax:"*";inherits:false;initial-value:0px}
 .nk-grab,.nk-layout-open{display:none}
-@media screen and (min-width:1025px){
+@media screen{
+${typeof CSS!=='undefined'&&CSS.supports('container-type:inline-size')?'@container nk-viewport':'@media'} (min-width:1025px){
  .nk-dock{--left-slot:var(--lbw);--right-slot:var(--rbw);grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
+ html body .nk-dock.tool-body.lb-collapsed.rb-collapsed{column-gap:0!important}
  .nk-dock.tr-body{--left-slot:var(--tr-split,clamp(260px,28vw,356px));--right-slot:0px}
  .tr-tool .nk-dock.tr-body{grid-template-columns:var(--left-slot) minmax(0,1fr) var(--right-slot)}
  .nk-dock.nk-swapped{grid-template-columns:var(--right-slot) minmax(0,1fr) var(--left-slot)!important}
@@ -47,13 +55,20 @@ const stylesheet=`
  .nk-dock .nk-grab{display:block;position:sticky;top:0;z-index:5;flex:none;margin-inline:auto;min-width:76px;width:55%;height:20px;touch-action:none;cursor:grab;background:var(--panel);border:none;border-radius:10px;padding:0}
  .nk-grab:after{content:'';display:block;margin:auto;width:38px;height:4px;border-radius:4px;background:var(--border-strong)}
  .nk-grab:is(:hover,:focus-visible):after{background:var(--accent)}
- .nk-dock>.nk-floating{grid-column:1/-1!important;position:absolute!important;left:var(--float-x)!important;top:var(--float-y)!important;right:auto!important;bottom:auto!important;z-index:16;max-height:calc(100% - var(--float-y) - 6px);height:min(580px,80%);box-shadow:0 6px 24px #0002;border:1px solid var(--border-strong);border-radius:var(--nk-card,20px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;background:var(--panel);margin:0;transition:none}
+ .nk-dock>.nk-floating{grid-column:1/-1!important;position:absolute!important;left:var(--float-x)!important;top:var(--float-y)!important;right:auto!important;bottom:auto!important;z-index:16;max-height:calc(100% - 6px);height:min(580px,80%);box-shadow:0 6px 24px #0002;border:1px solid var(--border-strong);border-radius:var(--nk-card,20px);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;background:var(--panel);margin:0;transition:none}
  .nk-dock>.nk-floating.tool-right>.tab-panel{min-width:0;max-width:100%;overflow-x:hidden}
  .nk-dock>.nk-floating:is(:focus-within,.nk-front){z-index:17}
- .nk-dock>.nk-floating.tool-left{width:var(--lbw)}
- .nk-dock>.nk-floating.tool-right{width:var(--rbw)}
+ .nk-dock>.nk-floating.tool-left{--lbw:inherit;width:var(--lbw)}
+ .nk-dock>.nk-floating.tool-right{--rbw:inherit;width:var(--rbw)}
  .nk-dock>.nk-floating.tr-src{width:var(--tr-split)}
- .nk-dock .nk-floating .nk-grab{cursor:move}
+ /* Keep minimap, badges and other canvas children below the floating
+    inspector. Native popovers still have their independent top layer. */
+ .nk-dock:is(.nk-float-left,.nk-float-right)>.tool-canvas{isolation:isolate}
+ .nk-dock .nk-floating .nk-grab{cursor:move;background:transparent!important;box-shadow:none!important;border:none!important}
+ .nk-dock .nk-floating .nk-grab::before{content:none!important}
+ .nk-dock .nk-floating .nk-grab::after{border-radius:999px;corner-shape:round}
+ .nk-dock>.nk-floating.nk-dragging{will-change:translate;transition:none!important;user-select:none;overflow-anchor:none}
+
  .nk-dock .nk-grab:active{cursor:grabbing}
  .nk-dock[data-target]::after{content:'';position:absolute;inset:0 auto 0 0;width:5%;background:var(--accent);opacity:.2;pointer-events:none;z-index:20}
  .nk-dock[data-target=right]::after{left:auto;right:0;transform-origin:right}
@@ -74,6 +89,7 @@ const stylesheet=`
  .nk-dock.nk-focus{--left-slot:0px;--right-slot:0px}
  .tool-bar .nk-layout-open{display:inline-flex}
  .tool:fullscreen{height:100dvh;background:var(--surface-2)}
+}
 }
 `
 
@@ -180,7 +196,8 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
     if(compact&&menu.open)closeDialog(menu)
     body.classList.toggle('nk-focus',!compact&&focus)
     body.classList.toggle('nk-swapped',!compact&&!!layout.swapped)
-    open.textContent=focus&&!compact?t('Leave focus mode','Esci dalla modalità concentrazione','退出专注模式'):t('Panels','Pannelli','面板')
+    const label=focus&&!compact?t('Leave focus mode','Esci dalla modalità concentrazione','退出专注模式'):t('Panels','Pannelli','面板')
+    if(open.textContent!==label)open.textContent=label
   })
   for(const side of sides){
     const panel=body.querySelector<HTMLElement>(split?'.tr-src':'.tool-'+side)!
@@ -189,25 +206,39 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
     grip.className='nk-grab'
     grip.dataset.i18nSkip=''
     panel.prepend(grip)
-    const place=(p:Position,width:number)=>{
-      panel.style.setProperty('--float-x',clamp(p.x,body.clientWidth-width)+'px')
-      panel.style.setProperty('--float-y',clamp(p.y,body.clientHeight-158)+'px')
+    // Absolutely positioned grid children start at the grid's content
+    // edge. offsetLeft/Top include its padding and cannot be saved as insets.
+    function limits(){
+      const css=getComputedStyle(body),px=(v:string)=>parseFloat(v)||0
+      return {x:body.clientWidth-px(css.paddingLeft)-px(css.paddingRight)-panel.offsetWidth,
+        y:body.clientHeight-px(css.paddingTop)-px(css.paddingBottom)-panel.offsetHeight}
     }
-    const width=()=>Number(body.querySelector('.divider-'+side)?.getAttribute('aria-valuenow'))||300
+    function place(p:Position){
+      const max=limits()
+      panel.style.setProperty('--float-x',clamp(p.x,max.x)+'px')
+      panel.style.setProperty('--float-y',clamp(p.y,max.y)+'px')
+    }
+    const inset=(axis:string)=>parseFloat(panel.style.getPropertyValue('--float-'+axis))||0
     function sync(){
+      if(drag?.moved)return
       const float=innerWidth>1024&&!desktop[side]?layout[side]:undefined
       const start=shared()&&panel.classList.contains('nk-floating')!==!!float?panel.getBoundingClientRect():null
       body.classList.toggle('nk-float-'+side,!!float)
       panel.classList.toggle('nk-floating',!!float)
-      if(float)place(float,width())
+      if(float)place(float)
       if(start)shareFrame(panel,start,'dock')
       const hint=t('Drag to either edge to dock. Click to float or dock.','Trascina su un bordo per ancorare. Clic per sganciare o ancorare.','拖到任一侧停靠，点击切换浮动和停靠。')
-      grip.title=hint
-      grip.setAttribute('aria-label',hint)
-      grip.setAttribute('aria-pressed',String(!!float))
+      if(grip.title!==hint){
+        grip.title=hint
+        grip.setAttribute('aria-label',hint)
+      }
+      const pressed=String(!!float)
+      if(grip.getAttribute('aria-pressed')!==pressed)grip.setAttribute('aria-pressed',pressed)
     }
     handles.push(sync)
-    let drag:{id:number,x:number,y:number,left:number,top:number,w:number,moved:boolean}|undefined
+    let drag:{id:number,x:number,y:number,left:number,top:number,box:DOMRect,
+      max:Position,position:Position,moved:boolean}|undefined
+    let frame=0
     let suppress=false
     panel.addEventListener('pointerdown',()=>{
       for(const sibling of body.querySelectorAll('.nk-front'))sibling.classList.remove('nk-front')
@@ -219,7 +250,8 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       if(drag)finish(drag.id,false)
       const box=body.getBoundingClientRect(),r=panel.getBoundingClientRect()
       suppress=false
-      drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:r.left-box.left,top:r.top-box.top,w:r.width,moved:false}
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:r.left,top:r.top,box,
+        max:{x:0,y:0},position:{x:0,y:0},moved:false}
       session=new AbortController()
       const opts={capture:true,signal:session.signal}
       const id=e.pointerId
@@ -229,6 +261,7 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       window.addEventListener('pointercancel',ev=>finish(ev.pointerId,false),opts)
       window.addEventListener('blur',cancel,{signal:session.signal})
       window.addEventListener('pagehide',cancel,opts)
+      window.addEventListener('resize',ev=>{if(ev.isTrusted)cancel()},opts)
       window.addEventListener('hashchange',cancel,opts)
       try{grip.setPointerCapture(id)}catch{/* Window listeners retain the drag. */}
     }
@@ -236,15 +269,29 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       if(!drag||drag.id!==e.pointerId)return
       const dx=e.clientX-drag.x,dy=e.clientY-drag.y
       if(!drag.moved&&Math.hypot(dx,dy)<6)return
-      drag.moved=true
-      panel.classList.add('nk-floating')
-      body.classList.add('nk-float-'+side)
-      const box=body.getBoundingClientRect()
-      const x=e.clientX-box.left
-      if(x<box.width*.05)body.dataset.target='left'
-      else if(x>box.width*.95)body.dataset.target='right'
-      else delete body.dataset.target
-      place({x:drag.left+dx,y:drag.top+dy},drag.w)
+      if(!drag.moved){
+        drag.moved=true
+        stopFrame(panel)
+        panel.classList.add('nk-floating','nk-dragging')
+        body.classList.add('nk-float-'+side)
+        panel.style.setProperty('--float-x','0px')
+        panel.style.setProperty('--float-y','0px')
+        const origin=panel.getBoundingClientRect()
+        drag.left-=origin.left
+        drag.top-=origin.top
+        drag.max=limits()
+      }
+      const x=e.clientX-drag.box.left
+      const edge=x<drag.box.width*.05?'left':x>drag.box.width*.95?'right':''
+      if(edge!==body.dataset.target){
+        if(edge)body.dataset.target=edge
+        else delete body.dataset.target
+      }
+      drag.position={x:clamp(drag.left+dx,drag.max.x),y:clamp(drag.top+dy,drag.max.y)}
+      if(!frame)frame=requestAnimationFrame(()=>{
+        frame=0
+        if(drag)panel.style.translate=drag.position.x+'px '+drag.position.y+'px'
+      })
     }
     function finish(id:number,commit:boolean){
       if(!drag||drag.id!==id)return
@@ -253,12 +300,19 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       if(grip.hasPointerCapture(id))grip.releasePointerCapture(id)
       const d=drag
       drag=undefined
+      cancelAnimationFrame(frame)
+      frame=0
+      if(d.moved){
+        panel.style.removeProperty('translate')
+        panel.classList.remove('nk-dragging')
+        place(d.position)
+      }
       suppress=d.moved
       if(commit&&d.moved){
         if(body.dataset.target){
           delete layout[side]
           layout.swapped=side!==body.dataset.target
-        }else layout[side]={x:panel.offsetLeft,y:panel.offsetTop}
+        }else layout[side]=d.position
       }
       delete body.dataset.target
       if(d.moved)update()
@@ -267,7 +321,7 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
     grip.onclick=e=>{
       if(suppress&&e.detail)return
       if(layout[side])delete layout[side]
-      else layout[side]={x:(side==='left')!==!!layout.swapped?46:body.clientWidth-width()-46,y:48}
+      else layout[side]={x:(side==='left')!==!!layout.swapped?46:body.clientWidth-panel.offsetWidth-46,y:48}
       update()
     }
     grip.onkeydown=e=>{
@@ -276,8 +330,8 @@ export function mount(body:HTMLElement,{desktop,handles,storageKey}:State,apply:
       if(e.key==='Escape')delete layout[side]
       else{
         const step=e.shiftKey?32:8
-        layout[side]={x:panel.offsetLeft+(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0),
-          y:panel.offsetTop+(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0)}
+        layout[side]={x:inset('x')+(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0),
+          y:inset('y')+(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0)}
       }
       update()
     }

@@ -1,5 +1,5 @@
-import {springOpen,springClose} from './container-motion'
-import {allows} from './surface-effect'
+import {menuClose,menuSpring,panelPose,panelFrames} from './container-motion'
+import {menuMotion} from './file-menus'
 import styles from './editor-micro.css?inline'
 type Anchor=Element|DOMRect
 type Surface={pane:HTMLElement,animations:Animation[],finish:()=>void}
@@ -24,10 +24,13 @@ export function morphEditorMenu(menu:HTMLElement,anchor:Anchor|null,closing:bool
   if(previous&&closing&&menu.dataset.nkOrigin==='close')return
   const interrupted=previous?.pane.getBoundingClientRect()
   const alpha=previous?getComputedStyle(previous.pane).opacity:'1'
-  const visible=previous?Array.from(menu.children).find(child=>child!==previous.pane):null
-  const contentAlpha=visible?getComputedStyle(visible).opacity:undefined
+  const current=new Map<Element,Keyframe>()
+  if(previous)for(const child of menu.children){
+    const css=getComputedStyle(child)
+    current.set(child,{...panelPose(css),opacity:css.opacity,translate:css.translate})
+  }
   settle(menu)
-  if(!allows('shared')||!anchor||!menu.animate||!canMove()||!window.nkMotion?.enabled('dialog')||!window.nkMotion.enabled('shared'))return finish()
+  if(!anchor||!menu.animate||!window.nkMotion||!menuMotion())return finish()
   const origin=anchor instanceof Element?anchor.getBoundingClientRect():anchor
   const box=menu.getBoundingClientRect()
   if(!origin.width||!box.width||!box.height)return finish()
@@ -35,19 +38,24 @@ export function morphEditorMenu(menu:HTMLElement,anchor:Anchor|null,closing:bool
   pane.className='nk-menu-body'
   pane.ariaHidden='true'
   const outline=(r:DOMRect)=>({
-    transform:'translate('+(r.x-box.x)+'px,'+(r.y-box.y)+'px) scale('+r.width/box.width+','+r.height/box.height+')'
+    translate:(r.x-box.x)+'px '+(r.y-box.y)+'px',
+    transform:'scale('+r.width/box.width+','+r.height/box.height+')'
   })
   const start=outline(interrupted??(closing?box:origin))
   const target=outline(closing?origin:box)
   const duration=window.nkMotion.ms(closing?170:225)
-  const ease=closing?springClose:springOpen
+  const ease=closing?menuClose:menuSpring
   const animations:Animation[]=[]
   menu.dataset.nkOrigin=closing?'close':'open'
   menu.prepend(pane)
   pending.set(menu,{pane,animations,finish})
   try{
+    // Keep the pop and the travel on one piece of glass. The host never
+    // fades or scales, so layout, backdrop sampling and hit areas stay put.
+    const pop=!closing&&!interrupted&&menu.matches('.edge-menu,.node-menu')
     const body=pane.animate(closing?
-      [{...start,opacity:alpha,easing:springClose},{opacity:alpha,offset:.35,easing:'ease-out'},{...target,opacity:0}]:
+      [{...start,opacity:alpha,easing:menuClose},{opacity:alpha,offset:.35,easing:'ease-out'},{...target,opacity:0}]:
+      pop?[{...start,opacity:0,scale:'.82'},{opacity:1,scale:'1.035',offset:.62},{...target,opacity:1,scale:'1'}]:
       [{...start,opacity:alpha},{...target,opacity:1}],{duration,easing:closing?'linear':ease,fill:'both'})
     body.id='nk-editor-menu'
     animations.push(window.nkMotion.track(body))
@@ -58,7 +66,7 @@ export function morphEditorMenu(menu:HTMLElement,anchor:Anchor|null,closing:bool
       if(child===pane)continue
       const delay=closing||interrupted?0:duration*(.22+Math.min(index++,4)*.045)
       const faded={opacity:0,translate:(dx*unit)+'px '+(dy*unit)+'px'}
-      animations.push(window.nkMotion.track(child.animate(closing?[{opacity:contentAlpha??1},faded]:[{...faded,opacity:contentAlpha??0},{}],
+      animations.push(window.nkMotion.track(child.animate(closing?panelFrames(current.get(child)??{opacity:1},faded,true):panelFrames(current.get(child)??faded,{opacity:1,translate:'none'}),
         {duration:duration*(closing?.55:.56),delay,fill:'both',easing:'ease-out'})))
     }
     const done=()=>{if(pending.get(menu)?.pane===pane)settle(menu,true)}

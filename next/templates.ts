@@ -2,7 +2,7 @@ import {confirmRemoval} from './removal'
 import {rearrange} from './shared-frame'
 import {showDialog,closeDialog} from './dialog-motion'
 import {readJson} from './json-reader'
-import {onBeforeUpdate,onUpdated,defineComponent,h,ref,render,shallowRef} from 'vue'
+import {createPanelStore,useRef,useLayoutEffect,reactElement,nativeRef,mount as mountRoot} from './react-ui'
 import type {Translate} from './projects'
 export type Archive={name:string,format:string,data:Record<string,{model?:{entities?:{name:string}[],relationships?:unknown[]}}>,database?:string}
 type Entry={id:string,group:string,name:string,project:Archive}
@@ -101,19 +101,20 @@ export async function templates({t,create,fail,dl,pick}:Context){
   const mine=t('My templates','I miei modelli','我的模板')
   const title=t('Templates','Modelli','模板')
   const read=async()=>await WS.file(storage) as Entry[]|undefined
-  const saved=shallowRef(await read()||[])
+  const panelStore=createPanelStore()
+  const saved=panelStore.field(await read()||[])
   const built=catalog(t)
-  const fav=ref(WS.json<string[]>('favoriteTemplates',[]))
-  const search=ref(''),category=ref(''),stars=ref(false),busy=ref(false)
-  const selected=ref(Object.keys(tools))
+  const fav=panelStore.field(WS.json<string[]>('favoriteTemplates',[]))
+  const search=panelStore.field(''),category=panelStore.field(''),stars=panelStore.field(false),busy=panelStore.field(false)
+  const selected=panelStore.field(Object.keys(tools))
   const modelSet=(archive:Archive,keys:string[])=>copyModelSet(archive,keys,t)
   async function saveModels(){
     await store(modelSet(await WS.syncSnapshot(),selected.value))
   }
   const label=t('Template name','Nome modello','模板名称')
-  const button=(text:string,fn:(target:HTMLElement)=>unknown,action:string)=>h('button',{type:'button',class:'btn','data-template':action,
+  const button=(text:string,fn:(target:HTMLElement)=>unknown,action:string)=>reactElement('button',{type:'button',className:'btn','data-template':action,
     'aria-label':action==='star'?t('Favorite','Preferito','收藏'):undefined,'aria-pressed':action==='star'?text==='★':undefined,
-    disabled:busy.value,onClick:async(e:MouseEvent)=>{if(busy.value)return;busy.value=true;try{await fn(e.currentTarget as HTMLElement)}catch(e){fail(e)}finally{busy.value=false}}},text)
+    disabled:busy.value,ref:nativeRef({events:{onClick:async(e:MouseEvent)=>{if(busy.value)return;busy.value=true;try{await fn(e.currentTarget as HTMLElement)}catch(e){fail(e)}finally{busy.value=false}}}})},text)
   async function store(project:Archive){
     const checked=clean(project)
     const name=(await WS.ask(label,checked.name))?.trim()
@@ -121,39 +122,40 @@ export async function templates({t,create,fail,dl,pick}:Context){
     saved.value=await WS.editTemplates({id:uid(),name,group:mine,project:{...checked,name}})
     category.value=mine;stars.value=false;search.value=''
   }
-  const app=defineComponent({setup:()=>{
-    let finish=()=>{}
-    onBeforeUpdate(()=>{finish=rearrange(dialog,'data-template-id')})
-    onUpdated(()=>finish())
-    return ()=>{
+  const app=panelStore.view(()=>{
+    const finish=useRef(()=>{})
+    useLayoutEffect(()=>{
+      finish.current()
+      return ()=>{if(dialog.isConnected)finish.current=rearrange(dialog,'data-template-id')}
+    })
     const rows=[...saved.value.map(v=>({...v,group:mine})),...built].filter(v=>
       (!stars.value||fav.value.includes(v.id))&&(!category.value||category.value===v.group)&&
       [v.name,...Object.keys(v.project.data).map(k=>tools[k]||k),...(v.project.data.er?.model?.entities||[]).map(e=>e.name)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
     const find=t('Search templates','Cerca modelli','搜索模板')
     const all=t('All categories','Tutte le categorie','全部分类')
-    return h('section',[
-      h('div',{class:'ws-row'},[h('h2',title),h('button',{class:'nk-close','data-template':'close','aria-label':t('Close','Chiudi','关闭'),onClick:()=>closeDialog(dialog)},'×')]),
-      h('p',t('Creates a separate project. Templates contain tool data, without history or database files.',
+    return reactElement('section',null,[
+      reactElement('div',{className:'ws-row'},[reactElement('h2',null,title),reactElement('button',{className:'nk-close','data-template':'close','aria-label':t('Close','Chiudi','关闭'),onClick:()=>closeDialog(dialog)},'×')]),
+      reactElement('p',null,t('Creates a separate project. Templates contain tool data, without history or database files.',
         'Crea un progetto separato con i dati degli strumenti, senza cronologia o file del database.',
         '使用模板创建独立项目。模板包含工具数据，不含历史记录和数据库文件。')),
-      h('div',{class:'ws-row'},[
-        h('input',{type:'search',placeholder:find,'aria-label':find,value:search.value,onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value}),
-        h('select',{'aria-label':all,value:category.value,onChange:(e:Event)=>category.value=(e.target as HTMLSelectElement).value},
-          [h('option',{value:''},all),...[mine,...new Set(built.map(v=>v.group))].map(x=>h('option',{value:x},x))]),
-        h('label',[h('input',{type:'checkbox',checked:stars.value,onChange:()=>stars.value=!stars.value}),t('Favorites','Preferiti','收藏')])
+      reactElement('div',{className:'ws-row'},[
+        reactElement('input',{type:'search',placeholder:find,'aria-label':find,ref:nativeRef({value:search.value,events:{onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value}})}),
+        reactElement('select',{'aria-label':all,ref:nativeRef({value:category.value,events:{onChange:(e:Event)=>category.value=(e.target as HTMLSelectElement).value}})},
+          [reactElement('option',{value:''},all),...[mine,...new Set(built.map(v=>v.group))].map(x=>reactElement('option',{value:x},x))]),
+        reactElement('label',null,[reactElement('input',{type:'checkbox',ref:nativeRef({checked:stars.value,events:{onChange:()=>stars.value=!stars.value}})}),t('Favorites','Preferiti','收藏')])
       ]),
-      h('div',{class:'ws-row'},[
+      reactElement('div',{className:'ws-row'},[
         button(t('Save current as template','Salva come modello','当前项目存为模板'),async()=>store(await WS.syncSnapshot()),'save'),
         button(t('Import','Importa','导入'),()=>pick('.json',async f=>{
           try{if(f.size>16*1024*1024)throw Error('16 MiB');await store(await readJson(f,2))}catch(e){fail(e)}
         }),'import')
       ]),
-      h('fieldset',{class:'ws-row','data-model-selection':''},[
-        h('legend',t('Reusable models and linked sources','Modelli riutilizzabili e origini collegate','可复用模型及其关联来源')),
-        ...Object.entries(tools).map(([k,title])=>h('label',{key:k},[
-          h('input',{type:'checkbox',checked:selected.value.includes(k),onChange:(e:Event)=>{
+      reactElement('fieldset',{className:'ws-row','data-model-selection':''},[
+        reactElement('legend',null,t('Reusable models and linked sources','Modelli riutilizzabili e origini collegate','可复用模型及其关联来源')),
+        ...Object.entries(tools).map(([k,title])=>reactElement('label',{key:k},[
+          reactElement('input',{type:'checkbox',ref:nativeRef({checked:selected.value.includes(k),events:{onChange:(e:Event)=>{
             selected.value=(e.target as HTMLInputElement).checked?[...selected.value,k]:selected.value.filter(x=>x!==k)
-          }}),title
+          }}})}),title
         ])),
         button(t('Save selected models','Salva modelli selezionati','保存选中模型'),saveModels,'models'),
         button(t('Create project from selection','Crea progetto dalla selezione','用所选模型创建项目'),async target=>{
@@ -162,20 +164,20 @@ export async function templates({t,create,fail,dl,pick}:Context){
           if(name&&await create(name,project))closeDialog(dialog)
         },'fork')
       ]),
-      h('div',{class:'nk-template-grid'},rows.map(v=>h('article',{key:v.id,'data-template-id':v.id},[
-        h('details',{class:'ws-fold'},[
-        h('summary',{onKeydown:(event:KeyboardEvent)=>{
+      reactElement('div',{className:'nk-template-grid'},rows.map(v=>reactElement('article',{key:v.id,'data-template-id':v.id},[
+        reactElement('details',{className:'ws-fold'},[
+        reactElement('summary',{ref:nativeRef({events:{onKeydown:(event:KeyboardEvent)=>{
           if(event.key!=='Enter'||event.isComposing)return
           event.preventDefault()
           const details=(event.currentTarget as HTMLElement).closest('details')!
           details.open=true
           details.querySelector<HTMLButtonElement>('[data-template=create]')?.click()
-        }},[
-          h('strong',v.name),h('small',[h('b',v.group),...Object.keys(v.project.data).filter(k=>tools[k]).map(k=>' · '+tools[k])]),
-          h('span',{class:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,4).map(e=>h('span',e.name)))
+        }}})},[
+          reactElement('strong',null,v.name),reactElement('small',null,[reactElement('b',null,v.group),...Object.keys(v.project.data).filter(k=>tools[k]).map(k=>' · '+tools[k])]),
+          reactElement('span',{className:'ws-preview'},(v.project.data.er?.model?.entities||[]).slice(0,4).map(e=>reactElement('span',null,e.name)))
         ]),
-        h('p',Object.keys(v.project.data).join(' · ')),
-        h('div',{class:'ws-row'},[
+        reactElement('p',null,Object.keys(v.project.data).join(' · ')),
+        reactElement('div',{className:'ws-row'},[
           button(t('Create project','Crea progetto','创建项目'),async target=>{
             const name=(await WS.ask(t('Project name','Nome progetto','项目名'),v.name,false,target.closest('details')?.getBoundingClientRect()))?.trim()
             if(!name)return
@@ -194,10 +196,10 @@ export async function templates({t,create,fail,dl,pick}:Context){
             WS.set('favoriteTemplates',fav.value)
           },'star'),
       ]))),
-      rows.length?null:h('p',[t('No matching templates','Nessun modello trovato','没有匹配的模板'),' ',
+      rows.length?null:reactElement('p',null,[t('No matching templates','Nessun modello trovato','没有匹配的模板'),' ',
         button(t('Clear filters','Cancella filtri','清空筛选'),()=>{search.value='';category.value='';stars.value=false},'reset')])
     ])
-  }}})
-  dialog.onclose=()=>{render(null,dialog);dialog.remove()}
-  document.body.append(dialog);render(h(app),dialog);showDialog(dialog)
+  })
+  dialog.onclose=()=>{mountRoot(null,dialog);dialog.remove()}
+  document.body.append(dialog);mountRoot(reactElement(app,null),dialog);showDialog(dialog)
 }

@@ -1,3 +1,5 @@
+import {selectionInk} from './selection-ink'
+import {inspectorEdges,verticalEdges,pageEdges} from './scroll-edges'
 import {bindProjectFeedback} from './project-feedback'
 import {bindToolFeedback} from './tool-feedback'
 import {bindErFeedback} from './er-feedback'
@@ -18,6 +20,15 @@ export function desktopMotion(view:HTMLElement,signal:AbortSignal,{enabled,play,
   const controls='.tool-bar > button,.tool-bar > details > summary,.nk-project-actions>button:not([data-do=new]),.app-header .ddq,.about-actions a,.about-card a,.release-page a'
   const canPlay=()=>precise.matches&&enabled('hover')&&enabled('decoration')
   let last:HTMLElement|undefined,frame=0,reveal=0
+  inspectorEdges(view,signal)
+  pageEdges(view,signal)
+  // Version cards are mounted and replaced independently of the route.
+  view.addEventListener('toggle',event=>{
+    const card=event.target
+    if(!(card instanceof HTMLDetailsElement)||!card.open||!card.matches('.ws-versions'))return
+    const body=card.querySelector<HTMLElement>(':scope > div')
+    if(body)verticalEdges(body,signal)
+  },{capture:true,signal})
   copyFeedback(signal)
 
   editorFeedback(signal)
@@ -28,30 +39,44 @@ export function desktopMotion(view:HTMLElement,signal:AbortSignal,{enabled,play,
   function clearSlide(){
     if(!tab)return
     tab.removeAttribute('data-nk-slide')
-    tab.style.removeProperty('--slide-x')
-    tab.style.removeProperty('--slide-width')
+    for(const prop of ['x','width','left','top','w','h'])tab.style.removeProperty('--slide-'+prop)
     tab=undefined
   }
-  // Capture before the editor switches panels. Only a translucent background
-  // travels between tabs, so text, hit testing and the selection stay put.
-  view.addEventListener('click',event=>{
+  // Draw on the group, outside each button's clip. Measure during capture,
+  // then let the editor continue handling the actual selection and focus.
+  document.addEventListener('click',event=>{
     if(!enabled('hover')||!(event.target instanceof Element))return
     const next=event.target.closest<HTMLElement>('.tabbar .tab,.tr-out-tabs .tr-out-tab')
-    if(!next||next.matches('.active,:disabled'))return
-    const previous=next.parentElement?.querySelector<HTMLElement>(':scope > .active')
+    const group=next?.parentElement
+    if(!next||!group||next.matches('.active,[aria-pressed=true],:disabled'))return
+    const previous=group.querySelector<HTMLElement>(':scope > :is(.active,[aria-pressed=true])')
     if(!previous)return
-    const a=previous.getBoundingClientRect(),b=next.getBoundingClientRect()
+    const a=previous.getBoundingClientRect(),b=next.getBoundingClientRect(),g=group.getBoundingClientRect()
     if(!a.width||!b.width||Math.abs(a.top-b.top)>4)return
+    const old=tab===group?getComputedStyle(group,'::before'):null
+    const pose=old&&old.transform!=='none'?new DOMMatrixReadOnly(old.transform):null
+    const x=old&&pose?g.left+group.clientLeft-group.scrollLeft+parseFloat(old.left)+pose.e:a.x
+    const w=old&&pose?parseFloat(old.width)*pose.a:a.width
     clearSlide()
-    tab=next
-    next.style.setProperty('--slide-x',(a.x-b.x)+'px')
-    next.style.setProperty('--slide-width',String(a.width/b.width))
-    next.setAttribute('data-nk-slide','')
+    // Flush the old animation name once on immediate reversal.
+    if(pose)group.getAnimations({subtree:true})
+    tab=group
+    group.style.setProperty('--slide-x',(x-b.x)+'px')
+    group.style.setProperty('--slide-width',String(w/b.width))
+    group.style.setProperty('--slide-left',(b.x-g.x-group.clientLeft+group.scrollLeft)+'px')
+    group.style.setProperty('--slide-top',(b.y-g.y-group.clientTop+group.scrollTop)+'px')
+    group.style.setProperty('--slide-w',b.width+'px')
+    group.style.setProperty('--slide-h',b.height+'px')
+    group.setAttribute('data-nk-slide','')
+    const flight=group.getAnimations({subtree:true}).find(a=>a instanceof CSSAnimation&&a.animationName==='nk-tab-slide')
+    if(flight)selectionInk(group,{x,y:a.y,width:w,height:a.height},b,flight)
+    else clearSlide()
   },{capture:true,signal})
   function endSlide(e:AnimationEvent){
-    if(e.animationName==='nk-tab-slide'&&e.target===tab)clearSlide()
+    if(e.animationName==='nk-tab-slide'&&e.target===tab&&!tab?.getAnimations({subtree:true}).some(a=>
+      a instanceof CSSAnimation&&a.animationName==='nk-tab-slide'&&a.playState==='running'))clearSlide()
   }
-  for(const name of ['animationend','animationcancel'] as const)view.addEventListener(name,endSlide,{signal})
+  for(const name of ['animationend','animationcancel'] as const)document.addEventListener(name,endSlide,{signal})
   for(const name of ['nk:room-motion','nk:motion','nk:performance','pagehide'])window.addEventListener(name,clearSlide,{signal})
   signal.addEventListener('abort',clearSlide,{once:true})
   const mark=document.createElement('span')
@@ -110,7 +135,7 @@ export function desktopMotion(view:HTMLElement,signal:AbortSignal,{enabled,play,
   view.addEventListener('click',e=>{
     if(!canPlay()||!enabled('page')||!(e.target instanceof Element))return
     const handle=e.target.closest<HTMLElement>('.st-right,.st-left,.tabbar [data-tab],.tr-out-tab,.m-acc-head')
-    if(!handle)return
+    if(!handle||handle.matches('.tab.active,.tr-out-tab.active'))return
     cancelAnimationFrame(reveal)
     reveal=requestAnimationFrame(()=>{
       if(signal.aborted||!handle.isConnected||document.hidden||!canPlay()||!enabled('page'))return

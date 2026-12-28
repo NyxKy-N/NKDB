@@ -13,7 +13,7 @@ type Box={kind:string,id:string,cx:number,cy:number,hw:number,hh:number}
 type WeightedEdge={id:string,w:number}
 
 // All calculation is in world coordinates. No editor or DOM reads here.
-export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,locked:(id:string)=>boolean,width:(name:string)=>number,kernel?:WebAssembly.Instance){
+export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,locked:(id:string)=>boolean,width:(name:string)=>number,kernel?:import('./geometry-protocol').Solver){
   const ents=model.entities
   if(!ents.length)return
   function estimateHalo(node:Node,w:number,h:number) {
@@ -615,7 +615,10 @@ export function arrange(model:Diagram,geo:Record<string,{w:number,h:number}>,loc
       return true
     }catch{return false}
   }
-  if(!kernel||!solve(kernel))for (let iter = 0; iter < 28; iter += 1) {
+  if(typeof kernel==='function'){
+    const result=kernel(boxes.map(b=>[b.cx,b.cy,b.hw,b.hh]))
+    boxes.forEach((box,i)=>{box.cx=result[i][0];box.cy=result[i][1]})
+  }else if(!kernel||!solve(kernel))for (let iter = 0; iter < 28; iter += 1) {
     let moved = false;
     // Frozen lower edges are valid until a pair is moved. If a collision
     // moves a later box, the next pass rebuilds the sweep before stopping.

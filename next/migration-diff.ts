@@ -14,7 +14,7 @@ import {
   type IndexDef,
   type Table as SchemaTable
 } from './schema-export'
-import { primaryFields, SAFE_TYPE_RE, safeSqlExpr, type TableCheck } from './tr-reference'
+import { primaryFields, SAFE_TYPE_RE, safeSqlExpr, type TableCheck } from './reference-model'
 
 function assertSafeExpr(expr: string, label: string): string {
   const trimmed = String(expr ?? '').trim()

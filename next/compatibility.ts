@@ -1,10 +1,11 @@
 import {dependencies} from './project-dependencies'
-import {h,render} from 'vue'
+import {archiveWarning} from './archive-compatibility'
+import {reactElement,nativeRef,mount as mountRoot} from './react-ui'
 import {checkSyncGraph,type GraphProblem} from './sync-graph'
 import {inspectKeys,keyMessage} from './er-identifiers'
 import {derivationError} from './er-derivation'
 import {fields as flattenErFields} from './field-tree'
-import {inspectReferences,type RefTable} from './tr-reference'
+import {inspectReferences,type RefTable} from './reference-model'
 import type {Entity,Model as ErModel,Relation} from './er-types'
 import type {Translate} from './projects'
 
@@ -503,7 +504,8 @@ export function reviewProjects(projects:Project[],t:Translate,importing:boolean)
   const report=inspectProjects(projects,t,importing)
   const groups=report.groups.filter(g=>g.lines.length>0)
   const blocking=report.errors
-  if(importing&&!blocking)return true
+  const legacy=archiveWarning({format:'deepDB/batch',projects},t)
+  if(importing&&!blocking&&!legacy)return true
   const advice=t('Keep the original file. Check the indicated objects before automatic sync.',
     'Conserva il file originale. Controlla gli elementi indicati prima della sincronizzazione automatica.',
     '请保留原文件，在自动同步前检查上述对象。')
@@ -528,33 +530,33 @@ export function reviewProjects(projects:Project[],t:Translate,importing:boolean)
           const total=body.querySelector<HTMLElement>('[data-count]')
           if(total)total.textContent=String(count)
         }
-        const select=(title:string,items:Record<string,string>,set:(v:string)=>void)=>h('select',{
-          'aria-label':title,onChange:(e:Event)=>{set((e.target as HTMLSelectElement).value);filter()}
-        },[h('option',{value:''},title),...Object.entries(items).map(([key,label])=>h('option',{value:key},label))])
-        render(h('div',{class:'nk-compatibility'},[
-          importing?null:h('div',{class:'nk-diagnostic-tools'},[
-            h('input',{type:'search',placeholder:t('Search issues','Cerca problemi','搜索诊断项'),
-              'aria-label':t('Search issues','Cerca problemi','搜索诊断项'),
-              onInput:(e:Event)=>{text=(e.target as HTMLInputElement).value.trim().toLocaleLowerCase();filter()}}),
+        const select=(title:string,items:Record<string,string>,set:(v:string)=>void)=>reactElement('select',{
+          'aria-label':title,ref:nativeRef({events:{onChange:(e:Event)=>{set((e.target as HTMLSelectElement).value);filter()}}})
+        },[reactElement('option',{value:''},title),...Object.entries(items).map(([key,label])=>reactElement('option',{value:key},label))])
+        mountRoot(reactElement('div',{className:'nk-compatibility'},[
+          legacy?reactElement('p',{'data-archive-warning':'',role:'note'},legacy):null,
+          importing?null:reactElement('div',{className:'nk-diagnostic-tools'},[
+            reactElement('input',{type:'search',placeholder:t('Search issues','Cerca problemi','搜索诊断项'),
+              'aria-label':t('Search issues','Cerca problemi','搜索诊断项'),ref:nativeRef({events:{
+              onInput:(e:Event)=>{text=(e.target as HTMLInputElement).value.trim().toLocaleLowerCase();filter()}}})}),
             select(t('All tools','Tutti gli strumenti','所有工具'),{er:'designER',translater:'translatER',noer:'noER',ra:'designQT'},v=>tool=v),
             select(t('All levels','Tutti i livelli','全部级别'),levels,v=>severity=v),
-            h('span',[t('Results','Risultati','结果')+' ',h('output',{'data-count':''},String(groups.reduce((sum,g)=>sum+g.lines.length,0)))])
+            reactElement('span',null,[t('Results','Risultati','结果')+' ',reactElement('output',{'data-count':''},String(groups.reduce((sum,g)=>sum+g.lines.length,0)))])
           ]),
-          !importing&&projects.length===1?h('details',{onToggle:(event:Event)=>{
+          !importing&&projects.length===1?reactElement('details',{ref:nativeRef({events:{onToggle:(event:Event)=>{
             const box=event.target as HTMLDetailsElement
             const target=box.lastElementChild as HTMLElement
             if(box.open)dependencies(target,projects[0].data,t)
-            else render(null,target)
-          }},[h('summary',t('Object dependencies','Dipendenze degli oggetti','对象依赖关系')),h('div')]):null,
-          ...groups.map(({name,lines})=>h(multi?'details':'section',
-            multi?{open:lines.some(l=>l.level==='error')}:{},[
-              h(multi?'summary':'strong',name),
-              ...lines.map(({level,text,tool,code})=>h('p',{'data-diagnostic':code,'data-tool':tool,'data-severity':level},[h('span',{'data-level':level},levels[level]),text]))
+            else mountRoot(null,target)
+          }}})},[reactElement('summary',null,t('Object dependencies','Dipendenze degli oggetti','对象依赖关系')),reactElement('div',null)]):null,
+          ...groups.map(({name,lines})=>reactElement(multi?'details':'section',multi?{open:lines.some(l=>l.level==='error')}:{},[
+              reactElement(multi?'summary':'strong',null,name),
+              ...lines.map(({level,text,tool,code})=>reactElement('p',{'data-diagnostic':code,'data-tool':tool,'data-severity':level},[reactElement('span',{'data-level':level},levels[level]),text]))
             ])),
-          blocking||report.warnings?h('p',advice):null
+          blocking||report.warnings?reactElement('p',null,advice):null
         ]),body)
       },
-      onDismiss(){if(body)render(null,body);resolve(false)}
+      onDismiss(){if(body)mountRoot(null,body);resolve(false)}
     })
   })
 }

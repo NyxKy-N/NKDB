@@ -1,6 +1,9 @@
 html[data-nk-motion] {
   --nk-ease:cubic-bezier(.2,.8,.25,1);
   --nk-quick:calc(120ms * var(--nk-rate));
+  --nk-hover-time:calc(150ms * var(--nk-rate));
+  --nk-press-time:calc(110ms * var(--nk-rate));
+  --nk-release-time:calc(155ms * var(--nk-rate));
   --nk-normal:calc(210ms * var(--nk-rate));
   --nk-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --nk-tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8l3 3 7-7' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -19,24 +22,34 @@ html[data-nk-motion] :is(button,input,select,summary,a):focus-visible {
 .nk-option-grid select{width:100%}
 .nk-samples{display:inline-flex;gap:4px;padding:6px}
 .nk-samples b{display:grid;place-items:center;width:25px;height:27px;border-radius:6px;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--panel));font:650 13px monospace}
-html[data-nk-hover] :is(.view-tool,.modal,.app-header,.info-page,.release-page,.ws-dialog,.nk-workspace-tour,.board-toolbox,.cpk-pop,.node-menu,.collab-panel) :is(button,.btn,.seg>a,input,select,summary,.ws-shell>aside>a){
-  transition:color var(--nk-quick),border-color var(--nk-quick),background-color var(--nk-quick),box-shadow var(--nk-quick),scale calc(180ms * var(--nk-rate)) cubic-bezier(.22,1.35,.4,1)
+/* Keep the hit rectangle fixed, including during a mouse press at the
+   edge. Native controls share the React label's press and release timing. */
+html[data-nk-hover] body:not([data-route=home]) :is(button,.btn,.seg>a,input,select,summary,.ws-shell>aside>a,.nk-fly>a,.nk-info-back){
+  transition:color var(--nk-quick),border-color var(--nk-quick),background-color var(--nk-quick),box-shadow var(--nk-quick),filter var(--nk-release-time) var(--nk-ease)
 }
-html[data-nk-hover] :is(.tool-bar,.tool-left,.tool-right,.ws-shell,.ws-dialog,.modal,.app-header,.release-page,.info-page,.nk-workspace-tour,.board-toolbox,.cpk-pop,.node-menu,.collab-panel)
-  :is(button:enabled:not([aria-disabled=true]),summary,.btn:not(:disabled)):active{
-  scale:.96;transition-duration:calc(75ms * var(--nk-rate))
+html[data-nk-motion] body:not([data-route=home]) :is(button,.btn,summary,.tab,.tr-chip,.side-toggle,.fk-pk-toggle,.nk-fly>a):active{
+  scale:none
 }
-/* Older .btn rules moved the hit target on hover, and scaled it again on press. */
-html[data-nk-motion] body :is(.btn,.dd-menu-btn,.mini-btn,.ws-shell button):is(:hover,:active){
+html[data-nk-hover] body:not([data-route=home]) :is(button:enabled:not([aria-disabled=true]),summary,.btn:not(:disabled),.nk-fly>a[href],.nk-info-back):active{
+  filter:brightness(.93);transition-duration:var(--nk-press-time)
+}
+html[data-nk-motion] body:not([data-route=home]) :is(.btn,.dd-menu-btn,.mini-btn,.ws-shell button):is(:hover,:active){
   transform:none
+}
+html[data-nk-motion] body:not([data-route=home]) [data-slot=button]>[data-nk-ink]{display:inline-block;min-width:0;pointer-events:none}
+html[data-nk-hover] body:not([data-route=home]) .app-header .dd-nav-pill{
+  transition:background-color var(--nk-hover-time),box-shadow var(--nk-hover-time)
+}
+html[data-nk-motion] body:not([data-route=home]) .app-header .dd-nav-pill .nk-fly .ddq{
+  transition:color var(--nk-quick),background-color var(--nk-quick),filter var(--nk-release-time) var(--nk-ease)
+}
+html[data-nk-motion]:not([data-nk-hover]) body:not([data-route=home]) :is(button,summary,.btn,.dd-nav-pill,.nk-fly .ddq,.side-toggle,.tab,.tr-chip,.fk-pk-toggle){
+  transition:none!important
 }
 html[data-nk-motion] .toast{touch-action:pan-y}
 html[data-nk-motion] .toast--ok::before{content:'✓';color:var(--ok,var(--accent))}
 html[data-nk-motion] .toast--err::before{content:'!';font-weight:800}
-html[data-nk-motion] .ws-cards>article{transition:box-shadow var(--nk-normal),border-color var(--nk-normal),translate var(--nk-normal) var(--nk-ease)}
 @media(hover:hover){
-  html[data-nk-hover] .ws-cards>article:hover{translate:0 -2px;box-shadow:0 6px 16px #2111420d;border-color:var(--accent)}
-  html[data-nk-hover] .ws-cards>article:has([draggable=true]):active{translate:none}
   html[data-nk-hover] :is(.tool-bar,.modal) button:enabled:not(.danger,.btn--danger,.nk-discard):hover{border-color:color-mix(in srgb,var(--accent) 46%,var(--line))}
 }
 html[data-nk-details] .release-list details[open] .release-meta{color:var(--accent)}
@@ -108,22 +121,21 @@ html body :is(.btn--danger,button.danger,button[data-do^="delete:"]):is(:hover,:
 /* Keep transient artwork separate from text and the pointer target. */
 html[data-nk-hover] :is(.nk-project-options,.nk-export-options,.tr-exports .dd-file-pop){transform-origin:top right}
 html[data-nk-hover] .nk-export-options{transform-origin:top left}
-html[data-nk-hover] :is(.nk-project-menu,.nk-export)>summary::after,
 html[data-nk-hover] .side-toggle .side-glyph::after{
   transition:transform var(--nk-normal) var(--nk-ease)
 }
-html[data-nk-hover] :is(.tabbar .tab,.tr-out-tab).active[data-nk-slide]{
+html[data-nk-hover] body [data-nk-slide]{
   position:relative;isolation:isolate
 }
-html[data-nk-hover] :is(.tabbar .tab,.tr-out-tab).active[data-nk-slide]::before{
-  content:'';pointer-events:none;position:absolute;inset:0;z-index:-1;
-  transform-origin:left center;border-radius:inherit;background:var(--accent);
-  animation:nk-tab-slide calc(265ms * var(--nk-rate)) var(--nk-ease) both
+html[data-nk-hover] body [data-nk-slide]::before{
+  content:'';pointer-events:none;position:absolute;z-index:-1;
+  left:var(--slide-left);top:var(--slide-top);width:var(--slide-w);height:var(--slide-h);
+  transform-origin:left center;border-radius:999px;corner-shape:round;background:var(--accent);
+  animation:nk-tab-slide calc(265ms * var(--nk-rate)) cubic-bezier(.22,.72,.24,1) both
 }
 @keyframes nk-tab-slide{
-  from{transform:translateX(var(--slide-x)) scaleX(var(--slide-width));opacity:.24}
-  68%{opacity:.17}
-  to{transform:none;opacity:0}
+  from{transform:translateX(var(--slide-x)) scaleX(var(--slide-width))}
+  to{transform:none}
 }
 html[data-nk-hover] #nk-save{position:relative;isolation:isolate}
 html[data-nk-hover] #nk-save>span{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
@@ -135,8 +147,7 @@ html[data-nk-hover] #nk-save>span{display:inline-block;max-width:100%;overflow:h
   html[data-nk-hover] :is(.nk-project-options,.nk-export-options,.dd-file-pop) :is(a,button):not(:disabled):hover{
     text-shadow:0 0 .025em currentColor
   }
-  html[data-nk-details][data-nk-hover] .ws-shell .ws-cards>article:has(summary:focus-visible),
-  html[data-nk-details][data-nk-hover] .ws-shell .ws-cards>article:not(.ws-active):hover{
+  html[data-nk-details][data-nk-hover] .ws-shell .ws-cards>article:has(summary:focus-visible){
     box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 10%,transparent)
   }
 }
@@ -185,7 +196,6 @@ html[data-nk-hover] button:enabled:is(:hover,:focus-visible) .nk-turn{
 html[data-nk-hover] button:enabled:active .nk-turn{transform:rotate(0deg) scale(.8)}
 html[data-nk-hover] button:is(:hover,:focus-visible) .nk-fit-frame{transform:scale(1.23);color:var(--accent)}
 html[data-nk-hover] button:active .nk-fit-frame{transform:scale(.8)}
-html[data-nk-hover] .zoom-chip>button:active{scale:.97}
 @media(forced-colors:none){
  html[data-nk-motion] body .dd-file-sum .df-caret{
   display:inline-block;position:relative;font-size:0!important;width:14px;height:14px;transform:none!important;
@@ -201,7 +211,7 @@ html[data-nk-hover] .zoom-chip>button:active{scale:.97}
 }
 /* Delay until the clipped menu has revealed its first row. Keep the end
    inside the 225ms shell flight and leave drill-in timing to file-menus. */
-html[data-nk-details][data-nk-hover]:not([data-room-static]) .dd-file-menu.is-open .dd-file-pop:not(.nk-drilling)>button:not([hidden]){
+html[data-nk-details][data-nk-menu-motion]:not([data-room-static]) .dd-file-menu.is-open .dd-file-pop:not(.nk-drilling,[data-nk-resume])>button:not([hidden]){
   animation:nk-menu-item calc(130ms * var(--nk-rate)) var(--nk-ease) calc(75ms * var(--nk-rate)) backwards
 }
 @keyframes nk-menu-item{from{opacity:.55;translate:0 -2px}}
@@ -252,12 +262,12 @@ html[data-nk-motion=reduced] :is(button,summary,.side-glyph,.nk-morph,.nk-tip,#e
 }
 html body dialog.ws-dialog[open],html body .ws-versions[open]>div{animation:none}
 .participant-top:has(>.ra-locate){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.participant-top:has(>.ra-locate)>span{flex:1 1 7em;min-width:0;overflow-wrap:anywhere;white-space:normal}
+.participant-top>.ra-expression-label{flex:1 1 7em;min-width:0;overflow-wrap:anywhere;white-space:normal}
 .participant-top>.ra-locate{flex:none;width:auto;min-width:max-content;margin-inline-start:auto}
 
 .ws-dialog>form:has(>label>input){display:grid;grid-template-columns:1fr auto auto;gap:12px 8px}
 .ws-dialog>form:has(>label>input)>label{display:grid;grid-column:1/-1;gap:8px}
-.ws-dialog>form:has(>label>input)>button:first-of-type{grid-column:2}
+.ws-dialog>form:has(>label>input)>button.btn:first-of-type{grid-column:2}
 
 @media(max-width:640px){
  html[data-nk-motion] body :is(dialog.ws-dialog[open],.modal-backdrop>.modal){
@@ -285,3 +295,37 @@ html body:not([data-route=home]) #toastHost:not([data-expanded])>.toast:not([dat
 #toastHost:not([data-expanded])>.toast[data-behind]{visibility:hidden}
 #toastHost[data-expanded]>.toast:after{content:'';position:absolute;inset:-5px 0;z-index:-1}
 #toastHost .nk-toast-time{position:absolute;height:2px;inset:auto 16px 1px;background:currentColor;opacity:.5;transform-origin:left}
+
+/* Soften the moving edge only while the range is being disclosed. */
+@property --nk-reveal-edge {
+ syntax:'<length>';inherits:false;initial-value:0px
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference){
+ @supports (interpolate-size:allow-keywords) and selector(details::details-content){
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body #view details[data-bounds]{
+    position:relative
+  }
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body #view details[data-bounds]::after{
+    content:'';position:absolute;inset:auto 0 0;pointer-events:none;z-index:1;
+    height:clamp(0px,100% - 36px,32px);backdrop-filter:blur(4px);
+    mask-image:linear-gradient(transparent,#000);opacity:1;
+    transition:opacity calc(120ms * var(--nk-rate)) ease-out
+  }
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body #view details[data-bounds][open]::after{
+    opacity:0;transition:opacity calc(240ms * var(--nk-rate)) ease-in
+  }
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body #view details[data-bounds]::details-content{
+    display:flow-root;--nk-reveal-edge:44px;
+    mask-image:linear-gradient(#000 calc(100% - var(--nk-reveal-edge)),transparent 100%);
+    transition:block-size calc(175ms * var(--nk-rate)) cubic-bezier(.35,0,.2,1),
+      opacity calc(135ms * var(--nk-rate)) ease-out,content-visibility calc(175ms * var(--nk-rate)) allow-discrete,
+      --nk-reveal-edge calc(140ms * var(--nk-rate)) ease-out
+  }
+  html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced]) body #view details[data-bounds][open]::details-content{
+    --nk-reveal-edge:0px;
+    transition:block-size calc(240ms * var(--nk-rate)) cubic-bezier(.2,.8,.25,1),
+      opacity calc(210ms * var(--nk-rate)) ease-in-out,content-visibility calc(240ms * var(--nk-rate)) allow-discrete,
+      --nk-reveal-edge calc(240ms * var(--nk-rate)) ease-in
+  }
+ }
+}

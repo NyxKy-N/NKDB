@@ -12,8 +12,8 @@
       </div>
     </details>
     <span class="sep"></span>
-    <button class="btn btn--sm" data-act="undo" :ref="el=>capture('act_undo',el)" title="撤销 (Ctrl+Z)"><span class="nk-turn">↶</span></button>
-    <button class="btn btn--sm" data-act="redo" :ref="el=>capture('act_redo',el)" title="重做 (Ctrl+Y)"><span class="nk-turn">↷</span></button>
+    <span class="nk-history-pair"><button class="btn btn--sm" data-act="undo" bind-ref="el=>capture('act_undo',el)" title="撤销 (Ctrl+Z)"><span class="nk-turn">↶</span></button>
+    <button class="btn btn--sm" data-act="redo" bind-ref="el=>capture('act_redo',el)" title="重做 (Ctrl+Y)"><span class="nk-turn">↷</span></button></span>
     <span class="sep"></span>
     <button class="btn btn--sm" data-act="layout">自动布局</button>
     <span class="spacer"></span>
@@ -40,33 +40,35 @@
           <button class="btn btn--sm" data-act="add-op" data-kind="group" title="γ 分组聚合"><span data-i18n-skip><span class="nk-operator">γ</span> {{ t('Aggregate','Aggregazione','聚合') }}</span></button>
           <button class="btn btn--sm" data-act="add-op" data-kind="division" title="÷ 除"><span data-i18n-skip><span class="nk-operator">÷</span> {{ t('Division','Divisione','除') }}</span></button>
         </div>
+        <details class="nk-ra-ext-ops" bind-ref="el=>capture('extendedOps',el)"></details>
+        <details bind-ref="el=>capture('catalog',el)"></details>
       </div>
       <div class="panel-body">
         <div class="panel-title">表达式树</div>
-        <div class="outline-list" id="raOutline" :ref="el=>capture('raOutline',el)"></div>
+        <div class="outline-list" id="raOutline" bind-ref="el=>capture('raOutline',el)"></div>
       </div>
       <details class="nk-tool-help"><summary>快捷键</summary><div class="hint">Ctrl+Z / Ctrl+Y 撤销重做 · Delete 删除节点 · Esc 取消选中 · 滚轮缩放画布</div></details>
     </aside>
     <div class="tool-canvas">
-      <div class="canvas" id="raCanvas" :ref="el=>capture('raCanvas',el)">
-        <div class="world" id="raWorld" :ref="el=>capture('raWorld',el)">
-          <svg class="edges" id="raEdges" :ref="el=>capture('raEdges',el)" width="4000" height="3000"></svg>
-          <div class="nodes" id="raNodes" :ref="el=>capture('raNodes',el)"></div>
+      <div class="canvas" id="raCanvas" bind-ref="el=>capture('raCanvas',el)">
+        <div class="world" id="raWorld" bind-ref="el=>capture('raWorld',el)">
+          <svg class="edges" id="raEdges" bind-ref="el=>capture('raEdges',el)" width="4000" height="3000"></svg>
+          <div class="nodes" id="raNodes" bind-ref="el=>capture('raNodes',el)"></div>
         </div>
-        <div class="ra-root-empty" id="raHint" :ref="el=>capture('raHint',el)"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span><button class="btn btn--sm" data-act="add-op" data-kind="relation" @pointerdown.stop>{{ t('＋ Relation','＋ Relazione','＋ 关系') }}</button></div>
-        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out" :aria-label="t('Zoom out','Riduci','缩小')">−</button><span class="zval" id="raZoom" :ref="el=>capture('raZoom',el)">100%</span><button class="icon-btn" data-act="zoom-in" :aria-label="t('Zoom in','Ingrandisci','放大')">＋</button><button class="icon-btn" data-act="zoom-fit" :aria-label="t('Fit diagram','Mostra tutto','适应画布')" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
-        <details class="qt-key" @pointerdown.stop @click.stop @keydown.esc="e=>{e.currentTarget.open=false;e.currentTarget.firstElementChild.focus()}"><summary :aria-label="t('Operators','Operatori','算子图例')">?</summary><div class="canvas-legend" data-i18n-skip>{{ t('σ Select · π Project · ρ Rename · ⋈ Join/Natural · ⟕⟖⟗ Outer · ⋉⋊ Semi · ▷ Anti · × Product · ∪∩− Set · γ Agg · ÷ Div · τ Sort · δ Distinct','σ Selezione · π Proiezione · ρ Rinomina · ⋈ Join/Naturale · ⟕⟖⟗ Esterni · ⋉⋊ Semi · ▷ Anti · × Prodotto · ∪∩− Insiemi · γ Agg · ÷ Div · τ Ordina · δ Distinti','σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接/自然 · ⟕⟖⟗ 外连接 · ⋉⋊ 半连接 · ▷ 反连接 · × 积 · ∪∩− 集合 · γ 聚合 · ÷ 除 · τ 排序 · δ 去重') }}</div></details>
+        <div class="ra-root-empty" id="raHint" bind-ref="el=>capture('raHint',el)"><b>还没有表达式</b><span data-i18n-skip>{{ t('Choose Relation to add your first table.','Scegli Relazione per aggiungere la prima tabella.','点击“关系”添加第一张表。') }}</span><button class="btn btn--sm" data-act="add-op" data-kind="relation" data-stop-pointer>{{ t('＋ Relation','＋ Relazione','＋ 关系') }}</button></div>
+        <div class="canvas-tools"><div class="zoom-chip"><button class="icon-btn" data-act="zoom-out" bind-aria-label="t('Zoom out','Riduci','缩小')">−</button><span class="zval" id="raZoom" bind-ref="el=>capture('raZoom',el)">100%</span><button class="icon-btn" data-act="zoom-in" bind-aria-label="t('Zoom in','Ingrandisci','放大')">＋</button><button class="icon-btn" data-act="zoom-fit" bind-aria-label="t('Fit diagram','Mostra tutto','适应画布')" title="适应画布"><span class="nk-fit-frame" aria-hidden="true"></span></button></div></div>
+        <details class="qt-key" data-stop-pointer data-stop-click data-close-escape><summary bind-aria-label="t('Operators','Operatori','算子图例')">?</summary><div class="canvas-legend" data-i18n-skip>{{ t('σ Select · π Project · ρ Rename · ⋈ Join/Natural · ⟕⟖⟗ Outer · ⋉⋊ Semi · ▷ Anti · × Product · ∪∩− Set · γ Agg · ÷ Div · τ Sort · δ Distinct','σ Selezione · π Proiezione · ρ Rinomina · ⋈ Join/Naturale · ⟕⟖⟗ Esterni · ⋉⋊ Semi · ▷ Anti · × Prodotto · ∪∩− Insiemi · γ Agg · ÷ Div · τ Ordina · δ Distinti','σ 选择 · π 投影 · ρ 重命名 · ⋈ 连接/自然 · ⟕⟖⟗ 外连接 · ⋉⋊ 半连接 · ▷ 反连接 · × 积 · ∪∩− 集合 · γ 聚合 · ÷ 除 · τ 排序 · δ 去重') }}</div></details>
       </div>
     </div>
     <aside class="tool-right">
       <div class="tabbar">
-        <button class="tab active" data-tab="insp" :ref="el=>capture('tab_insp',el)">属性</button>
-        <button class="tab" data-tab="checks" :ref="el=>capture('tab_checks',el)">检查<span class="cnt" id="raCheckCnt" :ref="el=>capture('raCheckCnt',el)"></span></button>
-        <button class="tab" data-tab="expr" :ref="el=>capture('tab_expr',el)">表达式</button>
+        <button class="tab active" data-tab="insp" bind-ref="el=>capture('tab_insp',el)">属性</button>
+        <button class="tab" data-tab="checks" bind-ref="el=>capture('tab_checks',el)">检查<span class="cnt" id="raCheckCnt" bind-ref="el=>capture('raCheckCnt',el)"></span></button>
+        <button class="tab" data-tab="expr" bind-ref="el=>capture('tab_expr',el)">表达式</button>
       </div>
-      <div class="tab-panel" id="raTabInsp" :ref="el=>capture('raTabInsp',el)"></div>
-      <div class="tab-panel hidden" id="raTabChecks" :ref="el=>capture('raTabChecks',el)"></div>
-      <div class="tab-panel hidden" id="raTabExpr" :ref="el=>capture('raTabExpr',el)"></div>
+      <div class="tab-panel" id="raTabInsp" bind-ref="el=>capture('raTabInsp',el)"></div>
+      <div class="tab-panel hidden" id="raTabChecks" bind-ref="el=>capture('raTabChecks',el)"></div>
+      <div class="tab-panel hidden" id="raTabExpr" bind-ref="el=>capture('raTabExpr',el)"></div>
     </aside>
   </div>
 </div>

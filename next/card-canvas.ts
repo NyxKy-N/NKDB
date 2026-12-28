@@ -1,3 +1,4 @@
+import {cardPresentation} from '../packages/renderer/card-presentation'
 type View={x:number,y:number,s:number}
 type Radii=[number,number,number,number]
 type Shape={x:number,y:number,w:number,h:number,bg:string,r:Radii,line:string,width:number,
@@ -9,7 +10,7 @@ function cornerRadius(val:string,w:number,h:number){
   return val.includes('%')?Math.min(w,h)/2:parseFloat(val)||0
 }
 
-// Capture layout once per changed Vue card. Keep its original DOM for
+// Capture layout once per changed React card. Keep its original DOM for
 // accessibility, hit testing, drag, text editing, and rich/multiline content.
 function measure(node:HTMLElement,s:number):Card|undefined{
   const origin=node.getBoundingClientRect()
@@ -111,6 +112,7 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   sheet.className='nk-card-sheet'
   sheet.style.cssText='position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;z-index:1'
   nodes.before(sheet)
+  const renderer=cardPresentation(sheet)
   const css=document.createElement('style')
   css.textContent='@media screen {#noerNodes>[data-raster],#raNodes>[data-raster]{opacity:0!important}}'
   host.append(css)
@@ -119,7 +121,7 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
   function reveal(){
     for(const n of drawn)n.removeAttribute('data-raster')
     drawn.clear()
-    sheet.hidden=true
+    renderer.hide()
   }
   function draw(){
     const w=host.clientWidth,h=host.clientHeight
@@ -151,7 +153,7 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     }
     for(const n of drawn)if(!now.has(n))n.removeAttribute('data-raster')
     for(const n of now)if(!drawn.has(n))n.setAttribute('data-raster','')
-    drawn=now;sheet.hidden=false
+    drawn=now;renderer.present()
   }
   function schedule(){
     if(!frame)frame=requestAnimationFrame(()=>{frame=0;try{draw()}catch{reveal()}})
@@ -176,7 +178,7 @@ function mount(host:HTMLElement,nodes:HTMLElement,view:()=>View){
     observer.disconnect();theme.disconnect();size.disconnect();cancelAnimationFrame(frame)
     document.fonts.removeEventListener('loadingdone',reset)
     for(const type of ['pointerover','pointerout','focusin','focusout'])nodes.removeEventListener(type,schedule)
-    reveal();sheet.remove();css.remove()
+    reveal();renderer.dispose();sheet.remove();css.remove()
   }}
 }
-Object.assign(window,{nkCardCanvas:mount})
+export {mount as nkCardCanvas}

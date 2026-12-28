@@ -1,0 +1,9 @@
+{
+  "name": "@nkdb/renderer",
+  "private": true,
+  "version": "5.0.0-alpha.1",
+  "type": "module",
+  "exports": {
+    "./card-presentation": "./card-presentation.ts"
+  }
+}

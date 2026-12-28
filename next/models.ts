@@ -188,7 +188,8 @@ function source(model:ER){
   if(!Array.isArray(x.relationships))x.relationships=[]
   return x
 }
-if(typeof window!=='undefined')Object.assign(window,{nkModels:{er:normalizeER,noer:documentModel,ra:algebra,source}})
+export const nkModels={er:normalizeER,noer:documentModel,ra:algebra,source}
+if(typeof window!=='undefined')Object.assign(window,{nkModels})
 export {normalizeER}
 type Graph=Required<Pick<ER,'entities'|'relationships'|'isas'|'locked'>>&Pick<ER,'constraints'|'subdiagrams'>
 function cycle(isas:Graph['isas'],child:string,parent:string){

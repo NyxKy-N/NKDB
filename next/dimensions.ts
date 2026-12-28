@@ -51,7 +51,7 @@ function elementSize(el:HTMLElement){
 }
 const attributeWidth=(s:string)=>textWidth(s,'600 12px '+family)
 // Variable-height cards include wrapped text, badges and translated labels.
-// Resolve their border boxes once per Vue layout pass. The canvas reuses
+// Resolve their border boxes once per React layout pass. The canvas reuses
 // its measured card during pan/zoom instead of forcing synchronous reflow.
 function card(el:HTMLElement){
   const style=getComputedStyle(el)
@@ -61,7 +61,7 @@ function card(el:HTMLElement){
   return {w:el.offsetWidth,h:el.offsetHeight}
 }
 const nkSize={size,geometry,elementSize,attributeWidth,card}
-export type { nkSize }
+export { nkSize }
 Object.assign(window,{nkSize})
 export {size,elementSize}
 

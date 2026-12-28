@@ -9,10 +9,13 @@
 .ws-versions section:has(>[data-diff])::after{top:16px;left:2px;width:7px;height:7px;border-radius:50%;background:var(--accent);transform-origin:center}
 .ws-versions section:has(>[data-diff]):is(:hover,:focus-within){background:color-mix(in srgb,var(--accent) 6%,transparent)}
 .ws-versions section:has(>[data-diff]):is(:hover,:focus-within)::after{scale:1.35}
-#nk-save-state[data-phase]::before{content:'';display:inline-block;width:1em;margin-inline-end:5px;text-align:center;color:var(--accent)}
-#nk-save-state[data-phase=dirty]::before{content:'●'}
-#nk-save-state[data-phase=saving]::before{content:'◌'}
-#nk-save-state[data-phase=saved]::before{content:'✓'}
+#nk-save-state[data-phase]>button::before{content:'';display:inline-block;width:1em;margin-inline-end:5px;text-align:center;color:var(--accent)}
+#nk-save-state[data-phase=dirty]>button::before{content:'●'}
+#nk-save-state[data-phase=saving]>button::before{content:'◌'}
+/* The confirmed tick is drawn inside the save button. Keep this slot stable. */
+#nk-save-state .nk-save-message{display:inline-grid;vertical-align:baseline}
+#nk-save-state .nk-save-message>span,#nk-save-state .nk-save-message::after{grid-area:1/1}
+#nk-save-state .nk-save-message::after{content:attr(data-reserve);visibility:hidden;pointer-events:none}
 html[data-nk-motion] body #cloud-state[aria-busy=true]::before{display:none;animation:none}
 #cloud-state .nk-cloud-mark{display:inline-block;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 html[data-nk-details]:not([data-room-static]) .ws-cards .nk-drag{scale:.91}
@@ -40,3 +43,33 @@ html[data-nk-details]:not([data-room-static]) #cloud-state[data-phase=download] 
 .nk-branch-review form,.nk-branch-review section,.nk-branch-review section label{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
 .nk-branch-review :is(select,label){max-width:100%;min-width:0}
 .nk-branch-review .ws-row{flex-wrap:wrap}
+
+html body #nk-save-state>button{
+  background:transparent;border:0;border-radius:14px;cursor:pointer;min-height:36px;
+  padding:0 6px;font:inherit;color:inherit;line-height:1.35;box-shadow:none
+}
+@media(min-width:1001px){
+ html body #nk-save-state>button::after{
+   content:'';display:inline-block;width:6px;height:6px;vertical-align:3px;margin-inline:8px 2px;
+   border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg)
+ }
+}
+html body #nk-save-state>button:hover{background:var(--hover,var(--panel));color:var(--ink)}
+html body #nk-save-state>button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+html body .nk-save-details{width:min(390px,calc(100vw - 32px));overflow-wrap:anywhere}
+.nk-save-details dl{display:grid;grid-template-columns:auto 1fr;gap:12px;padding:16px 0}
+.nk-save-details dt{color:var(--muted)}
+.nk-save-details dd{margin:0;text-align:end;font-weight:600}
+.nk-save-details .ws-row{justify-content:flex-end}
+.nk-save-details button[hidden]{display:none!important}
+@media(max-width:1000px){
+ html body :is(.app-header,.ws-shell .nk-header-right) #nk-save-state,
+ html body :is(.app-header,.ws-shell .nk-header-right) #nk-save-state>button{
+   display:inline-grid;place-items:center;min-width:32px;width:32px;flex:none;padding:0
+ }
+ #nk-save-state .nk-save-message{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+ html body #nk-save-state[data-phase]>button::before{
+   content:'i';font:600 14px/17px system-ui;border:1.5px solid currentColor;width:18px;height:18px;
+   border-radius:50%;margin:0
+ }
+}

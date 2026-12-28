@@ -1,6 +1,6 @@
 import type {Translate} from './projects'
 import {NOER_VALID_TYPES,type Item,type Tool} from './design-index'
-import {SAFE_TYPE_RE} from './tr-reference'
+import {SAFE_TYPE_RE} from './reference-model'
 import {safePattern} from './noer-schema'
 
 export type RefactorTool=Tool

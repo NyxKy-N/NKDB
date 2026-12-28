@@ -1,7 +1,7 @@
 [package]
 license = "PolyForm-Noncommercial-1.0.0"
 name = "app"
-version = "4.5.0"
+version = "5.0.0-alpha.1"
 description = "NKDB database design tools"
 authors = ["NKDB"]
 repository = "https://github.com/NyxKy-N/deepDB"
@@ -18,12 +18,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+nkdb-geometry = { path = "geometry" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 tempfile = "3"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 crc32fast = "1"
 tauri-plugin-autostart = "2"
+[workspace]
+resolver = "3"
+members = ["geometry"]

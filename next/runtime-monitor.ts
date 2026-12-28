@@ -1,6 +1,6 @@
 import {allows,effect,stopEffect} from './surface-effect'
 import {springClose,springOpen} from './container-motion'
-import {createApp,h,shallowRef} from 'vue'
+import {createPanelStore,mount as mountRoot,reactElement,nativeRef} from './react-ui'
 import type {Translate} from './projects'
 declare const WS:{t:Translate}
 type Metrics={
@@ -27,9 +27,10 @@ export function openMonitor(trigger:HTMLElement){
   host.setAttribute('aria-label',monitorLabel())
   const target=trigger.closest('.modal')??document.fullscreenElement??document.body
   target.append(host)
-  const rows=shallowRef<[string,string][]>([])
+  const panelStore=createPanelStore()
+  const rows=panelStore.field<[string,string][]>([])
   let samples:number[]=[],last=0,frame=0,lastPaint:number|undefined,interval=0
-  const longReport=shallowRef('')
+  const longReport=panelStore.field('')
   let longCount=0,longest=0
   if(typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes?.includes('longtask')){
     const observer=new PerformanceObserver(list=>{
@@ -55,6 +56,23 @@ export function openMonitor(trigger:HTMLElement){
       [t('Last UI refresh','Ultimo aggiornamento UI','上次界面刷新'),ms(lastPaint)],
       [t('JS heap','Heap JS','JS 堆'),bytes(heap?.usedJSHeapSize)]
     ]
+    type Phase={count:number,slow:number,max:number}
+    const save=Reflect.get(window,Symbol.for('nkdb.aurora.timing')) as {
+      intent:number,confirmed:number,firstCallback?:number,firstSweepTick?:number,released?:number,
+      pressFrames?:Phase,sweepFrames?:Phase
+    }|undefined
+    if(save?.confirmed){
+      const offset=(v?:number)=>ms(v===undefined?undefined:v-save.intent)
+      results.push([t('Save · confirmation','Salva · conferma','保存 · 写入确认'),offset(save.confirmed)])
+      if(save.pressFrames&&save.sweepFrames){
+        const tail=(s:Phase)=>ms(s.max)+' · '+s.slow+'/'+s.count
+        results.push([t('First callback','Primo callback','首次帧回调'),offset(save.firstCallback)],
+          [t('Sweep start','Inizio onda','光带起点'),offset(save.firstSweepTick)],
+          [t('Release','Rilascio','图层回收'),offset(save.released)],
+          [t('Press · max / >33 ms','Pressione · max / >33 ms','按压 · 最长 / >33 ms'),tail(save.pressFrames)],
+          [t('Sweep · max / >33 ms','Onda · max / >33 ms','光带 · 最长 / >33 ms'),tail(save.sweepFrames)])
+      }
+    }
     if(m){
       const state=m.saveFailed?t('Save failed','Salvataggio fallito','保存失败'):
         m.viewsPending||m.pendingEdits?t('Syncing','Sincronizzazione','同步中'):
@@ -105,7 +123,7 @@ export function openMonitor(trigger:HTMLElement){
     closeCurrent=undefined
     const destroy=()=>{
       stopEffect(host)
-      app.unmount()
+      mountRoot(null,host)
       host.remove()
       if(closeCurrent===destroy)closeCurrent=undefined
       if(restore&&trigger.isConnected&&document.activeElement===document.body)trigger.focus({preventScroll:true})
@@ -117,18 +135,18 @@ export function openMonitor(trigger:HTMLElement){
     host.classList.replace('nk-perf','nk-perf-exit')
     effect(host,'dialog',[{opacity:1,translate:pos},{opacity:0,scale:'.96',translate:pos,transform:'translateY(8px)'}],150,springClose,destroy)
   }
-  const action=(label:string,run:()=>void,icon:string)=>h('button',{type:'button',class:'btn btn--sm',
-    title:label,'aria-label':label,onClick:run},icon)
-  const app=createApp(()=>[
-    h('header',[h('strong',monitorLabel()),
+  const action=(label:string,run:()=>void,icon:string)=>reactElement('button',{type:'button',className:'btn btn--sm',
+    title:label,'aria-label':label,ref:nativeRef({events:{onClick:run}})},icon)
+  const app=panelStore.view(()=>[
+    reactElement('header',null,[reactElement('strong',null,monitorLabel()),
       action(t('Switch side','Cambia lato','切换位置'),swap,'⇄'),
       action(t('Close','Chiudi','关闭'),()=>close(true),'×')]),
-    h('dl',rows.value.flatMap(([label,value])=>[h('dt',label),h('dd',value)])),
-    longReport.value?h('small',longReport.value):null
+    reactElement('dl',null,rows.value.flatMap(([label,value])=>[reactElement('dt',null,label),reactElement('dd',null,value)])),
+    longReport.value?reactElement('small',null,longReport.value):null
   ])
   closeCurrent=close
   window.nkRenderSample=start=>{lastPaint=performance.now()-start}
-  app.mount(host)
+  mountRoot(reactElement(app,null),host)
   host.style.transformOrigin='right bottom'
   effect(host,'dialog',[{scale:'.91',translate:'0 10px',opacity:0},{}],210,springOpen)
   host.querySelector('button')?.focus({preventScroll:true})

@@ -101,8 +101,7 @@ function rename(span:HTMLElement|null,old:string,apply:(v:string)=>void,
   span.addEventListener('blur',()=>finish(true),{signal})
 }
 const nkInteraction={paint,select,move,rename}
-export type { nkInteraction }
-Object.assign(window,{nkInteraction})
+export { nkInteraction }
 export {}
 type Pan={sx:number,sy:number,vx:number,vy:number,moved:boolean}
 type Pin={pointerId:number}
@@ -122,6 +121,9 @@ type Start={
 function down(e:PointerEvent,c:Start):{drag?:ShapeDrag,attrDrag?:FieldDrag,pan?:Pan&Pin}|undefined{
   if(e.button!==0&&e.button!==1||!(e.target instanceof Element))return
   const target=e.target
+  // A disclosure, its labels and its empty padding belong to the popup,
+  // even when a canvas edge is visible underneath the pointer.
+  if(target.closest('#erEdgeMenu,#erMenu'))return
   const hit=resolve(c.canvasEl,e)
   if(!c.state.linking&&(hit?.kind==='key'||hit?.kind==='isa'))return
   const owner=hit?.el||target
@@ -211,7 +213,6 @@ function owns(e:Event,current:Pin|null){
   return !!current&&(e.type==='blur'||(e as PointerEvent).pointerId===current.pointerId)
 }
 const nkPointer={down,up,owns}
-export type { nkPointer }
-Object.assign(window,{nkPointer})
+export { nkPointer }
 
 export type {ShapeDrag,FieldDrag,Pan,Pin}

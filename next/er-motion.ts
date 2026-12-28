@@ -1,4 +1,5 @@
 import {allows} from './surface-effect'
+import {cameraFraction} from './motion-geometry'
 import {approach} from './scrub'
 import type {Category} from './motion-api'
 import type {View} from './er-types'
@@ -11,10 +12,10 @@ export function duration(kind:Category,ms:number){
   return motion.ms(ms)
 }
 export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,paint:(intermediate?:boolean)=>void,large:()=>boolean){
-  let frame=0,goal:View|undefined,wheel=false
+  let flight:((settle?:boolean)=>void)|undefined,goal:View|undefined,wheel=false
   const stop=()=>{
-    if(frame)cancelAnimationFrame(frame)
-    frame=0
+    flight?.(false)
+    flight=undefined
     goal=undefined
   }
   function to(target:View,time=320){
@@ -31,27 +32,21 @@ export function camera(host:HTMLElement,signal:AbortSignal,current:()=>View,pain
     }
     goal=target
     wheel=time===96
-    const start=performance.now()
-    const step=(now:number)=>{
-      frame=0
-      if(signal.aborted||goal!==target)return
-      const t=Math.max(0,(now-start)/durationMs)
-      if(t>=1||!duration('camera',time)||large()){
-        goal=undefined
+    flight=window.nkMotion!.tween('camera',time,t=>{
+      if(signal.aborted||goal!==target||t===0)return
+      if(t>=1||large()){
+        stop()
         commit()
         return
       }
-      const remaining=1-approach(t)
-      // Interpolating all three components with the same factor preserves
-      // the wheel's world-space anchor throughout the zoom.
+      // A shared time fraction keeps the cursor's world-space anchor fixed.
+      const remaining=1-cameraFraction(from.s,target.s,approach(t))
       const view=current()
       view.x=target.x+(from.x-target.x)*remaining
       view.y=target.y+(from.y-target.y)*remaining
       view.s=target.s+(from.s-target.s)*remaining
       paint(true)
-      frame=requestAnimationFrame(step)
-    }
-    frame=requestAnimationFrame(step)
+    },true)
   }
   host.addEventListener('pointerdown',stop,{capture:true,signal})
   const settle=()=>{

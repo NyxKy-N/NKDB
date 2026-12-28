@@ -14,7 +14,7 @@ declare const WS:{
   json:(key:string,base:object)=>Partial<Preferences>
   set:(key:string,value:Preferences)=>void
 }
-export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true, moving = () => false,fly?:(view:Camera)=>void) {
+export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camera}, applyView:()=>void, fit:()=>void, kind:string, enabled = () => true, moving = () => false,fly?:(view:Camera)=>void,resizeView=applyView) {
   const t = WS.t, small = matchMedia('(max-width:640px)').matches;
   const key = 'map:'+kind+(small?':compact':':wide');
   const prefs = {size:1,corner:3,collapsed:small,opacity:95,...WS.json(key,{})};
@@ -101,20 +101,71 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
   button(t('Opacity','Opacità','透明度'),'◐',()=>prefs.opacity=prefs.opacity===95?65:prefs.opacity===65?40:95);
   bar.append(collapse)
   type Edge=NonNullable<Preferences['edge']>
+  const host=canvas.closest<HTMLElement>('.tool-canvas')??canvas
+  const legend=host.querySelector<HTMLElement>('.canvas-legend')
+  const help=document.createElement('button')
+  if(legend&&!legend.closest('.qt-key')){
+    help.type='button'
+    help.className='nk-legend-toggle'
+    help.textContent='?'
+    help.dataset.i18nSkip=''
+    help.setAttribute('aria-expanded','false')
+    help.setAttribute('aria-label',t('Diagram key','Legenda','图例'))
+    help.onclick=()=>{
+      const open=host.classList.toggle('nk-show-key')
+      help.setAttribute('aria-expanded',String(open))
+      dock()
+    }
+    help.onkeydown=e=>{
+      if(e.key==='Escape'&&host.classList.contains('nk-show-key')){
+        e.stopPropagation()
+        help.click()
+      }
+    }
+    host.append(help)
+    help.addEventListener('keydown',e=>e.stopPropagation())
+    help.addEventListener('pointerdown',e=>e.stopPropagation())
+  }
+  const controls='.zoom-chip,.canvas-legend,.qt-key>summary,.nk-legend-toggle,.side-toggle,.m-quick,.canvas-tools>button,.canvas-hint button'
+  let obstacles:Element[]=[]
   function dockBounds(){
     const w=canvas.clientWidth,h=canvas.clientHeight
-    const l=10,t= Math.min(42,Math.max(0,h-box.offsetHeight))
+    const l=10,t=Math.min(h<340?8:42,Math.max(0,h-box.offsetHeight))
     return {l,t,r:Math.max(l,w-box.offsetWidth-10),b:Math.max(t,h-box.offsetHeight-54)}
   }
   const place=(x:number,y:number)=>{
     box.style.inset=y+'px auto auto '+x+'px'
   }
-  function dock(){
-    if(!prefs.edge||box.hidden||pull)return
+  // Project the requested anchor onto the nearest free interval. Only read
+  // chrome rectangles on layout changes, never during camera animation.
+  function dock(defer=false){
+    if(box.hidden||pull||!canvas.clientWidth)return
     const {l,t,r,b}=dockBounds(),f=prefs.fraction??0
-    const x=l+(r-l)*f,y=t+(b-t)*f
-    place(prefs.edge==='left'?l:prefs.edge==='right'?r:x,
-      prefs.edge==='top'?t:prefs.edge==='bottom'?b:y)
+    const edge=prefs.edge
+    const x=edge?(edge==='left'?l:edge==='right'?r:l+(r-l)*f):prefs.corner%2?r:l
+    const y=edge?(edge==='top'?t:edge==='bottom'?b:t+(b-t)*f):prefs.corner<2?t:b
+    const origin=canvas.getBoundingClientRect(),width=box.offsetWidth,height=box.offsetHeight
+    const xs=[x,l,r],ys=[y,t,b]
+    const blocked=[]
+    for(const el of obstacles){
+      const rect=el.getBoundingClientRect()
+      if(!rect.width||!rect.height)continue
+      const left=Math.floor(rect.left-origin.left-width-9),right=Math.ceil(rect.right-origin.left+9)
+      const top=Math.floor(rect.top-origin.top-height-9),bottom=Math.ceil(rect.bottom-origin.top+9)
+      if(left>r||right<l||top>b||bottom<t)continue
+      blocked.push({left,right,top,bottom})
+      xs.push(left,right)
+      ys.push(top,bottom)
+    }
+    let distance=Infinity,bestX=x,bestY=y
+    for(const a of xs)for(const d of ys){
+      if(a<l||a>r||d<t||d>b)continue
+      const score=(a-x)**2+(d-y)**2
+      if(score>=distance||blocked.some(v=>a>v.left&&a<v.right&&d>v.top&&d<v.bottom))continue
+      distance=score;bestX=a;bestY=d
+    }
+    if(defer)return ()=>place(bestX,bestY)
+    place(bestX,bestY)
   }
   let pull:{id:number,x:number,y:number,left:number,top:number,moved:boolean}|undefined
   let block=false
@@ -407,7 +458,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
       const el=r.target instanceof Element?r.target:r.target.parentElement
       if(!el)continue
       if(r.type==='childList'){
-        // Both keyed layers have a flat list of anchors. Vue fragment
+        // Both keyed layers have a flat list of anchors. React fragment
         // delimiters carry no geometry, and captions are not extra shapes.
         if(el.id==='erNodes'||el.id==='erAttrNodes'||el.classList.contains('nk-field-page')){
           for(const n of r.removedNodes)if(n instanceof HTMLElement){if(n.classList.contains('nk-field-page')){for(const child of n.children)changed.add(child)}else changed.add(n)}
@@ -444,19 +495,57 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     schedule()
   }
   window.addEventListener('nk:performance',refreshProfile)
-  const resize=new ResizeObserver(()=>{dock();dirty=true;schedule()});
-  resize.observe(box);
-  resize.observe(canvas);resize.observe(map);
+  let last:DOMRect|undefined
+  function retainView(){
+    const rect=canvas.getBoundingClientRect(),prev=last
+    last=rect.width&&rect.height?rect:undefined
+    if(!prev||!last||moving()||prev.width===rect.width&&prev.height===rect.height)return
+    const active=world.querySelector('.er-node.selected,.ra-node.selected,.noer-card.selected,.noer-field.f-sel,[data-attr-node].selected')
+    let dx=(rect.width-prev.width)/2,dy=(rect.height-prev.height)/2
+    if(active){
+      const node=active.getBoundingClientRect()
+      const pin=(at:number,size:number,delta:number,space:number)=>{
+        const padding=Math.min(16,Math.max(0,(space-size)/2))
+        return size>space?(space-size)/2-at:Math.max(padding-at,Math.min(space-padding-size-at,delta))
+      }
+      dx=pin(node.left-rect.left,node.width,prev.left-rect.left,rect.width)
+      dy=pin(node.top-rect.top,node.height,prev.top-rect.top,rect.height)
+    }
+    if(dx||dy){state.view.x+=dx;state.view.y+=dy;resizeView()}
+  }
+  const resize=new ResizeObserver(entries=>{
+    const changed=entries.some(entry=>entry.target===canvas)
+    if(changed&&!obstacles.some(el=>el.matches('.side-toggle')))watchLayout()
+    if(changed&&host.classList.contains('nk-show-key')&&!help.offsetWidth){
+      host.classList.remove('nk-show-key')
+      help.setAttribute('aria-expanded','false')
+    }
+    // Read the obstacles before changing the world transform. A legend
+    // opening or closing does not imply a camera or a model change.
+    const position=dock(true)
+    if(changed)retainView()
+    position?.()
+    // Changing only the viewport cannot change model bounds. The raster key
+    // includes size, DPR and transform, even when the scene is clean.
+    if(entries.some(entry=>entry.target===map))dirty=true
+    schedule()
+  })
+  function watchLayout(){
+    resize.observe(box);resize.observe(canvas);resize.observe(map)
+    obstacles=Array.from(host.querySelectorAll(controls))
+    for(const el of obstacles)resize.observe(el)
+  }
+  watchLayout()
   // The router caches editors, so a detached canvas can return on the next visit.
   const theme=new MutationObserver(()=>{dirty=true;schedule()});
   const lifecycle=new MutationObserver(()=>{
     if(canvas.isConnected){
       theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','data-accent']});
-      resize.observe(canvas);resize.observe(map);resize.observe(box);collect(world);dirty=true;schedule();
+      watchLayout();collect(world);dirty=true;schedule();
     }else{
       release()
       gpu=undefined
-      theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;budget.cancel(frame);frame=0;drag=null;
+      last=undefined;theme.disconnect();resize.disconnect();clearTimeout(settle);clearTimeout(deferred);deferred=0;budget.cancel(frame);frame=0;drag=null;
     }
   });
   lifecycle.observe(document.getElementById('view')!,{childList:true});
@@ -471,6 +560,7 @@ export function minimap(canvas:HTMLElement, world:HTMLElement, state:{view:Camer
     schedule()
   },destroy(){
     release()
+    help.remove();host.classList.remove('nk-show-key')
     stems=null;routes=undefined;scene=undefined
     window.removeEventListener('nk:performance',refreshProfile)
     observer.disconnect();resize.disconnect();theme.disconnect();lifecycle.disconnect()

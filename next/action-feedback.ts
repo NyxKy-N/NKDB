@@ -1,6 +1,6 @@
 import {allows,effect,stopEffect} from './surface-effect'
 import {springOpen,springClose} from './container-motion'
-// One transient acknowledgement per route. Never alter Vue's text, accessibility
+// One transient acknowledgement per route. Never alter React's text, accessibility
 // label or button geometry. Downloads are acknowledged only by the file writer.
 function icon(){
   const ns='http://www.w3.org/2000/svg'
@@ -25,8 +25,12 @@ export function copyFeedback(signal:AbortSignal){
   badge.className='nk-ack'
   badge.setAttribute('aria-hidden','true')
   const label=document.createElement('span')
-  badge.append(icon(),label)
+  const tick=icon()
+  badge.append(tick,label)
+  let stopStroke:(()=>void)|undefined
   function clear(){
+    stopStroke?.()
+    stopStroke=undefined
     clearTimeout(timer)
     stopEffect(badge)
     badge.remove()
@@ -52,8 +56,9 @@ export function copyFeedback(signal:AbortSignal){
       button.append(badge)
     }else{
       stopEffect(badge)
-      for(const a of badge.querySelector('path:last-child')!.getAnimations())a.currentTime=0
+      stopStroke?.()
     }
+    stopStroke=window.nkMotion?.check(tick.firstElementChild as SVGPathElement)
     if(allows('shared'))effect(badge,'hover',[{opacity:.15,translate:'0 4px'},{}],220,springOpen)
     timer=window.setTimeout(()=>{
       if(!allows('shared'))return clear()
@@ -122,9 +127,14 @@ export function actionFeedback(signal:AbortSignal){
       if(e.type==='pointerout'||!window.nkMotion?.enabled('decoration'))return
       el.dataset.nkLight=''
     }else{
-      el.dataset.nkFill=direction(b,e)
+      const edge=direction(b,e)
+      el.dataset.nkFill=edge
+      // Use the entry/exit measurement for the entire sweep, including
+      // wide translated labels. The shadow itself never changes layout.
+      const distance=edge==='left'||edge==='right'?b.width:b.height
+      el.style.setProperty('--nk-fill-distance',Math.ceil(distance)+'px')
       if(el.matches('[data-do=new]')){
-        el.style.setProperty('--beam-start',({top:12,bottom:62,right:37,left:87})[direction(b,e)]+'%')
+        el.style.setProperty('--beam-start',({top:12,bottom:62,right:37,left:87})[edge]+'%')
         return
       }
     }

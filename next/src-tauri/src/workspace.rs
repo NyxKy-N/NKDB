@@ -8,6 +8,7 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::{Component, PathBuf};
 use tauri::Manager;
+pub(crate) mod upgrade;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -22,6 +23,8 @@ fn connect(root: &Path) -> Result<Connection> {
         Connection::open(root.join("workspace.sqlite3")).map_err(|_| "cannot open workspace")?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|_| "cannot configure workspace")?;
+    // Must run before schema changes and through every native write entry point.
+    upgrade::protect(root, &db)?;
     if schema(&db)? == 0 {
         db.execute_batch("PRAGMA journal_mode=WAL;")
             .map_err(|_| "cannot configure journal")?;

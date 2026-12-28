@@ -15,6 +15,17 @@ export function stopEffect(el:Element){
   a?.cancel()
 }
 export function effect(el:Element,kind:Category,frames:Keyframe[],time:number,easing:string,done?:()=>void){
+  const previous=active.get(el)
+  if(previous?.playState==='running'&&frames.length>1){
+    const first={...frames[0]},computed=getComputedStyle(el)
+    for(const key of ['opacity','transform','scale','translate','rotate','clipPath']){
+      if(frames.some(frame=>key in frame)){
+        const value=computed[key as keyof CSSStyleDeclaration]
+        if(typeof value==='string'&&value)first[key]=value
+      }
+    }
+    frames=[first,...frames.slice(1)]
+  }
   stopEffect(el)
   const m=window.nkMotion
   if(!m||!el.isConnected||!allows(kind)){done?.();return}

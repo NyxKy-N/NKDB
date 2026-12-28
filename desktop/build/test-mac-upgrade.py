@@ -1,0 +1,202 @@
+"""Test real 4.x and 5.x packages on a disposable hosted Mac or fresh local test account."""
+import argparse
+from contextlib import closing, contextmanager
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+EDITIONS = {'NKDB': 'app.nkdb.desktop', 'NKDB Exam': 'app.nkdb.exam'}
+MARKER = 'deepdb:2:electron-import-v1'
+READER = 'Resources/reader/Electron.app'
+RELEASE_SHA256 = {
+    '4.0.0':'89261e18f7ee426f37ec1a98a43e44859df4839bf97fbcaa1d5f6ec05f3fe6b1',
+    '4.0.1':'af8c367ba144b3dc397839c79fa0acf661e892ed7d3a09cea6a6ad4e2e97c1b4',
+    '4.0.2':'3062e2287876eb72515c7df2e75f0f542e09343237ff04e907895125eb55f78e',
+    '4.0.3':'f119ae18da06268d8264fa60a6bd466151f8c489528c64f023563f8cf017f372',
+    '4.5.0':'5719f85120677c12e8c2acd46755ebb8f19914387d123173dcdc17462edc660b',
+}
+
+
+def executable(data, edition, version):
+    info = plistlib.loads(data)
+    assert info['CFBundleIdentifier'] == EDITIONS[edition]
+    assert info['CFBundleShortVersionString'] == version
+    name = info['CFBundleExecutable']
+    assert name and name not in ('.', '..') and Path(name).name == name
+    return 'MacOS/' + name
+
+
+def inspect(archive):
+    """ZIP integrity and metadata are also testable without a Mac."""
+    with archive.open('rb') as f:
+        digest = hashlib.file_digest(f, 'sha256').hexdigest()
+    with zipfile.ZipFile(archive) as z:
+        assert z.testzip() is None
+        prefix, = [name.split('/')[0] for name in z.namelist()
+                   if name.endswith('.dmg') and name.count('/') == 1]
+        version = prefix.removeprefix('NKDB-').removesuffix('-macOS')
+        assert prefix == 'NKDB-'+version+'-macOS'
+        if version.startswith('4.'):
+            assert RELEASE_SHA256.get(version)==digest, 'unknown or damaged historical release'
+        assert z.getinfo(f'{prefix}/NKDB-{version}.dmg').file_size > 0
+        for edition in EDITIONS:
+            path = prefix+'/'+edition+'.app/Contents/'
+            binary = executable(z.read(path+'Info.plist'), edition, version)
+            for item in (binary, READER+'/Contents/MacOS/Electron'):
+                with z.open(path+item) as f:
+                    header = f.read(128)
+                magic, count = struct.unpack_from('>II',header)
+                assert magic in (0xcafebabe,0xcafebabf) and count == 2
+                size = 20 if magic == 0xcafebabe else 32
+                assert {struct.unpack_from('>I',header,8+i*size)[0] for i in range(count)} == {0x1000007,0x100000c}
+        print('PASS ZIP CRC, metadata, universal binaries', archive.name, digest, flush=True)
+    return prefix, version
+
+
+def run(*args, **kw):
+    subprocess.run(args, check=True, timeout=180, **kw)
+
+
+def verify(folder, edition, version):
+    app = folder / (edition+'.app')
+    root = app / 'Contents'
+    binary = root / executable((root/'Info.plist').read_bytes(),edition,version)
+    for package, exe in [(app, binary),(root/READER,root/READER/'Contents/MacOS/Electron')]:
+        run('codesign','--verify','--deep','--strict',package)
+        run('lipo',exe,'-verify_arch','arm64','x86_64')
+        assert os.access(exe, os.X_OK)
+    return binary
+
+
+@contextmanager
+def mounted(archive, target, major):
+    prefix,version = inspect(archive)
+    assert version.startswith(major+'.')
+    folder = target / prefix
+    run('ditto','-x','-k',archive,target)
+    mount = target / 'volume'
+    run('hdiutil','attach',folder/f'NKDB-{version}.dmg','-readonly','-nobrowse','-mountpoint',mount)
+    try:
+        assert os.readlink(mount/'Applications') == '/Applications'
+        for edition in EDITIONS:
+            assert verify(folder,edition,version).read_bytes() == verify(mount,edition,version).read_bytes()
+        yield mount,version
+    finally:
+        run('hdiutil','detach',mount)
+
+
+def read(db):
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as conn:
+        assert conn.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+        return dict(conn.execute('SELECT key,value FROM records'))
+
+
+def roundtrip(temp, old, new, edition):
+    support = Path.home() / 'Library/Application Support'
+    db = support / EDITIONS[edition] / 'workspace.sqlite3'
+    snapshot = db.with_name('workspace.pre-v5.sqlite3')
+    legacy = support / edition
+    install = temp / 'Applications'
+    install.mkdir(exist_ok=True)
+    app = edition + '.app'
+    helper = old[0] / app / 'Contents' / READER / 'Contents/MacOS/Electron'
+    with tempfile.TemporaryDirectory(prefix='nkdb-import-') as profile:
+        flags = ['--fixture'] + (['--nkdb-exam'] if edition=='NKDB Exam' else [])
+        run(helper,*flags,profile)
+        for part in ('Local Storage','IndexedDB'):
+            shutil.copytree(Path(profile)/part,legacy/part)
+    for i,(volume,version) in enumerate((old,new,old,new)):
+        if i:
+            # Replace the entire app bundle instead of merging stale resources.
+            (install/app).rename(temp/f'{edition}-{i}.app')
+            # Re-arm only the synthetic importer. Its successful commit proves
+            # this installed release actually read and wrote the shared store.
+            with closing(sqlite3.connect(db.as_uri()+'?mode=rw',uri=True)) as conn:
+                assert conn.execute('DELETE FROM records WHERE key=?',(MARKER,)).rowcount == 1
+                conn.commit()
+        run('ditto',volume/app,install/app)
+        binary = verify(install,edition,version)
+        proc = subprocess.Popen([binary])
+        try:
+            deadline = time.monotonic()+90
+            while time.monotonic() < deadline:
+                assert proc.poll() is None, (edition,version,'early exit')
+                if db.exists():
+                    try:
+                        rows = read(db)
+                        if MARKER in rows:
+                            break
+                    except sqlite3.OperationalError:
+                        pass  # first-launch transaction
+                time.sleep(.25)
+            else:
+                raise TimeoutError((edition,version,'migration failed'))
+            if not i:
+                assert rows['file:local/db'] == 'AH//' and 'Legacy' in rows['file:local/history']
+                assert sum(k.endswith('/history') for k in rows) >= 2
+                original = {k:v for k,v in rows.items() if k.startswith(('file:', 'designerdb:v1:draft:'))}
+                assert any(k.startswith('designerdb:v1:draft:notes') for k in original)
+            assert all(rows.get(k)==v for k,v in original.items())
+            if i:
+                backup = read(snapshot)
+                assert all(backup.get(k)==v for k,v in original.items())
+            print('PASS installed',edition,version,'migrated and preserved original',flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=15)
+
+
+def disposable_account(opt_in):
+    if sys.platform!='darwin':
+        raise SystemExit('Requires macOS, or use --inspect-only')
+    import pwd
+    user = pwd.getpwuid(os.getuid())
+    if os.getuid()==0 or Path(user.pw_dir)!=Path.home() or os.environ.get('CFFIXED_USER_HOME'):
+        raise SystemExit('Refusing to run as root or with redirected profile paths')
+    if os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
+        if not opt_in or opt_in!=user.pw_name:
+            raise SystemExit('Use --disposable-user NAME only in a fresh macOS test account')
+    library = Path.home() / 'Library'
+    for sub in ('Application Support','WebKit','Caches','Preferences','Saved Application State'):
+        root = library / sub
+        if root.resolve()!=root:
+            raise SystemExit('Refusing redirected profile directory')
+        for name in (*EDITIONS,*EDITIONS.values(),'deepDB','deepDB Clean'):
+            if any(os.path.lexists(root/(name+suffix)) for suffix in ('','.plist','.savedState')):
+                raise SystemExit('Refusing to touch existing application profiles')
+
+
+def main():
+    if not __debug__:
+        raise SystemExit('Verification requires assertions')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archives',nargs='+',type=Path)
+    parser.add_argument('--inspect-only',action='store_true')
+    parser.add_argument('--disposable-user',metavar='NAME',
+                        help='opt in on a fresh local test account. Creates test profiles and leaves them in that account.')
+    args = parser.parse_args()
+    if args.inspect_only:
+        for archive in args.archives:
+            inspect(archive)
+        return
+    disposable_account(args.disposable_user)
+    previous,candidate = args.archives
+    with tempfile.TemporaryDirectory(prefix='nkdb-mac-') as folder:
+        temp = Path(folder)
+        with mounted(previous,temp/'old','4') as old, mounted(candidate,temp/'new','5') as new:
+            for edition in EDITIONS:
+                roundtrip(temp,old,new,edition)
+
+
+if __name__ == '__main__':
+    main()

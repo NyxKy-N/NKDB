@@ -217,7 +217,7 @@
   .modal:has(.workspace-prefs) .swatches{gap:12px;margin:12px 0 0}
   .modal:has(.workspace-prefs) .swatch{width:30px;height:30px;box-shadow:inset 0 0 0 1px #10102b17}
   .modal:has(.workspace-prefs) .swatch.active{outline:2px solid var(--sw);outline-offset:3px}
-  .modal:has(.workspace-prefs) .swatch span{background:none}
+  .modal .workspace-prefs .swatch span{background:none}
   .workspace-prefs{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--nk-control-gap);line-height:1.55}
   .workspace-prefs>input[type=search]{box-sizing:border-box;width:100%;margin:0 0 5px;padding:9px 13px}
   .workspace-prefs>:is(article,details){
@@ -407,6 +407,17 @@ html body :is(#nk-save,.nk-spaces-dialog button.primary):enabled:hover{backgroun
 .ws-shell .ws-cards h2 input{width:100%;box-sizing:border-box;font:inherit}
 .ws-shell .ws-tabs:empty{display:none}
 .ws-shell .nk-project-actions{margin-bottom:16px}
+html[data-phone-only] .app-header{display:none!important}
+html[data-phone-only] #view{--ws-header-height:0px}
+html[data-phone-only] .nk-phone-notice{
+  min-height:100svh;display:flex;flex-direction:column;justify-content:center;align-items:center;
+  gap:16px;padding:24px;text-align:center;box-sizing:border-box;color:var(--ink);background:var(--panel)
+}
+html[data-phone-only] dialog .nk-phone-notice{min-height:0}
+html[data-phone-only] .nk-phone-notice p{max-width:28em;line-height:1.55}
+html[data-phone-only] :is(.nk-phone-notice,.nk-account) :is(.btn,nav a){
+  min-height:44px;display:inline-flex;align-items:center;justify-content:center
+}
 .ws-shell .ws-cards article{min-width:0;overflow-wrap:anywhere}
 .ws-shell .ws-cards article .ws-row{align-items:flex-start}
 .ws-shell .ws-cards article>.ws-row>.ws-fold[open]{flex:1 0 100%}
@@ -608,9 +619,6 @@ body:is([data-route=projects],[data-route=report]) .ws-shell>section>header>smal
     html body .workspace-prefs .ws-toggle:not(:has(:disabled)):hover{
       background-color:var(--accent-soft);color:var(--ink)
     }
-    html body .ws-shell .ws-cards article:not(.ws-active):hover{
-      border-color:color-mix(in srgb,var(--accent) 46%,var(--border))
-    }
     html body .ws-shell aside a:not(.current):hover{
       background:var(--surface-2);color:var(--ink)
     }
@@ -650,9 +658,13 @@ body:is([data-route=projects],[data-route=report]) .ws-shell>section>header>smal
 
 /* Keep both bounds on the same columns across languages and input densities. */
 @media screen {
+  #erEdgeMenu, #erMenu {
+    max-width:calc(100% - 16px);max-height:calc(100% - 16px);
+    box-sizing:border-box;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;
+    scroll-padding:8px;
+  }
   #erEdgeMenu[data-kind=card] {
-    width:min(248px,calc(100% - 16px))!important;max-height:calc(100% - 16px);
-    box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+    width:min(248px,calc(100% - 16px))!important;
     font-variant-numeric:tabular-nums;
   }
   #erEdgeMenu[data-kind=card] .edge-menu-head {
@@ -673,7 +685,7 @@ body:is([data-route=projects],[data-route=report]) .ws-shell>section>header>smal
   }
   #erEdgeMenu[data-kind=card] .edge-menu-foot {margin-top:8px;padding-top:8px}
   #erEdgeMenu .edge-menu-opt[aria-pressed=true] {
-    background:var(--accent)!important;color:var(--on-accent,#fff)!important;font-weight:700
+    background:var(--accent)!important;color:var(--accent-ink)!important;font-weight:700
   }
   #erEdgeMenu .edge-menu-opt:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
 }
@@ -685,7 +697,7 @@ html body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.n
  margin-inline:auto 4px;transform:rotate(45deg);rotate:none
 }
 html body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.nk-project-menu,.nk-export)[open]>summary::after{transform:rotate(225deg)}
-html[data-nk-hover] body:is([data-route=projects],[data-route=report]) .ws-shell details>summary::after{transition:transform var(--nk-normal) var(--nk-ease)}
+html[data-nk-hover] body:is([data-route=projects],[data-route=report]) .ws-shell details:not(.nk-project-menu,.nk-export)>summary::after{transition:transform var(--nk-normal) var(--nk-ease)}
 /* Keep one crisp chevron icon across Latin, CJK, desktop and mobile selects. */
 @supports (appearance: base-select) {
   @media screen and (forced-colors: none) {
@@ -740,7 +752,7 @@ html body .nk-commands #nk-results{position:relative;isolation:isolate;overflow:
 html body .nk-commands #nk-results a{display:block;color:var(--ink);padding:9px 12px;border:0;background:transparent;overflow-wrap:anywhere;line-height:1.35}
 .nk-commands [data-more]:after{content:'›';float:right;pointer-events:none}
 .nk-commands small,.nk-commands footer{display:block;font-size:12px;padding:9px 12px;color:var(--ink)}
-.nk-commands footer{border-top:1px solid var(--border)}
+.nk-commands footer{border-top:0}
 .nk-commands mark{color:inherit;background:var(--accent-soft);text-decoration:underline}
 .nk-key-hud{position:fixed;inset:auto 16px 24px auto;max-width:calc(100% - 32px);pointer-events:none;white-space:pre-wrap;z-index:11000;background:var(--glass-sheet,var(--panel));backdrop-filter:var(--glass-soft);padding:12px 16px;border:1px solid var(--border);border-radius:16px;box-shadow:0 6px 24px #0002;font:13px/1.6 monospace}
 @media (max-width:740px),(pointer:coarse){
@@ -986,7 +998,7 @@ html body .ws-shell .nk-workspace-bar :is(label:has(input),[data-space-cloud]){
 @media(max-width:820px){
   body[data-route=translater] .tr-tool>.tool-bar{flex:none;height:auto;min-height:max-content}
 }
-@media(max-width:380px){
+@media(max-width:640px){
   body[data-route=report] .ws-shell>section>header{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
   body[data-route=report] .ws-shell .nk-header-right{grid-row:3;justify-content:flex-start;margin:4px 0 0}
 }
@@ -1041,18 +1053,63 @@ html body .ws-shell main.nk-drop-ready .nk-report-config{outline:2px dashed var(
  .ws-shell #paperBody[data-stock=A3]{max-width:1050px}
  .ws-shell #paperBody[data-orientation=landscape]{max-width:1200px}
  .ws-shell #paperBody.nk-paged{
-   box-sizing:border-box;column-count:1;column-fill:auto;column-gap:0;
-   height:calc(269mm + 2px);padding:0;overflow:auto;overscroll-behavior-x:contain
+   --gutter:clamp(18px,3vw,42px);
+   box-sizing:border-box;column-count:1;column-fill:auto;column-gap:calc(2 * var(--gutter));
+   height:calc(269mm + 2px);padding:var(--gutter);overflow:auto;overscroll-behavior-x:contain;
+   scroll-behavior:auto;overflow-anchor:none;scrollbar-width:thin
  }
- .ws-shell #paperBody.nk-paged[data-stock=A3]{height:calc(392mm + 2px)}
- .ws-shell #paperBody.nk-paged[data-orientation=landscape]{height:calc(182mm + 2px)}
- .ws-shell #paperBody.nk-paged[data-stock=A3][data-orientation=landscape]{height:calc(269mm + 2px)}
+ .ws-shell #paperBody.nk-paged:not(.nk-proof)[data-stock=A3]{height:calc(392mm + 2px)}
+ .ws-shell #paperBody.nk-paged:not(.nk-proof)[data-orientation=landscape]{height:calc(182mm + 2px)}
+ .ws-shell #paperBody.nk-paged:not(.nk-proof)[data-stock=A3][data-orientation=landscape]{height:calc(269mm + 2px)}
  .ws-shell #paperBody.nk-paged :is(pre,.ws-table){overflow:visible;max-height:none;break-inside:auto}
  .ws-shell #paperBody.nk-paged pre{white-space:pre-wrap;overflow-wrap:anywhere}
  .ws-shell #paperBody.nk-paged table{table-layout:fixed;width:100%}
  .ws-shell #paperBody.nk-paged :is(h1,h2,h3){break-after:avoid}
  .ws-shell #paperBody.nk-paged :is(tr,img,svg){break-inside:avoid}
- .ws-shell #pageControls{justify-content:center}
+ html body .ws-shell #pageControls:not([hidden]){
+   position:sticky;top:12px;z-index:4;display:flex;flex-wrap:nowrap;align-items:center;gap:12px;
+   width:fit-content;max-width:100%;margin:16px auto 0;padding:5px;border-radius:999px;
+   background:var(--glass-float,var(--panel));-webkit-backdrop-filter:var(--glass-soft,none);backdrop-filter:var(--glass-soft,none);
+   border:1px solid var(--border);box-shadow:0 4px 16px #100e2410
+ }
+ html body .ws-shell #pageControls button{
+   border-radius:999px!important;corner-shape:round!important;min-width:40px;
+   border-color:transparent;background-color:var(--surface-2);color:var(--ink)
+ }
+ html body .ws-shell #pageControls button:disabled{opacity:.5}
+ html body .ws-shell #pageControls button:enabled:hover,
+ html body .ws-shell .nk-paper-actions :is([data-do=pages],[data-do=proof])[aria-pressed=true]{
+   color:var(--accent-ink)!important;background-color:var(--accent)!important
+ }
+ html body .ws-shell #pageControls button{display:inline-flex;align-items:center;justify-content:center;gap:0}
+ html body .ws-shell #pageControls button[data-do=nextSheet]{flex-direction:row-reverse}
+ html body .ws-shell [data-do=showtrash] [hidden]{display:none!important}
+ html body #pageControls .nk-icon-nextSheet{margin-inline:6px 0}
+ .nk-sheet-index{display:grid;justify-items:center;align-items:center;min-width:0;gap:0}
+ #sheetNumber{font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;line-height:18px}
+ html body .ws-shell #sheetPicker[type=range]{
+   appearance:auto;width:clamp(80px,11vw,168px);height:20px;min-height:0;max-width:100%;
+   margin:0;padding:0;cursor:pointer;background:transparent;border:none;box-shadow:none;accent-color:var(--accent)
+ }
+ @media(forced-colors:none){
+   html body .ws-shell #sheetPicker[type=range]{appearance:none}
+   #sheetPicker::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:var(--border)}
+   #sheetPicker::-webkit-slider-thumb{
+     appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;
+     background:var(--accent);box-shadow:0 0 0 3px var(--panel)
+   }
+   #sheetPicker::-moz-range-track{height:4px;border-radius:4px;background:var(--border)}
+   #sheetPicker::-moz-range-thumb{width:14px;height:14px;border:none;border-radius:50%;background:var(--accent)}
+ }
+ @media(max-width:900px){html body .ws-shell #pageControls:not([hidden]){top:64px}}
+ @media(max-width:620px){
+   html body .ws-shell .nk-paper-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+   html body .ws-shell .nk-paper-actions button{white-space:normal;overflow-wrap:anywhere;line-height:1.35;min-width:0;height:auto;padding-inline:8px}
+   html body .ws-shell #pageControls button{width:44px;height:44px;justify-content:center;padding:0}
+   #pageControls button [data-nk-ink]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+   html body #pageControls button .nk-glyph{margin:0;width:18px;height:18px}
+   html body .ws-shell #sheetPicker[type=range]{width:124px}
+ }
  .ws-shell .nk-bulk details{min-width:0;max-width:100%}
  .ws-shell .nk-bulk details ul{max-height:12rem;overflow:auto;padding-inline-start:24px}
  .ws-shell .nk-bulk details summary{cursor:pointer}
@@ -2258,11 +2315,16 @@ html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=c
     border-inline-start: 3px solid var(--accent);
   }
 
-  /* Keep ER canvas attribute labels readable on dark and dark-hc surfaces. */
-  html[data-theme="dark"] body:not([data-route=home]) .er-attr-name,
-  html[data-theme="dark-hc"] body:not([data-route=home]) .er-attr-name {
-    background: color-mix(in srgb, var(--panel) 92%, transparent);
-    color: var(--ink);
+  /* Both native labels and canvas sprites read their ink from this rule. */
+  html body #erCanvas #erAttrNodes .er-attr-node .er-attr-name:not([contenteditable=true]){
+    background:transparent!important;color:var(--ink)
+  }
+  html body #erCanvas button.isa-label{
+    background:var(--panel)!important;color:var(--ink)!important;
+    border-color:var(--border-strong,var(--border));font-weight:600
+  }
+  html body #erCanvas button.isa-label:is(:hover,.selected,:focus-visible){
+    background:var(--accent-soft)!important;color:var(--ink)!important;border-color:var(--accent)
   }
 
   /* =====================================================================
@@ -2464,6 +2526,18 @@ html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=c
   /* Right pane: Relational schema table cards & Table View */
   html body:not([data-route=home]) .tr-tool .tr-editor-pane {
     background: var(--surface);
+  }
+  /* These inline controls sit on opaque panel fills. Keep glass on the
+     floating menus and navigation, without a separate blur per table field. */
+  html body[data-route=translater] .tr-editor-pane :is(
+    .tr-pane-head .tr-head-actions > button.btn,
+    .tr-pane-head .tr-head-actions > .tr-exports > summary.dd-file-sum,
+    .tr-table-head > :is(input.tr-table-name,button.btn),
+    .tr-table input.tr-attr-input,
+    .tr-out-bar .tr-out-actions > button.btn
+  ) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
   html body:not([data-route=home]) .tr-tool .tr-table-list {
     flex: 1 1 auto;
@@ -3050,13 +3124,6 @@ html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=c
   html body .nk-room-pages .nk-room-people:empty{display:none}
   html body .nk-room-pages > footer{margin:0;padding-top:14px;border-top:1px solid var(--border)}
   html body .nk-room-pages > footer .btn--primary{background:var(--accent);color:var(--accent-ink)}
-  @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
-    html[data-room-feedback] body dialog.nk-room-pages > nav::before{transition:transform 155ms cubic-bezier(.2,.8,.25,1)!important}
-    html[data-room-feedback] body dialog.nk-room-pages:is([open]) > nav+div > div:not([hidden]){
-      animation:nk-room-reveal 140ms ease-out!important
-    }
-  }
-  @keyframes nk-room-reveal{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
   @media(max-width:520px){html body .nk-room-pages>footer button{flex:1;min-width:0;white-space:normal}}
 }
 @media screen {
@@ -3103,9 +3170,9 @@ html[data-theme] body .tool dialog.nk-layout-menu .nk-layout-header [data-dock=c
   html body .info-page .about-row b{color:var(--muted);font-weight:600}
   html body .info-page .about-row a{text-decoration:none;color:var(--accent);font-weight:550}
   @media(min-width:901px) and (prefers-reduced-motion:no-preference){
-    html[data-nk-hover] .nk-info-back span{transition:transform 160ms ease}
+    html[data-nk-hover] .nk-info-back span{transition:transform var(--nk-hover-time) var(--nk-ease)}
     html[data-nk-hover] .nk-info-back:hover span{transform:translateX(-3px)}
-    html[data-nk-hover] .nk-principles article small{transition:background 180ms ease,transform 180ms ease}
+    html[data-nk-hover] .nk-principles article small{transition:background var(--nk-hover-time),transform var(--nk-hover-time) var(--nk-ease)}
     html[data-nk-hover] .nk-principles article:hover small{background:#7042d9;transform:scale(1.09)}
   }
   @media(max-width:900px){
@@ -3167,7 +3234,7 @@ html body .release-page .nk-info-bar :is(.nk-info-back,.nk-project-menu>summary)
 html body .release-page .nk-info-bar :is(.nk-info-back:hover,.nk-project-menu>summary:hover,.nk-project-menu[open]>summary){
   background:var(--accent-soft);color:var(--accent)
 }
-html[data-nk-hover] .release-page .nk-info-back svg{transition:transform 160ms ease}
+html[data-nk-hover] .release-page .nk-info-back svg{transition:transform var(--nk-hover-time) var(--nk-ease)}
 html[data-nk-hover] .release-page .nk-info-back:hover svg{transform:translateX(-3px)}
 .log-cookie-options{display:flex;flex-wrap:wrap;gap:12px 22px;padding:0 0 14px}
 .log-cookie-options p{flex-basis:100%;margin:0;color:var(--muted);line-height:1.55}
@@ -3203,9 +3270,6 @@ html body .nk-room-pages .nk-room-extras button{margin:0;width:100%;min-width:0;
 html body .nk-room-pages .nk-room-extras button:last-child:nth-child(odd){grid-column:1/-1}
 html body .nk-room-detail details>p{margin:0 0 12px;color:var(--muted);font-size:13px}
 @media(max-width:480px){html body .nk-room-detail .ws-row{grid-template-columns:1fr}}
-@media(prefers-reduced-motion:no-preference){
- html[data-room-feedback] body .nk-room-detail summary::after{transition:transform 150ms ease!important}
-}
 html body .nk-room-pages .nk-room-health>div[hidden]{display:none!important}
 html body .nk-room-pages .nk-room-health>div:not([hidden]){margin:0;min-height:0;padding:5px 0;overflow-wrap:anywhere}
 @media(max-width:480px){
@@ -3276,4 +3340,640 @@ html body .tr-model-dialog .tr-dialog-body>.ws-row{margin:0}
   }
   html body[data-route]:not([data-route=home]) :is(.ws-shell>aside,.tool-canvas .m-quick)[data-scroll-left]{--strip-start:transparent}
   html body[data-route]:not([data-route=home]) :is(.ws-shell>aside,.tool-canvas .m-quick)[data-scroll-right]{--strip-end:transparent}
+}
+
+/* One back affordance across history, account and the project bin. */
+html body:not([data-route=home]) :is(.nk-account header,.nk-info-bar,.ws-shell) .nk-back{
+ display:inline-flex;flex:0 0 40px;align-items:center;justify-content:center;
+ inline-size:40px;block-size:40px;min-width:40px;padding:0!important;
+ --nk-corner:round;border-radius:50%!important;corner-shape:round!important;border:1px solid var(--glass-edge,var(--border));
+ background:var(--glass-chip,var(--surface-2));color:var(--ink);box-shadow:var(--glass-line);
+}
+/* Login and the changelog already filter the enclosing surface. */
+html body:not([data-route=home]) :is(.nk-account:not([data-page=login]) header,.ws-shell) .nk-back:not(.nk-info-bar *){
+ -webkit-backdrop-filter:var(--glass-soft,none);backdrop-filter:var(--glass-soft,none)
+}
+html body:not([data-route=home]) .nk-back::after{
+ content:'';box-sizing:border-box;width:12px;height:12px;border:solid currentColor;
+ border-width:0 0 2px 2px;transform:translateX(2px) rotate(45deg);
+}
+@media(pointer:coarse){
+ html body:not([data-route=home]) :is(.nk-account header,.nk-info-bar,.ws-shell) .nk-back{
+   flex-basis:44px;width:44px;height:44px;min-width:44px
+ }
+}
+
+/* Compact switches keep their hit areas and the same silhouette as the
+   moving indicator. Do not change the geometry of the diagram itself. */
+@media screen {
+ html[data-theme] body[data-route]:not([data-route=home]) #view :is(
+   .nk-outline-track,.nk-outline-track>*,.tool-right .tabbar,.tool-right .tabbar .tab,
+   .seg,.seg button,.tr-out-tabs,.tr-out-tab,.zoom-chip,.zoom-chip button,
+   .side-toggle,.icon-x,.icon-btn,.tool-bar .btn--sm,.tool-bar .dd-file-sum,
+   .tool-bar [data-act=undo],.tool-bar [data-act=redo],.m-quick button,.edge-menu-opt,
+   .nk-range-actions button,.edge-menu-foot .node-menu-item,.nk-back),
+ html body:not([data-route=home]) dialog.nk-removal .nk-removal-actions button.btn{
+   --nk-corner:round;border-radius:999px!important;corner-shape:round!important
+ }
+ html body:not([data-route=home]) .nk-outline-track{
+   padding:4px;gap:2px;grid-template-columns:repeat(4,minmax(0,1fr))
+ }
+ html:lang(en) body:not([data-route=home]) .nk-outline-track,
+ html:lang(it) body:not([data-route=home]) .nk-outline-track{
+   grid-template-columns:1fr 1.65fr 2fr 1fr
+ }
+ html body:not([data-route=home]) .nk-outline-track button{min-height:32px}
+ @media(pointer:coarse){
+   html body:not([data-route=home]) :is(.nk-outline-track button,.tool-right .tabbar .tab,.side-toggle){min-height:44px}
+ }
+}
+@media screen and (forced-colors:none) {
+ html body:not([data-route=home]) .nk-outline-track i{background:var(--accent)}
+ html body:not([data-route=home]) #view .nk-outline-track button[aria-pressed=true]{
+   color:var(--accent-ink)!important;background:none!important
+ }
+ html body:not([data-route=home]) #view .nk-outline-track button[aria-pressed=false]:hover{
+   color:var(--ink);background:var(--accent-soft)
+ }
+ html[data-theme] body:not([data-route=home]) #view .tool-bar .dd-file-menu>summary.btn.dd-file-sum:hover,
+ html[data-theme] body:not([data-route=home]) #view .tr-exports>summary.btn.dd-file-sum:hover{
+   color:var(--ink)!important;background:var(--accent-soft)!important
+ }
+ html body:not([data-route=home]) dialog.nk-removal[role=alertdialog]{
+   --tone:var(--danger)
+ }
+ html body:not([data-route=home]) dialog.nk-removal[role=alertdialog] .nk-removal-actions button.btn.btn--danger:enabled{
+   background:var(--nk-danger-solid,#b91c1c)!important;color:white!important;border-color:transparent!important
+ }
+ html body:not([data-route=home]) dialog.nk-removal[role=alertdialog] .nk-removal-actions button.btn.btn--danger:enabled:is(:hover,:active){
+   background:color-mix(in srgb,var(--nk-danger-solid,#b91c1c) 85%,black)!important
+ }
+}
+
+/* Blur the last strip of a scrolled panel, never its active tab or focus ring.
+   The alpha ramp also works without backdrop filters. */
+@media screen and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+ body:not([data-route=home]) .tool-right{--nk-fade-depth:40px}
+ @media (min-width:1025px){
+   html body:not([data-route=home]) .tool-body>.tool-right:not(.nk-floating){position:relative}
+ }
+ html body:not([data-route=home]) .tool-right>.tab-panel{
+   scroll-padding-block:var(--nk-fade-depth)
+ }
+ html body:not([data-route=home]) .tool-right>.tab-panel:is([data-above],[data-below]):not(:has(:focus-visible)){
+   --soft-depth:min(var(--nk-fade-depth),24%);
+   mask-image:linear-gradient(to bottom,var(--top-edge,#000) 4px,var(--top-half,#000) calc(var(--soft-depth) * .45),
+     #000 var(--soft-depth),#000 calc(100% - var(--soft-depth)),var(--bottom-half,#000) calc(100% - var(--soft-depth) * .45),
+     var(--bottom-edge,#000) calc(100% - 4px))
+ }
+ html body:not([data-route=home]) .tool-right>.tab-panel[data-above]{--top-edge:transparent;--top-half:#0006}
+ html body:not([data-route=home]) .tool-right>.tab-panel[data-below]{--bottom-edge:transparent;--bottom-half:#0006}
+ html:not([data-nk-economy]) body:not([data-route=home]) .tool-right:not(:has(>.tab-panel :focus-visible)){
+   &:has(>.tab-panel[data-above]:not([hidden],[inert]))::before,
+   &:has(>.tab-panel[data-below]:not([hidden],[inert]))::after{
+     content:'';position:absolute;inset-inline:0;height:var(--nk-fade-depth);pointer-events:none;z-index:2;
+     background:linear-gradient(var(--soft-direction,to bottom),var(--panel),transparent 82%);
+     -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+     mask-image:linear-gradient(var(--soft-direction,to bottom),#000 4%,#0009 42%,#0001 82%,transparent)
+   }
+   &::before{top:var(--panel-start);filter:var(--nk-fade-top,none)}
+   &::after{bottom:var(--panel-end);--soft-direction:to top;filter:var(--nk-fade-bottom,none)}
+ }
+}
+@media screen and (forced-colors:none) {
+ html[data-theme] body:not([data-route=home]) #view .tool-right button.btn.btn--danger[data-act]{
+   color:var(--danger)!important;background:color-mix(in srgb,var(--danger) 9%,var(--panel))!important;
+   border-color:color-mix(in srgb,var(--danger) 28%,transparent)!important;
+   border-radius:999px!important;corner-shape:round!important
+ }
+ html[data-theme] body:not([data-route=home]) #view .tool-right button.btn.btn--danger[data-act]:enabled:is(:hover,:active){
+   color:white!important;background:var(--nk-danger-solid,#b91c1c)!important;border-color:transparent!important
+ }
+ html body #view .tool-right button.btn--danger[data-act]::before{content:none!important}
+}
+
+/* One radius scale for the workbench, utility pages and account screens.
+   A pill always uses circular caps. Larger reading surfaces use the card curve. */
+@media screen {
+ html[data-theme] body:not([data-route=home]) :is(#view,dialog,.workspace-prefs,.modal,.nk-dialog) :is(
+   input[type=search],input#query,input[role=searchbox],input[data-search],[data-search] input,
+   .release-filters button,.release-filters select,.release-shortcuts button,.nk-project-langs button,
+   .nk-account .nk-provider,.nk-account .btn--sm,.nk-project-menu>summary,.nk-info-bar,.ws-shell>aside>a){
+   --nk-corner:round;border-radius:999px!important;corner-shape:round!important
+ }
+ html[data-theme] body:not([data-route=home]) input:is([type=search],[role=searchbox],#query){
+   border-radius:999px!important;corner-shape:round!important;padding-inline:16px
+ }
+ html[data-theme] body:not([data-route=home]) #view :is(.ws-cards article,.nk-account-body>section,
+   .nk-account[data-page=login] .nk-account-body,.release-list>details,.nk-connections,.nk-prints){
+   border-radius:var(--nk-card,20px)!important;corner-shape:var(--nk-corner)!important
+ }
+ html[data-theme] body:not([data-route=home]) #view :is(.nk-account header>h1,.log-heading h1,.ws-shell>section header h1){
+   font-size:clamp(28px,2.5vw,36px);line-height:1.16;font-weight:680;letter-spacing:var(--nk-title-track,-.035em)
+ }
+ html[data-theme] body:not([data-route=home]) #view .ws-shell>aside .nk-nav-flight{
+   border-radius:999px;corner-shape:round
+ }
+ /* The grip is a handle, not a second panel border. Keyboard users retain
+    an inset focus cue on the visible part of the handle. */
+ html[data-theme] body:not([data-route=home]) #view .nk-dock button.nk-grab:is(:focus,:hover,:active),
+ html[data-theme] body:not([data-route=home]) #view .nk-dock button.nk-grab{
+   border:0!important;background:none!important;box-shadow:none!important;outline:none!important
+ }
+ html[data-theme] body:not([data-route=home]) #view .nk-grab::before{content:none!important}
+ html[data-theme] body:not([data-route=home]) #view .nk-grab::after{border-radius:999px;corner-shape:round}
+ html[data-theme] body:not([data-route=home]) #view .nk-grab:focus-visible::after{outline:2px solid currentColor;outline-offset:3px}
+ html[data-theme] body:not([data-route=home]) #view :is(.node-menu,.edge-menu,.tr-chip-menu,.er-menu,#erMenu,#erEdgeMenu)
+ button:focus:not(:focus-visible){
+   outline:none!important;box-shadow:none!important
+ }
+ html[data-theme] body:not([data-route=home]) #view :is(.node-menu,.edge-menu,.tr-chip-menu,.er-menu,#erMenu,#erEdgeMenu)
+ button:focus-visible{outline:2px solid var(--accent)!important;outline-offset:-3px!important;box-shadow:none!important}
+ /* Focus moves into the menu during pointerup. Chrome may still report
+    :focus-visible from the preceding canvas or text field. */
+ html[data-theme] body:not([data-route=home]) #view[data-pointing] :is(#erMenu,#erEdgeMenu,.node-menu,.tr-chip-menu,.er-menu)
+ button:focus{outline:none!important;box-shadow:none!important}
+}
+@media screen and (forced-colors:none) and (prefers-reduced-transparency:no-preference){
+ html:not(.ws-contrast,[data-nk-economy]) body:not([data-route=home]) #view :is(.ws-shell>section,.nk-account),
+ html:not(.ws-contrast,[data-nk-economy]) body[data-route=changelog] #view{
+   background-image:radial-gradient(ellipse at 86% 0%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 55%),
+     radial-gradient(circle,color-mix(in srgb,var(--accent) 10%,transparent) .75px,transparent 1px);
+   background-position:center top;background-size:100% 100%,20px 20px
+ }
+ html:not(.ws-contrast,[data-nk-economy]) body:not([data-route=home]) #view .nk-account header nav:not(:empty){
+   background:var(--glass-nav,var(--panel));-webkit-backdrop-filter:var(--glass-soft,none);backdrop-filter:var(--glass-soft,none);
+   border-color:var(--glass-edge,var(--border));box-shadow:var(--glass-line)
+ }
+}
+
+/* The workspace already has a fixed 58px header above 700px. Keep the
+   root scroll inset in sync: changing the legacy header variable at 1024px
+   otherwise invalidates every inherited canvas style. */
+@media screen and (min-width:701px){
+ html[data-theme]:has(body:not([data-route=home])){--header-h:58px}
+}
+/* The canvas stays in the same grid cell on both sides of the drawer
+   breakpoint. Switching block/grid here would rebuild every editable label. */
+@media screen and (min-width:641px) and (max-width:1024px){
+ html body[data-route=er] .tool-body.nk-dock{
+   display:grid!important;grid-template-columns:0px minmax(0,1fr) 0px!important;
+   grid-template-rows:minmax(0,1fr)!important;gap:0!important
+ }
+ html body[data-route=er] .tool-body.nk-dock>.tool-canvas{grid-column:2;grid-row:1}
+}
+/* Keep text in the theme palette as the selection passes underneath. */
+@media screen and (forced-colors:none) {
+ /* The moving pill already painted the selected colours. When it hands
+    them back to the control, the generic hover transition must not fade
+    them in again from transparent. Keep press and focus feedback. */
+ html[data-nk-hover] body:not([data-route=home]) #view
+ :is(.tabbar,.tr-out-tabs,.nk-outline-track,.ws-shell>aside,.nk-account header nav)
+ >:is(button.active,button[aria-pressed=true],a.current,a[aria-current=page]){
+   transition:box-shadow var(--nk-quick),filter var(--nk-release-time) var(--nk-ease)
+ }
+ html[data-theme] body:not([data-route=home]) #view .tr-out-tabs:not([data-nk-slide])>.tr-out-tab.active{
+   background:var(--accent)!important;color:var(--accent-ink)!important
+ }
+ html[data-theme] body:not([data-route=home]) #view :is(.nk-nav-arrival,[data-nk-slide],.nk-outline-track.nk-filter-moving){
+   isolation:isolate
+ }
+ /* The ink effect can finish just before animationend removes the pill.
+    Its underlying value must already match the destination in that frame. */
+ html[data-theme] body:not([data-route=home]) #view :is(.nk-nav-arrival,[data-nk-slide],.nk-filter-moving)
+ >:is(.active,[aria-pressed=true],.current,[aria-current=page]){
+   --nk-selection-ink:var(--accent-ink)
+ }
+ .tabbar[data-nk-slide]{--nk-selection-rest:var(--ink-2)}
+ .tr-out-tabs[data-nk-slide]{--nk-selection-rest:var(--muted)}
+ html[data-theme] body:not([data-route=home]) #view :is(.nk-nav-arrival,[data-nk-slide],.nk-outline-track.nk-filter-moving)>:is(a,button):not(:disabled),
+ html[data-theme] body:not([data-route=home]) #view .nk-nav-arrival>a:is(.current,[aria-current=page]){
+   background:transparent!important;box-shadow:none!important;border-color:transparent!important;
+   transition:none!important;color:var(--nk-selection-ink,var(--nk-selection-rest,var(--ink)))!important
+ }
+ html[data-theme] body:not([data-route=home]) #view :is(.nk-nav-arrival,[data-nk-slide],.nk-filter-moving)>:is(a,button) :is(small,span){
+   color:inherit!important
+ }
+ html[data-theme] body:not([data-route=home]) #view .tabbar>.tab:is(.active,[aria-selected=true]) .cnt,
+ html[data-theme] body:not([data-route=home]) #view .tabbar[data-nk-slide]>.tab .cnt{
+   color:inherit!important;background:color-mix(in srgb,currentColor 14%,transparent)!important
+ }
+ html[data-theme] body:not([data-route=home]) #view .nk-account[data-page=login] header nav{
+   background:none;box-shadow:none;backdrop-filter:none;border:0;padding:0
+ }
+}
+
+
+/* Preserve the hit area and focus ring. The strips sit over the scrolling
+   content, never the search input, pinned captions or command footer. */
+html[data-theme] body:not([data-route=home]) dialog.nk-commands input[role=combobox]{
+  border-radius:999px!important;corner-shape:round!important;padding-inline:18px;min-height:42px
+}
+html body dialog.nk-commands #nk-results small{color:var(--muted);font-weight:600;letter-spacing:.025em}
+html body dialog.nk-commands #nk-results a{border-radius:var(--nk-inner);padding:10px 12px}
+html body dialog.nk-commands footer{padding:12px 8px 4px;color:var(--muted)}
+html body:not([data-route=home]) [data-soft-edges]{
+ --soft-depth:clamp(20px,4.4vh,40px);--soft-start:0px;--soft-end:0px;--soft-gap:0px;
+ scroll-padding-block:var(--soft-depth)
+}
+/* The history panel is a grid. Compensate for its row gap so the
+   edge strips never push the first or the last row away from the seam. */
+html body .ws-shell .ws-versions > div[data-soft-edges]{--soft-gap:10px;justify-items:stretch}
+html body .ws-shell .ws-versions[open]>summary{margin-bottom:6px}
+html body .ws-shell .ws-versions[open]>div>section{border-top:none}
+html body .ws-shell .ws-versions[open]>div>.ws-fold{border-block:0}
+html body:not([data-route=home]) .nk-fly[data-soft-edges]{--soft-gap:1px;--soft-depth:22px}
+html body:not([data-route=home]) .nk-select-list[data-soft-edges]{--soft-depth:24px}
+html body .nk-select-list.joined:not(.above){--soft-start:var(--nk-header-size)}
+html body .nk-select-list.joined.above{--soft-end:var(--nk-header-size)}
+html body .nk-select-list .nk-select-head{z-index:4}
+@media screen and (forced-colors:none) and (prefers-reduced-transparency:no-preference){
+ @supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)){
+  html:not([data-nk-economy]) body:not([data-route=home]) [data-soft-edges]:is([data-above],[data-below])::before,
+  html:not([data-nk-economy]) body:not([data-route=home]) [data-soft-edges]:is([data-above],[data-below])::after,
+  html:not([data-nk-economy]) body:is([data-route=account],[data-route=devices],[data-route=changelog]) #view[data-page-above]::before,
+  html:not([data-nk-economy]) body:is([data-route=account],[data-route=devices],[data-route=changelog]) #view[data-page-below]::after{
+    content:'';display:block;position:sticky;pointer-events:none;z-index:3;flex:none;
+    height:var(--soft-depth,44px);
+    background:linear-gradient(var(--soft-direction,to bottom),color-mix(in srgb,var(--panel) 76%,transparent),transparent 80%);
+    margin-inline:calc(-1 * var(--soft-inset,0px));
+    -webkit-backdrop-filter:blur(1.6px);backdrop-filter:blur(1.6px);
+    mask-image:linear-gradient(var(--soft-direction,to bottom),#000,#0008 33%,#0002 66%,transparent 96%)
+  }
+  /* Fade the actual ink before the boundary. Sticky headers and the
+     filter's sampling rectangle must not leave a second copy of the text. */
+  html body:not([data-route=home]) :is(.nk-commands #nk-results,.ws-versions>div,.nk-fly,.nk-select-list:not(.joined))[data-soft-edges]:not(:has(:focus-visible)){
+    --top-stop:#000;--bottom-stop:#000;
+    mask-image:linear-gradient(var(--top-stop) 4px,#000 var(--soft-depth),
+      #000 calc(100% - var(--soft-depth)),var(--bottom-stop) calc(100% - 4px));
+    &[data-above]{--top-stop:transparent}
+    &[data-below]{--bottom-stop:transparent}
+  }
+  [data-soft-edges]::before,#view[data-page-above]::before{filter:var(--nk-fade-top,none)}
+  [data-soft-edges]::after,#view[data-page-below]::after{filter:var(--nk-fade-bottom,none)}
+  [data-soft-edges]::before{top:var(--soft-start);margin-bottom:calc(0px - var(--soft-depth) - var(--soft-gap))}
+  [data-soft-edges]::after{bottom:var(--soft-end);margin-top:calc(0px - var(--soft-depth) - var(--soft-gap));--soft-direction:to top}
+  [data-soft-edges]:not([data-above])::before,[data-soft-edges]:not([data-below])::after,
+  [data-soft-edges]:has(:focus-visible)::before,[data-soft-edges]:has(:focus-visible)::after{visibility:hidden}
+  html:not([data-nk-economy]) body:is([data-route=account],[data-route=devices],[data-route=changelog]) #view:is([data-page-above],[data-page-below])::before,
+  html:not([data-nk-economy]) body:is([data-route=account],[data-route=devices],[data-route=changelog]) #view:is([data-page-above],[data-page-below])::after{
+    position:fixed;inset-inline:0;z-index:5;pointer-events:none;
+    background:linear-gradient(var(--soft-direction,to bottom),var(--surface) 0%,transparent 95%)
+  }
+  #view[data-page-above]::before{top:var(--header-h,56px)}
+  body[data-route=changelog] #view[data-page-above]::before{top:0}
+  #view[data-page-below]::after{bottom:0;--soft-direction:to top}
+  #view:has(:focus-visible):is([data-page-above],[data-page-below])::before,
+  #view:has(:focus-visible):is([data-page-above],[data-page-below])::after{visibility:hidden}
+ }
+}
+
+
+/* One reusable contour pattern, cropped differently in the identity and
+   release mastheads. It is decorative and never sits over an input. */
+body:is([data-route=account],[data-route=devices],[data-route=changelog]){
+ --nk-weave:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 150' preserveAspectRatio='none' fill='none' stroke='black' stroke-width='1.25'%3E%3Cpath d='M-60 15 C110 -68 174 246 470 8 M-58 17 C113 -64 176 240 470 5 M-56 19 C116 -60 178 234 470 2 M-54 21 C119 -56 180 228 470 -1 M-52 23 C122 -52 182 222 470 -4 M-50 25 C125 -48 184 216 470 -7 M-48 27 C128 -44 186 210 470 -10 M-46 29 C131 -40 188 204 470 -13 M-44 31 C134 -36 190 198 470 -16 M-42 33 C137 -32 192 192 470 -19 M-40 35 C140 -28 194 186 470 -22 M-38 37 C143 -24 196 180 470 -25 M-36 39 C146 -20 198 174 470 -28 M-34 41 C149 -16 200 168 470 -31 M-32 43 C152 -12 202 162 470 -34 M-30 45 C155 -8 204 156 470 -37 M-28 47 C158 -4 206 150 470 -40 M-26 49 C161 0 208 144 470 -43 M-24 51 C164 4 210 138 470 -46 M-22 53 C167 8 212 132 470 -49 M-20 55 C170 12 214 126 470 -52 '/%3E%3C/svg%3E")
+}
+html body[data-route=changelog] #view .release-page{
+ width:100%;max-width:1224px;padding:20px clamp(16px,3vw,32px) 72px;box-sizing:border-box
+}
+html body[data-route=changelog] .release-page .nk-info-bar{max-width:none;top:12px;padding:6px 8px;grid-template-columns:1fr auto 1fr}
+.release-layout{display:grid;grid-template-columns:minmax(292px,.82fr) minmax(0,1.9fr);align-items:start;gap:40px;margin-top:36px}
+.release-layout>*{min-width:0}
+.release-index{position:sticky;top:100px;display:grid;gap:20px}
+html body .release-index .log-heading{
+ position:relative;isolation:isolate;overflow:clip;display:grid;justify-items:start;gap:12px;
+ margin:0;padding:24px;border-radius:var(--nk-card);corner-shape:var(--nk-corner-panel);
+ border:1px solid var(--border);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 10%,var(--panel)),var(--panel))
+}
+@media (forced-colors:none) and (prefers-reduced-transparency:no-preference){
+ html:not(.ws-contrast) .release-index .log-heading::before{
+  content:'';position:absolute;inset:auto -12% -30px -4%;height:130px;z-index:-1;background:var(--accent);opacity:.5;
+  mask:linear-gradient(95deg,transparent 4%,#000 65%),var(--nk-weave) center / 100% 100% no-repeat;mask-composite:intersect
+ }
+}
+html body #view .release-index .log-heading h1{font-size:clamp(28px,2.7vw,40px);margin:0;text-wrap:balance;overflow-wrap:anywhere}
+html body .release-index .log-heading a{margin-top:24px;min-height:42px;display:inline-flex;align-items:center;padding:8px 18px;box-sizing:border-box}
+html body .release-index .release-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+html body .release-index .release-filters input{grid-column:1/-1;width:100%}
+html body .release-index .release-filters>*{min-width:0;width:100%;font-size:14px}
+html body .release-index .release-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+html body .release-index .release-shortcuts button{font-size:13px;padding:8px;min-height:38px;white-space:normal;overflow-wrap:anywhere}
+html body .release-index .release-shortcuts button[aria-pressed=true]{color:var(--accent-ink);background:var(--accent);border-color:transparent}
+html body .release-feed>[role=status]{display:flex;align-items:center;gap:16px;margin:0 0 16px;font-weight:600;line-height:24px}
+.release-feed>[role=status]::after{content:'';flex:1;height:1px;background:var(--border)}
+html body .release-feed .release-list{margin:0;padding:0;border:0}
+html body .release-feed .release-list details{border:1px solid var(--border);margin:0 0 12px;box-shadow:none;background:var(--panel);scroll-margin-top:94px}
+html body .release-feed .release-list details::before{content:none}
+html body .release-feed .release-list details[open]{border-color:color-mix(in srgb,var(--accent) 55%,var(--border))}
+html[data-nk-details] body .release-feed .release-list details[open] summary{box-shadow:none}
+html body .release-feed .release-list details summary{box-shadow:none;display:grid;gap:8px;padding:20px 52px 20px 24px}
+html body .release-feed .release-meta{gap:8px}
+html body .release-feed .release-meta strong{color:var(--accent);font-size:16px}
+html body .release-feed .release-meta time{margin-left:auto}
+html body .release-feed .release-title{margin:0;font-size:17px;font-weight:620}
+html body .release-feed .release-list li{grid-template-columns:minmax(80px,auto) minmax(0,1fr);gap:16px;padding:16px 0}
+html body .release-feed .release-list li b{font-size:12px;line-height:1.55;border-radius:999px;align-self:start;justify-self:start}
+html body .release-feed .release-list footer{display:flex;justify-content:space-between;margin:0;padding:12px 24px 20px;gap:16px}
+html body .release-feed .more-releases{width:100%;margin:4px 0;min-height:44px;border-radius:999px}
+@media(max-height:680px){.release-index{position:static}}
+@media(max-width:900px){
+ .release-layout{grid-template-columns:minmax(0,1fr);gap:24px;margin-top:20px}
+ .release-index{position:static;gap:12px}
+ html body .release-index .log-heading{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:18px}
+ html body .release-index .log-heading a{margin:0 0 0 auto;font-size:13px;padding:8px 14px}
+ html body .release-index .log-heading::before{inset:0 0 0 45%;height:auto;opacity:.15}
+ html body .release-index .release-shortcuts:lang(zh){grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}
+}
+@media(max-width:620px){
+ html body[data-route=changelog] #view .release-page{padding:10px 12px 56px}
+ html body .release-feed .release-list details summary{padding:16px 38px 16px 16px}
+ html body .release-feed .release-meta time{flex-basis:100%;margin:0}
+ html body .release-feed .release-list li{grid-template-columns:minmax(0,1fr);gap:8px}
+ html body .release-feed .release-list ul{margin-inline:16px}
+ html body .release-feed .release-list footer{padding:8px 16px 16px}
+}
+
+@media screen{
+  .release-feed .release-list{position:relative;isolation:isolate;overflow-anchor:none}
+  .release-list details.release-retiring{
+    position:fixed;pointer-events:none;z-index:-1;overflow:clip;box-sizing:border-box
+  }
+  .release-loading i{
+    display:block;height:104px;border-radius:var(--nk-card);margin-bottom:12px;
+    background:var(--panel);border:1px solid var(--border);padding:24px
+  }
+  .release-loading>i,.release-loading div>i:first-child{height:196px}
+  .release-loading i::before,.release-loading i::after{
+    content:'';display:block;height:12px;border-radius:99px;background:var(--surface-2);width:30%
+  }
+  .release-loading i::after{width:64%;height:18px;margin-top:16px}
+  @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+    html[data-nk-details][data-nk-hover]:not([data-room-static]) .release-loading i{
+      animation:nk-release-wait calc(960ms * var(--nk-rate)) ease-in-out 180ms infinite alternate
+    }
+    @keyframes nk-release-wait{to{opacity:.55}}
+  }
+}
+
+
+/* Layout reservations for the initial route. Nothing interactive or
+   focusable lives in the placeholder. The same geometry works offline. */
+.router-loading{
+  --ghost:color-mix(in srgb,var(--ink) 9%,var(--panel));
+  display:grid;grid-template-columns:clamp(186px,18vw,290px) minmax(0,1fr) clamp(220px,24vw,368px);
+  gap:16px;padding:16px;box-sizing:border-box;min-height:min(740px,calc(100dvh - 60px));
+  color:var(--ink);width:100%;margin-inline:auto;align-items:stretch
+}
+.router-loading>div{
+  display:grid;gap:16px;min-width:0;align-content:start;padding:24px;
+  background:var(--panel);border:1px solid var(--border);border-radius:var(--nk-menu,20px)
+}
+.router-loading i{display:block;height:16px;width:100%;background:var(--ghost);border-radius:12px}
+.router-loading i:first-child{width:62%;height:28px;margin-bottom:12px}
+.router-loading i:nth-child(3n){width:78%}
+.router-loading .nk-loading-detail i:nth-child(even){height:42px}
+.router-loading[data-layout=editor] .nk-loading-content{
+  grid-template-columns:repeat(2,minmax(0,1fr));align-content:center;gap:52px;background:transparent;
+}
+.router-loading[data-layout=editor] .nk-loading-content i{height:60px;width:78%;margin:0 auto}
+.router-loading[data-layout=editor] .nk-loading-content i:nth-child(even){translate:0 40px}
+.router-loading:not([data-layout=editor]){grid-template-columns:minmax(200px,24%) minmax(0,1fr);max-width:1280px}
+.router-loading:not([data-layout=editor]) .nk-loading-detail{display:none}
+.router-loading[data-layout=projects] .nk-loading-content{grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr))}
+.router-loading[data-layout=projects] .nk-loading-content i{height:190px;width:100%;margin:0}
+.router-loading[data-layout=report] .nk-loading-content i:nth-child(3){width:100%;height:240px}
+.router-loading[data-layout=account],.router-loading[data-layout=changelog]{max-width:1120px;padding-top:clamp(24px,8vh,80px)}
+.router-loading:is([data-layout=account],[data-layout=changelog]) .nk-loading-content i:nth-child(even){height:86px}
+@media(max-width:800px){
+ .router-loading[data-layout]{grid-template-columns:1fr;padding:12px;gap:12px;min-height:0}
+ .router-loading .nk-loading-rail{display:flex;padding:16px}
+ .router-loading .nk-loading-rail i{width:30%;height:24px;margin:0}
+ .router-loading .nk-loading-rail i:nth-child(n+4),.router-loading .nk-loading-detail{display:none}
+ .router-loading[data-layout=editor] .nk-loading-content{min-height:56vh;gap:24px;padding:12px}
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none){
+ html:not([data-room-static],[data-motion=off],[data-nk-motion=off],[data-nk-motion=reduced],[data-nk-economy]) .router-loading[data-pulse]>div{
+   animation:nk-loading-pulse calc(1450ms * var(--nk-rate,1)) ease-in-out infinite alternate
+ }
+ @keyframes nk-loading-pulse{from{opacity:.64}to{opacity:1}}
+}
+@media(forced-colors:active){.router-loading i{border:1px solid CanvasText}}
+
+.release-shortcuts button small{
+  display:inline-block;min-width:2ch;font-size:.86em;font-weight:600;line-height:1.55;
+  margin-inline-start:4px;padding-inline:5px;border-radius:999px;font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,currentColor 10%,transparent);color:inherit
+}
+
+html body .ws-shell main>#proofViewport{display:contents!important}
+@media print{#proofNav{display:none!important}}
+@media screen{
+  html body .ws-shell #proofNav:not([hidden]){
+    display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+    column-gap:16px;margin-block:16px;font-size:var(--nk-ui-small);color:var(--muted)
+  }
+  #proofNav select{width:100%;min-width:0;max-width:380px;justify-self:end;text-overflow:ellipsis}
+  #proofNav .proof-film{
+    position:relative;display:flex;gap:8px;grid-column:1/-1;overflow-x:auto;
+    padding:8px 4px;scrollbar-width:thin;overscroll-behavior-inline:contain
+  }
+  html body .ws-shell #proofNav button{
+    display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;
+    flex:none;height:auto;min-width:58px;padding:8px;border:1px solid var(--border);
+    border-radius:14px;background:var(--panel);color:var(--ink);font:inherit
+  }
+  html body .ws-shell #proofNav button:is(:hover,[aria-current]){
+    border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--panel))
+  }
+  #proofNav button[aria-current]{outline:1px solid var(--accent)}
+  #proofNav svg{height:48px;width:auto;background:white;fill:#69677d;border-radius:2px;box-shadow:0 0 0 1px #7775}
+  /* Keep pagination in unscaled physical units even on narrow displays. */
+  html body .ws-shell main>#proofViewport:has(.nk-proof){
+    display:block!important;position:relative;margin:16px auto;
+    width:calc(var(--sheet-width) * var(--sheet-scale));height:calc(var(--sheet-height) * var(--sheet-scale));
+    overflow:clip;overflow-clip-margin:4px;box-shadow:0 3px 20px #11112b14,0 0 0 1px #7773
+  }
+  html body .ws-shell #paperBody.nk-paged.nk-proof{
+    --gutter:14mm;scale:var(--sheet-scale);transform-origin:left top;
+    width:var(--sheet-width);max-width:none;
+    height:var(--sheet-height);margin:0;scrollbar-width:none;overflow-y:hidden;
+    color-scheme:light;--ink:#191929;--muted:#514f62;--panel:white;--surface:white;
+    background:white;color:var(--ink);font:10.5pt/1.48 system-ui;border:none;border-radius:0;box-shadow:none
+  }
+  html body .ws-shell #paperBody.nk-proof{
+    & nav{padding:3mm 0;margin:4mm 0;border:none;gap:1mm;break-inside:avoid}
+    & nav a{color:#514488;text-decoration:none}
+    & :is(h1,h2,h3,h4){line-height:1.24;break-after:avoid}
+    & h1{font-size:23pt;margin:0 0 4mm}
+    & h2{font-size:15pt;border-top:1pt solid #7760bc;padding-top:3mm;margin:6mm 0 2mm}
+    & h3{font-size:12pt;margin:4mm 0 2mm}
+    & :is(p,pre):empty,& .ws-table + small{display:none}
+    & :is(p,pre,td,th){overflow-wrap:anywhere;orphans:3;widows:3}
+    & pre{font-size:9pt}
+    & > :is(svg,img){display:block;width:100%;max-height:150mm;object-fit:contain;break-inside:avoid;margin:3mm auto}
+    & table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:9.5pt}
+    & thead{display:table-header-group}
+    & tr{break-inside:avoid}
+    & h2 + p:has(+ svg),& h2 + p:has(+ img){break-after:avoid}
+    & :is(th,td){padding:1.8mm 2mm;border:.5pt solid #d5d5e0;text-align:left;white-space:normal}
+    & th{background:#efedf8}
+  }
+  @media(max-width:560px){
+    html body .ws-shell #proofNav:not([hidden]){grid-template-columns:minmax(0,1fr);gap:8px}
+    #proofNav select{max-width:none}
+  }
+}
+
+/* Workspace text scales independently of diagram geometry and print layout. */
+@media screen{
+  html body[data-route] .tool-body :is(.panel-title,.insp-title,.outline-item,.oi-name,.check-item,.cmsg,.kv,.insp label,.insp :is(input,select,textarea)),
+  html body[data-route] .tr-body :is(.tr-issue,.tr-pane-title){
+    font-size:var(--nk-ui-small)!important;line-height:1.5;overflow-wrap:anywhere
+  }
+  html body[data-route] .tool-body .tool-right .tabbar .tab,
+  html body[data-route] .tool-body :is(.canvas-legend,.canvas-legend>span),
+  html body[data-route] .tool-body :is(.check-summary,.cmsg) :is(.hint,.nk-resolution),
+  html body[data-route]:not([data-route=home]) :is(#nk-save,#nk-save-state,.tool-bar .dd-file-sum){
+    font-size:clamp(13px,calc(var(--ws-font,14px) * .92),20px)!important;
+    line-height:1.45
+  }
+  html body[data-route]:not([data-route=home]) #nk-save{font-size:var(--ws-font,14px)!important}
+  html body[data-route] .tool-body .tool-right .tabbar .tab{height:auto;min-height:var(--nk-compact);white-space:normal;overflow-wrap:anywhere}
+  html body[data-route] .tool-body .check-summary{font-size:var(--nk-ui-size);line-height:1.55;margin-bottom:12px}
+  html body[data-route] .tool-body .cmsg{min-width:0;white-space:pre-wrap}
+  .nk-history-pair{display:inline-flex;flex:none;gap:4px;align-items:center}
+  html body[data-route] .tool-bar .nk-history-pair>button{margin:0}
+  .release-page .nk-migration{margin:12px 0;padding:8px 0;line-height:1.55;max-width:70ch}
+  .release-page .nk-migration>summary{cursor:pointer;color:var(--ink);font-weight:550;min-height:36px;align-content:center}
+  .release-page .nk-migration p{margin:4px 0;color:var(--ink-2)}
+  .ws-shell .nk-workspace-bar [data-space-cloud]>svg{display:none}
+  html body[data-route=projects] .ws-shell .nk-project-actions>button[data-do=new]:enabled{
+    background:var(--accent)!important;color:var(--accent-ink)!important
+  }
+  html body[data-route=projects] .ws-shell .nk-project-actions>button[data-do=new]:enabled:hover{
+    background:color-mix(in srgb,var(--accent) 90%,var(--ink))!important
+  }
+  html body[data-route=projects] .ws-shell #nk-save[data-auto-clean]:not(:hover,:active,[data-nk-saved]){
+    background:var(--surface-2)!important;color:var(--ink)!important;border-color:var(--line)!important
+  }
+  body[data-route=projects] .ws-shell>aside{scroll-padding-inline:16px}
+  html body[data-route=report] #view .ws-shell :is(input:not([type=checkbox],[type=radio]),select,textarea){
+    border-color:var(--nk-input-edge,#77798a)!important
+  }
+  html[data-theme=dark] body[data-route=report]{--nk-input-edge:#9597aa}
+  html.ws-contrast body[data-route=report]{--nk-input-edge:var(--ink)}
+  .ws-shell .nk-report-title{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+  html[data-nk-motion] .ws-shell>section>header .nk-report-title h1{margin:0}
+  html body[data-route=report] .ws-shell #jumpPreview{
+    margin:0;vertical-align:middle;min-height:var(--nk-control);font-size:var(--nk-ui-small);
+    padding-inline:12px;color:var(--ink);background:var(--accent-soft);border-color:transparent
+  }
+  html body[data-route=report] .ws-shell #jumpPreview:hover{color:var(--accent);border-color:currentColor}
+  .ws-shell .nk-paper-actions{scroll-margin-block-start:64px}
+}
+@media print{#jumpPreview,#jumpEdit{display:none!important}}
+@media screen and (forced-colors:active){
+  html body[data-route=report]{--nk-input-edge:ButtonText}
+}
+@media screen and (min-width:741px){
+  @supports(grid-template-rows:subgrid){
+    html body[data-route=projects] .ws-shell .ws-cards:not(.ws-list)>article[data-card]:has(.nk-card-actions):not(:has([data-order-handle],.nk-card-tags,p)){
+      display:grid;grid-row:span 5;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);
+      row-gap:0;align-items:start;align-self:stretch
+    }
+    .ws-cards:not(.ws-list)>article[data-card]>.nk-card-actions{grid-row:4}
+    .ws-cards:not(.ws-list)>article[data-card]>.ws-versions{grid-row:5}
+  }
+}
+@media screen and (max-width:740px){
+  html body[data-route=projects] .ws-shell .nk-workspace-bar>.ws-row{gap:4px}
+  html body[data-route=projects] .ws-shell .nk-workspace-bar [data-space-cloud]{
+    display:grid;place-items:center;min-height:44px;width:44px;padding:0;flex:none
+  }
+  .ws-shell .nk-workspace-bar [data-space-cloud]>svg{display:block}
+  .ws-shell .nk-workspace-bar [data-space-cloud]>span{display:none}
+  html body[data-route=projects] .ws-shell .nk-header-right [data-save-slot]{margin-inline-start:auto;gap:4px}
+  html body[data-route=projects] .ws-shell .nk-workspace-bar [data-save-slot] #nk-save{min-height:44px;padding-inline:8px}
+  html body[data-route=projects] .ws-shell .ws-cards:not(.ws-list) .ws-preview{height:112px;min-height:112px;margin-bottom:12px}
+  html body[data-route=projects] .ws-shell>aside{padding-inline-end:32px;scroll-snap-type:x proximity}
+  html body[data-route=projects] .ws-shell>aside>a{scroll-snap-align:start;min-height:44px}
+  html body[data-route] .tool-bar .nk-history-pair{order:0}
+  html body[data-route] .tool-bar :is([data-act=layout],[data-act=live]){order:5}
+  html body[data-route] .tool-bar .nk-history-pair>button{min-width:44px;min-height:44px}
+  html body[data-route=projects] .ws-shell>aside::after{
+    content:'›';position:sticky;right:-32px;align-self:stretch;display:grid;place-items:center;
+    min-width:28px;pointer-events:none;color:var(--ink);background:linear-gradient(to right,transparent,var(--panel) 40%);font-size:20px
+  }
+}
+
+@media screen{
+  #paperBody [data-check-source]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:.2em}
+  #paperBody [data-check-source]:is(:hover,:focus-visible){background:var(--accent-soft);text-decoration-style:solid}
+}
+
+html body .nk-commands .nk-search-scopes:not([hidden]){
+  display:flex;flex:none;gap:4px;padding:4px 2px;overflow-x:auto;scrollbar-width:thin
+}
+html body dialog.nk-commands :is(.nk-search-scopes button,.nk-search-next){
+  flex:none;white-space:nowrap;min-height:34px;border-radius:999px!important;padding:4px 10px;
+  background:transparent!important;color:var(--ink)!important;font-size:13px;border:0!important
+}
+html body dialog.nk-commands :is(.nk-search-scopes button,.nk-search-next):hover{background:var(--accent-soft)!important}
+html body dialog.nk-commands .nk-search-scopes button[aria-pressed=true]{background:var(--accent)!important;color:var(--accent-ink)!important}
+.nk-commands #nk-results [data-detail]::before{
+  content:attr(data-detail);float:right;font-size:.86em;color:var(--muted);max-width:48%;padding-inline-start:8px;overflow-wrap:anywhere
+}
+
+/* Keep short tables intact on both physical layouts. Long tables still
+   fragment, retaining headers and the full set of rows. */
+@media print{
+  html body .ws-shell #paperBody .ws-table:not(:has(tbody tr:nth-child(9))){
+    break-inside:avoid!important;
+    & :is(th,td){padding-block:1.4mm}
+  }
+}
+@media screen{
+  html body .ws-shell #paperBody.nk-proof .ws-table:not(:has(tbody tr:nth-child(9))){
+    break-inside:avoid!important;
+    & :is(th,td){padding-block:1.4mm}
+  }
+}
+/* One physical text layout for the print sheet and the column proof. */
+@media screen{
+  html body .ws-shell #paperBody.nk-paged.nk-proof{
+    & nav{font-size:10.5pt;line-height:1.48}
+    & :is(h1,h2,h3){font-weight:700;letter-spacing:-.03em;text-wrap:wrap}
+    & p{line-height:1.48;text-wrap:wrap}
+    & pre{font:9pt/1.65 var(--mono,monospace);padding:0;border:none;background:none}
+    & :is(table,th,td){line-height:1.48}
+  }
+}
+@media print{
+  html body .ws-shell #paperBody pre{font:9pt/1.65 var(--mono,monospace);padding:0;border:none;background:none}
+  html body .ws-shell #paperBody :is(table,th,td){line-height:1.48}
+}
+@media screen and (max-width:900px){
+  html[data-theme] body:not([data-route=home]) :is(.ws-shell>aside>a,.tool-bar .btn,.tool-bar .nk-create-label,.nk-project-actions>button){
+    font-size:clamp(13px,calc(var(--ws-font,14px) * .93),20px)!important
+  }
+  html[data-theme] body:not([data-route=home]) :is(.tool-bar .dd-file-sum,.ws-shell .nk-project-menu summary){
+    font-size:clamp(14px,var(--ws-font,14px),20px)!important
+  }
+}
+@media screen and (max-width:580px){
+  html body[data-route=projects] .ws-shell main .ws-tabs+.ws-row{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.14fr) 44px;gap:8px
+  }
+  html body[data-route=projects] .ws-shell main .ws-tabs+.ws-row select{min-width:0;width:100%;padding-inline:10px 24px}
+  html body[data-route=projects] .ws-shell main .ws-tabs+.ws-row button[data-do=showtrash]{
+    min-width:44px;width:44px;height:44px;padding:0;justify-content:center;align-self:center
+  }
+  html body[data-route=projects] .ws-shell [data-do=showtrash] [data-nk-ink]{display:none!important}
+  html body[data-route=projects] .ws-shell main .ws-tabs{margin-block:4px;padding-block:2px}
+  html body[data-route=projects] .ws-shell .ws-cards:not(.ws-list) .ws-preview{
+    min-height:76px;height:clamp(76px,10dvh,100px);margin-bottom:8px
+  }
+  html body[data-route=projects] .ws-shell .ws-cards:not(.ws-list) article[data-card]{padding:12px}
+  html body[data-route=projects] .ws-shell main>.nk-project-actions{padding-bottom:4px;margin-bottom:4px}
 }

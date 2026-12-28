@@ -32,7 +32,8 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
     const ms=finish&&duration('edges',95)
     if(!ms||!sheet.animate){sheet.width=sheet.height=1;return}
     const exit=fade=sheet.animate([{opacity:.82},{opacity:0}],{duration:ms})
-    exit.onfinish=()=>{
+    window.nkMotion?.track(exit)
+    exit.oncancel=exit.onfinish=()=>{
       if(fade!==exit)return
       fade=undefined
       sheet.width=sheet.height=1
@@ -63,7 +64,7 @@ export function guides(world:HTMLElement,view:()=>P&{s:number},config:Record<str
     if(first){
       cancelFade()
       const ms=duration('edges',75)
-      if(ms&&sheet.animate)fade=sheet.animate([{opacity:.48},{opacity:.82}],{duration:ms})
+      if(ms&&sheet.animate)fade=window.nkMotion!.track(sheet.animate([{opacity:.48},{opacity:.82}],{duration:ms}))
     }
     for(const [x,y,a,b,label] of segments){
       pen.lineWidth=label?1.5:1

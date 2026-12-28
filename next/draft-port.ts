@@ -20,7 +20,7 @@ const prefix='NKDB-DRAFT-1:'
 const limit=64*1024*1024
 // Quota is shared across workspaces. A large draft can fail below 5 MiB.
 const large=1024*1024
-function checksum(bytes:Uint8Array){
+export function checksum(bytes:Uint8Array){
   let a=1,b=0
   // Adler-32 can reduce both sums once per bounded block. Preserve
   // the existing unsigned checksum and compressed slot format.

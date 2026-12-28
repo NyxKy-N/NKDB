@@ -8,6 +8,57 @@ export function serviceOrigin(value){
  }catch{}
  return null
 }
+const pref='nkdb:account-origin:1'
+// Android's committed choice remains authoritative even if the WebView
+// cannot update its optional form hint (e.g. localStorage is already full).
+let uncachedOrigin
+function mirrorChoice(origin){
+ try{localStorage.setItem(pref,origin);uncachedOrigin=undefined}
+ catch{uncachedOrigin=origin}
+}
+export function serviceHint(){
+ if(window.NKCompanion&&uncachedOrigin)return uncachedOrigin
+ return localStorage.getItem(pref)
+}
+// Android WebView may lose a recent localStorage change on force-stop even
+// after its encrypted IndexedDB login transaction has committed. Keep only
+// the chosen origin here. Session material stays in its own origin-bound DB.
+async function selection(action){
+ return navigator.locks.request(pref,async()=>{
+   const db=await store('android-service-selection')
+   try{return await action(db)}finally{db.close()}
+ })
+}
+export async function selectedService(){
+ if(!window.NKCompanion)return localStorage.getItem(pref)
+ return selection(async db=>{
+   const saved=await db.get('current')
+   // Pre-migration installs have no record. Never search for other sessions.
+   uncachedOrigin=undefined
+   if(saved===undefined)return localStorage.getItem(pref)
+   if(saved?.version!==1||!saved.origin||serviceOrigin(saved.origin)!==saved.origin)return null
+   mirrorChoice(saved.origin)
+   return saved.origin
+ })
+}
+export async function selectService(origin){
+ ensure(!!origin&&serviceOrigin(origin)===origin,'HTTPS')
+ if(!window.NKCompanion){localStorage.setItem(pref,origin);return}
+ await selection(async db=>{
+   await db.put('current',{version:1,origin})
+   mirrorChoice(origin)
+ })
+}
+export async function forgetService(origin){
+ if(!window.NKCompanion)return
+ await selection(async db=>{
+   const saved=await db.get('current')
+   if((saved===undefined?localStorage.getItem(pref):saved?.origin)!==origin)return
+   // A tombstone prevents the pre-migration fallback from silently picking
+   // up an older selection after logout. Keep the form's previous URL.
+   await db.put('current',{version:1,origin:null})
+ })
+}
 export async function accountClient(endpoint){
  ensure(!!endpoint&&serviceOrigin(endpoint)===endpoint,'HTTPS')
  const db=await store('login:'+endpoint)
@@ -51,7 +102,10 @@ export async function accountClient(endpoint){
      return result
    },
    async logout(){
-     try{if(session)await call('logout')}finally{session=null;await db.del('session')}
+     try{if(session)await call('logout')}finally{
+       session=null
+       try{await db.del('session')}finally{await forgetService(endpoint)}
+     }
    }
  }
 }
