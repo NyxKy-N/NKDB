@@ -170,18 +170,20 @@ def read(db):
 
 def fixture_edit(conn, phase, original):
     """Model an intervening save while the app is closed, only in the synthetic store."""
-    history = json.loads(original[HISTORY])
+    envelope = json.loads(original[HISTORY])
+    history = envelope['rows']
+    assert isinstance(history,list) and isinstance(envelope['pool'],list)
     if phase == 1:
         history += [
-            {'at': n, 'revisionId': f'compat-{n}', 'pinned': n == 1,
+            {'at': n, 'revisionId': f'compat-{n}', 'pinned': n <= 40,
              'label': f'版本 {n}', 'obj': {'data': {'notes': {'text': f'保存 {n}'}}}}
             for n in range(70-len(history),0,-1)
         ]
     else:
         assert phase == 3 and len(history) == 70
-        history = [{'at':100,'revisionId':'rollback','label':'Edited in 4.x',
+        envelope['rows'] = [{'at':100,'revisionId':'rollback','label':'Edited in 4.x',
                     'obj':{'data':{'notes':{'text':'回退编辑'}}}}] + history[:29]
-    text = json.dumps(history,ensure_ascii=False,separators=(',',':'))
+    text = json.dumps(envelope,ensure_ascii=False,separators=(',',':'))
     assert conn.execute(
         'UPDATE records SET value=?, revision=revision+1 WHERE key=? AND value=?',
         (text,HISTORY,original[HISTORY])).rowcount == 1
@@ -190,13 +192,22 @@ def fixture_edit(conn, phase, original):
 
 def verify_mirror(db, archived, current):
     with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as conn:
-        copies = []
-        for active,value,crc in conn.execute('SELECT active,value,crc FROM history_v5 WHERE key=?',(HISTORY,)):
+        frozen = conn.execute('SELECT generation FROM history_v5 WHERE key=? AND active=0 AND value=?',
+                              (HISTORY,archived[HISTORY])).fetchone()
+        assert frozen, 'original history not recoverable'
+        copies = {}
+        group = conn.execute('SELECT key,value,crc,expected FROM history_v5 WHERE generation=? AND active=0',
+                             frozen).fetchall()
+        for key,value,crc,expected in group:
+            assert expected == len(group) and key not in copies
             assert zlib.crc32(value.encode()) == crc
-            copies.append((active,value))
-    assert (0,archived) in copies, 'original history not recoverable'
-    assert [value for active,value in copies if active] == [current], 'rollback edit missing'
-    print('PASS history archive 70 and rollback 30 including new edit',flush=True)
+            copies[key] = value
+        assert {HISTORY,'file:local/db','designerdb:v1:draft:notes'} <= copies.keys()
+        for key,value in copies.items():
+            assert archived[key]==value
+            live = conn.execute('SELECT value,crc FROM history_v5 WHERE key=? AND active=1',(key,)).fetchone()
+            assert live==(current[key],zlib.crc32(current[key].encode())), 'rollback edit missing'
+    print('PASS history archive 70 and rollback 30 including new edit, draft and database',flush=True)
 
 
 def roundtrip(temp, old, new, edition, diagnostics):
@@ -229,6 +240,11 @@ def roundtrip(temp, old, new, edition, diagnostics):
                     expected = original.copy()
                 elif i==3:
                     expected[HISTORY] = fixture_edit(conn,i,original)
+                    for key,value in [('file:local/db','AQID'),('designerdb:v1:draft:notes',
+                                       json.dumps({'kind':'notes','data':{'text':'回退编辑'}}))]:
+                        assert conn.execute('UPDATE records SET value=?,revision=revision+1 WHERE key=? AND value=?',
+                                            (value,key,original[key])).rowcount==1
+                        expected[key]=value
                 conn.commit()
             run('ditto',volume/app,install/app)
         binary = verify(install,edition,version)
@@ -264,7 +280,7 @@ def roundtrip(temp, old, new, edition, diagnostics):
                 backup = read(snapshot)
                 assert all(backup.get(k)==v for k,v in original.items())
             if i==3:
-                verify_mirror(db,original[HISTORY],expected[HISTORY])
+                verify_mirror(db,original,expected)
             if diagnostics and i in (1,3):
                 titlebar(proc,edition,f'{i}-{appearance}')
             print('PASS installed',edition,version,'migrated and preserved original',flush=True)
