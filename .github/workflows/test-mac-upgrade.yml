@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   candidate:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
