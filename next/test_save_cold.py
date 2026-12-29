@@ -3,19 +3,40 @@ import os
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='chrome')
-    for dpr,disabled,width in [(1,False,1440),(1.25,False,1440),(2,False,1440),(2,False,1152),(2,True,1152)]:
+    for dpr,disabled,width,resume in [(1,False,1440,False),(1.25,False,1440,False),
+                                      (2,False,1440,False),(2,False,1152,False),
+                                      (2,True,1152,False),(1,False,1440,True),
+                                      (1,False,1440,"late-paint")]:
         p=browser.new_page(viewport=dict(width=width,height=900),device_scale_factor=dpr,service_workers='block')
         errors=[]
         p.on('pageerror',lambda e:errors.append(str(e)))
         p.set_default_timeout(10000)
         p.add_init_script("""localStorage.setItem('nkdb:welcome:4','seen')
           localStorage.setItem('nkdb:workspace-tour:1','done')
-          localStorage.setItem('nkdb.motion.v1','{"mode":"full"}')
+          localStorage.setItem('nkdb.motion.v1','{"mode":"full","saveEffect":"aurora"}')
           Object.defineProperty(navigator,'hardwareConcurrency',{value:8})
           const idle=requestIdleCallback
           window.requestIdleCallback=(cb,o)=>o?.timeout===320?0:idle(cb,o)
+          const draw=CanvasRenderingContext2D.prototype.drawElementImage
+          if(draw)CanvasRenderingContext2D.prototype.drawElementImage=function(...args){
+            if(this.canvas.matches('.nk-wave-surface') && window.firstAlpha===undefined){
+              window.firstAlpha=this.getImageData(0,0,1,1).data[3]
+            }
+            return draw.apply(this,args)
+          }
         """)
         if disabled:p.add_init_script("CanvasRenderingContext2D.prototype.drawElementImage=undefined")
+        if resume=="late-paint":
+            p.add_init_script("""{
+              const move=HTMLCanvasElement.prototype.moveBefore
+              if(move)HTMLCanvasElement.prototype.moveBefore=function(...args){
+                if(this.matches('.nk-wave-surface')){
+                  window.latePaint=this.onpaint
+                  this.onpaint=null
+                }
+                return move.apply(this,args)
+              }
+            }""")
         p.goto(os.getenv('TEST_URL','http://localhost:4174/').rstrip('/')+'/#/tools/projects')
         q=p.locator('#query')
         p.locator('#nk-save').wait_for()
@@ -45,13 +66,39 @@ with sync_playwright() as pw:
         print(dpr,state,errors,flush=True)
         assert state[:5]==[True,0,1,True,True]
         native=width*900*dpr*dpr<=4200000 and p.evaluate("!!CanvasRenderingContext2D.prototype.drawElementImage && !!Element.prototype.moveBefore")
+        if resume=="late-paint" and native:
+            assert p.evaluate("""()=>{
+              latePaint()
+              return original===view && view.parentNode===document.body && !view.hasAttribute('drawable')
+                && !document.querySelector('.nk-wave-surface') && document.activeElement===field
+                && field.selectionStart===0 && field.selectionEnd===1 && window.firstAlpha===undefined
+                && getComputedStyle(document.querySelector('.nk-wave-lens')).backdropFilter.includes('nk-wave-filter')
+            }""")
+            print('PASS missed paint deadline and ignored late callback')
+            native=False
         assert state[5]==native and (state[6]=='none')==state[5]
         if native:
+            assert p.evaluate("window.firstAlpha") == 0, "Black backing before the first workspace paint"
             assert p.evaluate("""()=>{const c=document.querySelector('.nk-wave-surface')
               const lens=document.querySelector('.nk-wave-lens'),band=lens.querySelector('canvas')
               return c.width===innerWidth*devicePixelRatio && c.height===900*devicePixelRatio &&
                 band.width===c.width && band.height===300*devicePixelRatio &&
                 band.getBoundingClientRect().top===lens.getBoundingClientRect().top}""")
+        if resume:
+            p.evaluate("""()=>document.querySelector('.nk-save-aurora').getAnimations()[0].play()""")
+            p.wait_for_function("""()=>original===view && view.parentNode===document.body &&
+              !view.hasAttribute('drawable') && !document.querySelector('.nk-wave-surface') &&
+              document.activeElement===field && field.selectionStart===0 && field.selectionEnd===1 &&
+              document.querySelector('.nk-save-aurora')?.getAnimations()[0]?.playState==='running' &&
+              getComputedStyle(document.querySelector('.nk-wave-lens')).backdropFilter.includes('nk-wave-filter')""")
+            print('PASS resumed live SVG, original input and selection')
+        elif native:
+            assert p.evaluate("""()=>{
+              document.querySelector('.nk-wave-surface').dispatchEvent(new Event('contextlost'))
+              return original===view && view.parentNode===document.body && !view.hasAttribute('drawable')
+                && !document.querySelector('.nk-wave-surface') && document.activeElement===field
+                && getComputedStyle(document.querySelector('.nk-wave-lens')).backdropFilter.includes('nk-wave-filter')
+            }""")
         p.evaluate("window.dispatchEvent(new Event('blur'))")
         assert p.evaluate("""()=>original===view && view.parentNode===document.body && !view.hasAttribute('drawable')
           && !document.querySelector('.nk-wave-surface,.nk-wave-lens,.nk-save-aurora,#nk-wave-filter')
@@ -65,7 +112,7 @@ with sync_playwright() as pw:
     p.on('pageerror',lambda e:errors.append(str(e)))
     p.add_init_script("""localStorage.setItem('nkdb:welcome:4','seen')
       localStorage.setItem('nkdb:workspace-tour:1','done')
-      localStorage.setItem('nkdb.motion.v1','{"mode":"full"}')
+      localStorage.setItem('nkdb.motion.v1','{"mode":"full","saveEffect":"aurora"}')
       Object.defineProperty(navigator,'hardwareConcurrency',{value:8})
       const idle=requestIdleCallback
       window.requestIdleCallback=(cb,o)=>o?.timeout===320?0:idle(cb,o)

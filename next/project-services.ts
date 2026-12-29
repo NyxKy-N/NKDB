@@ -10,7 +10,7 @@ import {owner,type Space} from './workspace-state'
 type HistoryRow={revisionId?:string,at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,pinned?:boolean,milestone?:string,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
-type Project={branch?:{parent:string,revisionId:string},name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
+type Project={tags?:string,description?:string,folder?:string,branch?:{parent:string,revisionId:string},name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
 type Archive={name?:string,data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
   retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
@@ -395,7 +395,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       if (u.href === location.href) location.reload();
       else location.replace(u.href);
     }
-    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string,opts:{workspaceId?:string,temporary?:boolean,valid?:()=>boolean,recoveryDrafts?:Map<string,unknown>,verifyRecovery?:(pid:string)=>Promise<void>}={}) {
+    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string,opts:{workspaceId?:string,temporary?:boolean,valid?:()=>boolean,recoveryDrafts?:Map<string,unknown>,recoveryMetadata?:Pick<Project,'tags'|'description'|'folder'>,verifyRecovery?:(pid:string)=>Promise<void>}={}) {
       if (!name?.trim()) return;
       // Copy callers hold the catalogue lock across read and create. Legacy
       // windows can still edit the source or retire the destination in flight.
@@ -459,7 +459,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
           if(opts.verifyRecovery)await opts.verifyRecovery(pid)
           if(written.some(target=>storage.getItem(target)!==drafts.get(target)))throw Error('Project changed during import')
           verify()
-          meta({name:name.trim(),updated:at,workspaceId,temporary,...(migration?{migration}:{}),
+          meta({...opts.recoveryMetadata,name:name.trim(),updated:at,workspaceId,temporary,...(migration?{migration}:{}),
             preview:obj.data?.er?.model?.entities?.slice(0,8).map(e=>e.name)},pid)
         }catch(error){
           const failures:unknown[]=[]

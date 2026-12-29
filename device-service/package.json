@@ -1,0 +1,17 @@
+{
+  "name": "@nkdb/device-service",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "tsc --noEmit --strict --skipLibCheck --target es2022 --module nodenext --allowImportingTsExtensions service.ts"
+  },
+  "dependencies": {
+    "@types/node": "24.19.5",
+    "fastify": "5.12.10",
+    "typescript": "5.9.3"
+  }
+}

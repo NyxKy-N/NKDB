@@ -10,12 +10,17 @@ use tauri::Manager;
 
 const FAILED: &str = "cannot protect workspace history";
 const INVALID: &str = "invalid history backup";
+const CATALOG: &str = "deepdb:2:projects";
+const MODEL: &str = "/model/";
 
 fn init(tx: &Transaction<'_>) -> Result<()> {
     if schema(tx)? != 2 {
         return Err("unsupported workspace schema".into());
     }
-    if tx.table_exists(None, "history_v5").map_err(|_| FAILED)? {
+    if tx
+        .table_exists(None, "history_metadata_v5")
+        .map_err(|_| FAILED)?
+    {
         return Ok(());
     }
     // Keep user_version, records and delta_base exactly as 4.x expects them.
@@ -28,7 +33,9 @@ fn init(tx: &Transaction<'_>) -> Result<()> {
          CREATE UNIQUE INDEX IF NOT EXISTS history_v5_current ON history_v5(key) WHERE active=1;
          CREATE INDEX IF NOT EXISTS history_v5_by_project ON history_v5(project,active);
          CREATE INDEX IF NOT EXISTS history_v5_backup ON history_v5(generation) WHERE active=0;
-         CREATE TABLE IF NOT EXISTS history_base_v5(id INTEGER PRIMARY KEY, body BLOB NOT NULL, crc INTEGER NOT NULL);",
+         CREATE TABLE IF NOT EXISTS history_base_v5(id INTEGER PRIMARY KEY, body BLOB NOT NULL, crc INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS history_metadata_v5(
+            generation INTEGER PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL, crc INTEGER NOT NULL);",
     ).map_err(|_| FAILED.to_owned())
 }
 
@@ -64,12 +71,58 @@ fn draft_parts(key: &str) -> Option<(&str, &str)> {
     Some(path.split_once(':').unwrap_or((path, "local")))
 }
 
-fn project(key: &str) -> Option<&str> {
+fn named(key: &str) -> Option<(&str, &str)> {
+    let (kind, name) = key.strip_prefix("designerdb:v1:")?.split_once(':')?;
+    matches!(kind, "er" | "ra" | "noer" | "translater").then_some((kind, name))
+}
+
+fn project(key: &str) -> Option<String> {
+    if named(key).is_some() {
+        // The global library has no project id. Never mix its copies with a
+        // project, an index or a model of another kind bearing the same name.
+        return Some(format!("{MODEL}{key}"));
+    }
     if let Some((_, pid)) = draft_parts(key) {
-        return Some(pid);
+        return Some(pid.to_owned());
     }
     let (pid, name) = key.strip_prefix("file:")?.split_once('/')?;
-    matches!(name, "db" | "history").then_some(pid)
+    matches!(name, "db" | "history").then(|| pid.to_owned())
+}
+
+// Generation zero stores the last committed directory. A frozen generation
+// carries only its own row, never a directory that could overwrite other work.
+fn save_metadata(tx: &Transaction<'_>, generation: i64, revision: i64, value: &str) -> Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO history_metadata_v5 VALUES(?1,?2,?3,?4)",
+        params![
+            generation,
+            revision,
+            value,
+            crc32fast::hash(value.as_bytes())
+        ],
+    )
+    .map_err(|_| FAILED)?;
+    Ok(())
+}
+
+fn metadata(db: &Connection, generation: i64) -> Result<Option<serde_json::Value>> {
+    let entry: Option<(String, u32)> = db
+        .query_row(
+            "SELECT value,crc FROM history_metadata_v5 WHERE generation=?1",
+            [generation],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| INVALID)?;
+    let Some((raw, crc)) = entry else {
+        return Ok(None);
+    };
+    if crc32fast::hash(raw.as_bytes()) != crc {
+        return Err(INVALID.into());
+    }
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|_| INVALID.into())
 }
 
 pub(super) fn mirror(
@@ -79,6 +132,9 @@ pub(super) fn mirror(
     value: Option<&str>,
     rebased: bool,
 ) -> Result<()> {
+    if key == CATALOG {
+        return save_metadata(tx, 0, revision, value.unwrap_or("[]"));
+    }
     let Some(pid) = project(key) else {
         return Ok(());
     };
@@ -124,8 +180,12 @@ pub(super) fn mirror(
 
 const STALE: &str =
     "SELECT r.key,r.revision,h.id FROM records r LEFT JOIN history_v5 h ON h.key=r.key AND h.active=1
-     WHERE (r.key GLOB 'file:*/history' OR r.key GLOB 'file:*/db' OR r.key GLOB 'designerdb:v1:draft:*')
-       AND (r.revision<>h.revision OR (h.id IS NULL AND r.value IS NOT NULL))";
+     WHERE (r.key GLOB 'file:*/history' OR r.key GLOB 'file:*/db' OR r.key GLOB 'designerdb:v1:draft:*'
+            OR r.key GLOB 'designerdb:v1:er:*' OR r.key GLOB 'designerdb:v1:noer:*'
+            OR r.key GLOB 'designerdb:v1:ra:*' OR r.key GLOB 'designerdb:v1:translater:*')
+       AND (r.revision<>h.revision OR (h.id IS NULL AND r.value IS NOT NULL))
+     UNION ALL SELECT key,revision,NULL FROM records
+       WHERE key='deepdb:2:projects' AND revision<>COALESCE((SELECT revision FROM history_metadata_v5 WHERE generation=0),-1)";
 
 fn stored(db: &Connection, key: &str) -> Result<Option<String>> {
     db.query_row("SELECT value FROM records WHERE key=?1", [key], |r| {
@@ -155,10 +215,43 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
     if changed.is_empty() {
         return Ok(());
     }
+    let previous = metadata(tx, 0)?.unwrap_or_else(|| serde_json::json!([]));
+    let previous: BTreeMap<_, _> = previous
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(|id| (id, row)))
+        .collect();
     let mut refresh = BTreeSet::new();
     for (key, revision, id) in changed {
+        if key == CATALOG {
+            let raw = stored(tx, &key)?.unwrap_or_else(|| "[]".into());
+            let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).map_err(|_| INVALID)?;
+            let current: BTreeMap<_, _> = rows
+                .iter()
+                .filter_map(|row| row["id"].as_str().map(|id| (id, row)))
+                .collect();
+            for (&pid, &old) in &previous {
+                if current.get(pid).is_none_or(|new| {
+                    [
+                        "name",
+                        "workspaceId",
+                        "description",
+                        "tags",
+                        "folder",
+                        "branch",
+                    ]
+                    .iter()
+                    .any(|&field| old[field] != new[field])
+                }) {
+                    refresh.insert(pid.to_owned());
+                }
+            }
+            save_metadata(tx, 0, revision, &raw)?;
+            continue;
+        }
         let Some(pid) = project(&key) else { continue };
-        if refresh.contains(pid) {
+        if refresh.contains(&pid) {
             continue;
         }
         if let Some(id) = id {
@@ -174,6 +267,9 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
                 continue;
             }
         }
+        refresh.insert(pid);
+    }
+    for pid in &refresh {
         // Every frozen group owns disjoint, never-reused SQLite row IDs.
         let (generation, count): (Option<i64>, i64) = tx
             .query_row(
@@ -183,19 +279,21 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
             )
             .map_err(|_| FAILED)?;
         if let Some(id) = generation {
+            if let Some(item) = previous.get(pid.as_str()) {
+                save_metadata(tx, id, 0, &item.to_string())?;
+            }
             tx.execute(
                 "UPDATE history_v5 SET active=0,generation=?2,expected=?3 WHERE project=?1 AND active=1",
                 params![pid, id,count],
             )
             .map_err(|_| FAILED)?;
         }
-        refresh.insert(pid.to_owned());
     }
     if !refresh.is_empty() {
         let mut stmt = tx
             .prepare(
                 "SELECT key,revision FROM records
-             WHERE (key GLOB 'file:*' OR key GLOB 'designerdb:v1:draft:*') AND value IS NOT NULL",
+             WHERE (key GLOB 'file:*' OR key GLOB 'designerdb:v1:*') AND value IS NOT NULL",
             )
             .map_err(|_| FAILED)?;
         let rows = stmt
@@ -203,7 +301,7 @@ fn sync(tx: &Transaction<'_>) -> Result<()> {
             .map_err(|_| FAILED)?;
         for row in rows {
             let (key, rev) = row.map_err(|_| FAILED)?;
-            if project(&key).is_some_and(|p| refresh.contains(p)) {
+            if project(&key).is_some_and(|p| refresh.contains(&p)) {
                 mirror(tx, &key, rev, stored(tx, &key)?.as_deref(), true)?;
             }
         }
@@ -265,6 +363,10 @@ pub(super) fn before_batch(tx: &Transaction<'_>, changes: &[Entry]) -> Result<()
     }
     for pid in removed {
         tx.execute(
+            "DELETE FROM history_metadata_v5 WHERE generation IN (SELECT generation FROM history_v5 WHERE project=?1 AND active=0)",
+            [pid],
+        ).map_err(|_|FAILED)?;
+        tx.execute(
             "DELETE FROM history_base_v5 WHERE id IN (SELECT id FROM history_v5 WHERE project=?1)",
             [pid],
         )
@@ -276,7 +378,9 @@ pub(super) fn before_batch(tx: &Transaction<'_>, changes: &[Entry]) -> Result<()
 }
 
 pub(super) fn reconcile(db: &mut Connection) -> Result<()> {
-    if db.table_exists(None, "history_v5").map_err(|_| FAILED)?
+    if db
+        .table_exists(None, "history_metadata_v5")
+        .map_err(|_| FAILED)?
         && !db
             .query_row(&format!("SELECT EXISTS({STALE})"), [], |r| {
                 r.get::<_, bool>(0)
@@ -298,19 +402,39 @@ pub struct Backup {
     id: String,
     project_id: String,
     at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 fn list(db: &Connection) -> Result<Vec<Backup>> {
     db.prepare(
-        "SELECT generation,project,max(at) FROM history_v5 WHERE active=0
-        GROUP BY generation,project ORDER BY max(at) DESC,generation DESC",
+        "SELECT h.generation,h.project,max(h.at),m.value,m.crc FROM history_v5 h
+        LEFT JOIN history_metadata_v5 m ON m.generation=h.generation WHERE h.active=0
+        GROUP BY h.generation,h.project ORDER BY max(h.at) DESC,h.generation DESC",
     )
     .map_err(|_| FAILED)?
     .query_map([], |r| {
+        let generation = r.get::<_, i64>(0)?;
+        let project: String = r.get(1)?;
+        let model = project.strip_prefix(MODEL);
+        // A damaged title must not hide unrelated recovery points. archive()
+        // verifies the complete metadata again before returning any content.
+        let name = model
+            .and_then(named)
+            .map(|(_, name)| name.to_owned())
+            .or_else(|| {
+                let raw = r.get::<_, String>(3).ok()?;
+                if crc32fast::hash(raw.as_bytes()) != r.get::<_, u32>(4).ok()? {
+                    return None;
+                }
+                let row = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+                row["name"].as_str().map(str::to_owned)
+            });
         Ok(Backup {
-            id: r.get::<_, i64>(0)?.to_string(),
-            project_id: r.get(1)?,
+            id: generation.to_string(),
+            project_id: model.unwrap_or(&project).to_owned(),
             at: r.get(2)?,
+            name,
         })
     })
     .map_err(|_| FAILED)?
@@ -319,6 +443,14 @@ fn list(db: &Connection) -> Result<Vec<Backup>> {
 }
 
 fn archive(db: &Connection, generation: i64) -> Result<String> {
+    if generation <= 0 {
+        return Err(INVALID.into());
+    }
+    let project = metadata(db, generation)?;
+    let mut name = project
+        .as_ref()
+        .and_then(|p| p["name"].as_str())
+        .map(str::to_owned);
     let mut stmt = db
         .prepare("SELECT id,key,expected FROM history_v5 WHERE generation=?1 AND active=0")
         .map_err(|_| INVALID)?;
@@ -343,7 +475,21 @@ fn archive(db: &Connection, generation: i64) -> Result<String> {
         }
         count += 1;
         let data = decode(db, id, false)?;
-        if let Some((kind, _)) = draft_parts(&key) {
+        if let Some((kind, model_name)) = named(&key) {
+            if total != 1 {
+                return Err(INVALID.into());
+            }
+            let record: serde_json::Value = serde_json::from_str(&data).map_err(|_| INVALID)?;
+            let model = record
+                .get("model")
+                .filter(|m| m.is_object())
+                .ok_or(INVALID)?;
+            name = Some(model_name.to_owned());
+            drafts.insert(
+                kind.to_owned(),
+                serde_json::json!({"kind":kind,"data":{"model":model}}).to_string(),
+            );
+        } else if let Some((kind, _)) = draft_parts(&key) {
             drafts.insert(kind.to_owned(), data);
         } else if key.ends_with("/db") {
             database = Some(data);
@@ -356,7 +502,7 @@ fn archive(db: &Connection, generation: i64) -> Result<String> {
     if expected != Some(count) {
         return Err(INVALID.into());
     }
-    if drafts.is_empty() && database.is_none() {
+    if drafts.is_empty() && database.is_none() && project.is_none() {
         return history.ok_or(INVALID.into());
     }
     // Avoid parsing and re-encoding a potentially large pool of attachments.
@@ -366,8 +512,20 @@ fn archive(db: &Connection, generation: i64) -> Result<String> {
         return Err(INVALID.into());
     }
     out.truncate(out.trim_end().len() - 1);
+    if let Some(row) = project {
+        out.push_str(r#","project":"#);
+        out.push_str(&row.to_string());
+    }
+    if drafts.is_empty() && database.is_none() {
+        out.push('}');
+        return Ok(out);
+    }
     out.push_str(r#","current":{"drafts":"#);
     out.push_str(&serde_json::to_string(&drafts).map_err(|_| INVALID)?);
+    if let Some(name) = name {
+        out.push_str(r#","name":"#);
+        out.push_str(&serde_json::to_string(&name).map_err(|_| INVALID)?);
+    }
     out.push_str(r#","database":"#);
     out.push_str(
         &serde_json::to_string(&database.as_deref().unwrap_or_default()).map_err(|_| INVALID)?,
@@ -442,6 +600,77 @@ mod tests {
     }
 
     const SHORT: &str = r#"{"pool":[],"rows":[{"obj":{"data":{"notes":{"text":"4.x"}}}}]}"#;
+
+    #[test]
+    fn external_rename_and_library_replacement_are_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = connect(dir.path()).unwrap();
+        let catalog =
+            r#"[{"id":"local","name":"original","tags":"keep"},{"id":"other","name":"unrelated"}]"#;
+        let key = "designerdb:v1:er:Shop:一";
+        let model = r#"{"kind":"er","name":"Shop:一","model":{"label":"original"}}"#;
+        let changes = [
+            (CATALOG, catalog),
+            (KEY, SHORT),
+            ("file:other/history", SHORT),
+            (key, model),
+        ]
+        .into_iter()
+        .map(|(key, value)| Entry {
+            key: key.into(),
+            value: Some(value.into()),
+            revision: 0,
+        })
+        .collect();
+        commit(&mut db, changes, false).unwrap();
+        // Existing alpha profiles already have history_v5 but no title table.
+        db.execute_batch("DROP TABLE history_metadata_v5").unwrap();
+        reconcile(&mut db).unwrap();
+        assert!(list(&db).unwrap().is_empty());
+        db.execute(
+            "UPDATE records SET revision=revision+1,value=?1 WHERE key=?2",
+            params![catalog.replace("original", "renamed"), CATALOG],
+        )
+        .unwrap();
+        reconcile(&mut db).unwrap();
+        let entries = list(&db).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name.as_deref(), Some("original"));
+        let id = entries[0].id.parse().unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&archive(&db, id).unwrap()).unwrap();
+        assert_eq!(
+            saved["project"],
+            serde_json::json!({"id":"local","name":"original","tags":"keep"})
+        );
+        assert!(saved.get("current").is_none());
+        db.execute(
+            "UPDATE records SET revision=revision+1,value=NULL WHERE key=?1",
+            [key],
+        )
+        .unwrap();
+        reconcile(&mut db).unwrap();
+        db.execute(
+            "UPDATE history_metadata_v5 SET value='{}' WHERE generation=?1",
+            [id],
+        )
+        .unwrap();
+        let entries = list(&db).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(archive(&db, id).is_err());
+        let item = entries.iter().find(|r| r.project_id == key).unwrap();
+        assert_eq!(item.name.as_deref(), Some("Shop:一"));
+        let saved: serde_json::Value =
+            serde_json::from_str(&archive(&db, item.id.parse().unwrap()).unwrap()).unwrap();
+        assert_eq!(saved["current"]["name"], "Shop:一");
+        let draft: serde_json::Value =
+            serde_json::from_str(saved["current"]["drafts"]["er"].as_str().unwrap()).unwrap();
+        assert_eq!(draft["data"]["model"]["label"], "original");
+        assert!(stored(&db, key).unwrap().is_none());
+        assert_eq!(
+            stored(&db, CATALOG).unwrap().unwrap(),
+            catalog.replace("original", "renamed")
+        );
+    }
 
     #[test]
     fn history_mirror_preserves_delta_after_legacy_rebase_and_purges_atomically() {

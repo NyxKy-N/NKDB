@@ -37,11 +37,13 @@ function replace(kind:string,name:string,record:{savedAt:number,model:unknown}|n
       }
       return false
     }
+    store.written?.({key,previous,next})
     return true
   }catch{return false}
 }
 
 export const store={
+  written:undefined as undefined|((change:{key:string,previous:string|null,next:string|null})=>void),
   key(kind:string,name:string){return PREFIX+kind+':'+name},
   revision(kind:string,name:string){return port().getItem(store.key(kind,name))},
   save(kind:string,name:string,model:unknown,expected?:string|null){return replace(kind,name,{model,savedAt:Date.now()},expected)},

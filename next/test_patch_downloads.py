@@ -6,6 +6,9 @@ from playwright.sync_api import sync_playwright
 
 url = os.getenv('TEST_URL', 'http://localhost:4174/').rstrip('/') + '/'
 version = json.loads(Path(__file__).with_name('package.json').read_text())['version']
+if '-' in version:
+    version=json.loads(Path(__file__).with_name('release-archive.json').read_text(encoding='utf8'))[0]['version']
+    assert version=='4.5.0'
 root = 'https://github.com/NyxKy-N/NKDB/releases/'
 tag = 'v' + version
 asset = root + 'download/' + tag + '/NKDB-' + version + '-'

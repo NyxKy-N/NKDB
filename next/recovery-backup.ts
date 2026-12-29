@@ -19,7 +19,7 @@ type Services = {
   WS: {
     id:string
     rollbackHistory?:{
-      list(unavailable?:(id:string)=>void):Promise<{id:string,projectId:string,at:number}[]>
+      list(unavailable?:(id:string)=>void):Promise<{id:string,projectId:string,at:number,name?:string}[]>
       restore(id:string):Promise<string>
     }
     upgradeBackup?:{
@@ -257,7 +257,7 @@ export function createBackup({WS,DDB}:Services){
           const label=document.createElement('label'),select=document.createElement('select')
           for(const row of entries){
             const date=new Date(row.at).toLocaleString(document.documentElement.lang||undefined)
-            select.add(new Option([names.get(row.projectId),row.projectId,date].filter(Boolean).join(' · '),row.id))
+            select.add(new Option([row.name||names.get(row.projectId),row.projectId,date].filter(Boolean).join(' · '),row.id))
           }
           label.append(t('5.x history before external changes','Cronologia 5.x prima di modifiche esterne','外部修改前的 5.x 历史'),select)
           panel.append(label)

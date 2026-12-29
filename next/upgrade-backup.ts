@@ -1,3 +1,4 @@
+import {namedArchive,protectLibrary,readLibrary} from './library-mirror'
 import {invoke} from '@tauri-apps/api/core'
 import {decodeRows} from './history-decode'
 import {listMirrors,readMirror,type ProtectedHistory} from './history-mirror'
@@ -18,7 +19,12 @@ type Source={
   t:(en:string,it:string,zh:string)=>string,
   publicHistory:(rows:HistoryRow[])=>HistoryRow[],expandHistory:(rows:HistoryRow[])=>HistoryRow[]
 }
-type Copy=Archive&{history:HistoryRow[],name:string}
+type Copy=Archive&{history:HistoryRow[],name:string,metadata?:Pick<Project,'tags'|'description'|'folder'>}
+function copyMetadata(project:Project){
+  return {tags:typeof project.tags==='string'?project.tags:undefined,
+    description:typeof project.description==='string'?project.description:undefined,
+    folder:typeof project.folder==='string'?project.folder:undefined}
+}
 type Restore={
   create:(name:string,archive:Copy,recovery:Map<string,unknown>,verify:(id:string)=>Promise<void>)=>Promise<string|undefined>,
   readProject:(id:string)=>Promise<{data:Record<string,unknown>,database:string,history?:unknown}>
@@ -41,30 +47,37 @@ async function recoverCopy({create,readProject}:Restore,id:string,archive:Copy,h
 
 // Keep the old editor's changes in place. Restoring a saved 5.x timeline
 // always creates a new local project, even in a linked workspace.
-export function rollbackHistory(source:Pick<Source,'db'|'list'|'publicHistory'|'expandHistory'|'t'>&{projectDrafts:(pid:string)=>Record<string,unknown>},native:boolean,restore:Restore){
+export function rollbackHistory(source:Pick<Source,'storage'|'db'|'list'|'publicHistory'|'expandHistory'|'t'>&{projectDrafts:(pid:string)=>Record<string,unknown>},native:boolean,restore:Restore){
   const {t}=source
   const list=async(unavailable?:(id:string)=>void)=>{
     const entries=native?await invoke<ProtectedHistory[]>('workspace_history_backups')
-      :await listMirrors(await source.db(),source.list().map(p=>p.id),source.projectDrafts,unavailable)
+      :await listMirrors(await source.db(),source.list(),source.projectDrafts,unavailable)
+    if(!native){
+      try{entries.push(...await protectLibrary(await source.db(),source.storage,undefined,true))}
+      catch(error){if(!unavailable)throw error;unavailable(t('Model library','Libreria modelli','模型库'))}
+    }
     return entries.sort((a,b)=>b.at-a.at)
   }
   async function unpack(id:string){
     const loadNative=async()=>{
       const saved=JSON.parse(await invoke<string>('workspace_history_backup',{id}))
       const raw=saved.current
-      const current=raw?{name:undefined,data:Object.fromEntries(
+      const current=raw?{name:raw.name||saved.project?.name,data:Object.fromEntries(
         Object.entries(raw.drafts).map(([key,v])=>[key,draftData(String(v),t)])),database:String(raw.database??'')}:undefined
-      return {rows:decodeRows(saved),current}
+      return {rows:decodeRows(saved),current,project:saved.project}
     }
-    const {rows,current}=native?await loadNative():await readMirror(await source.db(),id)
+    const result=native?await loadNative():namedArchive(id)?await readLibrary(await source.db(),id):await readMirror(await source.db(),id)
+    const {rows,current}=result
+    const project='project' in result?result.project:undefined
     const history=source.publicHistory(rows)
     const expanded=source.expandHistory(history.map(entry=>entry.obj?{...entry,obj:{...entry.obj}}:entry))
     const last=current??expanded[0]?.obj
     const database=typeof last?.database==='object'?last.database?.value:last?.database
     if(!last?.data||typeof last.data!=='object'||Array.isArray(last.data)||
       database!=null&&typeof database!=='string')throw Error('Unreadable rollback history')
-    const archive:Copy={format:'deepDB/2',name:last.name||expanded[0]?.obj?.name||'NKDB',data:last.data as Copy['data'],
+    const archive:Copy={format:'deepDB/2',name:current?.name||project?.name||last.name||expanded[0]?.obj?.name||'NKDB',data:last.data as Copy['data'],
       database:database??'',history:expanded}
+    if(project)archive.metadata=copyMetadata(project)
     return {archive,history}
   }
   return {list,archive:async(id:string)=>(await unpack(id)).archive,
@@ -220,13 +233,13 @@ export function browserUpgrade(source:Source){
     const history=source.publicHistory(row.history)
     const expanded=source.expandHistory(history.map(entry=>entry.obj?{...entry,obj:{...entry.obj}}:entry))
     const archive:Copy={format:'deepDB/2',name:row.project.name,data,database:row.database,history:expanded}
-    return {archive,history,recovery:new Map(row.recovery)}
+    return {archive,history,recovery:new Map(row.recovery),metadata:copyMetadata(row.project)}
   }
   function actions({create,readProject}:Restore){
     return {status,exportProject:async(id:string)=>(await unpack(id)).archive,
       restore:async(id:string)=>lockedCatalogue(async()=>{
-        const {archive,history,recovery}=await unpack(id)
-        return recoverCopy({create,readProject},id,archive,history,recovery,t('Before 5.0','Prima di 5.0','升级至 5.0 前'))
+        const {archive,history,recovery,metadata}=await unpack(id)
+        return recoverCopy({create,readProject},id,{...archive,metadata},history,recovery,t('Before 5.0','Prima di 5.0','升级至 5.0 前'))
       })}
   }
   return {prepare,actions}

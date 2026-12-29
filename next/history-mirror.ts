@@ -3,7 +3,7 @@ import {encodeBase64} from './backup-file'
 
 // Use the existing files transaction. An old binary can replace /history but
 // never needs a schema upgrade or a new connection to read the project.
-export type ProtectedHistory={id:string,projectId:string,at:number}
+export type ProtectedHistory={id:string,projectId:string,at:number,name?:string}
 export type Current={name?:string,data?:Record<string,unknown>,database?:string|{value:string}}
 type Mirror=ProtectedHistory&{rows:HistoryRow[],current?:Current}
 const prefix=(pid:string)=>pid+'/rollback5/'
@@ -66,16 +66,16 @@ function frozen(db:IDBDatabase,projectId:string){
     tx.onabort=()=>reject(tx.error)
   })
 }
-export async function protectOnOpen(db:IDBDatabase,projectId:string,drafts:Drafts){
+export async function protectOnOpen(db:IDBDatabase,projectId:string,drafts:Drafts,name?:string){
   const found=await new Promise<boolean>((resolve,reject)=>{
     const tx=db.transaction('files')
     const key=strict(tx.objectStore('files').getKey(head(projectId)))
     tx.oncomplete=()=>resolve(key.result!==undefined)
     tx.onabort=()=>reject(tx.error)
   })
-  if(found)await listProject(db,projectId,drafts)
+  if(found)await listProject(db,projectId,drafts,name)
 }
-export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts){
+export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts,name?:string){
   return new Promise<ProtectedHistory[]>((resolve,reject)=>{
     const tx=db.transaction('files','readwrite')
     const store=tx.objectStore('files')
@@ -87,7 +87,7 @@ export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts)
       try{
         compare(current.result,original=>{
           const database=typeof original.database==='object'?original.database.value:original.database
-          return !equal(original.data,drafts(projectId))||
+          return (name!==undefined&&original.name!==undefined&&name!==original.name)||!equal(original.data,drafts(projectId))||
             (database??'')!==(bytes.result?encodeBase64(new Uint8Array(bytes.result)):'')
         })
         const keys=strict(store.getAllKeys(range(saved(projectId))))
@@ -100,10 +100,10 @@ export async function listProject(db:IDBDatabase,projectId:string,drafts:Drafts)
     tx.onabort=()=>reject(tx.error??Error('Rollback history unavailable'))
   })
 }
-export async function listMirrors(db:IDBDatabase,ids:string[],drafts:Drafts,unavailable?:(id:string)=>void){
+export async function listMirrors(db:IDBDatabase,projects:{id:string,name:string}[],drafts:Drafts,unavailable?:(id:string)=>void){
   const result:ProtectedHistory[]=[]
-  for(const id of ids){
-    try{result.push(...await listProject(db,id,drafts))}
+  for(const {id,name} of projects){
+    try{result.push(...await listProject(db,id,drafts,name))}
     catch(error){
       // An unreadable current draft must not hide this project's previous
       // generations or prevent another project from being restored.
@@ -126,5 +126,28 @@ export function readMirror(db:IDBDatabase,id:string){
       else resolve(entry)
     }
     tx.onabort=()=>reject(tx.error)
+  })
+}
+
+// A catalogue rename does not always create a new history entry. Protect the
+// renamed document even for inactive projects, without updating its timeline.
+export function protectRename(db:IDBDatabase,pid:string,from:string,to:string,drafts:Drafts){
+  return new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction('files','readwrite',{durability:'strict'})
+    const store=tx.objectStore('files')
+    const compare=beforeHistoryChange(store,pid)
+    const bytes=strict(store.get(pid+'/db'))
+    const rows=strict(store.get(pid+'/history'))
+    rows.onsuccess=()=>{
+      try{
+        const data=drafts(pid)
+        const database=bytes.result?encodeBase64(new Uint8Array(bytes.result)):''
+        compare(rows.result,original=>original.name!==undefined&&original.name!==from||
+          !equal(original.data,data)||(typeof original.database==='object'?original.database.value:original.database??'')!==database)
+        mirrorHistory(store,pid,rows.result??[],{name:to,data,database})
+      }catch{tx.abort()}
+    }
+    tx.oncomplete=()=>resolve()
+    tx.onabort=()=>reject(tx.error??Error('Rename backup failed'))
   })
 }

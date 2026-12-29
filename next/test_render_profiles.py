@@ -17,7 +17,7 @@ with sync_playwright() as pw:
         page.on("pageerror",lambda e: errors.append(str(e)))
         page.on("response",lambda r: kernels.append(r.status) if r.url.endswith("/relax.wasm") else None)
         page.goto(os.environ["TEST_URL"]+"#/about")
-        page.wait_for_selector(".info-page")
+        page.wait_for_selector(".release-page")
         page.evaluate("""profile=>{
           localStorage.setItem('nkdb.performance.v1',profile)
           const entities=Array.from({length:2500},(_,i)=>({id:'e'+i,name:'E'+i,x:420*(i%20),y:300*Math.floor(i/20),attributes:[],fks:[]}))

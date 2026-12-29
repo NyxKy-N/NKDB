@@ -12,7 +12,8 @@ import {draftPort,draftData,draftRecord,recoverDisplacedDrafts} from './draft-po
 import {compareDiagram,compareProjectSnapshots} from './compare-diagram'
 import {draftRecovery} from './draft-recovery'
 import {backupFailure,browserUpgrade,rollbackHistory} from './upgrade-backup'
-import {protectOnOpen} from './history-mirror'
+import {protectLibrary} from './library-mirror'
+import {protectRename,protectOnOpen} from './history-mirror'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {nkProjectServices,type Archive,type Disk,type Project} from './project-services'
 type Entity={id:string,name:string,x:number,y:number,participants?:{entityId:string}[],attributes?:Entity[],children?:Entity[]}
@@ -20,7 +21,7 @@ type Model={entities?:Entity[],relationships?:Entity[]}
 type Draft={model?:Model,tables?:unknown}
 type Room={guest:boolean,active:boolean,saveFailed:boolean,updateToken?:()=>()=>boolean,currentER:()=>Model,checkpoint:()=>Promise<void>,saveTogether:(name?:string)=>Promise<{saved:number,total:number}|undefined>}
 declare const DDB:{draft:{key:(k:string)=>string,load:(k:string)=>Draft|null,save:(k:string,v:Draft,initial?:boolean)=>boolean,clear:(k:string)=>boolean},
- store:{save:(k:string,name:string,model:Model)=>boolean},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
+ store:{save:(k:string,name:string,model:Model,expected?:string|null)=>boolean,written:typeof import('./model-store').store.written},room:Room,util:{uid:(s:string)=>string,esc:(s:string)=>string,inField:(e:KeyboardEvent)=>boolean},
  ui:{toast:(s:string,kind?:string)=>void},io:{download:(file:string,data:string,type:string)=>Promise<boolean>}}
 declare const DDB_BOOT:{theme:(prefs:object)=>void}
 declare const __EXAM__:boolean
@@ -104,7 +105,10 @@ async function initializeWorkspace() {
       // Old editors may update just a draft or an attachment without taking
       // a checkpoint. Preserve the last saved copy before enabling writes.
       const local=await db().catch(()=>null)
-      if(local)await protectOnOpen(local,id,projectDrafts)
+      if(local){
+        await protectOnOpen(local,id,projectDrafts,current().name)
+        await protectLibrary(local,localStorage)
+      }
     }
     catch(error){backupFailure(t);throw error}
   }
@@ -115,6 +119,17 @@ async function initializeWorkspace() {
   const checkedDraft = (k:string) => draftData(stored(k),t)
   const data = () => Object.fromEntries(kinds.map((k) => [k, checkedDraft(k)]).filter((x) => x[1]));
 
+  const protection=new Set<Promise<unknown>>()
+  function trackProtection(job:Promise<unknown>){
+    protection.add(job)
+    job.then(()=>protection.delete(job),()=>{
+      protection.delete(job)
+      DDB.ui.toast(t('Could not protect this change. Export a copy before switching versions.',
+        'Protezione non riuscita. Esporta una copia prima di cambiare versione.',
+        '无法保护本次修改，请在切换版本前导出副本。'),'err')
+    })
+  }
+  if(!disk)DDB.store.written=change=>trackProtection(db().then(d=>protectLibrary(d,localStorage,change)))
   let dropping=false
   const staged=new Map<string,{raw:string|null,base:string|null}>()
   let committing:Promise<void>|undefined,leaving=false
@@ -203,7 +218,11 @@ async function initializeWorkspace() {
       try{
         tx.apply()
         // Finish the asynchronous draft fallback before publishing a history row.
-        if(!disk)await flushIdbDrafts()
+        if(!disk){
+          await flushIdbDrafts()
+          if(protection.size)await Promise.all(protection)
+          for(const [pid,{from,to}] of names)if(pid!==id)await protectRename(await db(),pid,from,to,projectDrafts)
+        }
         await snapshot(label?.trim()||t('Manual save','Salvataggio manuale','手动保存'),true,timing,captured)
         if(disk?.needsFlush)await flushDisk()
         tx.verify()
@@ -595,7 +614,7 @@ async function initializeWorkspace() {
   window.addEventListener('beforeunload', e => {
     flush();
     if(dropping)return
-    const unsaved=staged.size||pendingNames.size||[...unconfirmed].some(([k,revision])=>browserCopies.get(k)!==revision)
+    const unsaved=protection.size||staged.size||pendingNames.size||[...unconfirmed].some(([k,revision])=>browserCopies.get(k)!==revision)
     if (!unsaved && !(saving&&disk) && !failed.size && !DDB.room?.saveFailed) return;
     e.preventDefault();
     e.returnValue = true;
@@ -910,10 +929,10 @@ async function initializeWorkspace() {
   prefs();
   header();
   const restorePort:Parameters<typeof rollbackHistory>[2]={readProject,create:(name,archive,recoveryDrafts,verifyRecovery)=>
-    create(name,archive,null,undefined,{workspaceId:'local',recoveryDrafts,verifyRecovery})}
+    create(name,archive,null,undefined,{workspaceId:'local',recoveryDrafts,verifyRecovery,recoveryMetadata:archive.metadata})}
   window.WS = {
     upgradeBackup:upgrade?.actions(restorePort),
-    rollbackHistory:rollbackHistory({db,list,projectDrafts,publicHistory,expandHistory,t},!!disk,restorePort),
+    rollbackHistory:rollbackHistory({db,list,storage:localStorage,projectDrafts,publicHistory,expandHistory,t},!!disk,restorePort),
     beginModel(k:string, model:Model) { initialModels.set(k, content({model})); },
     t,
     id,
@@ -929,6 +948,7 @@ async function initializeWorkspace() {
       if(writing)pendingNames.set(pid,revision)
       else if(autoSaveEnabled()&&!p.temporary){
         meta({name:revision.to,updated:Date.now()},pid)
+        if(!disk)trackProtection(db().then(d=>protectRename(d,pid,revision.from,revision.to,projectDrafts)))
         pendingNames.delete(pid)
         dispatchEvent(new Event('nkdb:changed'))
       }else if(revision.to===revision.from)pendingNames.delete(pid)

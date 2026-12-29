@@ -40,11 +40,12 @@ with sync_playwright() as pw:
     }''')
     grip.press('Escape')
     assert p.locator('.st-left').first.evaluate('e=>document.activeElement===e')
+    assert p.locator('.tool-left').evaluate('e=>e.inert && e.parentElement.classList.contains("lb-collapsed")')
     print('PASS collapsed panel, interrupted sheet movement and focus')
     for route, canvas in [('noer','#noerCanvas'), ('ra','#raCanvas'), ('er','#erCanvas')]:
         p.goto(base+route)
         p.wait_for_selector(canvas)
-        p.wait_for_timeout(500)
+        p.wait_for_function("!document.querySelector('[data-shared-view]') && !window.nkMotion?.count()")
         zoom = p.locator('.zoom-chip').first.bounding_box()
         assert 0 < zoom['y'] and zoom['y']+zoom['height'] <= 391, (route,zoom)
         p.evaluate("window.cancelled=false")

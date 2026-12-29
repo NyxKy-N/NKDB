@@ -20,7 +20,7 @@ def probe(page,port):
         localStorage.setItem('nkdb:welcome:4','seen')
         localStorage.setItem('nkdb:workspace-tour:1','done')
         localStorage.setItem('designerdb:v1:lang','en')
-        localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full'}))
+        localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full',saveEffect:'aurora'}))
         window.RTCPeerConnection=undefined
         window.WebSocket=class extends WebSocket {
           constructor(url,...args){super('ws://127.0.0.1:PORT',...args)}}
@@ -80,6 +80,28 @@ def probe(page,port):
     page.evaluate("nkMotion.configure({mode:'full',speed:.5,disabled:[]})")
     page.locator('.tabbar .tab[data-tab=checks]').click()
     page.wait_for_function("document.getAnimations().some(a=>a.animationName==='nk-tab-slide')")
+    assert page.evaluate('''()=>{
+      const bar=document.querySelector('.tabbar[data-nk-slide]')
+      if(!bar)return false
+      const a=bar.getAnimations({subtree:true}).find(a=>a.animationName==='nk-tab-slide')
+      const layers=bar.getAnimations({subtree:true}).filter(x=>x===a||x.id==='nk-selection-ink')
+      if(layers.length!==3)throw Error('Missing synchronized selection ink')
+      const labels=['insp','checks'].map(key=>bar.querySelector('[data-tab='+key+']'))
+      for(const layer of layers)layer.pause()
+      const x=t=>{
+        for(const layer of layers)layer.currentTime=t*layer.effect.getTiming().duration
+        if(labels.some(label=>getComputedStyle(label).mixBlendMode!=='normal'))throw Error('Inverted label')
+        const s=getComputedStyle(bar,'::before')
+        if(s.opacity!=='1'||s.backgroundColor==='rgba(0, 0, 0, 0)')throw Error('Missing selection')
+        return new DOMMatrixReadOnly(s.transform).e
+      }
+      const colors=()=>labels.map(label=>getComputedStyle(label).color)
+      const left=x(0),initial=colors(),mid=x(.18)
+      x(.85)
+      const end=colors()
+      if(initial[0]===initial[1]||initial[0]!==end[1]||initial[1]!==end[0])throw Error('Ink did not follow selection')
+      return left<mid&&mid<0
+    }''')
     page.locator('.tabbar .tab[data-tab=insp]').click()
     page.wait_for_selector('[data-nk-slide]',state='detached')
     add=page.locator('[data-act=add-entity]').first
@@ -105,6 +127,20 @@ def probe(page,port):
     page.locator('.modal .btn--primary').click()
     page.wait_for_selector('.collab-panel input[readonly]')
     page.wait_for_function("document.documentElement.dataset.roomStatic==='1' && nkMotion.count()===0")
+    samples=page.evaluate("""async()=>{
+      const samples=[]
+      const record=()=>samples.push([nkMotion.count(),document.getAnimations().length])
+      for(const i of [1,2,'details',0]){
+        const el=typeof i==='number'?document.querySelectorAll('.nk-room-pages nav button')[i]:
+          [...document.querySelectorAll('.nk-room-detail summary')].find(x=>x.offsetWidth)
+        el.click()
+        record()
+        await new Promise(requestAnimationFrame)
+        record()
+      }
+      return samples
+    }""")
+    assert samples==[[0,0]]*8,samples
     page.locator('.collab-panel button').last.click()
     add.hover()
     add.click()
