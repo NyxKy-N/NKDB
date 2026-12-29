@@ -1,10 +1,12 @@
 {
   "mainBinaryName": "NKDB",
   "bundle": {
+    "fileAssociations": [],
     "useLocalToolsDir": true,
     "publisher": "NyxKy",
     "windows": {
       "nsis": {
+        "installerHooks": "nsis/associations.nsh",
         "installMode": "currentUser",
         "languages": ["English", "Italian", "SimpChinese"],
         "displayLanguageSelector": true,

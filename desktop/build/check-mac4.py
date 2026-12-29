@@ -9,7 +9,8 @@ import sys
 import tempfile
 import time
 
-assert sys.platform == 'darwin' and os.environ.get('GITHUB_ACTIONS') == 'true'
+if not __debug__ or sys.platform != 'darwin' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+    raise SystemExit('Run only with assertions on a disposable hosted macOS runner')
 root = Path(sys.argv[1])
 support = Path.home() / 'Library/Application Support'
 
@@ -22,7 +23,8 @@ def launch(bundle, edition, identifier):
     helper = contents / 'Resources/reader/Electron.app/Contents/MacOS/Electron'
     old = support / edition
     db = support / identifier / 'workspace.sqlite3'
-    assert not old.exists() and not db.exists()
+    if os.path.lexists(old) or os.path.lexists(db.parent):
+        raise SystemExit('Refusing to use an existing application profile')
     with tempfile.TemporaryDirectory(prefix='nkdb-import-') as tmp:
         args = ['--fixture']
         if edition.endswith('Exam'):

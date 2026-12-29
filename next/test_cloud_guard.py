@@ -30,8 +30,9 @@ with sync_playwright() as pw:
         else:
             raise AssertionError(req.method)
     p.route("https://dav.invalid/**",dav)
+    p.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
     p.goto(base+"#/tools/projects")
-    panel=p.locator(".nk-section").first
+    panel=p.locator(".nk-section").filter(has=p.locator("input[type=url]"))
     panel.locator("summary").click()
     for i,x in enumerate(["QA","https://dav.invalid/files/","","user","FAKE_PASSWORD"]):
         panel.locator("input").nth(i).fill(x)

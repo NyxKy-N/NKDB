@@ -15,6 +15,7 @@ with sync_playwright() as pw:
     assert not p.evaluate('!!window.nkMotion')
     p.wait_for_function('!!navigator.serviceWorker.controller')
     assert p.evaluate("async()=>!!await caches.match(new URL('assets/js/motion.js',location.href))")
+    assert p.evaluate("async()=>!!await caches.match(new URL('assets/js/aurora-gpu.js',location.href))")
     context.set_offline(True)
     for route, selector in [
         ('tools/projects','#sort'), ('tools/er','#erCanvas'), ('tools/translater','#trSrc'),
@@ -28,6 +29,17 @@ with sync_playwright() as pw:
         p.locator(selector).first.wait_for()
         if route:
             assert p.evaluate('!!window.nkMotion'),route
+        if route=='tools/er':
+            p.evaluate("nkMotion.configure({mode:'full',speed:1,disabled:[],saveEffect:'echo'})")
+            p.keyboard.press('Control+s')
+            p.wait_for_function("document.querySelector('.nk-save-aurora')?.dataset.backend==='echo'")
+            p.locator('.nk-save-aurora').wait_for(state='detached')
+            print('PASS offline ripple and local save')
+            p.evaluate("nkMotion.configure({...nkMotion.read(),saveEffect:'aurora'})")
+            p.keyboard.press('Control+s')
+            p.wait_for_function("document.querySelector('.nk-save-aurora')?.dataset.backend==='three'")
+            p.locator('.nk-save-aurora').wait_for(state='detached')
+            print('PASS offline Three shader and local save')
         print('PASS offline',route or 'home')
     p.frame_locator('#nk-landing').locator('#intro.active').wait_for()
     assert not p.evaluate("document.documentElement.hasAttribute('data-nk-motion')")

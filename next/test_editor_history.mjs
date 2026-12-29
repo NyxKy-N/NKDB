@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import ts from 'typescript'
-const src=readFileSync(new URL('./editor-history.ts',import.meta.url),'utf8')
-const js=ts.transpile(src,{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022})
+import {build} from 'esbuild'
+import {fileURLToPath} from 'node:url'
+const result=await build({entryPoints:[fileURLToPath(new URL('./editor-history.ts',import.meta.url))],
+  write:false,bundle:true,platform:'node',format:'esm',target:'es2022'})
+const js=result.outputFiles[0].text
 const {createHistory,share}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'))
 let state={rows:[{name:'a',children:[1]},{name:'b'}]}
 const old=structuredClone(state)

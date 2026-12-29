@@ -1,3 +1,4 @@
+import {createPanelStore,reactElement,type UIElement} from './react-ui'
 import type {Collection} from './noer-schema'
 import {accessDesign,type Access} from './access-design'
 type Model=Collection&{workload?:Access}
@@ -5,82 +6,13 @@ type T=(en:string,it:string,zh:string)=>string
 
 // Edits are staged locally. Keep unrepresented validators, field IDs and
 // references intact, and commit once through noER's existing history path.
-export function paradigmEditor(panel:HTMLElement,mode:string,all:Model[],fresh:Model,uid:(k:string)=>string,t:T,commit:(next:Model,original?:Model)=>void){
-  const host=panel.querySelector<HTMLElement>('[data-paradigm]')!
-  const form=document.createElement('form')
-  form.style.cssText='display:grid;gap:12px;max-height:70vh;overflow:auto;padding:4px'
-  host.append(form)
-  const source=document.createElement('select')
-  source.setAttribute('aria-label',t('Model','Modello','模型'))
-  source.add(new Option(t('New model','Nuovo modello','新建模型'),''))
-  for(const c of all)if(c.workload?.mode===mode)source.add(new Option(c.name,c.id))
-  const fields=document.createElement('section')
-  fields.style.cssText='display:grid;gap:10px'
-  const output=document.createElement('pre')
-  output.className='code'
-  output.style.cssText='max-height:180px;overflow:auto'
-  const save=document.createElement('button')
-  save.className='btn btn--primary'
-  save.textContent=t('Save model','Salva modello','保存模型')
-  form.append(source,fields,output,save)
-  let current:Model|undefined,draft:Model,baseline=''
-  function render(){
-    current=all.find(c=>c.id===source.value)
-    baseline=JSON.stringify(current)||''
-    draft=structuredClone(current||fresh)
-    fields.replaceChildren()
-    const bind=(caption:string,value:string,set:(s:string)=>void,items?:[string,string][])=>{
-      const label=document.createElement('label')
-      label.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:center;gap:8px'
-      const input=items?document.createElement('select'):document.createElement('input')
-      if(input instanceof HTMLSelectElement)for(const [v,title] of items||[])input.add(new Option(title,v))
-      input.value=value
-      input.required=true
-      input.oninput=()=>{set(input.value.trim());preview()}
-      label.append(caption,input);fields.append(label)
-    }
-    bind(t('Name','Nome','名称'),draft.name,v=>draft.name=v)
-    const w=draft.workload!
-    const names=(exclude?:string)=>draft.fields.filter(f=>f.id!==exclude).map(f=>[f.id!,f.name] as [string,string])
-    if(current){
-      bind(mode==='Graph'?'Vertex':mode==='KV'?'Key':'Partition',w.key,v=>w.key=v,names())
-      if(mode!=='Graph')bind(mode==='KV'?'Value':'Clustering',w.secondary||'',v=>w.secondary=v,[['','—'],...names()])
-    }
-    for(const f of draft.fields){
-      const label=f.id===w.key?(mode==='Graph'?'Vertex':mode==='KV'?'Key':'Partition'):f.id===w.secondary?(mode==='KV'?'Value':'Clustering'):f.ref?'Edge':'Field'
-      if(!current)bind(label,f.name,v=>f.name=v)
-      else if(f.ref)bind(f.name,f.ref,v=>f.ref=v,all.map(c=>[c.id,c.name]))
-      if(!current&&!f.ref)bind(f.name+' · type',f.type,v=>f.type=v,['string','integer','number','date','boolean'].map(x=>[x,x]))
-    }
-    if(mode==='Graph'){
-      const dest=document.createElement('select')
-      dest.setAttribute('aria-label',t('Target','Destinazione','目标'))
-      for(const c of current?all:[draft,...all])dest.add(new Option(c.name,c.id))
-      const add=document.createElement('button')
-      add.type='button';add.textContent=t('+ Edge','+ Arco','+ 边')
-      add.onclick=()=>{
-        const f={id:uid('fld'),name:'edge'+draft.fields.length,type:'array',itemType:'ref',ref:dest.value}
-        draft.fields.push(f)
-        bind('Edge',f.name,v=>f.name=v)
-        preview()
-      }
-      fields.append(dest,add)
-    }
-    if(mode!=='KV'){
-      const add=document.createElement('button')
-      add.type='button';add.textContent=t('+ Field','+ Campo','+ 字段')
-      add.onclick=()=>{
-        const f={id:uid('fld'),name:'field'+draft.fields.length,type:'string'}
-        draft.fields.push(f)
-        bind('Field',f.name,v=>f.name=v)
-        bind('Type',f.type,v=>f.type=v,['string','integer','number','boolean','date'].map(x=>[x,x]))
-        preview()
-      }
-      fields.append(add)
-    }
-    for(const k of ['reads','writes'] as const)bind(k+'/s',String(w[k]),v=>w[k]=Number(v))
-    preview()
-  }
+export function paradigmEditor(mode:string,all:Model[],fresh:Model,uid:(k:string)=>string,t:T,commit:(next:Model,original?:Model)=>void){
+  const store=createPanelStore()
+  const version=store.field(0)
+  const output=store.field(''),valid=store.field(false)
+  const types=['string','integer','number','date','boolean'].map(x=>[x,x] as [string,string])
+  let current:Model|undefined,draft=structuredClone(fresh),baseline='',destination=draft.id
+  const created=new Set<string>()
   function preview(){
     try{
       const names=draft.fields.map(f=>f.name)
@@ -89,20 +21,80 @@ export function paradigmEditor(panel:HTMLElement,mode:string,all:Model[],fresh:M
       const w=draft.workload!
       if([w.reads,w.writes].some(v=>!Number.isSafeInteger(v)||v<0||v>1e9))throw Error('0–1,000,000,000')
       const design=accessDesign([draft,...all.filter(c=>c!==current)],draft,w)
-      output.textContent=JSON.stringify(design,null,2)
-      save.disabled=false
-    }catch(e){save.disabled=true;output.textContent=String(e)}
+      output.value=JSON.stringify(design,null,2)
+      valid.value=true
+    }catch(error){valid.value=false;output.value=String(error)}
   }
-  source.onchange=render
-  form.onsubmit=e=>{
+  function select(id:string){
+    current=all.find(c=>c.id===id&&c.workload?.mode===mode)
+    baseline=JSON.stringify(current)||''
+    draft=structuredClone(current||fresh)
+    destination=current?all[0]!.id:draft.id
+    created.clear()
+    version.value++
+    preview()
+  }
+  function submit(e:{preventDefault():void}){
     e.preventDefault()
     preview()
-    if(save.disabled)return
+    if(!valid.value)return
     if(current&&(!all.includes(current)||JSON.stringify(current)!==baseline)){
-      output.textContent=t('Model changed. Reopen.','Modello modificato. Riapri.','模型已更改，请重新打开')
+      output.value=t('Model changed. Reopen.','Modello modificato. Riapri.','模型已更改，请重新打开')
       return
     }
     commit(draft,current)
   }
-  render()
+  function add(edge:boolean){
+    const id=uid('fld')
+    created.add(id)
+    draft.fields.push(edge?{id,name:'edge'+draft.fields.length,type:'array',itemType:'ref',ref:destination}
+      :{id,name:'field'+draft.fields.length,type:'string'})
+    version.value++
+    preview()
+  }
+  const options=(items:[string,string][])=>items.map(([value,name])=>reactElement('option',{key:value,value},name))
+  const Panel=store.view(()=>{
+    void version.value
+    const fields:UIElement[]=[]
+    const bind=(caption:string,value:string,set:(s:string)=>void,items?:[string,string][])=>{
+      const onChange=(e:{currentTarget:HTMLInputElement|HTMLSelectElement})=>{
+        set(e.currentTarget.value.trim())
+        preview()
+      }
+      fields.push(reactElement('label',{key:fields.length,style:{display:'grid',gridTemplateColumns:'minmax(0,1fr) minmax(0,2fr)',alignItems:'center',gap:8}},caption,
+        items?reactElement('select',{defaultValue:value,required:true,onChange},options(items))
+          :reactElement('input',{defaultValue:value,required:true,onChange})))
+    }
+    bind(t('Name','Nome','名称'),draft.name,v=>draft.name=v)
+    const w=draft.workload!
+    const names=draft.fields.map(f=>[f.id!,f.name] as [string,string])
+    if(current){
+      bind(mode==='Graph'?'Vertex':mode==='KV'?'Key':'Partition',w.key,v=>w.key=v,names)
+      if(mode!=='Graph')bind(mode==='KV'?'Value':'Clustering',w.secondary||'',v=>w.secondary=v,[['','—'],...names])
+    }
+    for(const f of draft.fields){
+      const label=f.id===w.key?(mode==='Graph'?'Vertex':mode==='KV'?'Key':'Partition'):f.id===w.secondary?(mode==='KV'?'Value':'Clustering'):f.ref?'Edge':'Field'
+      if(!current||created.has(f.id!))bind(label,f.name,v=>f.name=v)
+      else if(f.ref)bind(f.name,f.ref,v=>f.ref=v,all.map(c=>[c.id,c.name]))
+      if((!current||created.has(f.id!))&&!f.ref)bind(f.name+' · type',f.type,v=>f.type=v,types)
+    }
+    const modelFields=fields.splice(0)
+    for(const k of ['reads','writes'] as const)bind(k+'/s',String(w[k]),v=>w[k]=Number(v))
+    return reactElement('form',{onSubmit:submit,style:{display:'grid',gap:12,maxHeight:'70vh',overflow:'auto',padding:4}},
+      reactElement('select',{'aria-label':t('Model','Modello','模型'),value:current?.id||'',
+        onChange:(e:{currentTarget:HTMLSelectElement})=>select(e.currentTarget.value)},
+        reactElement('option',{value:''},t('New model','Nuovo modello','新建模型')),
+        options(all.filter(c=>c.workload?.mode===mode).map(c=>[c.id,c.name]))),
+      reactElement('section',{key:current?.id||'',style:{display:'grid',gap:10}},
+        modelFields,
+        mode==='Graph'&&reactElement('select',{'aria-label':t('Target','Destinazione','目标'),defaultValue:destination,
+          onChange:(e:{currentTarget:HTMLSelectElement})=>{destination=e.currentTarget.value}},
+          options((current?all:[draft,...all]).map(c=>[c.id,c.name]))),
+        mode==='Graph'&&reactElement('button',{type:'button',onClick:()=>add(true)},t('+ Edge','+ Arco','+ 边')),
+        mode!=='KV'&&reactElement('button',{type:'button',onClick:()=>add(false)},t('+ Field','+ Campo','+ 字段')),fields),
+      reactElement('pre',{className:'code',role:'status',style:{maxHeight:180,overflow:'auto'}},output.value),
+      reactElement('button',{type:'submit',className:'btn btn--primary',disabled:!valid.value},t('Save model','Salva modello','保存模型')))
+  })
+  preview()
+  return reactElement('div',{'data-paradigm':''},reactElement(Panel,null))
 }

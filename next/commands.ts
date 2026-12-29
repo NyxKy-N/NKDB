@@ -1,6 +1,7 @@
+import {guardEdit} from './edit-approval'
 import {extraction,flattenComposite,reifyRelationship} from './er-extraction'
 import {derivationError} from './er-derivation'
-import {bounds} from './er-range'
+import {bounds,setFieldRange,type FieldRangeChoice} from './er-range'
 import {inspectKeys,keyMessage} from './er-identifiers'
 import {removeItem,confirmRemoval} from './removal'
 declare const WS:{t:import('./projects').Translate}
@@ -31,7 +32,7 @@ type Er=Base&Services<'newModel'|'saveModel'|'openModal'|'exportJson'|'exportSvg
   showCardMenu:(rel:string,pid:string,rect:DOMRect)=>void,hideEdgeMenu:(animate?:boolean)=>void
   hideNodeMenu:(animate?:boolean)=>void,findAttrModel:(id:string)=>Field|undefined
   zoomAt:(factor:number)=>void,root:HTMLElement,nodesEl:HTMLElement
-  findAttrById:(target:Entity,id:string)=>Item|null,keyAttrList:(target:Entity)=>Item[]
+  findAttrById:(target:Owner,id:string)=>Field|null,keyAttrList:(target:Entity)=>Item[]
   fkIsIdentifying:(target:Entity,fk:FK)=>boolean,uid:(prefix:string)=>string
   inlineRename:(span:HTMLElement,old:string,apply:(v:string)=>void)=>void
   analyzeIsaStrategy?:(m:ERModel,isa:Isa,strategy:IsaStrategy,t:import('./projects').Translate)=>IsaStrategyAnalysis
@@ -55,10 +56,20 @@ type Algebra=Cards&Services<'applyView'|'pushNow'|'scrollSelectedIntoView'|'addO
   issues:{target?:string}[]
 }
 
+function editFieldRange(services:Er,d:Record<string,string>,choice:FieldRangeChoice){
+  if(d.owner!=='entity'&&d.owner!=='rel')return
+  const owner=d.owner==='entity'?services.getEntity(d.ownerId):services.getRel(d.ownerId)
+  const field=owner&&services.findAttrById(owner,d.attrId)
+  if(!field)return
+  // The key checkbox can still have a pending history entry when a preset is picked.
+  services.pushNow()
+  if(setFieldRange(field,d.owner,choice))return field
+}
+
 function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
   if(!approved&&['del-candidate','del-constraint','del-fk','unlink-isa','del-part','del-isa-child','del-isa'].includes(act)){
-    const model=services.state.model
-    void removeItem(btn,()=>{if(model===services.state.model)er(act,btn,services,true)})
+    const check=guardEdit('delete',()=>services.state.model,services.ui,services.root)
+    void removeItem(btn,()=>{check(()=>er(act,btn,services,true))})
     return
   }
   const {ui, state, live, history, DDB, io, root, nodesEl, resetLayout, addAttribute, addAttributeFromSelection, addChild, addEntity, addParticipant, addRelationship, autoLayout, cancelLink, centerNode, commitChange, delAttribute, delChild, delIsaChild, delNode, delParticipant, drawEdges, exportJson, exportPng, exportSvg, findAttrById, findAttrModel, fitView, fkIsIdentifying, getEntity, getIsa, getNode, getRel, hideEdgeMenu, hideNodeMenu, importJson, inlineRename, keyAttrList, newModel, openModal, pruneEmptyIsas, pushNow, redo, refresh, removeIsa, renderInspector, saveModel, select, sendToTranslater, showCardMenu, startLink, uid, undo, zoomAt}=services
@@ -353,16 +364,13 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
         break
       }
       if(d.attrId){
-        const field=findAttrModel(d.attrId)
-        if(!field)break
-        const multi=range.max==='N'||Number(range.max)>1
-        Object.assign(field,range,{multi,nocard:false})
-        if(multi||(d.owner==='rel'&&range.min===0))field.key=false
+        if(!editFieldRange(services,d,range))break
       }else{
         const part=getRel(d.relId)?.participants.find(p=>p.id===d.pid)
         if(!part)break
         Object.assign(part,range)
       }
+      panel.dispatchEvent(new Event('reset'))
       commitChange();refresh()
       break
     }
@@ -403,15 +411,9 @@ function er(act:string,btn:HTMLElement,services:Er,approved=false):void{
       break;
     }
     case 'attr-card': {
-      const a = findAttrModel(d.attrId);
-      if (!a) break;
       const v = btn instanceof HTMLSelectElement||btn instanceof HTMLInputElement?btn.value:'';
-      if(v==='range')break
-      delete a.max
-      if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
-      else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; if (d.owner === 'rel') a.key = false; }
-      else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; a.key = false; }
-      else { a.nocard = false; a.multi = true; a.min = 0; a.key = false; }
+      const a=editFieldRange(services,d,v)
+      if(!a)break
       commitChange(); refresh();
       ui.toast(a.nocard ? WS.t('Set to required (1,1)','Impostato obbligatorio (1,1)','已设为普通必填 (1,1)') : (a.multi ? WS.t('Set to multivalued (' + a.min + ',N)','Impostato multivalore (' + a.min + ',N)','已设为多值属性 (' + a.min + ',N)') : WS.t('Set to optional (0,1)','Impostato facoltativo (0,1)','已设为可选单值 (0,1)')));
       break;
@@ -556,9 +558,9 @@ function noer(act:string,el:HTMLElement,services:Doc){
           ui.toast('已载入示例模型', 'ok');
         };
         if (!state.model.collections.length) { load(); break; }
+        const check=guardEdit('sample',()=>state.model,ui,canvasEl)
         ui.confirm({ title: '载入示例模型', message: '将载入「电商文档模型」示例，当前内容会被替换。', okLabel: '载入' }).then(function (ok) {
-          if (!ok) return;
-          load();
+          if(ok)check(load)
         });
         break;
       }
@@ -577,8 +579,9 @@ function noer(act:string,el:HTMLElement,services:Doc){
   }
   switch(act){
     case 'new':
+      const verifyReset=guardEdit('reset',()=>state.model,ui,canvasEl)
       ui.confirm({ title: '新建文档模型', message: '当前模型未保存的修改会丢失，确定新建？', okLabel: '新建' }).then(function (ok) {
-        if (!ok) return;
+        if(!ok||!verifyReset())return
         state.model = emptyModel();
         state.sel = null;
         history.reset();
@@ -596,9 +599,9 @@ function noer(act:string,el:HTMLElement,services:Doc){
     case 'add-child': addChild((el.dataset.col||''), (el.dataset.fid||'')); break;
     case 'del-field':
     case 'del-child': {
-      const model=state.model
+      const check=guardEdit('delete',()=>state.model,ui,canvasEl)
       return removeItem(el,()=>{
-        if(state.model===model)deleteField(el.dataset.col||'',el.dataset.fid||'',act==='del-child'?el.dataset.chid||'':'')
+        if(check())deleteField(el.dataset.col||'',el.dataset.fid||'',act==='del-child'?el.dataset.chid||'':'')
       })
     }
     case 'del-col': deleteCollection((el.dataset.id||'')); break;
@@ -637,8 +640,9 @@ function ra(act:string,el:HTMLElement,services:Algebra){
   }
   switch(act){
     case 'new': {
+      const verifyReset=guardEdit('reset',()=>state.model,ui,canvasEl)
       ui.confirm({ title: '新建表达式', message: '当前表达式将被清空（未保存的内容会丢失），继续？', okLabel: '新建', danger: true }).then(function (ok) {
-        if (!ok) return;
+        if(!ok||!verifyReset())return
         state.model = emptyModel(); state.sel = null; history.reset(); refresh();
         state.view = { x: 60, y: 30, s: 1 }; applyView();
       });
@@ -657,8 +661,8 @@ function ra(act:string,el:HTMLElement,services:Algebra){
       return;
     case 'add-op': return addOp((el.dataset.kind||''));
     case 'delete-node': {
-      const root=state.model.root
-      return removeItem(el,()=>{if(state.model.root===root)deleteNode(el.dataset.id||'')})
+      const check=guardEdit('delete',()=>state.model.root,ui,canvasEl)
+      return removeItem(el,()=>{if(check())deleteNode(el.dataset.id||'')})
     }
     case 'locate': {
       state.sel = (el.dataset.id||'');
@@ -700,7 +704,6 @@ function translater(target:Element,c:Translator){
       if(mode==='sql'&&!c.isSqlUnlocked())return
       if(mode!==state.outMode){
         state.outMode=mode;c.renderOut(true)
-        if(mode==='sql'&&state.tables.length)tab.dispatchEvent(new Event('nk:download',{bubbles:true}))
       }
       return
     }
@@ -730,10 +733,11 @@ function translater(target:Element,c:Translator){
   switch(act){
     case 'new':
       if(c.active){
+        const check=guardEdit('reset',()=>state.tables,ui,c.tablesEl)
         ui.confirm({title:t('Clear shared tables?','Eliminare le tabelle condivise?','清空共享表结构？'),
           message:t('This clears tables for everyone in the room.','Questo svuota le tabelle per tutti nella stanza.','将清空房间内所有成员的表结构。'),
           okLabel:t('Clear','Svuota','清空'),danger:true}).then(ok=>{
-          if(ok){state.tables=[];c.clear();c.renderTables();c.renderOut();ui.toast('New empty schema','ok')}
+          if(ok&&check()){state.tables=[];c.clear();c.renderTables();c.renderOut();ui.toast('New empty schema','ok')}
         })
         return
       }
@@ -765,9 +769,7 @@ function translater(target:Element,c:Translator){
   }
 }
 const nkCommands={er,noer,ra,translater}
-export type { nkCommands }
-Object.assign(window,{nkCommands})
-export {}
+export {nkCommands,chipAction}
 type Chip={id:string,name:string,pk:boolean,fk:boolean,_fkGroup:string,_fk?:{group?:string,tableId?:string,columnId?:string,table?:string,column?:string},_ord?:number}
 type ChipTable={
   id:string,name?:string,attrs:Chip[],
@@ -793,16 +795,18 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   }else if(act==='fk-group'){
     if(field._fkGroup)field._fkGroup=''
     else{
+      const check=guardEdit('edit-group',()=>c.tableById(t.id),c.ui)
       const group=await c.ui.prompt({title:'Composite FK group',label:'Group name (same label groups FK attributes together)',value:'FK1'})
       field=current()
-      if(!field?.fk||!group?.trim())return
+      if(!group?.trim()||!check()||!field?.fk)return
       field._fkGroup=group.trim()
     }
     if(field._fk)field._fk.group=field._fkGroup
   }else if(act==='del'){
+    const check=guardEdit('delete',()=>c.state.tables??c.tableById(t.id),c.ui)
     const prompt=confirmRemoval(WS.t,WS.t('Delete attribute','Elimina attributo','删除属性')+' “'+field.name+'”?')
     c.hideMenu()
-    if(!await prompt||current()!==field)return
+    if(!await prompt||!check()||current()!==field)return
     const owner=c.tableById(t.id)!
     const removedName=field.name
     owner.attrs=owner.attrs.filter(x=>x.id!==a.id)
@@ -845,4 +849,3 @@ async function chipAction(act:string,entry:{a:Chip,t:ChipTable}|null,c:{
   if(!owner)return
   c.orderAttrs(owner);c.state.checked=false;c.renderTables();c.renderOut();c.clear()
 }
-Object.assign(window,{nkChipAction:chipAction})

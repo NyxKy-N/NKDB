@@ -92,7 +92,7 @@ html:not([data-nk-hover]) .nk-action-mark,html:not([data-nk-details]) .nk-action
 html[data-nk-motion] #cloud-state[data-status=paused],html[data-nk-motion] #cloud-state[data-status=retry]{color:var(--warning,var(--ink));border-color:currentColor}
 html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;border:1.5px solid currentColor;border-inline-end-color:transparent;border-radius:50%}
 @media (prefers-reduced-motion:no-preference){
-  html[data-nk-details] #cloud-state[aria-busy=true]::before{animation:nk-cloud-activity 950ms linear infinite}
+  html[data-nk-details] #cloud-state[aria-busy=true]::before{animation:nk-cloud-activity calc(950ms * var(--nk-rate)) linear infinite}
 }
 @keyframes nk-cloud-activity{to{transform:rotate(360deg)}}
 :is(.nk-perf,.nk-perf-exit){position:fixed;z-index:10001;right:16px;bottom:max(28px,env(safe-area-inset-bottom));width:min(310px,calc(100vw - 32px));max-height:70dvh;overflow:auto;overscroll-behavior:contain;contain:layout paint;border:1px solid var(--border-strong);border-radius:var(--nk-card);box-sizing:border-box;background:var(--panel);color:var(--ink);box-shadow:0 6px 24px #15132419;padding:var(--nk-group-gap);font:500 var(--nk-ui-small)/1.5 var(--sans,system-ui)}
@@ -176,8 +176,8 @@ html[data-nk-motion] #cloud-state[aria-busy=true]::before{content:'';display:inl
       transition:translate var(--nk-normal) var(--nk-ease),color var(--nk-quick),border-color var(--nk-quick);
     }
   }
-  .nk-dock.tool-body {--drawer-w:min(78vw,340px)}
-  .nk-dock.tool-body > :is(.tool-left,.tool-right) {width:var(--drawer-w);box-sizing:border-box;overflow-x:hidden}
+  .nk-dock .side-toggles {--drawer-w:min(78vw,340px)}
+  .nk-dock.tool-body > :is(.tool-left,.tool-right) {width:min(78vw,340px);box-sizing:border-box;overflow-x:hidden}
   .nk-dock .side-toggles .st-left[aria-expanded=true] {translate:calc(var(--drawer-w) - 10px) 0}
   .nk-dock .side-toggles .st-right[aria-expanded=true] {translate:calc(10px - var(--drawer-w)) 0}
 }
@@ -281,3 +281,10 @@ dialog.ws-dialog.tr-import-dialog{width:min(720px,calc(100vw - 24px));overflow:a
   }
   html body:not([data-route=home]) .tr-tool .tr-out-actions .tr-out-toggle{min-width:var(--nk-control,44px)}
 }
+
+
+/* Closed ER outlines keep their native controls and scroll state, without
+   laying out every row as an invisible drawer crosses the desktop breakpoint. */
+/* Only skip the list. Firefox suspends the surrounding accordion's grid
+   transition indefinitely if its parent is skipped across a media change. */
+#nk-panel-er-left[inert][data-nk-parked] #erOutline {content-visibility:hidden;contain-intrinsic-block-size:auto 0px}

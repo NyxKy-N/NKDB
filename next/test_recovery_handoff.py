@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 
 def bundle(name):
     return subprocess.check_output(['node', '-e',
-        "require('esbuild').build({entryPoints:[process.argv[1]],bundle:true,format:'iife',globalName:'Api',"
+        "require('esbuild').build({entryPoints:[process.argv[1]],bundle:true,define:{__EXAM__:'false'},format:'iife',globalName:'Api',"
         "write:false}).then(r=>process.stdout.write(r.outputFiles[0].text))",name], cwd=Path(__file__).parent).decode()
 
 

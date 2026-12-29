@@ -1,7 +1,7 @@
-import {primaryFields} from './tr-reference'
+import {primaryFields} from './reference-model'
 import type {Table,Field as TableField} from './tables'
 import type {Collection,Field as NoerField} from './noer-schema'
-import {targetOf,resolveTableFk} from './tr-reference'
+import {targetOf,resolveTableFk} from './reference-model'
 
 export type CodegenTarget=
   |'prisma'

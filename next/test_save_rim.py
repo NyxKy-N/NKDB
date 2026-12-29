@@ -17,7 +17,7 @@ with sync_playwright() as pw:
         p.add_init_script("""
           localStorage.setItem('nkdb:welcome:4','seen')
           localStorage.setItem('nkdb:workspace-tour:1','done')
-          localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full'}))
+          localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full',saveEffect:'aurora'}))
         """)
         p.goto(base+'/#/tools/projects')
         p.wait_for_selector('#nk-save',state='attached')
@@ -28,13 +28,19 @@ with sync_playwright() as pw:
         assert rim.evaluate("""el=>{
           window.rim=el
           window.effects=el.getAnimations({subtree:true})
+          // Sample the whole save at one instant. The root transform moves
+          // the viewport edge independently of the canvas opacity animation.
+          window.rebound=document.documentElement.getAnimations().find(a=>a.id==='nk-save-rebound')
+          rebound?.pause()
           for(const a of effects)a.playbackRate=0
           return effects.length===1 && effects[0].effect.getTiming().duration===1200
             && el instanceof HTMLCanvasElement && el.width*el.height<=2710000
         }""")
         def seek(t):
             return p.evaluate("""async t=>{
-              effects[0].currentTime=effects[0].effect.getTiming().delay+t*1200
+              const time=effects[0].effect.getTiming().delay+t*1200
+              effects[0].currentTime=time
+              if(rebound)rebound.currentTime=Math.min(time,rebound.effect.getTiming().duration)
               await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
               const c=rim.getContext('2d'), w=rim.width, h=rim.height
               const read=(x,y)=>c.getImageData(x,y,1,1).data[3]
@@ -55,6 +61,7 @@ with sync_playwright() as pw:
         # output. Compare the same paused scene with only the rim hidden.
         def edge():
             return Image.open(BytesIO(p.screenshot(clip=dict(x=0,y=h//2-24,width=12,height=48)))).convert('RGB')
+        assert p.evaluate("Number.parseFloat(getComputedStyle(document.documentElement).scale || '1')===1 || getComputedStyle(document.documentElement).scale==='none'")
         shown=edge()
         rim.evaluate("el=>el.style.visibility='hidden'")
         hidden=edge()

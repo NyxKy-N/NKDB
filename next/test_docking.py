@@ -23,6 +23,22 @@ with sync_playwright() as pw:
     handle.click()
     page.wait_for_selector('.nk-floating')
     assert canvas.bounding_box()['width']>before+170
+    # Insets are relative to the grid content box. Reapplying offsets used
+    # to accumulate the grid's 10px/8px padding each time the pointer lifted.
+    start=handle.bounding_box()
+    x,y=start['x']+16,start['y']+10
+    page.mouse.move(x,y)
+    page.mouse.down()
+    positions=[]
+    for dy in (30,280,30):
+        page.mouse.move(x+92,y+dy)
+        page.evaluate("()=>new Promise(r=>requestAnimationFrame(r))")
+        positions.append(left.bounding_box())
+    page.mouse.up()
+    end=left.bounding_box()
+    assert abs(end['x']-positions[-1]['x'])<=1 and abs(end['y']-positions[-1]['y'])<=1
+    assert abs(positions[0]['y']-positions[2]['y'])<=1
+    assert all(abs(r['height']-end['height'])<=1 for r in positions)
     handle.press('ArrowRight')
     x=left.bounding_box()['x']
     page.reload()

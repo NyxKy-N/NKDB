@@ -4,6 +4,7 @@ const legacy='designerdb:v1:motion'
 export function preferences(value:unknown):Preferences{
   const p=value as Partial<Preferences>|null
   return {mode:p?.mode&&modes.includes(p.mode)?p.mode:'auto',speed:p?.speed&&speeds.includes(p.speed)?p.speed:1,
+    ...(p?.saveEffect==='aurora'||p?.saveEffect==='echo'?{saveEffect:p.saveEffect}:{}),
     disabled:categories.filter(k=>Array.isArray(p?.disabled)&&p.disabled.includes(k))}
 }
 export function readPreferences(){
@@ -30,27 +31,28 @@ export function policy(cancel:()=>void){
     if(!mounted)return
     const auto=economical(profile)||weight>=2500?'reduced':pressure||weight>=500||profile==='balanced'||small.matches||weak&&profile!=='fast'?'balanced':'full'
     const mode=root.dataset.roomStatic==='1'||config.mode==='off'?'off':reduce.matches?'reduced':config.mode==='auto'?auto:config.mode
-    root.toggleAttribute('data-room-feedback',root.dataset.roomStatic==='1'&&!reduce.matches&&!forced.matches&&
-      !['off','reduced'].includes(config.mode)&&!config.disabled.includes('dialog')&&!economical(profile)&&weight<2500)
     if(mode!==effective)cancel()
     effective=mode
     // Scene counts change during editing. Avoid invalidating the entire tree
     // when the effective motion budget is unchanged.
     if(root.dataset.motion!==mode)root.dataset.motion=mode
     if(root.dataset.nkMotion!==mode)root.dataset.nkMotion=mode
-    if(lastRate!==config.speed){
-      lastRate=config.speed
-      root.style.setProperty('--nk-rate',String(1/config.speed))
+    const rate=(mode==='balanced'?.8:1)/config.speed
+    if(lastRate!==rate){
+      lastRate=rate
+      root.style.setProperty('--nk-rate',String(rate))
     }
     root.toggleAttribute('data-nk-economy',weak||pressure||weight>=2500||economical(profile))
     root.toggleAttribute('data-nk-fold',enabled('page'))
+    root.toggleAttribute('data-nk-menu-motion',!root.hasAttribute('data-nk-economy')&&
+      (mode==='full'||mode==='balanced')&&!config.disabled.includes('dialog')&&!config.disabled.includes('shared'))
     root.toggleAttribute('data-nk-hover',mode!=='off'&&mode!=='reduced'&&!config.disabled.includes('hover'))
-    root.toggleAttribute('data-nk-details',mode==='full'&&weight<1000&&!config.disabled.includes('decoration'))
+    root.toggleAttribute('data-nk-details',mode==='full'&&(weight<1000||config.mode==='full')&&!config.disabled.includes('decoration'))
   }
   function enabled(feature:Category){
     if(root.dataset.roomStatic==='1'||forced.matches||!mounted||document.hidden||effective==='off'||config.disabled.includes(feature))return false
     if(effective==='reduced')return ['toast','dialog','collaboration'].includes(feature)
-    if((effective==='balanced'||weight>=1000)&&feature==='decoration')return false
+    if((effective==='balanced'||(weight>=1000&&config.mode!=='full'))&&feature==='decoration')return false
     if(weight>=2500&&['layout','nodes','edges','camera'].includes(feature))return false
     if(config.mode==='auto'&&weight>=1000&&['layout','edges'].includes(feature))return false
     return true
@@ -86,6 +88,7 @@ export function policy(cancel:()=>void){
       stopProbe()
       cancel()
       apply()
+      window.dispatchEvent(new Event('nk:motion'))
     }
     if(e.key==='nkdb.performance.v1'||e.key===null)refresh()
   }
@@ -119,7 +122,7 @@ export function policy(cancel:()=>void){
     window.removeEventListener('nk:performance',refresh)
     reduce.removeEventListener('change',apply)
     small.removeEventListener('change',apply)
-    root.removeAttribute('data-room-feedback')
+    root.removeAttribute('data-nk-menu-motion')
     delete root.dataset.nkMotion
     if(old===undefined)delete root.dataset.motion
     else root.dataset.motion=old
@@ -143,7 +146,12 @@ export function policy(cancel:()=>void){
       }
     },
     slow(){if(mounted&&root.dataset.roomStatic!=='1'&&config.mode==='auto'){if(!pressure){pressure=true;apply()}probeLater()}},
-    reset(){stopProbe();weight=0;pressure=false;apply()},
+    reset(keepScene=false){
+      stopProbe()
+      if(!keepScene)weight=0
+      pressure=false
+      apply()
+    },
     configure(pref:Preferences){
       cancel()
       stopProbe()

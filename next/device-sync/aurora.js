@@ -1,6 +1,9 @@
+import {acquireGPU,ownSweep,watchDensity} from './aurora-pool.js'
 // Sample one continuous outline once per viewport. The corner parameter is a
 // superellipse, with zero limiting curvature where it meets a straight edge.
-function outline(w,h,r,step){
+let lastContour
+function outline(w,h,r,step,cache){
+  if(lastContour&&lastContour.w===w&&lastContour.h===h&&lastContour.r===r&&lastContour.step===step)return lastContour
   const points=[]
   let length=0
   function add(x,y,dx,dy){
@@ -30,8 +33,16 @@ function outline(w,h,r,step){
     const p=points[i]
     points.push({...p,x:w-p.x,dx:-p.dx})
   }
-  for(const p of points)p.s/=length
-  return points
+  for(const p of points){
+    p.s/=length
+    p.insetX=1-2*p.x/w
+    p.insetY=1-2*p.y/h
+  }
+  // One bounded, geometry-only cache. No canvas, project, pointer or theme.
+  const result={w,h,r,step,points,halfArc:length}
+  // The small compositor primer must not evict the real viewport contour.
+  if(cache)lastContour=result
+  return result
 }
 const smooth=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)}
 const bell=x=>Math.exp(-x*x)
@@ -49,36 +60,102 @@ function bend(u){
 
 // Only the narrow crest samples the live backdrop. The map contains analytic
 // normals, never editor pixels; neutral margins prevent seams at either end.
-let cachedNormals
+// Encode only the analytic map. Even putImageData on an unattached
+// HTML canvas can wait for the GPU process to allocate its first backing.
+// RGB8, one uncompressed DEFLATE block, no profile or alpha conversion.
+// This module also runs directly in the offline Android WebView.
+let crcTable
+function normalsURL(rgb,width,height){
+  const n=rgb.length
+  if(n>65535)throw new RangeError('normal map block')
+  crcTable??=Uint32Array.from({length:256},(_,c)=>{
+    for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0)
+    return c
+  })
+  const bytes=new Uint8Array(68+n)
+  const view=new DataView(bytes.buffer)
+  bytes.set([137,80,78,71,13,10,26,10])
+  let at=8
+  function chunk(type,data){
+    view.setUint32(at,data.length)
+    at+=4
+    view.setUint32(at,type)
+    bytes.set(data,at+4)
+    let crc=0xffffffff
+    const end=at+4+data.length
+    for(;at<end;at++)crc=crcTable[(crc^bytes[at])&255]^(crc>>>8)
+    view.setUint32(at,~crc)
+    at+=4
+  }
+  chunk(0x49484452,[0,0,width>>>8,width&255,0,0,height>>>8,height&255,8,2,0,0,0])
+  const block=new Uint8Array(11+n)
+  block.set([120,1,1,n&255,n>>>8,~n&255,(~n>>>8)&255])
+  block.set(rgb,7)
+  let a=1,b=0
+  for(let i=0;i<n;i++){a+=rgb[i];b+=a}
+  new DataView(block.buffer).setUint32(n+7,((b%65521)<<16)|(a%65521))
+  chunk(0x49444154,block)
+  chunk(0x49454e44,[])
+  if(typeof bytes.toBase64==='function')return 'data:image/png;base64,'+bytes.toBase64()
+  let binary=''
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+  return 'data:image/png;base64,'+btoa(binary)
+}
+// The top toolbar and the keyboard launch in opposite directions. Keep
+// at most one pair at the current aspect ratio, with no editor content.
+let cachedNormals,oppositeNormals
 function displacement(w,height,down){
-  // One analytic texture, shared by idle preparation and playback. No page data.
   const ratio=(down?-height:height)/w
-  if(cachedNormals?.ratio===ratio)return cachedNormals.url
-  const map=document.createElement('canvas')
-  map.width=192
-  map.height=96
-  const ctx=map.getContext('2d',{willReadFrequently:true})
-  if(!ctx)return
-  const data=ctx.createImageData(map.width,map.height)
+  if(cachedNormals?.ratio===ratio)return cachedNormals
+  if(oppositeNormals?.ratio===ratio){
+    const previous=cachedNormals
+    cachedNormals=oppositeNormals
+    oppositeNormals=previous
+    return cachedNormals
+  }
+  oppositeNormals=cachedNormals?.ratio===-ratio?cachedNormals:undefined
+  const width=192,rows=96,stride=1+3*width
+  const rgb=new Uint8ClampedArray(stride*rows)
   // The vertical taper is identical in each column of the normals map.
-  const taper=Float64Array.from({length:map.height},(_,j)=>smooth(10*Math.min(j,95-j)/96))
-  for(let i=0;i<map.width;i++){
-    const u=i/(map.width-1)
+  const taper=Float64Array.from({length:rows},(_,j)=>smooth(10*Math.min(j,95-j)/96))
+  for(let i=0;i<width;i++){
+    const u=i/(width-1)
     const center=.30+bend(u)*1.55
     const slope=(bend(u+.01)-bend(u-.01))*65*height/w+.23*Math.sin(10*u)
     const edge=smooth(10*Math.min(u,1-u))
-    for(let j=0;j<map.height;j++){
-      const v=(j/map.height-center)*6.5
+    for(let j=0;j<rows;j++){
+      const v=(j/rows-center)*6.5
       const normal=(2.13*v*bell(v)-.59*bell((v-1.82)/.62)+.19*bell((v-2.65)/.49))*edge*taper[j]
-      const k=((down?map.height-1-j:j)*map.width+i)*4
-      data.data[k]=128-125*normal*slope
-      data.data[k+1]=128+(down?-121:121)*normal
-      data.data[k+3]=255
+      const k=(down?rows-1-j:j)*stride+1+i*3
+      rgb[k]=128-125*normal*slope
+      rgb[k+1]=128+(down?-121:121)*normal
     }
   }
-  ctx.putImageData(data,0,0)
-  cachedNormals={ratio,map,url:map.toDataURL()}
-  return cachedNormals.url
+  return cacheMap(rgb,width,rows,stride,ratio)
+}
+// Keep the cached source independent of the incremental work and presenter.
+function cacheMap(rgb,width,rows,stride,ratio){
+  // The drawable path alone needs a CanvasImageSource. Create it inside
+  // its sliced preparation, never in the save acknowledgement task.
+  let bitmap
+  cachedNormals={ratio,url:normalsURL(rgb,width,rows),source(){
+    if(bitmap)return bitmap
+    const map=document.createElement('canvas')
+    map.width=width
+    map.height=rows
+    const ctx=map.getContext('2d',{willReadFrequently:true})
+    const frame=ctx.createImageData(width,rows)
+    for(let y=0,d=0;y<rows;y++){
+      for(let x=0,k=y*stride+1;x<width;x++,k+=3,d+=4){
+        frame.data[d]=rgb[k]
+        frame.data[d+1]=rgb[k+1]
+        frame.data[d+3]=255
+      }
+    }
+    ctx.putImageData(frame,0,0)
+    return bitmap=map
+  }}
+  return cachedNormals
 }
 
 // Cold Chromium can block the compositor compiling feDisplacementMap.
@@ -89,7 +166,7 @@ function drawableSize(width,height){
     Math.round(width*devicePixelRatio)*Math.round(height*devicePixelRatio)<=4200000
 }
 const coldRoutes=['projects','report','er','translater','noer','ra']
-function workspaceCrest(lens,width,height,crestHeight,strength){
+function workspaceCrest(lens,width,height,crestHeight,strength,normals){
   const route=document.body.dataset.route
   const view=document.querySelector('body > #view')
   const ratio=devicePixelRatio
@@ -113,17 +190,20 @@ function workspaceCrest(lens,width,height,crestHeight,strength){
   band.width=w
   band.height=rows
   band.style.cssText='position:absolute;inset:0;display:block;width:100%;height:'+rows/ratio+'px;will-change:filter'
-  const scene=surface.getContext('2d',{alpha:false,willReadFrequently:true})
+  // The view becomes a drawable child before the first paint callback.
+  // An opaque canvas exposes a full black frame while its backing is empty
+  // (and under any transparent parts of the workspace on later paints).
+  const scene=surface.getContext('2d',{alpha:true,willReadFrequently:true})
   const ctx=band.getContext('2d',{willReadFrequently:true})
   if(!scene||!ctx)return
   let frame,pixels,offsets,prepared=0,job=0
-  let source,sourceY,painted=false,closed=false,waiting=0,pendingRow
+  let source,sourceY,painted=false,closed=false,firstPaintCheck,pendingRow
   const displacement=strength*ratio
   // Build offsets in slices during the press. A seek finishes synchronously.
   function prepare(limit=Infinity){
     if(closed||prepared===w*rows)return
     if(!frame){
-      ctx.drawImage(cachedNormals.map,0,0,w,rows)
+      ctx.drawImage(normals.source(),0,0,w,rows)
       frame=ctx.getImageData(0,0,w,rows)
       offsets=new Int32Array(w*rows)
       pixels=new Uint32Array(frame.data.buffer)
@@ -147,6 +227,9 @@ function workspaceCrest(lens,width,height,crestHeight,strength){
     if(closed)return
     closed=true
     cancelAnimationFrame(job)
+    if(firstPaintCheck!==undefined)cancelAnimationFrame(firstPaintCheck)
+    surface.removeEventListener('contextlost',fallback)
+    band.removeEventListener('contextlost',fallback)
     surface.onpaint=null
     view.removeAttribute('drawable')
     if(view.style.width===width+'px')view.style.removeProperty('width')
@@ -160,12 +243,18 @@ function workspaceCrest(lens,width,height,crestHeight,strength){
     surface.width=band.width=0
   }
   function fallback(){
+    if(closed)return
     remove()
     lens.style.backdropFilter='url("#nk-wave-filter")'
   }
+  surface.addEventListener('contextlost',fallback)
+  band.addEventListener('contextlost',fallback)
   surface.onpaint=()=>{
+    if(closed)return
     try{
-      if(unsuitable())return fallback()
+      if(unsuitable()||scene.isContextLost?.())return fallback()
+      // Each paint replaces the previous DOM sample, including transparency.
+      scene.globalCompositeOperation='copy'
       scene.drawElementImage(view,0,0)
       painted=true
       source=null
@@ -178,13 +267,18 @@ function workspaceCrest(lens,width,height,crestHeight,strength){
     view.setAttribute('drawable','')
     surface.moveBefore(view,null)
   }catch{remove();return}
+  // Even during the press there may be no draw() request for many frames.
+  // Restore the live DOM if native paint did not arrive by the next frame.
+  firstPaintCheck=requestAnimationFrame(()=>{
+    firstPaintCheck=undefined
+    if(!painted)fallback()
+  })
   lens.style.willChange='filter'
   lens.append(band)
   function draw(y){
     if(closed)return
     if(!painted){
       pendingRow=y
-      if(++waiting>2)fallback()
       return
     }
     try{
@@ -216,8 +310,11 @@ function refraction(w,h,small,backdrop,host,down,first){
   // of rows that desktop WebKit's software SVG filter has to sample.
   const compact=!backdrop&&!small&&navigator.vendor==='Apple Computer, Inc.'
   const height=Math.min(backdrop?300:compact?104:152,h*.38)
-  const normals=first?null:displacement(w,height,down)
-  if(!first&&!normals)return
+  // A prepared surface still must not attach an invisible SVG render pass
+  // under the rebound. Resolve on prime or on an explicit seek instead.
+  const deferred=first||backdrop&&!host&&!small
+  const normals=deferred?null:displacement(w,height,down)
+  if(!deferred&&!normals)return
   function svg(tag,attrs){
     const node=document.createElementNS('http://www.w3.org/2000/svg',tag)
     for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value))
@@ -264,9 +361,18 @@ function refraction(w,h,small,backdrop,host,down,first){
   lens.append(defs)
   // Separate first commit, the live surface, and the offsets across the
   // existing press frames. A direct seek must also work without a primer.
-  let pending=first,crest,displayed=false
+  // A route, resize or density change disposes the sweep. The choice of
+  // sampling path is therefore stable for the lifetime of this lens.
+  const drawable=!host&&backdrop&&!small&&drawableSize(w,h)
+  let pending=deferred,crest,displayed=false,paused=false
   const key=[document.body.dataset.route,w,h,devicePixelRatio].join('/')
-  const replay=recentBackdrop?.key===key&&performance.now()-recentBackdrop.at<5000
+  const replay=recentBackdrop?.key===key&&performance.now()-recentBackdrop.at<5000||
+    !host&&primedStrip===[w,h,devicePixelRatio].join('/')
+  // The live editor strip moves and fades. Hinting a backdrop change
+  // instead forces Chromium to rebuild its effect pass as the page starts
+  // scaling, even with a cached shader. Keep the stationary seek path separate.
+  if(backdrop&&!host&&!small&&!drawable)lens.style.willChange='transform, opacity'
+  else if(replay&&deferred)lens.style.willChange='backdrop-filter'
   const rowAt=center=>down?h-center-.70*height:center-.30*height
   function attach(){
     if(!lens.style.backdropFilter)lens.style.backdropFilter='url("#nk-wave-filter")'
@@ -276,8 +382,11 @@ function refraction(w,h,small,backdrop,host,down,first){
     pending=false
     const map=displacement(w,height,down)
     if(!map)return
-    image.setAttribute('href',map)
-    crest=workspaceCrest(lens,w,h,height,strength)
+    image.setAttribute('href',map.url)
+    // Only a stationary seek can wait for drawElementImage. During playback
+    // keep the live view in place: reparenting can expose the bare page
+    // background for several compositor frames before the first paint.
+    if(drawable&&paused)crest=workspaceCrest(lens,w,h,height,strength,map)
   }
   if(!target){
     if(!pending)lens.style.backdropFilter='url("#nk-wave-filter")'
@@ -285,26 +394,85 @@ function refraction(w,h,small,backdrop,host,down,first){
     // gradient mask forces another compositing pass on desktop Chrome.
     if(!small)lens.style.maskImage='none'
   }
-  if(normals)image.setAttribute('href',normals)
+  if(normals)image.setAttribute('href',normals.url)
   // A nested, clipped backdrop compiles a different shader in Chromium.
   // Exercise the fixed layer against the same root during idle time.
+  const top=target?target.getBoundingClientRect().top+window.scrollY:0
   document.body.append(lens)
-  const top=(target?.getBoundingClientRect().top||0)+window.scrollY
-  let previousY,previousAmplitude
-  return {complete(){
+  let previousY,previousAmplitude,flight
+  const strengthAt=t=>smooth((t-.04)/.065)*(1-(compact?smooth((t-.32)/.115):smooth((t-.345)/.14)))
+  function releaseFlight(){
+    if(!flight)return
+    flight.cancel()
+    flight=undefined
+    previousY=previousAmplitude=undefined
+    lens.style.opacity='0'
+    lens.style.removeProperty('backdrop-filter')
+  }
+  // An editor has a live canvas under the lens. Bind its movement directly
+  // to the document timeline, independent of bitmap messages and JS stalls.
+  // Keep the same filter graph from the primer through the last visible row.
+  function follow(animation,position,elapsed,delay,duration,track){
+    paused=animation.playState==='paused'
+    if(crest&&!paused){
+      crest.remove()
+      crest=undefined
+      previousY=previousAmplitude=undefined
+      return true
+    }
+    if(!backdrop||host||small||drawable||!delay)return
+    const end=delay+.485*duration
+    if(animation.playState!=='running'||animation.playbackRate!==1||elapsed>=end){
+      const detached=!!flight
+      releaseFlight()
+      return detached
+    }
+    if(flight){
+      if(animation.startTime!=null&&flight.startTime!==animation.startTime)flight.startTime=animation.startTime
+      return
+    }
+    // Submit both animations before the first paint. Waiting for ready
+    // can miss the whole press when a cold GPU stalls the next JS frame.
+    // Pending animations created in one task share the document timeline.
+    mount()
+    if(crest)return
+    const frames=[]
+    const key=(ms,y,opacity)=>frames.push({offset:ms/end,transform:'translate3d(0,'+y+'px,0)',opacity})
+    const strip=h-height-16
+    // Submit the filter on the first compositor transaction. Moving it
+    // into the press can trigger a GPU stall at the visible crest.
+    if(first&&!replay&&elapsed===0){
+      key(0,strip,.004)
+      key(delay*.035,strip,.004)
+      key(delay*.036,strip,0)
+    }else key(0,strip,0)
+    for(let i=0;i<=180;i++){
+      const t=i===180 ? .485 : .04+.445*i/180
+      const {y,span}=position(t)
+      key(i===180?end:delay+duration*t,rowAt(y+.37*span),strengthAt(t))
+    }
+    try{
+      attach()
+      flight=track(lens.animate(frames,{id:'nk-save-refraction',duration:end,fill:'both'}))
+      if(animation.startTime!=null)flight.startTime=animation.startTime
+      displayed=true
+    }catch{releaseFlight()}
+  }
+  return {follow,drawable,complete(){
     if(displayed)recentBackdrop={key,at:performance.now()}
   },move(t,center){
+    if(flight)return
     const y=host?innerHeight-height-16:rowAt(center)
     // Fade the last low-amplitude displacement sooner on desktop WebKit.
     // Keep the crest width, peak displacement and full rim timeline.
-    const amplitude=smooth((t-.04)/.065)*(1-(compact?smooth((t-.32)/.115):smooth((t-.345)/.14)))
+    const amplitude=strengthAt(t)
     if(target){
+      const position=amplitude?Math.round(y-top+window.scrollY):0
       if(target.classList.contains('nk-refracting')!==(amplitude>0)){
         target.classList.toggle('nk-refracting',amplitude>0)
         if(compact)target.classList.toggle('nk-wave-composite',amplitude>0)
       }
       if(!amplitude)return
-      const position=Math.round(y-top+window.scrollY)
       if(position!==previousY){
         image.setAttribute('y',position)
         warp.setAttribute('y',position)
@@ -332,7 +500,7 @@ function refraction(w,h,small,backdrop,host,down,first){
       previousY=y;previousAmplitude=amplitude
     }
   },prime(active){
-    if(target||host)return
+    if(target||host||flight)return
     if(active)mount()
     if(crest){
       if(!active)crest.prepare()
@@ -348,12 +516,18 @@ function refraction(w,h,small,backdrop,host,down,first){
       lens.style.opacity='0'
       lens.style.removeProperty('backdrop-filter')
     }
-  },remove(){crest?.remove();target?.classList.remove('nk-refracting','nk-wave-composite');lens.remove()}}
+  },remove(){
+    releaseFlight()
+    crest?.remove()
+    target?.classList.remove('nk-refracting','nk-wave-composite')
+    lens.style.removeProperty('will-change')
+    lens.remove()
+  }}
 }
 
 // A single bounded palette texture is shared by idle preparation and saves.
 let cachedWash
-function washTexture(dark,colors,offscreen){
+export function washTexture(dark,colors,offscreen,purple=colors===palettes.purple){
   if(cachedWash?.dark===dark&&cachedWash.colors===colors)return cachedWash.wash
   // The reference is a broad, curved wash travelling across the viewport.
   // Bake its colour profile once. Scale one small texture rather than blur
@@ -365,7 +539,7 @@ function washTexture(dark,colors,offscreen){
   if(brush){
     // Blend the currents across a broad chromatic crest. Vary their
     // separation across the width, with a quiet return wave behind it.
-    const hues=colors===palettes.purple?['#ff945d','#ff5eae','#8a59ff','#459dff']:colors.slice(0,4).reverse()
+    const hues=purple?['#ff945d','#ff5eae','#8a59ff','#459dff']:colors.slice(0,4).reverse()
     for(let i=0;i<256;i++){
       const u=i/255,offset=bend(u)*128
       const g=brush.createLinearGradient(0,offset,0,offset+96)
@@ -387,61 +561,113 @@ function washTexture(dark,colors,offscreen){
   return wash
 }
 
-function renderer(canvas,root,host,cold=false,source,config){
+function renderer(canvas,root,host,cold=false,source,config,geometryOnly=false,timings){
+  // Submission to the surface is observable here. Actual presentation
+  // requires the browser's compositor trace and cannot be inferred from rAF.
+  function submittedField(t,backend){
+    if(t<=0||t>=1)return
+    if(!config&&!host&&canvas.dataset.backend!==backend)canvas.dataset.backend=backend
+    if(!timings)return
+    if(timings.firstFieldSubmit===undefined){
+      timings.firstFieldSubmit=performance.now()
+      timings.firstFieldBackend=backend
+      timings.firstFieldProgress=t
+      timings.firstFieldPresenter=sink?'bitmaprenderer':'2d'
+    }
+    if(backend==='three'&&timings.firstGpuSubmit===undefined)timings.firstGpuSubmit=performance.now()
+  }
   const w=config?.w??(host?768:innerWidth),h=config?.h??(host?432:innerHeight)
   if(host)source={x:w/2,y:h/2}
   const small=Math.min(w,h)<600
-  const economy=!config&&(root.hasAttribute('data-nk-economy')||navigator.hardwareConcurrency<=4)
+  const full=!config&&window.nkMotion?.read?.().mode==='full'
+  const economy=!config&&!full&&(root.hasAttribute('data-nk-economy')||navigator.hardwareConcurrency<=4)
   const backdrop=!!config||!!window.chrome && CSS.supports('backdrop-filter','url("#nk-wave-filter")')
-  // A cold GPU context can stall while compiling path shaders. Only
-  // the first unprepared desktop sweep uses the bounded CPU canvas.
+  // The press and the replay share a single quality profile. The main
+  // surface only presents worker frames and handles seeks or recovery.
   const first=cold&&backdrop&&!small&&!economy
-  const budget=first?850000:backdrop?(economy?1150000:2100000):260000
+  const budget=backdrop?(economy?1150000:2100000):260000
   const scale=Math.min(config?.ratio??devicePixelRatio,backdrop?2:small?1:.8,Math.sqrt(budget/(w*h)))
   canvas.width=Math.round(w*scale)
   canvas.height=Math.round(h*scale)
   // WebKit's software SVG pass reads back the composited layer. Keep its
   // small 2D surface CPU-backed to avoid a GPU round trip per frame.
-  const software=!backdrop&&!small&&navigator.vendor==='Apple Computer, Inc.'
-  const ctx=canvas.getContext('2d',{alpha:true,willReadFrequently:software||first})
-  if(!ctx)return
+  const webkit=!backdrop&&!small&&navigator.vendor==='Apple Computer, Inc.'
+  // Match CPU Canvas workers with CPU backing. Three frames stay GPU-backed.
+  const software=webkit||backdrop&&!small&&!economy&&!host
+  // The press contains no colour. Do not initialise a drawing context or
+  // allocate its backing until a frame is actually presented.
+  let ctx,soft,flare,gpu,gpuPending=false,gpuQueued,gpuId=0,gpuTime=0
+  let sink,seekSurface,hasImage=false
+  function replaceImage(bitmap){
+    if(bitmap===null&&!hasImage)return
+    sink.transferFromImageBitmap(bitmap)
+    hasImage=bitmap!==null
+  }
+  function display(){
+    // After committing to bitmaprenderer, seeks and driver loss still
+    // use exactly the same Canvas rasteriser at the presentation size.
+    if(sink)seekSurface??=new OffscreenCanvas(canvas.width,canvas.height)
+    return ctx??=(seekSurface||canvas).getContext('2d',{alpha:true,willReadFrequently:software&&!gpu})
+  }
+  function presentBitmap(bitmap,useTransfer){
+    if(useTransfer&&!sink&&!ctx&&typeof ImageBitmapRenderingContext!=='undefined'&&
+       typeof OffscreenCanvas.prototype.transferToImageBitmap==='function'){
+      try{sink=canvas.getContext('bitmaprenderer',{alpha:true})}catch{/* 2D fallback */}
+    }
+    if(sink){
+      replaceImage(bitmap)
+      return true
+    }
+    if(!display())return false
+    ctx.save()
+    ctx.resetTransform()
+    ctx.globalCompositeOperation='copy'
+    ctx.globalAlpha=1
+    try{ctx.drawImage(bitmap,0,0)}finally{ctx.restore()}
+    return true
+  }
   // Composite the rim separately from WebKit's software displacement pass.
-  if(software)canvas.style.transform='translateZ(0)'
+  if(webkit)canvas.style.transform='translateZ(0)'
   const dark=config?config.dark:root.dataset.theme==='dark'||(!root.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches)
   const accent=config?config.accent:root.dataset.accent
   const colors=palettes[accent]||(['red','yellow'].includes(accent)?palettes.orange:accent==='cyan'?palettes.green:palettes.purple)
   const radius=Math.min(w/8,h/8,small?28:21)
-  const points=outline(w,h,radius,Math.max(!backdrop?13:economy?11:7,(w+h)/420))
+  const contour=outline(w,h,radius,Math.max(!backdrop?13:economy?11:7,(w+h)/420),!host)
+  const {halfArc}=contour
+  let points=contour.points
   // Project a pointer onto the actual sampled contour, including its corners.
   // Keep the keyboard's central launch independent of the last pointer event.
   const x0=source?.x??w/2,y0=source?.y??h
-  const central=source&&x0===w/2&&y0===h/2
+  const central=source&&(source.centered||x0===w/2&&y0===h/2)
   const half=points.length/2
   const distance=p=>(x0-p.x)**2+(y0-p.y)**2
   const start=source&&!central?points.reduce((a,b)=>distance(a)<distance(b)?a:b):points[0]
   const arc=p=>p.x<w/2?2-p.s:p.s
   const offset=arc(start)
-  for(const p of points){
-    const delta=Math.abs(arc(p)-offset)
-    p.s=Math.min(delta,2-delta)
-    p.insetX=1-2*p.x/w
-    p.insetY=1-2*p.y/h
-    p.phase=(p.x/w-.5)*Math.sin(Math.PI*p.s)
-    p.impact=bell((1-p.s)/.18)
-  }
   const down=y0<h/2
-  const lens=config||economy||host&&!backdrop?null:refraction(host?innerWidth:w,host?innerHeight:h,small,backdrop,host,down,first)
   const depth=(small ? .78 : 1)*(economy ? .8 : 1)
+  if(geometryOnly)return gpuConfig()
+  const mirrored=start===points[0]
+  // The Three path only needs the origin and contour length. Allocate
+  // mutable CPU samples once, when a real CPU draw or seek first needs them.
+  function cpuContour(){
+    points=points.map(point=>{
+      const delta=Math.abs(arc(point)-offset)
+      const s=Math.min(delta,2-delta)
+      return {...point,s,phase:(point.x/w-.5)*Math.sin(Math.PI*s),impact:bell((1-s)/.18)}
+    })
+    activePoints=new Uint32Array(points.length)
+  }
+  const lens=config||economy||host&&!backdrop?null:refraction(host?innerWidth:w,host?innerHeight:h,small,backdrop,host,down,first)
   // Separate diffuse light from the sharp edge. Its texture is sampled
   // bilinearly, so wide glows do not need full-resolution overdraw.
-  const bloom=config?new OffscreenCanvas(1,1):document.createElement('canvas')
+  let bloom
   const ratio=Math.min(scale*.5,Math.sqrt((economy?46000:92000)/(w*h)))
-  bloom.width=Math.max(1,Math.round(w*ratio))
-  bloom.height=Math.max(1,Math.round(h*ratio))
-  const soft=bloom.getContext('2d',{alpha:true,willReadFrequently:software||first})
+  const bw=Math.max(1,Math.round(w*ratio)),bh=Math.max(1,Math.round(h*ratio))
+
   let scaled=false
-  const bands=!backdrop||economy?5:first?6:8
-  let previous=0,healthy=0,clipBloom=first
+  const bands=!backdrop||economy?5:8
+  let previous=0,healthy=0,clipBloom=software
   // The footprint of the rim is bounded even when the viewport is large.
   // Keep the exact full-viewport sampling transform with four rectangular
   // blits instead of rasterising a compound clipping mask on the CPU.
@@ -452,7 +678,7 @@ function renderer(canvas,root,host,cold=false,source,config){
     [0,0,w,padY],[0,h-padY,w,padY],
     [0,padY,padX,h-2*padY],[w-padX,padY,padX,h-2*padY]
   ].map(([x,y,width,height])=>[
-    x*bloom.width/w,y*bloom.height/h,width*bloom.width/w,height*bloom.height/h,
+    x*bw/w,y*bh/h,width*bw/w,height*bh/h,
     x,y,width,height
   ])
   const weights=Array.from({length:bands},(_,index)=>{
@@ -463,12 +689,17 @@ function renderer(canvas,root,host,cold=false,source,config){
   // first paint pass so it never competes with the initial page layout.
   let wash
   // Single launch and convergence caustics, driven by the sweep clock.
-  const flare=ctx.createRadialGradient(0,0,0,0,0,1)
-  flare.addColorStop(0,dark?'#fffaff':'#ffffff')
-  flare.addColorStop(.12,colors[0]+'dc')
-  flare.addColorStop(.32,colors[2]+'aa')
-  flare.addColorStop(.64,colors[3]+'4f')
-  flare.addColorStop(1,colors[3]+'00')
+  function initialiseBrushes(){
+    bloom=config?new OffscreenCanvas(bw,bh):document.createElement('canvas')
+    if(!config){bloom.width=bw;bloom.height=bh}
+    soft=bloom.getContext('2d',{alpha:true,willReadFrequently:software})
+    flare=ctx.createRadialGradient(0,0,0,0,0,1)
+    flare.addColorStop(0,dark?'#fffaff':'#ffffff')
+    flare.addColorStop(.12,colors[0]+'dc')
+    flare.addColorStop(.32,colors[2]+'aa')
+    flare.addColorStop(.64,colors[3]+'4f')
+    flare.addColorStop(1,colors[3]+'00')
+  }
   function burst(x,y,power,width,height=Math.min(190,h*.23)*(.4+.6*power)){
     if(power<.005)return
     ctx.save()
@@ -481,17 +712,21 @@ function renderer(canvas,root,host,cold=false,source,config){
   }
   // Inset the horizontal and vertical parts together when a halo is wider
   // than the corner radius. This avoids self-intersection at all four turns.
-  const outer=new Path2D()
+  let outer
+  function buildOutline(){
+    cpuContour()
+    outer=new Path2D()
   // Keep the full corner and wave samples. A straight side needs only
   // its endpoints in the immutable path copied for every colour band.
-  points.forEach((p,i)=>{
-    const a=points[i-1],b=points[i+1]
-    p.straight=!!(a&&b&&((a.x===p.x&&b.x===p.x)||(a.y===p.y&&b.y===p.y)))
-    if(!i)outer.moveTo(p.x,p.y)
-    else if(!p.straight)outer.lineTo(p.x,p.y)
-  })
-  outer.closePath()
-  const activePoints=new Uint32Array(points.length)
+    points.forEach((p,i)=>{
+      const a=points[i-1],b=points[i+1]
+      p.straight=!!(a&&b&&((a.x===p.x&&b.x===p.x)||(a.y===p.y&&b.y===p.y)))
+      if(!i)outer.moveTo(p.x,p.y)
+      else if(!p.straight)outer.lineTo(p.x,p.y)
+    })
+    outer.closePath()
+  }
+  let activePoints
   let activeCount=0
   const cornerDepth=radius*.78
   function fill(surface,factor,alpha,core=false){
@@ -519,6 +754,28 @@ function renderer(canvas,root,host,cold=false,source,config){
     return {y,span}
   }
   function draw(t,warm=false){
+    raster(t,warm)
+    if(!sink){
+      if(!warm&&ctx)submittedField(t,'canvas')
+      return
+    }
+    if(t<=0||t>=1)replaceImage(null)
+    else if(seekSurface){
+      const bitmap=seekSurface.transferToImageBitmap()
+      try{replaceImage(bitmap);if(!warm)submittedField(t,'canvas')}finally{bitmap.close()}
+    }
+  }
+  function prepareBrushes(){
+    if(scaled)return true
+    if(!display())return false
+    buildOutline()
+    initialiseBrushes()
+    ctx.scale(canvas.width/w,canvas.height/h)
+    soft?.scale(bloom.width/w,bloom.height/h)
+    scaled=true
+    return true
+  }
+  function raster(t,warm){
     if(!warm&&t>0&&t<1){
       const now=performance.now(),gap=now-previous
       // When under pressure, restrict the bloom blit to nontransparent
@@ -531,13 +788,9 @@ function renderer(canvas,root,host,cold=false,source,config){
     // Even scale() can synchronously allocate the first backing store.
     // The Worker supplies device-sized bitmaps, so initialise transforms
     // only when this context actually has to rasterise the rim itself.
-    if(!scaled&&t>0&&t<1){
-      ctx.scale(canvas.width/w,canvas.height/h)
-      soft?.scale(bloom.width/w,bloom.height/h)
-      scaled=true
-    }
+    if(!scaled&&t>0&&t<1&&!prepareBrushes())return
     if(scaled)ctx.clearRect(0,0,w,h)
-    else if(serial>1||t>=1)ctx.clearRect(0,0,canvas.width,canvas.height)
+    else if(ctx&&(serial>1||t>=1))ctx.clearRect(0,0,canvas.width,canvas.height)
     const {y,span}=position(t)
     if(!warm)lens?.move(t,y+.37*span)
     if(t<=0||t>=1)return
@@ -580,9 +833,9 @@ function renderer(canvas,root,host,cold=false,source,config){
       burst(w/2,h,contact,.17+.47*smooth((t-.09)/.21))
     }else burst(start.x,start.y,bell((t-.088)/.064),.17+.47*smooth(t/.21))
     burst(w-start.x,h-start.y,impact*.94,.55-.31*smooth((t-.66)/.16))
-    const mirrored=start===points[0]
     const count=mirrored?half+1:points.length
     const reflection=central?1-smooth((t-.37)/.14):0
+    const drift=.12+.055*smooth((t-.15)/.68)
     for(let i=0;i<count;i++){
       const p=points[i],s=p.s
       // The top and bottom meet the same expanding front. Rejoin the
@@ -599,7 +852,9 @@ function renderer(canvas,root,host,cold=false,source,config){
       const tail=12*wake*Math.sin(44*s-23*t)
       const body=Math.max(smooth((gap+.125)/.145)*(gap>0?Math.exp(-gap*2.5):1),
         join&&join*smooth((reflected+.125)/.145)*(reflected>0?Math.exp(-reflected*2.5):1))
-      const light=launch*(.72*body+.76*crest+.32*wake+.44*pulse)
+      const echo=Math.max(bell((gap-drift)/.038),join&&join*bell((reflected-drift)/.038))
+      const current=wake*(.075*echo+.035*bell((gap-drift-.062)/.055))*Math.sin(Math.PI*s)
+      const light=launch*(.72*body+.76*crest+.32*wake+.44*pulse+current)
       p.light=light<.008?0:Math.min(1,light*1.55)+launch*(1.15*Math.max(bell(gap/.044),join&&join*bell(reflected/.044))+.8*pulse)
       p.width=Math.min(144,depth*light*(77+24*Math.sin(primary+phase)+14*Math.sin(secondary-2*phase)+tail))
       // Arc length is symmetric, but the phase reverses across the centre.
@@ -631,7 +886,7 @@ function renderer(canvas,root,host,cold=false,source,config){
       ctx.globalAlpha=1
       // Width is bounded to 144 CSS pixels. Include the corner inset
       // and two bilinear texels; clip the destination, never rescale it.
-      if(first&&w>padX*2&&h>padY*2){
+      if(software&&w>padX*2&&h>padY*2){
         for(const strip of strips)ctx.drawImage(bloom,...strip)
       }else if(clipBloom&&Math.min(w,h)>pad*2){
         ctx.save()
@@ -650,47 +905,192 @@ function renderer(canvas,root,host,cold=false,source,config){
   }
   // Keep the DOM, optical sampling and the WAAPI clock on the UI thread.
   // Only geometry and palette go to the worker. Never send page pixels.
-  let worker,ready=false,inFlight=false,serial=0
+  let standby,worker,ready=false,inFlight=false,serial=0,submitted=0,queued
   function stopWorker(){
-    worker?.terminate()
+    if(standby!==undefined){clearTimeout(standby);standby=undefined}
+    queued=undefined
+    if(worker){
+      worker.removeEventListener('messageerror',stopWorker)
+      worker.onmessage=worker.onerror=null
+      worker.terminate()
+    }
     worker=null
     ready=inFlight=false
   }
+  function gpuConfig(){
+    return {w,h,width:canvas.width,height:canvas.height,dark,colors,purple:colors===palettes.purple,
+      depth,radius,halfArc,origin:offset,start:[start.x,start.y],point:[x0,y0],
+      center:Number(!!central),down:Number(down),pointer:Number(!!source)}
+  }
+  let delayMs,durationMs
+  function currentSample(animation,t){
+    // A seek can overtake a reply without changing its id or wall-clock
+    // age. Never upload a future frame or replay an obsolete queued sample.
+    const elapsed=animation.currentTime
+    if(elapsed==null||!Number.isFinite(t)||t<0||t>=1)return false
+    if(t===0)return elapsed<delayMs
+    const age=elapsed-delayMs-t*durationMs
+    return age>=-Number.EPSILON*Math.max(1,elapsed)*4&&age<=50*animation.playbackRate
+  }
+  function gpuSubmit(t){
+    gpuPending=++gpuId
+    gpuQueued=undefined
+    gpuTime=performance.now()
+    if(!gpu.send(gpuId,t)){
+      gpuPending=false
+      gpu.release()
+      gpu=null
+      draw(t)
+    }
+  }
   function startWorker(animation){
-    if(!first||config||!window.OffscreenCanvas||!window.Worker||!coldRoutes.includes(document.body.dataset.route))return
+    const timing=animation.effect.getTiming()
+    delayMs=timing.delay
+    durationMs=timing.duration
+    if(!config&&!host&&!economy&&backdrop&&!document.querySelector('[data-companion]')){
+      try{
+        gpu=acquireGPU(gpuConfig(),({id,t,bitmap,lost})=>{
+          if(lost){
+            ++gpuId;gpuPending=false;gpuQueued=undefined
+            if(standby!==undefined){
+              clearTimeout(standby);standby=undefined
+              if(canvas.isConnected&&animation.playState!=='idle')startCPU(animation)
+            }
+            return
+          }
+          if(id!==gpuPending){bitmap.close();return}
+          gpuPending=false
+          try{
+            if(!gpu?.available||id!==gpuId||animation.playState!=='running'||animation.playbackRate<=0||
+               !canvas.isConnected||performance.now()-gpuTime>50||!currentSample(animation,t))return
+            if(!presentBitmap(bitmap,true))return
+            submittedField(t,'three')
+            gpu.presented(sink?'bitmaprenderer':'2d')
+          }catch{gpu?.release();gpu=null;draw(t)}
+          finally{
+            bitmap.close()
+            if(gpu?.available&&gpuQueued!==undefined&&animation.playState==='running'&&animation.playbackRate>0&&
+               canvas.isConnected&&currentSample(animation,gpuQueued))gpuSubmit(gpuQueued)
+          }
+        })
+        // A cold GL driver may still be allocating its first context when
+        // the crest arrives. Prepare the CPU worker, never GPU-backed 2D
+        // paths and gradients on the foreground thread during that gap.
+        if(gpu?.warm)return
+      }catch{/* A blocked worker or unsupported WebGL retains the original renderer. */}
+    }
+    if(worker||!backdrop||economy||small||host||config||!window.OffscreenCanvas||!window.Worker||!coldRoutes.includes(document.body.dataset.route))return
+    const delay=delayMs
+    // An idle callback often fires immediately, starting both workers on
+    // the same cold frame. Give GL the first third of the press, reserving
+    // the rest for CPU startup. Context loss starts the fallback immediately.
+    // The write, animation and GPU work are already running.
+    if(gpu&&delay>=360){
+      standby=setTimeout(()=>{
+        standby=undefined
+        if(!gpu?.available&&canvas.isConnected&&animation.playState!=='idle')startCPU(animation)
+      },Math.min(280,delay/3))
+    }else startCPU(animation)
+  }
+  function startCPU(animation){
     try{
       worker=new Worker(new URL('assets/js/aurora-worker.js',document.baseURI))
-      worker.onerror=()=>stopWorker()
+      if(timings)timings.cpuStarted=performance.now()
+      worker.onerror=stopWorker
+      // Some Chromium Workers accept an onmessageerror expando without
+      // ever invoking it. Listen on EventTarget directly.
+      worker.addEventListener('messageerror',stopWorker)
       worker.onmessage=({data})=>{
-        if(data.ready){ready=true;return}
+        if(data.ready){
+          if(timings)timings.cpuReady=performance.now()
+          if(gpu?.available){stopWorker();return}
+          ready=true
+          // Back the presentation canvas with a transparent worker bitmap
+          // while the press is still in progress. Never cover a live frame
+          // or alter a paused seek, even if worker startup was delayed.
+          if(!gpu&&animation.playState==='running'&&animation.currentTime<animation.effect.getTiming().delay*.65)submit(0)
+          return
+        }
         const {id,t,bitmap}=data
         inFlight=false
         try{
-          if(id!==serial||!worker||animation.playState!=='running'||!canvas.isConnected)return
-          ctx.save()
-          ctx.resetTransform()
-          ctx.globalCompositeOperation='copy'
-          ctx.globalAlpha=1
-          ctx.drawImage(bitmap,0,0)
-          ctx.restore()
-          const {y,span}=position(t)
-          lens?.move(t,y+.37*span)
-        }finally{bitmap.close()}
+          if(id!==serial||!worker||animation.playState!=='running'||animation.playbackRate<=0||!canvas.isConnected||
+             performance.now()-submitted>50||!currentSample(animation,t)){
+            if(queued!==undefined&&ready&&!gpu?.available&&animation.playState==='running'&&animation.playbackRate>0&&
+               canvas.isConnected&&currentSample(animation,queued))submit(queued)
+            return
+          }
+          if(!t&&gpu){
+            if(queued!==undefined&&!gpu.available&&currentSample(animation,queued))submit(queued)
+            return
+          }
+          // Committing to a 2D context on the first standby frame would
+          // force every subsequent WebGL bitmap through drawImage. Transfer
+          // both producers' real frames when a live GPU lease can take over.
+          if(!presentBitmap(bitmap,!!t&&gpu?.current))return
+          submittedField(t,'canvas-worker')
+          // The live displacement clock is sampled in render(), never
+          // from a delayed worker response.
+        }catch{stopWorker();draw(t)}
+        finally{bitmap.close()}
+        if(queued!==undefined&&ready&&!gpu?.available&&currentSample(animation,queued))submit(queued)
       }
-      worker.postMessage({config:{w,h,dark,accent,source,ratio:devicePixelRatio}})
+      worker.postMessage({config:{w,h,dark,accent,source,standby:!!gpu,ratio:devicePixelRatio}})
     }catch{stopWorker()}
   }
-  function render(t,running){
-    const id=++serial
-    // At most one outstanding frame. A late worker, a seek or a paused
-    // timeline renders locally; stale replies cannot overwrite it.
-    if(ready&&!inFlight&&running&&t>0&&t<1){
-      inFlight=true
-      worker.postMessage({id,t})
-    }else draw(t)
+  function submit(t){
+    queued=undefined
+    inFlight=true
+    submitted=performance.now()
+    try{worker.postMessage({id:++serial,t})}
+    catch{stopWorker();draw(t)}
   }
-  return {draw,render,startWorker,first,complete:()=>lens?.complete(),
-    dispose:()=>{stopWorker();lens?.remove();bloom.width=bloom.height=0},
+  function render(t,running){
+    if(gpu?.available&&running&&t>0&&t<1){
+      // Invalidate the CPU producer before the first GL request so a
+      // delayed bitmap cannot overwrite a newer shader frame.
+      if(worker||standby!==undefined)stopWorker()
+      const {y,span}=position(t)
+      lens?.move(t,y+.37*span)
+      if(!gpuPending)return gpuSubmit(t)
+      if(performance.now()-gpuTime<50){gpuQueued=t;return}
+    }
+    if(gpu){
+      gpuQueued=undefined
+      ++gpuId
+    }
+    // One submitted frame and a replaceable latest sample. Never rasterise
+    // the same sweep on two threads just because a frame missed vsync.
+    if(ready&&running&&t>0&&t<1){
+      const {y,span}=position(t)
+      lens?.move(t,y+.37*span)
+      if(!inFlight)return submit(t)
+      if(performance.now()-submitted<50){queued=t;return}
+      // A stalled worker must not leave the lens pinned to an old position.
+      stopWorker()
+    }
+    queued=undefined
+    ++serial
+    draw(t)
+  }
+  return {draw,render,startWorker,first,drawable:lens?.drawable,
+    prepareStandby(){
+      // Only the fallback worker uses this. No page-sized display or
+      // synthetic frame is sent to the foreground before a real sample.
+      if(prepareBrushes())wash??=washTexture(dark,colors,config)
+    },
+    follow:(animation,elapsed,delay,duration,track)=>lens?.follow(animation,position,elapsed,delay,duration,track),
+    complete:()=>lens?.complete(),
+    dispose:()=>{
+      gpu?.release()
+      gpu=null
+      stopWorker()
+      lens?.remove()
+      if(bloom)bloom.width=bloom.height=0
+      if(seekSurface)seekSurface.width=seekSurface.height=0
+      try{replaceImage(null)}catch{/* An invalidated context may already be detached. */}
+      sink=seekSurface=ctx=null
+    },
     prime:backdrop&&lens&&!small&&!host?lens.prime:null}
 }
 
@@ -698,7 +1098,8 @@ function renderer(canvas,root,host,cold=false,source,config){
 export function createRim(config){
   const canvas=new OffscreenCanvas(1,1)
   const paint=renderer(canvas,null,null,true,config.source,config)
-  paint.draw(.18,true)
+  if(config.standby)paint.prepareStandby()
+  else paint.draw(.18,true)
   return t=>{
     paint.draw(t)
     return canvas.transferToImageBitmap()
@@ -708,30 +1109,174 @@ export function createRim(config){
 // The workspace and account bundles can load independently. Share a single
 // idle pass per document. No screenshots, save events or user content.
 const preparation=Symbol.for('nkdb.aurora.prepare')
+const preparedFor=Symbol.for('nkdb.aurora.preparedFor')
+function surfaceSignature(shared=true){
+  const root=document.documentElement
+  const route=document.body.dataset.route
+  // The primer renders a synthetic surface. Only the live lens depends on
+  // the editor DOM, and that is created afresh on every confirmation.
+  // Pool shutdown invalidates preparedFor, even between two workspace routes.
+  const surface=shared&&coldRoutes.includes(route)&&window[Symbol.for('nkdb.aurora.gpu')]?'workspace':route
+  return [innerWidth,innerHeight,devicePixelRatio,surface,root.dataset.theme,
+    root.dataset.accent,root.hasAttribute('data-nk-economy')].join('/')
+}
+function validPreparation(){
+  if(window[preparation]===true&&window[preparedFor]!==surfaceSignature())window[preparation]=null
+  return window[preparation]
+}
+function markPrepared(){
+  window[preparedFor]=surfaceSignature()
+  window[preparation]=true
+}
 const mediaQuery='(forced-colors:active),(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce)'
+// Called only after the real save has been dispatched. Start worker
+// compilation while the transaction is in flight. No canvas is mounted,
+// no project data is sent, and a failed write cannot publish a success.
+export function beginSaveGPU(source){
+  try{
+    if(!window.chrome||!window.OffscreenCanvas||!window.Worker||document.hidden||
+       window[Symbol.for('nkdb.aurora.gpu')]||!coldRoutes.includes(document.body.dataset.route)||
+       Math.min(innerWidth,innerHeight)<600||navigator.hardwareConcurrency<=4||
+       navigator.deviceMemory<=4||!window.nkMotion?.enabled('decoration')||
+       !window.nkMotion.enabled('hover')||matchMedia(mediaQuery).matches)return
+    const root=document.documentElement
+    if(root.hasAttribute('data-nk-economy')||root.hasAttribute('data-room-static')||
+      root.classList.contains('ws-contrast')||!CSS.supports('backdrop-filter','url("#nk-wave-filter")'))return
+    acquireGPU(renderer({},root,undefined,true,source,undefined,true))
+  }catch{/* The confirmed save retains its normal GPU and CPU fallbacks. */}
+}
+// Prepare numeric data during idle time or after issuing a write. No DOM, paint,
+// animation clock, observer, GL context or save acknowledgement is started.
+// The renderer checks the exact ratio again after confirmation (including
+// resize or a change of launch direction during the write).
+export function primeAuroraMap(source){
+  try{
+    const m=window.nkMotion
+    if(document.hidden||!window.chrome||!window.SVGFEDisplacementMapElement||
+      !m?.enabled('decoration')||!m.enabled('hover'))return
+    const root=document.documentElement
+    const w=innerWidth,h=innerHeight
+    if(Math.min(w,h)<600||root.dataset.roomStatic==='1'||root.classList.contains('ws-contrast')||
+      (m.read?.().mode!=='full'&&(root.hasAttribute('data-nk-economy')||navigator.hardwareConcurrency<=4)))return
+    const height=Math.min(300,h*.38)
+    const down=!source?.centered&&source?.y<h/2
+    if(cachedNormals?.ratio===(down?-height:height)/w||matchMedia(mediaQuery).matches||
+      !CSS.supports('backdrop-filter','url("#nk-wave-filter")'))return
+    displacement(w,height,down)
+  }catch{/* Speculative preparation must never turn a successful write into a failure. */}
+}
+// The SVG displacement pass is compiled by the browser compositor, not
+// by the WebGL worker. A tiny, nested preview compiles a different pass.
+// Submit one real-size strip on an idle editor, without a WebGL context,
+// a page snapshot or a transform on the live workspace.
+let primedStrip='',cancelStrip
+export function prepareRefraction(loading=false){
+  const m=window.nkMotion
+  if(!window.chrome||!window.requestIdleCallback||!window.cancelIdleCallback||
+    (!loading&&(!m||!coldRoutes.includes(document.body.dataset.route)))||Math.min(innerWidth,innerHeight)<600||
+    navigator.hardwareConcurrency<=4||!CSS.supports('backdrop-filter','url("#nk-wave-filter")'))return
+  const key=[innerWidth,innerHeight,devicePixelRatio].join('/')
+  const signal=loading?undefined:m?.signal()
+  if(signal?.aborted||primedStrip===key||cancelStrip||validPreparation())return
+  const allowed=()=>!document.hidden&&!document.documentElement.hasAttribute('data-nk-economy')&&
+    !document.documentElement.classList.contains('ws-contrast')&&!matchMedia(mediaQuery).matches&&
+    !document.documentElement.hasAttribute('data-room-static')&&
+    (loading||m.enabled('decoration')&&m.enabled('hover'))&&!document.querySelector('.nk-save-aurora,#nk-wave-filter,.nk-morph,dialog[open]')
+  if(!allowed())return
+  const life=new AbortController()
+  let idle,frame,strip
+  function stop(){
+    life.abort()
+    cancelIdleCallback(idle)
+    cancelAnimationFrame(frame)
+    strip?.remove()
+    cancelStrip=undefined
+  }
+  cancelStrip=stop
+  signal?.addEventListener('abort',stop,{signal:life.signal,once:true})
+  for(const name of ['pagehide','hashchange','blur','nk:room-motion','pointerdown','keydown','wheel','touchstart'])
+    window.addEventListener(name,stop,{signal:life.signal,passive:true,capture:true})
+  window.addEventListener('nk:motion',()=>{
+    if(!loading||!window.nkMotion?.enabled('decoration')||!window.nkMotion.enabled('hover'))stop()
+  },{signal:life.signal})
+  document.addEventListener('visibilitychange',stop,{signal:life.signal})
+  function schedule(){
+    if(!life.signal.aborted)idle=requestIdleCallback(prepare)
+  }
+  function prepare(deadline){
+    if(!allowed()||key!==[innerWidth,innerHeight,devicePixelRatio].join('/'))return stop()
+    const entering=document.getAnimations().filter(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))
+    if(entering.length){Promise.allSettled(entering.map(a=>a.finished)).then(schedule);return}
+    if(document.documentElement.hasAttribute('data-nk-page')||deadline.timeRemaining()<3){
+      frame=requestAnimationFrame(schedule)
+      return
+    }
+    submit()
+  }
+  function submit(){
+    // Prepare numeric geometry alongside the optical primer. This cache
+    // contains no drawing surface and survives motion-policy initialization.
+    if(allowed()&&(loading||m?.read?.().mode==='auto')){
+      try{
+        const w=innerWidth,h=innerHeight
+        outline(w,h,Math.min(w/8,h/8,21),Math.max(7,(w+h)/420),true)
+      }catch{/* acquireGPU creates its own worker when needed. */}
+    }
+    try{
+      strip=refraction(innerWidth,innerHeight,false,true,true,false,false)
+      if(!strip)return stop()
+      strip.move(.17,0)
+      // A filter program survives its element. Release before input and
+      // let the actual sweep reuse the shader, without another hidden pass.
+      function painted(){
+        // Callbacks before first contentful paint may run without committing
+        // a compositor frame. They cannot establish a warm filter program.
+        if(loading&&!performance.getEntriesByType('paint').length&&performance.now()<2200){
+          frame=requestAnimationFrame(painted)
+          return
+        }
+        frame=requestAnimationFrame(()=>{primedStrip=key;stop()})
+      }
+      frame=requestAnimationFrame(painted)
+    }catch{stop()}
+  }
+  // A direct editor load can be interactive before Chromium presents its
+  // first frame. Include the strip in that transaction instead of competing
+  // with the first keystroke. In-app navigation waits for a quiet frame.
+  if(loading||performance.getEntriesByType('paint').length===0&&!document.documentElement.hasAttribute('data-nk-page'))submit()
+  else schedule()
+}
 export function prepareAurora(retry=true){
-  if(window[preparation]||!window.chrome||!window.requestIdleCallback||navigator.hardwareConcurrency<=4)return
+  cancelStrip?.()
+  if(validPreparation()||!window.chrome||!window.requestIdleCallback||navigator.hardwareConcurrency<=4)return
   const root=document.documentElement
   const media=matchMedia(mediaQuery)
   // A hash can change before the old workspace's hashchange cleanup runs.
   // Never start compiling a speculative backdrop for a departing document.
   const source=location.hash
-  const project=source.split('?')[0]==='#/tools/projects'||document.body.dataset.route==='projects'
+  const initialSurface=surfaceSignature(false)
   const eligible=()=>location.hash===source&&!/^#\/(login|account|devices)(?:[/?]|$)/.test(source)&&!document.hidden&&!media.matches&&!root.hasAttribute('data-nk-economy')&&
     !root.classList.contains('ws-contrast')&&root.dataset.roomStatic!=='1'&&
     window.nkMotion?.enabled('decoration')&&window.nkMotion.enabled('hover')
   if(!eligible())return
   const life=new AbortController()
-  let idle=0,frame=0,quiet=0,host,paint,pass=0,timeouts=0
+  let idle=0,frame=0,quiet=0,host,paint,pass=0,timeouts=0,attempted=false
   function stop(event){
     if(life.signal.aborted)return
+    // Docking announces a synthetic resize during first mount, before
+    // route-ready. Keep this job if its actual rendering surface is unchanged.
+    if(event?.type==='resize'&&surfaceSignature(false)===initialSurface&&eligible())return
     life.abort()
     clearTimeout(quiet)
     cancelIdleCallback(idle)
     cancelAnimationFrame(frame)
     paint?.dispose()
+    // Drop the primer backing store even when input interrupts its RAF.
+    const sample=host?.firstElementChild
+    if(sample)sample.width=sample.height=0
     host?.remove()
-    window[preparation]=pass>=9?true:null
+    if(pass>=9&&eligible())markPrepared()
+    else window[preparation]=null
     // Typing after an initial click used to cancel the only retry forever.
     // Coalesce the entire burst into one quiet opportunity on this route.
     if(retry&&pass<9&&inputEvents.includes(event?.type)&&eligible()){
@@ -761,31 +1306,46 @@ export function prepareAurora(retry=true){
   }
   const inputEvents=['pointerdown','keydown','input','wheel','touchmove']
   window[preparation]=stop
-  for(const name of ['nk:motion','nk:room-motion','pagehide','hashchange','blur',...inputEvents])
+  watchDensity(stop,life.signal)
+  for(const name of ['nk:motion','nk:room-motion','pagehide','hashchange','blur','resize',...inputEvents])
     window.addEventListener(name,stop,{signal:life.signal,capture:true,passive:true})
   for(const [target,event] of [[media,'change'],[document,'visibilitychange']])
     target.addEventListener(event,stop,{signal:life.signal})
   window.nkMotion.signal()?.addEventListener('abort',stop,{signal:life.signal,once:true})
   function schedule(){
-    if(!life.signal.aborted)idle=requestIdleCallback(prepare,{timeout:320})
+    // Busy startup may exhaust all timed attempts. Leave one cancellable
+    // idle request instead of polling or compiling in a deadline task.
+    if(!life.signal.aborted)idle=timeouts>=3?requestIdleCallback(prepare):requestIdleCallback(prepare,{timeout:320})
   }
   function prepare(deadline){
     if(!eligible()||document.querySelector('.nk-project-menu[open],.nk-export[open],.nk-morph,dialog[open],.modal-backdrop,.dd-file-menu[open]'))return stop()
     // Never force speculative composition into a busy frame on timeout.
     if(deadline.didTimeout){
-      if(++timeouts>2)return stop()
+      timeouts++
       quiet=setTimeout(schedule,160)
       return
     }
     if(deadline.timeRemaining()<4){quiet=setTimeout(schedule,120);return}
-    // Idle callbacks can run between frames of the login hero or a route
-    // transition. Don't compete with those finite foreground animations.
-    const entering=document.querySelector('#view')?.getAnimations({subtree:true}).filter(a=>
+    // A worker still shares the compositor's GPU. Avoid compiling between
+    // foreground frames, including native transition pseudo-elements on html.
+    const entering=document.getAnimations().filter(a=>
       a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))
-    if(entering?.length){
+    if(entering.length){
       Promise.allSettled(entering.map(a=>a.finished)).then(schedule)
       return
     }
+    if(root.hasAttribute('data-nk-page')){quiet=setTimeout(schedule,80);return}
+    try{
+      if(!attempted&&CSS.supports('backdrop-filter','url("#nk-wave-filter")')){
+        attempted=true
+        const center={x:innerWidth/2,y:innerHeight/2}
+        acquireGPU(renderer({},root,undefined,true,center,undefined,true))
+        // While the driver compiles, use a genuinely quiet slot for the
+        // keyboard launch. Leave short frames and the opposite launch alone.
+        if(!cachedNormals&&deadline.timeRemaining()>=16)primeAuroraMap(center)
+      }
+    }catch{/* speculative work is optional */}
+    if(deadline.timeRemaining()<4){schedule();return}
     host=document.createElement('div')
     host.className='nk-wave-warm'
     // Match the composited scale pipeline without transforming the page.
@@ -811,14 +1371,13 @@ export function prepareAurora(retry=true){
       frame=requestAnimationFrame(present)
     }catch{stop()}
   }
-  // Opening the account menu often immediately follows project mount.
-  // Leave the first interaction free of speculative GPU context creation.
-  if(project)quiet=setTimeout(schedule,retry?360:240)
-  else schedule()
+  // Let the first interaction on any tool interrupt speculative warmup.
+  quiet=setTimeout(schedule,retry?360:240)
 }
 
 /** Repeated confirmations share one bounded sweep. */
-export function saveAurora(source){
+export function saveAurora(source,timings){
+  cancelStrip?.()
   if(document.hidden||document.querySelector('.nk-save-aurora'))return
   const m=window.nkMotion??(document.querySelector('[data-companion]')?{
     enabled:()=>true,ms:value=>value,track:animation=>animation,signal:()=>null
@@ -829,26 +1388,34 @@ export function saveAurora(source){
     root.dataset.roomStatic!=='1'&&!root.classList.contains('ws-contrast')
   if(!allowed())return
   if(typeof window[preparation]==='function')window[preparation]()
-  const cold=window[preparation]!==true
-  window[preparation]=true
+  const cold=validPreparation()!==true
+  markPrepared()
   const canvas=document.createElement('canvas')
   canvas.className='nk-save-aurora'
   canvas.setAttribute('aria-hidden','true')
-  const paint=renderer(canvas,root,undefined,cold,source)
+  // Read the scroll anchor before attaching either layer. A synchronous
+  // scrollX read after append would flush styles on the entire editor.
+  const viewport=window.visualViewport
+  const width=innerWidth,height=innerHeight
+  const cx=viewport?viewport.offsetLeft+viewport.width/2:width/2
+  const cy=viewport?viewport.offsetTop+viewport.height/2:height/2
+  const origin=(cx+scrollX)+'px '+(cy+scrollY)+'px'
+  if(source?.centered)source={x:cx,y:cy,centered:true}
+  const paint=renderer(canvas,root,undefined,cold,source,undefined,false,timings)
   if(!paint){window[preparation]=null;return}
-  // Chromium otherwise builds a second render pass when the cold CPU
+  // Chromium otherwise builds a second render pass when the cold
   // canvas first becomes visible under the animated root scale. Reserve
   // that compositing boundary for this sweep only. No pixel filter is applied.
   if(paint.first&&m.enabled('page'))canvas.style.willChange='filter'
   document.body.append(canvas)
+  if(timings)timings.mounted=performance.now()
   // The rim and water share one clock for the last 275 ms of the return.
   // Saving and input never wait for the animation.
   const press=750,release=375
   const rebound=m.enabled('page')?m.ms(press+release):0
   const delay=rebound?m.ms(850):0
   const duration=m.ms(1200)
-  const origin=(innerWidth/2+scrollX)+'px '+(innerHeight/2+scrollY)+'px'
-  const scale=String(1-Math.min(.024,24/Math.max(innerWidth,innerHeight)))
+  const scale=String(1-Math.min(.024,24/Math.max(width,height)))
   const pulse=rebound?m.track(root.animate([
     {scale:'1',transformOrigin:origin,easing:'cubic-bezier(.45,0,.68,1)'},
     {scale,transformOrigin:origin,offset:press/(press+release),easing:'cubic-bezier(.18,.72,.24,1)'},
@@ -859,16 +1426,25 @@ export function saveAurora(source){
     {opacity:.98,offset:.70},{opacity:1,offset:.77,easing:'cubic-bezier(.4,0,.46,1)'},{opacity:0}
   ],{duration,delay,easing:'linear',fill:'both'}))
   const events=new AbortController()
-  let frame=0,last=-1,primeFrames=0
+  let frame=0,last=-1,primeFrames=0,wasPlaying=false
+  // Reuse the sweep clock. No background sampler, raw events or project data.
+  const intervals=()=>({count:0,slow:0,max:0})
+  const pressFrames=intervals(),sweepFrames=intervals()
+  if(timings)Object.assign(timings,{pressFrames,sweepFrames})
+  let lastFrame
   // An immediate save can interrupt the idle pass before the compositor has
   // presented anything. Reuse the live filter, never create a second SVG ID.
-  // While the live canvas is fully transparent, warm its actual backing
-  // store. Do not allocate a second canvas, gradient atlas or outline.
+  // Keep the native displacement primer on the same timeline as the rim.
   let warming=!!(cold&&delay&&paint.prime),passes=0
   // The drawable path allocates a page-sized backing store. Keep its
   // original worker-first schedule independent of SVG shader preparation.
-  const drawable=warming&&drawableSize(innerWidth,innerHeight)
-  let workerStarted=false
+  const drawable=warming&&paint.drawable
+  const track=animation=>m.track(animation)
+  // The compositor can advance for hundreds of milliseconds before JS
+  // observes ready. Queue both producers now, while the press is pending.
+  // Neither worker requests a presentation surface until it has real pixels.
+  paint.startWorker(glow)
+  if(timings)timings.workers=performance.now()
   function endPreview(){
     if(!warming)return
     warming=false
@@ -889,53 +1465,74 @@ export function saveAurora(source){
     const finished=glow.playState==='finished'
     glow.cancel()
     canvas.width=canvas.height=0
-    // A CPU-backed first sweep never compiled the normal GPU paths.
-    // Re-arm the idle pass only after completion, never on teardown.
-    if(paint.first){
-      window[preparation]=null
-      if(finished&&allowed()&&!m.signal()?.aborted)prepareAurora(false)
+    // A completed full-quality sweep has already prepared the live paths.
+    // Never submit a second speculative sweep between two manual saves.
+    if(timings){
+      timings.released=performance.now()
+      timings.finished=finished
     }
+    if(!finished&&cold)window[preparation]=null
+    // Replacing an incompatible pool invalidates its old profile. Only
+    // restore the profile if the new lease actually survived the sweep.
+    if(finished&&window[preparation]===true&&window[Symbol.for('nkdb.aurora.gpu')])markPrepared()
   }
-  function tick(){
+  function tick(timestamp){
     if(!canvas.isConnected||!allowed()||glow.playState==='idle')return clear()
-    const time=Math.max(0,Number(glow.currentTime)-delay)
     const elapsed=Number(glow.currentTime)
-    // Keep shader submission separate from worker boot and the first
-    // bitmap. Slow compositor frames must not skip worker creation.
+    const time=Math.max(0,elapsed-delay)
+    if(timings&&timestamp!==undefined){
+      if(lastFrame!==undefined){
+        const stats=time>0?sweepFrames:pressFrames
+        const dt=timestamp-lastFrame
+        stats.count++
+        if(dt>33)stats.slow++
+        stats.max=Math.max(stats.max,dt)
+      }else timings.firstCallback=performance.now()
+      lastFrame=timestamp
+    }
+    if(timings&&elapsed>0&&timings.positiveClock===undefined)timings.positiveClock=performance.now()
+    if(paint.follow(glow,elapsed,delay,duration,track))last=-1
+    if(timings&&timings.firstFollow===undefined)timings.firstFollow=performance.now()
     if(warming){
-      if(elapsed>=delay*.55)endPreview()
+      // If the compositor skipped the early press entirely, use the
+      // remaining press for the real SVG primer. Never delay the crest.
+      if(!passes&&!drawable&&elapsed>=delay*.55&&elapsed<delay*.90&&glow.playState==='running'){
+        ++passes
+        paint.prime(true)
+      }else if(elapsed>=delay*.55)endPreview()
       else if(elapsed>=delay*.16){
         ++passes
         if(drawable){
-          if(passes===1)paint.startWorker(glow)
-          else if(passes===3)paint.prime(true)
+          if(passes===3)paint.prime(true)
           else if(passes>7)endPreview()
         }else if(passes===1)paint.prime(true)
         else if(passes>=4)endPreview()
       }
-    }
-    if(!drawable&&!workerStarted&&paint.first&&delay&&elapsed>=delay*.29&&elapsed<delay){
-      workerStarted=true
-      paint.startWorker(glow)
     }
     // A prepared shader can still need to allocate the real backdrop
     // surface. Prime it during the press, away from both the first frame
     // and the live crest. Leave the timeline entirely under WAAPI control.
     // Bound a prepared surface check by actual frames. During the press
     // the backdrop changes on every tick, even at near-zero opacity.
-    if(!cold&&paint.prime&&delay&&glow.currentTime>=delay*.22&&primeFrames<5){
-      if(glow.currentTime>=delay*.45||primeFrames===4){
+    if(!cold&&paint.prime&&delay&&elapsed>=delay*.22&&primeFrames<5){
+      if(elapsed>=delay*.45||primeFrames===4){
         if(primeFrames)paint.prime(false)
         primeFrames=5
       }else if(++primeFrames===1)paint.prime(true)
     }
-    // A CPU-backed cold sweep can receive several callbacks per display
-    // interval on high-refresh screens. Always honor explicit seeks.
-    const due=!paint.first||last<=0||time<last||time-last>=14||time>=duration||
-      glow.playState==='paused'||glow.playbackRate===0
-    if(!warming&&time!==last&&due){paint.render(time/duration,glow.playState==='running'&&glow.playbackRate>0);last=time}
+    if(time>0&&timings&&!timings.firstSweepTick)timings.firstSweepTick=performance.now()
+    // Pausing on the exact tick submitted to a worker invalidates its
+    // reply. Rasterise that instant once instead of freezing the prior frame.
+    const playing=glow.playState==='running'&&glow.playbackRate>0
+    if(!warming&&(time!==last||(time>0&&wasPlaying&&!playing))){
+      paint.render(time/duration,playing)
+      last=time
+    }
+    wasPlaying=playing
     frame=requestAnimationFrame(tick)
   }
+  ownSweep(clear,events.signal)
+  watchDensity(clear,events.signal)
   document.addEventListener('visibilitychange',clear,{signal:events.signal})
   media.addEventListener('change',clear,{signal:events.signal})
   m.signal()?.addEventListener('abort',clear,{signal:events.signal,once:true})

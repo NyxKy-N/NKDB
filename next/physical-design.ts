@@ -1,6 +1,6 @@
-import {primaryFields} from './tr-reference'
+import {primaryFields} from './reference-model'
 import type {Table} from './tables'
-import {targetOf,resolveTableFk} from './tr-reference'
+import {targetOf,resolveTableFk} from './reference-model'
 import type {Model} from './er-types'
 export {
   generateMigrationSql,

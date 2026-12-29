@@ -28,7 +28,7 @@ with sync_playwright() as pw:
       return a
     }
     const picker=$('[data-pick]')
-    if(picker)picker.checked=true
+    if(picker)picker.click()
     const change=async lang=>{
       const from=rects()
       $('.nk-project-langs [lang='+lang+']').click()

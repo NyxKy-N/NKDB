@@ -1,10 +1,16 @@
-import {menuMask,springOpen,springClose} from './container-motion'
+import {exportCascade} from './menu-aim'
+import {verticalEdges} from './scroll-edges'
+import {menuDuration} from './motion-geometry'
+import {animatePanel,panelFrames,menuContentPose,menuMask,springOpen,menuTiming,menuClose} from './container-motion'
 import {allows} from './surface-effect'
 type Menu=HTMLDetailsElement
 const selector='details:is(.dd-file-menu,.nk-project-menu,.nk-export,.nk-navigation,.nk-language)'
-const moves=()=>allows('shared')&&allows('dialog')&&!document.documentElement.dataset.roomStatic
+export const menuMotion=()=>allows('shared')&&allows('dialog')&&!document.documentElement.dataset.roomStatic
 const px=(n:number)=>Math.round(n)+'px'
 const curve=springOpen
+// The app header outlives each route's listeners. Its next hover can come
+// from layout alone when keyboard navigation closes the top layer.
+let stationary:{x:number,y:number}|undefined
 const host=(e:EventTarget|null)=>e instanceof Element?e.closest<Menu>(selector):null
 
 export function glide(mark:HTMLElement,item:HTMLElement,panel:HTMLElement){
@@ -25,6 +31,7 @@ export function glide(mark:HTMLElement,item:HTMLElement,panel:HTMLElement){
 
 export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
   const animate=(node:Element,frames:Keyframe[],opts:KeyframeAnimationOptions)=>track(node.animate(frames,opts))
+  let cascade:ReturnType<typeof exportCascade>|undefined
   let current:Menu|undefined,dispose:(reverse:boolean)=>void=()=>{},timer=0,pinned=false
   const mark=document.createElement('i')
   mark.className='nk-glide'
@@ -61,6 +68,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     current=undefined
     if(reverse)d.classList.add('is-closing')
     dispose(reverse)
+    cascade=undefined
     dispose=()=>{}
     d.open=false
     d.classList.remove('is-open')
@@ -76,6 +84,8 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     const start=shell.isConnected&&origin===d?getComputedStyle(shell).clipPath:null
     const alpha=start?getComputedStyle(shell).opacity:'1'
     const resume=start?pose():null
+    const leaving=resume&&shell.querySelector('.nk-morph-exit')
+    const contentFrom=leaving?menuContentPose(leaving):null
     remove()
     const anchor=trigger.getBoundingClientRect()
     const text=trigger.querySelector('span')||trigger
@@ -92,7 +102,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     origin=d
     d.open=true;d.classList.add('is-open')
     const life=new AbortController(),signal=life.signal
-    const list=()=>Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),a[href]')).filter(n=>n.offsetWidth)
+    const list=()=>Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),a[href]')).filter(n=>n.offsetWidth&&!n.closest('.nk-cascade'))
     const topLayer='showPopover' in HTMLElement.prototype
     const anchored=anchor
 
@@ -102,6 +112,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     document.body.append(shell)
     if(topLayer)shell.showPopover()
     panel.classList.add('nk-fly')
+    panel.toggleAttribute('data-nk-resume',!!resume)
     if(topLayer){panel.setAttribute('popover','manual');panel.showPopover()}
     trigger.setAttribute('aria-expanded','true')
     let frame=0,above=false,hot:HTMLElement|undefined
@@ -129,6 +140,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       arrow.style.top=px((above?height:0)+r.height/2-9)
       shell.classList.toggle('above',above)
 
+      cascade?.sync()
       if(hot)highlight(hot)
     }
     const panelEl=panel
@@ -141,7 +153,10 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       }
     }
     // Keep the command elements and their native dispatchers in the same tree.
-    const exports=Array.from(panel.querySelectorAll<HTMLButtonElement>(':scope > button[data-act^="export-"]')).filter(el=>el.offsetWidth)
+    const exportSelector=panel.matches('.nk-export-options:has([data-do=import])')
+      ?':scope > button:is([data-do^=export],[data-do=batch],[data-do=migrationSql])'
+      :':scope > button[data-act^="export-"]'
+    const exports=Array.from(panel.querySelectorAll<HTMLButtonElement>(exportSelector)).filter(el=>el.offsetWidth)
     const drill=document.createElement('button')
     drill.type='button'
     drill.className='nk-drill'
@@ -161,7 +176,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       if(!shell.isConnected)return
       panelEl.style.removeProperty('--sh')
       position()
-      if(moves()){
+      if(menuMotion()){
         flight?.cancel();stopParts()
         const target=deeper?title:drill
         for(const a of title.getAnimations())a.cancel()
@@ -198,7 +213,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       for(const item of exports)item.hidden=true
       drill.textContent=caption
       drill.setAttribute('aria-expanded','false')
-      drill.onclick=()=>level(drill.getAttribute('aria-expanded')!=='true')
+      cascade=exportCascade(panel,drill,exports,signal,menuMotion,highlight,()=>level(drill.getAttribute('aria-expanded')!=='true'))
     }
     function schedule(){if(!frame)frame=requestAnimationFrame(position)}
     function highlight(item?:HTMLElement){
@@ -209,10 +224,12 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     }
     position()
     if(!current){
+      cascade=undefined
       life.abort();drill.remove()
       for(const [item,was] of hidden)item.hidden=was
       trigger.setAttribute('aria-expanded','false')
-      panel.classList.remove('nk-fly','nk-drilling');panel.removeAttribute('popover');remove();return
+      panel.classList.remove('nk-fly','nk-drilling')
+      panel.style.removeProperty('transform-origin');panel.removeAttribute('popover');remove();return
     }
     const clipMenu=menuMask(shell)
     const mask=(a:DOMRect,b:DOMRect)=>clipMenu([b.top-a.top,a.right-b.right,a.bottom-b.bottom,b.left-a.left].map(n=>px(Math.max(0,n))).join(' '))
@@ -223,33 +240,64 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       'translate('+(arrowX-icon.left-icon.width/2)+'px,'+(anchor.top+anchor.height/2-icon.top-icon.height/2)+'px) rotate(0deg)'
     ]
     const expanded=['none','rotate(180deg)']
-    if(moves()){
-      const timing={duration:window.nkMotion!.ms(220),easing:springOpen}
+    if(menuMotion()){
+      const bounds=shell.getBoundingClientRect()
+      const timing=menuTiming(bounds.height)
       moveParts(resume||closed,expanded,timing)
-      const collapsed=mask(shell.getBoundingClientRect(),anchored)
+      const collapsed=mask(bounds,anchored)
       flight=animate(shell,[{clipPath:start&&start!=='none'?start:collapsed,opacity:alpha},{clipPath:full,opacity:1}],timing)
-      animate(panel,[{clipPath:above?'inset(100% 0 0 0)':'inset(0 0 100% 0)',opacity:0},{clipPath:'inset(0 0 0 0)',opacity:1}],timing)
+      panel.style.transformOrigin=above?'50% 100%':'50% 0'
+      track(animatePanel(panel,panelFrames(contentFrom??{clipPath:above?'inset(100% 0 0 0)':'inset(0 0 100% 0)',opacity:0},
+        {clipPath:'inset(0 0 0 0)',opacity:1,translate:'none'}),timing))
     }
-    const resize=new ResizeObserver(schedule)
+    verticalEdges(panel,signal)
+    // ResizeObserver's initial delivery repeats the synchronous placement.
+    // Only remeasure after an actual resize or a change to the menu contents.
+    const observed=new WeakMap<Element,string>()
+    const resize=new ResizeObserver(entries=>{
+      for(const entry of entries){
+        const {width,height}=entry.contentRect
+        const size=width+'x'+height,old=observed.get(entry.target)
+        observed.set(entry.target,size)
+        if(old&&old!==size)schedule()
+      }
+    })
     resize.observe(trigger);resize.observe(panel)
-    const content=new MutationObserver(schedule)
+    const content=new MutationObserver(records=>{
+      // The detached export layer reuses hidden command nodes. Its own
+      // highlights, blur and row transfers cannot change parent geometry.
+      if(records.some(r=>{
+        if(cascade?.pane.contains(r.target))return false
+        if(r.type==='characterData')return true
+        return [...r.addedNodes,...r.removedNodes].some(n=>n!==mark&&n!==cascade?.pane&&
+          !exports.some(item=>n===item)&&!(n instanceof Element&&n.matches('.nk-panel-blur')))
+      }))schedule()
+    })
     content.observe(panel,{subtree:true,characterData:true,childList:true})
     window.addEventListener('resize',schedule,{signal})
     window.visualViewport?.addEventListener('resize',schedule,{signal})
     window.visualViewport?.addEventListener('scroll',schedule,{signal})
-    document.addEventListener('scroll',schedule,{signal,capture:true,passive:true})
+    document.addEventListener('scroll',e=>{if(e.target!==panel)schedule()},{signal,capture:true,passive:true})
     function point(e:Event){
       if(!(e.target instanceof Element))return
       const item=e.target.closest<HTMLElement>('button:enabled,a[href]')||undefined
+      if(cascade?.active()){
+        if(item&&cascade.pane.contains(item))glide(cascade.mark,item,cascade.pane)
+        return
+      }
       if(item!==hot)highlight(item)
     }
     d.addEventListener('focusin',()=>shell.classList.toggle('key-focus',trigger.matches(':focus-visible')),{signal})
     panel.addEventListener('pointerover',point,{signal})
     panel.addEventListener('focusin',point,{signal})
-    panel.addEventListener('pointerleave',()=>highlight(),{signal})
+    panel.addEventListener('pointerleave',()=>{if(!cascade?.active())highlight()},{signal})
     dispose=reverse=>{
-      const pr=reverse&&moves()?panel.getBoundingClientRect():null
+      cascade?.close(false,true)
+      const pr=reverse&&menuMotion()?panel.getBoundingClientRect():null
       const ghost=pr&&pr.height>0?panel.cloneNode(true) as HTMLElement:null
+      const from=ghost?menuContentPose(panel):null
+      const scroll=panel.scrollTop
+      panel.removeAttribute('data-nk-resume')
       labelFlight?.cancel();life.abort();resize.disconnect();content.disconnect();cancelAnimationFrame(frame)
       mark.remove()
       for(const a of panel.getAnimations())a.cancel()
@@ -257,26 +305,31 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       for(const [item,was] of hidden)item.hidden=was
       if(topLayer)panel.removeAttribute('popover')
       panel.classList.remove('nk-fly','nk-drilling')
+      panel.style.removeProperty('transform-origin')
       trigger.setAttribute('aria-expanded','false')
       const a=shell.getBoundingClientRect(),b=trigger.getBoundingClientRect()
       const clip=getComputedStyle(shell).clipPath
       const opacity=getComputedStyle(shell).opacity
       flight?.cancel()
-      if(!reverse||!moves()||!b.width)return remove()
-      if(ghost&&pr){
+      if(!reverse||!menuMotion()||!b.width)return remove()
+      const duration=window.nkMotion!.ms(menuDuration(a.height,true))
+      if(ghost&&pr&&from){
         ghost.className='nk-morph-exit'
         ghost.inert=true;ghost.ariaHidden='true';ghost.removeAttribute('popover')
         ghost.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'))
-        ghost.querySelector('.nk-glide')?.remove()
+        ghost.querySelectorAll('.nk-glide,.nk-panel-blur,.nk-cascade').forEach(node=>node.remove())
         Object.assign(ghost.style,{position:'absolute',left:'0',right:'0',top:px(pr.top-a.top),height:px(pr.height),
           display:'flex',flexDirection:'column',gap:'1px',padding:'5px 7px',boxSizing:'border-box',pointerEvents:'none',overflow:'hidden'})
         shell.prepend(ghost)
-        animate(ghost,[{opacity:.92,transform:'none'},{opacity:0,transform:above?'translateY(6px)':'translateY(-6px)'}],{duration:window.nkMotion!.ms(115),easing:springClose,fill:'forwards'})
+        ghost.scrollTop=scroll
+        ghost.style.transformOrigin=above?'50% 100%':'50% 0'
+        track(animatePanel(ghost,panelFrames(from,{opacity:0,clipPath:from.clipPath,translate:above?'0 6px':'0 -6px'},true),
+          {duration:duration*.8,easing:menuClose,fill:'both'}))
       }
-      const timing={duration:window.nkMotion!.ms(170),easing:'linear',fill:'both' as const}
-      moveParts(pose(),closed,{...timing,easing:springClose})
+      const timing={duration,easing:'linear',fill:'both' as const}
+      moveParts(pose(),closed,{...timing,easing:menuClose})
       returning=animate(trigger,[{opacity:0},{opacity:0,offset:.58},{opacity:1}],timing)
-      const back=animate(shell,[{clipPath:clip==='none'?full:clip,opacity,easing:springClose},{opacity,offset:.58,easing:'ease-out'},{clipPath:mask(a,b),opacity:0}],timing)
+      const back=animate(shell,[{clipPath:clip==='none'?full:clip,opacity,easing:menuClose},{opacity,offset:.58,easing:'ease-out'},{clipPath:mask(a,b),opacity:0}],timing)
       flight=back
       const done=()=>{if(flight===back)remove()}
       back.finished.then(done,done)
@@ -292,10 +345,10 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
   document.addEventListener('click',e=>{
     const d=host(e.target)
     if(!d||!(e.target instanceof Element))return
-    if(e.target.closest('.nk-drill'))return
+    if(e.target.closest('.nk-drill')){pinned=true;clearTimeout(timer);return}
     if(e.target.closest('.nk-project-langs button')){
       clearTimeout(timer)
-      if(!moves())shut(false,true)
+      if(!menuMotion())shut(false,true)
       else timer=window.setTimeout(()=>{if(current===d)shut(true,true)},210)
       return
     }
@@ -303,7 +356,15 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       e.preventDefault()
       if(current===d&&pinned)shut()
       else open(d)
-    }else if(current===d&&e.target.closest('button,a'))shut(!e.target.closest('[data-project-settings],[data-hdr-settings]'),d.matches('.nk-language'))
+    }else if(current===d&&e.target.closest('button,a')){
+      // Re-selecting the current editor closes the menu without a route
+      // change, so the router will not be moving focus to a new view.
+      const link=e.target.closest('a')
+      const samePage=d.matches('.nk-navigation')&&link?.hash===location.hash
+      const navigating=link?.hash.startsWith('#/')&&link.hash!==location.hash&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey
+      if(navigating&&e.detail===0)stationary={x:priorX,y:priorY}
+      shut(!navigating&&!e.target.closest('[data-project-settings],[data-hdr-settings]'),samePage||d.matches('.nk-language'))
+    }
   },{capture:true,signal:scope})
   let dwell=0
   const stopDwell=()=>clearTimeout(dwell)
@@ -313,6 +374,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
   document.addEventListener('pointerover',e=>{
     const d=host(e.target)
     if(d===current)clearTimeout(timer)
+    if(stationary&&Math.abs(e.clientX-stationary.x)<1&&Math.abs(e.clientY-stationary.y)<1)return
     if(!d||current===d||e.pointerType!=='mouse'||innerWidth<=900||e.buttons)return
     if(!(e.target instanceof Element&&e.target.closest('summary')))return
     if(pinned&&current||!matchMedia('(hover:hover) and (pointer:fine)').matches)return
@@ -323,7 +385,10 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     },310)
   },{signal:scope})
   let priorX=0,priorY=0
-  document.addEventListener('pointermove',e=>{priorX=e.clientX;priorY=e.clientY},{signal:scope,passive:true})
+  document.addEventListener('pointermove',e=>{
+    if(stationary&&(Math.abs(e.clientX-stationary.x)>=1||Math.abs(e.clientY-stationary.y)>=1))stationary=undefined
+    priorX=e.clientX;priorY=e.clientY
+  },{signal:scope,passive:true})
   document.addEventListener('pointerout',e=>{
     if(current&&!pinned&&host(e.target)===current&&host(e.relatedTarget)!==current){
       const rect=current.querySelector('.dd-file-pop,.nk-fly')?.getBoundingClientRect()
@@ -333,7 +398,7 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
       const aiming=rect&&time>=0&&x>rect.left-12&&x<rect.right+12
       const other=e.relatedTarget instanceof Element&&e.relatedTarget.closest('button,summary')
       clearTimeout(timer)
-      timer=window.setTimeout(()=>shut(),aiming?360:other?100:195)
+      timer=window.setTimeout(()=>shut(),aiming||cascade?.active()?360:other?100:195)
     }
   },{signal:scope})
   document.addEventListener('focusin',e=>{
@@ -343,6 +408,15 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
   },{signal:scope})
   document.addEventListener('keydown',e=>{
     const d=host(e.target)
+    if(e.isComposing||e.keyCode===229)return
+    if(current&&cascade?.active()){
+      if(e.key==='Escape'||e.key==='ArrowLeft'){
+        e.preventDefault();e.stopPropagation();cascade.close(true);return
+      }
+      if(e.key==='ArrowRight'&&e.target instanceof Element&&e.target.matches('.nk-drill')){
+        e.preventDefault();e.stopPropagation();cascade.show(false);return
+      }
+    }
     if(current&&['Escape','ArrowLeft'].includes(e.key)){
       const back=current.querySelector<HTMLButtonElement>('.nk-drill[aria-expanded=true]')
       if(back){e.preventDefault();e.stopPropagation();back.click();return}
@@ -354,11 +428,12 @@ export function bindFileMenus(scope:AbortSignal,track:(a:Animation)=>Animation){
     if(!d||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return
     e.preventDefault();e.stopPropagation()
     open(d)
-    const items=Array.from(d.querySelectorAll<HTMLElement>('button:enabled,a[href]')).filter(n=>n.offsetWidth)
+    const branch=e.target instanceof Element?e.target.closest('.nk-cascade'):null
+    const items=Array.from((branch||d).querySelectorAll<HTMLElement>('button:enabled,a[href]')).filter(n=>n.offsetWidth&&n.closest('.nk-cascade')===branch)
     const i=items.indexOf(document.activeElement as HTMLElement)
     items[e.key==='Home'?0:e.key==='End'?items.length-1:e.key==='ArrowDown'?(i+1)%items.length:i<=0?items.length-1:i-1]?.focus()
   },{capture:true,signal:scope})
-  const reset=()=>{shut(false);remove()}
+  const reset=()=>{stopDwell();shut(false);remove()}
   window.addEventListener('orientationchange',reset,{signal:scope})
   let width=innerWidth,height=innerHeight
   window.addEventListener('resize',e=>{

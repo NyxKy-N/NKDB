@@ -1,5 +1,6 @@
+import {routeLoading} from './route-loading'
 import {changeLocale} from './locale-motion'
-import {installSharedView,sharedView,leaveView,restoreView} from './shared-view'
+import {installSharedView,sharedView,leaveView,restoreView,transitionRoute} from './shared-view'
 import type {Translate} from './projects'
 import type {createRouter} from './router'
 import {workspaceTour,replayTour} from './workspace-tour'
@@ -26,18 +27,17 @@ type Shell=Window & typeof globalThis & {
     sqlUnlocked():boolean,setSqlUnlocked(v:boolean):void
   }
   DDB_BOOT:{ACCENTS:{id:string,hex:string}[],readAccent():string,applyAccent(id:string,e?:Event):void}
-  DDB_I18N?:{lang:'en'|'zh'|'it',setLang(v:string):void,retranslate(el:Element):void}
+  DDB_I18N?:{lang:'en'|'zh'|'it',setLang(v:string):void,retranslate(el:Element):void,flush?():void}
   deepdbDesktop?:{update?:Updater}
   NKDB_EDITION?:string
   createNkRouter:typeof createRouter
-  nkScreen(view:HTMLElement,key:string,setup:(box:HTMLElement)=>unknown):void
+  nkScreen(view:HTMLElement,key:string,setup:(box:HTMLElement)=>unknown):HTMLElement|undefined
   nkDecorateTool(box:HTMLElement,key:string):void
-  mountChangelog(el:HTMLElement):void
+  mountChangelog(el:HTMLElement,from:string):void
 }
 declare const __EXAM__:boolean,DEEPDB_VERSION:string,window:Shell
 declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(k:string,v:boolean)=>boolean,mountPreferences:(el:HTMLElement)=>void}
   const DDB = window.DDB;
-  const util = DDB.util;
   const ui = DDB.ui;
 
   const view = document.getElementById('view')!;
@@ -45,7 +45,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
   const nav = document.getElementById('appNav');
 
 
-  const {parseRoute,routeReady,ensureRoute,loadStudio,loadRecovery,retry}=window.createNkRouter(WS.modules);
+  const {parseRoute,activate,routeReady,ensureRoute,loadStudio,loadRecovery,retry}=window.createNkRouter(WS.modules);
 
   /* ---------------- 界面（单一浅色主题） ---------------- */
   /* ---------------- 强调色（实现见 boot.js） ---------------- */
@@ -309,7 +309,7 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
         const target=parseRoute(path)
         unmountLanding?.()
         unmountLanding=null
-        history.pushState(null,'',path==='#/tools/settings'?'#/tools/projects':path)
+        history.pushState(target.key==='changelog'?{nkLogFrom:'home'}:null,'',path==='#/tools/settings'?'#/tools/projects':path)
 
         dispatchEvent(new Event('nk:route-ready'))
         prevRouteKey=target.key
@@ -346,29 +346,45 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     syncPillActive(parseRoute());
   }
 
-  // Read legacy shared defaults until this tool gets its own desktop layout.
-  const cache = new Map<string,HTMLElement>();
+  // Loading and retry controls must work even when the React chunk is offline.
+  function routeMessage(message:string,failed=false){
+    if(!failed){
+      const route=parseRoute()
+      if(route.key!=='home')view.replaceChildren(routeLoading(route.key,message))
+      return
+    }
+    const banner=document.createElement('div')
+    banner.className='home'
+    const text=document.createElement('div')
+    text.className='err-note'
+    banner.append(text)
+    text.setAttribute('role','alert')
+    text.textContent=message
+    view.replaceChildren(banner)
+    retry(text,WS.t('Retry','Riprova','重试'),render)
+  }
 
   function showTool(route:Route) {
-    const existing = cache.get(route.key);
     function setupScreen(box:HTMLElement) {
-      cache.set(route.key,box);
       const tool = DDB.tools[route.key];
-      if (!tool || !tool.mount) {
-        box.innerHTML = '<div class="home"><div class="err-note">该工具尚未加载：' + util.esc(route.key) + '。请检查 assets/js 是否完整。</div></div>';
-        return;
-      }
+      if (!tool?.mount)throw Error('Missing tool')
+      const cleanup=tool.mount(box, { mode: 'full' });
       try {
-        const cleanup=tool.mount(box, { mode: 'full' });
         window.nkDecorateTool(box,route.key);
         DDB.room.decorate(route.key,box);
         return cleanup;
       } catch (err) {
-        console.error('[NKDB] mount ' + route.key + ' failed', err);
-        box.innerHTML = '<div class="home"><div class="err-note">工具初始化失败：' + util.esc(String(err instanceof Error?err.message:err)) + '</div></div>';
+        if(typeof cleanup==='function')cleanup()
+        throw err
       }
     }
-    window.nkScreen(view,route.key,setupScreen);
+    let existing:HTMLElement|undefined
+    try{existing=window.nkScreen(view,route.key,setupScreen)}
+    catch{
+      console.error('[NKDB] mount failed',route.key)
+      routeMessage(WS.t('Could not start this tool. Try again.','Impossibile avviare lo strumento. Riprova.','工具初始化失败，请重试。'),true)
+      return
+    }
     if(existing){
       const box=existing;
       if (WS.modules[route.key]) box.dispatchEvent(new Event('ws:refresh'));
@@ -376,13 +392,14 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     }
     DDB.room.route(route.key);
     view.classList.add('view--tool');
+    window.DDB_I18N?.flush?.()
     if (route.key !== 'er') window.scrollTo(0, 0);
     window.dispatchEvent(new Event('resize'));
   }
 
   let prevRouteKey:string|null = null;
+  let logFrom='projects'
   let enterTimer=0;
-  const positions=new Map<string,number>()
 
   let revision = 0;
   function loadInfo(route:Route){
@@ -400,18 +417,25 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     const ticket = ++revision;
     view.style.viewTransitionName = '';
     const route = parseRoute();
+    const current=()=>ticket===revision&&parseRoute()===route
+    const commit=()=>{
+      if(!current())return
+      if(!__EXAM__&&(route.key==='account'||route.key==='devices')&&
+        (window as Window&{nkRedirectSignedOut?:(page:string)=>boolean}).nkRedirectSignedOut?.(route.key))return
+      transitionRoute(prevRouteKey,route.key,()=>current()?renderNow():undefined)
+    }
+    const enter=()=>{if(current())activate(route,commit)}
     loadInfo(route)
     if (!routeReady(route)||route.key!=='home'&&!window.nkMotion&&document.documentElement.dataset.roomStatic!=='1') {
-      if(!view.firstElementChild)view.innerHTML = '<div class="router-loading" role="status">' + WS.t('Loading…','Caricamento…','加载中…') + '</div>';
-      ensureRoute(route).then(() => { if (ticket === revision&&parseRoute().key===route.key) renderNow(); }, function (err) {
+      if(!view.firstElementChild||view.firstElementChild.classList.contains('router-loading'))routeMessage(WS.t('Loading…','Caricamento…','加载中…'))
+      ensureRoute(route).then(enter, function () {
         if (ticket !== revision) return;
-        console.error('[NKDB] route load failed', err);
-        view.innerHTML = '<div class="home"><div class="err-note">' + WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。') + '</div></div>';
-        retry(view.querySelector<HTMLElement>('.err-note')!,WS.t('Retry','Riprova','重试'),render);
+        console.error('[NKDB] route load failed',route.key);
+        routeMessage(WS.t('Could not load the page. Try again.','Impossibile caricare la pagina. Riprova.','页面加载失败，请重试。'),true)
       });
       return;
     }
-    renderNow();
+    enter();
   }
 
   function applyRouteDom(route:Route,behindLanding=false) {
@@ -423,7 +447,9 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
 
     document.title = route.title + (window.NKDB_EDITION==='exam' ? ' · '+WS.t('NKDB Exam Edition','NKDB Edizione Esame','NKDB 考试版') : '');
     setActiveNav(route);
-    while (view.firstChild) view.removeChild(view.firstChild);
+    const accountTab=!__EXAM__&&['account','devices'].includes(route.key)
+    const accountHost=accountTab?view.querySelector<HTMLElement>('.nk-account:is([data-page=account],[data-page=devices])'):null
+    if(!accountHost)view.replaceChildren()
     // Focusing and resetting scroll may force synchronous layout. Do it while
     // the workspace is empty, before inserting a potentially huge ER graph.
     if (route.key === 'er') {
@@ -432,11 +458,29 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     }
     if (route.key === 'home') showHome();
 
-    else if (route.key === 'changelog') window.mountChangelog(view);
+    else if (route.key === 'changelog') {
+      // Remember the committed route per history entry. A version link
+      // inherits its parent log's origin, even across reload and traversal.
+      // The landing portal prepares the view before pushing its own entry.
+      const saved=history.state?.nkLogFrom
+      const previous=prevRouteKey==='changelog'?logFrom:prevRouteKey
+      const source=behindLanding?'home':saved??previous
+      logFrom=typeof source==='string'&&['home','projects','report','er','translater','noer','ra'].includes(source)?source:'projects'
+      if(!behindLanding&&saved!==logFrom)history.replaceState({...history.state,nkLogFrom:logFrom},'')
+      window.mountChangelog(view,logFrom)
+    }
     else if(!__EXAM__&&['login','account','devices'].includes(route.key)){
-      const page=document.createElement('section')
-      page.className='nk-account'
-      view.append(page)
+      const page=accountHost??document.createElement('section')
+      if(!accountHost){
+        page.className='nk-account'
+        const source=prevRouteKey==='changelog'?'#/changelog':
+          prevRouteKey&&['projects','report','er','translater','noer','ra'].includes(prevRouteKey)?'#/tools/'+prevRouteKey:undefined
+        const back=source??history.state?.nkAccountFrom
+        page.dataset.back=/^#\/(?:changelog|tools\/(?:projects|report|er|translater|noer|ra))$/.test(back)?back:'#/tools/projects'
+        page.append(routeLoading(route.key,WS.t('Loading…','Caricamento…','加载中…')))
+        view.append(page)
+      }
+      history.replaceState({...history.state,nkAccountFrom:page.dataset.back},'')
       window.dispatchEvent(new CustomEvent('nk:account-page',{detail:page}))
     }
     else showTool(route);
@@ -447,20 +491,28 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     syncMeta();
   }
 
+  // Programmatic focus during startup should not draw a keyboard ring.
+  let keyRoute=false
+  document.addEventListener('keydown',()=>{
+    keyRoute=true
+    view.removeAttribute('data-pointing')
+  },true)
+  document.addEventListener('pointerdown',()=>{
+    keyRoute=false
+    if(document.body.dataset.route!=='home')view.toggleAttribute('data-pointing',true)
+  },true)
   function routeFocus(route:Route) {
     if (!route || route.key === 'home' || !prevRouteKey || prevRouteKey === route.key) return;
     if (!view) return;
+    view.toggleAttribute('data-key-route',keyRoute)
     if (!view.hasAttribute('tabindex')) view.setAttribute('tabindex', '-1');
     try { view.focus({ preventScroll: true }); } catch (err) {}
   }
 
   function renderNow() {
     const route = parseRoute()
-    if(!__EXAM__&&(route.key==='account'||route.key==='devices')&&
-      (window as Window&{nkRedirectSignedOut?:(page:string)=>boolean}).nkRedirectSignedOut?.(route.key))return
     const noMotion=document.documentElement.dataset.motion==='off'
     const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(prevRouteKey==='changelog')positions.set(prevRouteKey,scrollY)
     const motion=window.nkMotion
     if(route.key!=='home'&&unmountLanding){unmountLanding();unmountLanding=null}
     if(prevRouteKey==='projects'||prevRouteKey==='report')
@@ -470,11 +522,11 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     if(route.key==='home')motion?.route('home')
     else motion?.prepare(route.key)
     applyRouteDom(route);
+    let ready:Promise<void>|undefined
     if(route.key!=='home'){
       motion?.route(route.key)
-      installSharedView(motion?.signal())
+      ready=installSharedView(motion?.signal())
       if(route.key==='changelog')infoMotion(view,motion?.signal())
-      if(route.key==='changelog')window.scrollTo(0,positions.get(route.key)??0)
     }
     if (!motion&&!noMotion && !reduceMotion) {
       if (route.key !== 'er' || view.classList.contains('is-entering')) {
@@ -489,10 +541,12 @@ declare const WS:{modules:Record<string,()=>string>,id:string,t:Translate,json:(
     }
     if (route.key !== 'er') routeFocus(route);
     restoreView(route.key)
-    sharedView(route.key)
+    const change=sharedView(route.key,prevRouteKey===null)
+    if(change&&ready)change.ready=ready
     prevRouteKey = route.key;
     dispatchEvent(new Event('nk:route-ready'))
     workspaceTour(WS.t)
+    return change
   }
 
 

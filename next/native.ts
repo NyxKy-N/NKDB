@@ -1,6 +1,6 @@
 import {nativeStorage} from './platform-storage'
 import {noticeDialog,showDialog,closeDialog} from './dialog-motion'
-import {h,render} from 'vue'
+import {reactElement,nativeRef,mount as mountRoot} from './react-ui'
 type Project={name:string,format:string,data:object}
 type WSApi={t:(en:string,it:string,zh:string)=>string,create:(name:string,project:Project)=>Promise<string>}
 
@@ -24,7 +24,7 @@ if(nativeStorage){
       const dialog=document.createElement('dialog')
       dialog.className='ws-dialog'
       const close=()=>closeDialog(dialog)
-      dialog.onclose=()=>{render(null,dialog);dialog.remove()}
+      dialog.onclose=()=>{mountRoot(null,dialog);dialog.remove()}
       const restore=async(id:string)=>{
         try{
           const obj=JSON.parse(await backend.read(id))
@@ -32,10 +32,10 @@ if(nativeStorage){
           close()
         }catch{warn()}
       }
-      render(h('section',[
-        h('h2',t('Restore as copy','Ripristina come copia','恢复为副本')),
-        rows.length?rows.map(([id,name,date])=>h('p',[h('button',{class:'btn',onClick:()=>restore(id)},name+(id.startsWith('previous:')?t(' · Previous backup',' · Backup precedente',' · 上一份备份'):'')+' · '+new Date(date).toLocaleString())])):h('p',t('No backups yet','Nessun backup','暂无备份')),
-        h('button',{class:'btn',onClick:close},t('Close','Chiudi','关闭'))
+      mountRoot(reactElement('section',null,[
+        reactElement('h2',null,t('Restore as copy','Ripristina come copia','恢复为副本')),
+        rows.length?rows.map(([id,name,date])=>reactElement('p',null,[reactElement('button',{className:'btn',onClick:()=>restore(id)},name+(id.startsWith('previous:')?t(' · Previous backup',' · Backup precedente',' · 上一份备份'):'')+' · '+new Date(date).toLocaleString())])):reactElement('p',null,t('No backups yet','Nessun backup','暂无备份')),
+        reactElement('button',{className:'btn',ref:nativeRef({events:{onClick:close}})},t('Close','Chiudi','关闭'))
       ]),dialog)
       document.body.append(dialog)
       showDialog(dialog)
@@ -46,7 +46,7 @@ if(nativeStorage){
     if(!nav||nav.querySelector('[data-native]'))return
     const host=document.createElement('span')
     host.dataset.native=''
-    render(h('button',{class:'btn',onClick:browse},t('Local backups','Backup locali','本机备份')),host)
+    mountRoot(reactElement('button',{className:'btn',ref:nativeRef({events:{onClick:browse}})},t('Local backups','Backup locali','本机备份')),host)
     nav.append(host)
   }).observe(document.querySelector('#view')!,{subtree:true,childList:true})
 }

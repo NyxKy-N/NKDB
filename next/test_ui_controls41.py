@@ -6,7 +6,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROUTES = {
-    'about': '.info-page', 'changelog': '.release-filters',
+    'about': '.release-page', 'changelog': '.release-filters',
     'projects': '#sort', 'report': '#cover', 'er': '#erCanvas',
     'translater': '#trSrc', 'noer': '#noerCanvas', 'ra': '#raCanvas',
     'settings': '.workspace-prefs #nickname', 'home': '#nk-landing'

@@ -10,17 +10,13 @@ const esbuild = require('esbuild')
 const stubPlugin = (exam) => ({
   name: 'track6-node-stubs',
   setup(build) {
-    build.onResolve({filter: /^vue$/}, () => ({path: 'vue', namespace: 'stub'}))
     build.onResolve({filter: /dialog-motion|removal|command-palette/}, (args) => ({path: args.path, namespace: 'stub'}))
     if (exam) {
       build.onResolve({filter: /tr-import|ddl-parser|er-schema/}, (args) => ({path: args.path, namespace: 'exam-stub'}))
     }
     build.onLoad({filter: /.*/, namespace: 'stub'}, () => ({
       contents: `
-        export const h = (tag, props, children) => ({ tag, props, children });
-        export const ref = (v) => ({ value: v });
-        export const render = () => {};
-        export const defineComponent = (x) => x;
+
         export const showDialog = () => {};
         export const closeDialog = () => {};
         export const confirmRemoval = async () => true;
@@ -153,8 +149,8 @@ const tr = (en) => en
     const prevWorker = globalThis.Worker
     let terminated = 0
     globalThis.window = {location: {href: 'http://localhost/'}}
-    globalThis.Worker = class MockWorker {
-      constructor() { this.onmessage = null; this.onerror = null }
+    globalThis.Worker = class MockWorker extends EventTarget {
+      constructor() { super(); this.onmessage = null; this.onerror = null }
       postMessage(msg) {
         if (msg.payload === '{"hang":true}') return // simulate hang for timeout test
         setTimeout(() => {

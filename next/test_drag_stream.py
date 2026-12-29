@@ -11,8 +11,9 @@ with sync_playwright() as pw:
       for(const [proto,key] of [[ImageBitmapRenderingContext.prototype,'transferFromImageBitmap'],[CanvasRenderingContext2D.prototype,'drawImage']]){
         const fn=proto[key]
         proto[key]=function(...args){
-          if(this.canvas.dataset?.edgeRenderer==='worker')framesShown++
-          return fn.apply(this,args)
+          const result=fn.apply(this,args)
+          queueMicrotask(()=>{if(this.canvas.dataset?.edgeRenderer==='worker')framesShown++})
+          return result
         }
       }
       window.Worker=class extends Worker{
@@ -36,6 +37,7 @@ with sync_playwright() as pw:
     # A worker canvas is attached before the incoming editor is visible.
     page.wait_for_selector('#erNodes [data-node=e0]',state='visible',timeout=8000)
     page.wait_for_function('framesShown>0',timeout=8000)
+    page.wait_for_selector('[data-shared-view]',state='detached')
     count=page.evaluate("""async()=>{
       const node=document.querySelector('#erNodes [data-node=e0]')
       const rect=node.getBoundingClientRect()

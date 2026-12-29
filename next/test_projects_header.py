@@ -49,7 +49,8 @@ with sync_playwright() as pw:
         page.locator('.ws-shell aside a[href="#/tools/er"]').click()
         page.wait_for_selector('#erCanvas')
         page.wait_for_selector('.app-header #nk-save')
-        page.locator('#wsGo').click()
+        page.locator('.nk-navigation summary').click()
+        page.locator('.nk-fly a[href="#/tools/projects"]').click()
         page.locator('.nk-export summary').click()
         # Exercise the browser download path without an OS save dialog.
         page.evaluate("delete window.showSaveFilePicker")
@@ -60,8 +61,8 @@ with sync_playwright() as pw:
         assert download.value.path().stat().st_size>0
         page.locator('.nk-export-options').wait_for(state='hidden')
         menu.click()
-        panel.locator('a[href="#/about"]').click()
-        page.wait_for_selector('.info-page')
+        panel.locator('a[href="#/changelog"]').click()
+        page.wait_for_selector('.release-page')
         page.go_back()
         menu.click()
         panel.locator('a[href="#/"]').click()

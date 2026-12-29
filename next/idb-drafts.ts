@@ -32,6 +32,9 @@ function payloadKey(key:string, raw?:string|null){
   const token=isIdbSentinel(raw)
   return token?.immutable && token.rev ? key+'\0'+token.rev : key
 }
+// 4.0 can replace the pointer without touching IDB. 4.5 also deletes its
+// previous string payload. Array keys are outside both writers' namespace.
+const shadowKey=(key:string,token:string)=>['draft-rollback',key,token]
 
 let sentinelSeq = 0
 
@@ -77,6 +80,8 @@ export class IdbDraftStore {
   private readonly failures = new Map<string,unknown>()
   private readonly cache = new Map<string, string>()
   private readonly sentinels = new Map<string, string>()
+  private readonly displaced:string[][]=[]
+  private readonly unprotected=new Set<string>()
   private readonly owned = new Set<string>()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly keyChains = new Map<string, Promise<void>>()
@@ -233,8 +238,23 @@ export class IdbDraftStore {
             this.sentinels.delete(key)
             void this.persistDelete(target).catch(()=>{})
           }
-          this.durable.set(key,value)
-          if(isIdbSentinel(base))void this.persistDelete(payloadKey(key,base)).catch(()=>{})
+          if(this.sentinels.get(key)===token){
+            try{
+              await this.protect(key,token,value,base)
+            }catch(error){
+              // Keep the previous slot intact if the independent copy cannot
+              // be committed. Never roll back a newer writer's publication.
+              if(storage.getItem(key)===token){
+                if(base===null)storage.removeItem(key)
+                else storage.setItem(key,base)
+                if(base&&isIdbSentinel(base))this.sentinels.set(key,base)
+                else this.sentinels.delete(key)
+              }
+              throw error
+            }
+          }
+          if(this.sentinels.get(key)===token||(storage.getItem(key)===null&&this.revisions.get(key)===revision))
+            this.durable.set(key,value)
         }
         try{
           // Only serialize publication. Slow IDB writes run outside the lock,
@@ -248,7 +268,7 @@ export class IdbDraftStore {
             if(outcome)throw outcome.error
           }else await publish()
         }catch(error){
-          await this.persistDelete(target).catch(()=>{})
+          if(storage.getItem(key)!==token)await this.persistDelete(target).catch(()=>{})
           throw error
         }
       }else this.durable.set(key,value)
@@ -275,8 +295,25 @@ export class IdbDraftStore {
     this.owned.delete(key)
     this.sentinels.delete(key)
     if (!this.available()) return Promise.resolve()
-    const task = this.enqueueKey(key, () => this.persistDelete(payloadKey(key,raw))).catch(() => {})
+    const task = this.enqueueKey(key, () => this.persistDelete(payloadKey(key,raw),raw&&isIdbSentinel(raw)?shadowKey(key,raw):undefined)).catch(() => {})
     return this.track(task)
+  }
+
+  private async protect(key:string,token:string,value:string,base:string|null){
+    const db=await this.open()
+    await new Promise<void>((ok,no)=>{
+      const tx=db.transaction(this.storeName,'readwrite',{durability:'strict'})
+      const store=tx.objectStore(this.storeName)
+      tx.oncomplete=()=>ok()
+      tx.onabort=()=>no(tx.error??Error('Draft protection aborted'))
+      try{
+        store.put({raw:value},shadowKey(key,token))
+        if(base&&isIdbSentinel(base)){
+          store.delete(payloadKey(key,base))
+          store.delete(shadowKey(key,base))
+        }
+      }catch(error){tx.abort();no(error)}
+    })
   }
 
   private async claimGeneration(key:string,expected:unknown,token:string){
@@ -311,12 +348,13 @@ export class IdbDraftStore {
     })
   }
 
-  private async persistDelete(key: string): Promise<void> {
+  private async persistDelete(key: string|IDBValidKey[],shadow?:string[]): Promise<void> {
     const db = await this.open()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(this.storeName, 'readwrite')
       const store = tx.objectStore(this.storeName)
       store.delete(key)
+      if(shadow)store.delete(shadow)
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('IDB delete aborted'))
       tx.onerror = () => reject(tx.error ?? new Error('IDB delete failed'))
@@ -352,6 +390,8 @@ export class IdbDraftStore {
     let loaded = 0
     try {
       const db = await this.open()
+      const protectedSlots=new Set<string>()
+      const changed:string[][]=[]
       const entries = await new Promise<[string, string][]>((resolve, reject) => {
         const tx = db.transaction(this.storeName, 'readonly')
         const store = tx.objectStore(this.storeName)
@@ -363,6 +403,11 @@ export class IdbDraftStore {
           keys.onsuccess=()=>{
             try{
               for(const path of keys.result){
+                if(Array.isArray(path)&&path[0]==='draft-rollback'&&path.length===3&&
+                    typeof path[1]==='string'&&typeof path[2]==='string'&&isIdbSentinel(path[2])){
+                  if(storage.getItem(path[1])===path[2])protectedSlots.add(path[1])
+                  else changed.push([path[0],path[1],path[2]])
+                }
                 if(typeof path!=='string')continue
                 const key=path.split('\0')[0]
                 if(payloadKey(key,storage.getItem(key))!==path)continue
@@ -405,12 +450,16 @@ export class IdbDraftStore {
         }
       })
 
+      this.displaced.push(...changed)
       for (const [path, v] of entries) {
         const k=path.split('\0')[0]
         if(this.cache.has(k)||this.revisions.has(k))continue
         const raw=storage?.getItem(k)??null
         if(payloadKey(k,raw)!==path || (raw!==null&&!isIdbSentinel(raw)&&raw!==v))continue
-        if(raw&&isIdbSentinel(raw))this.sentinels.set(k,raw)
+        if(raw&&isIdbSentinel(raw)){
+          this.sentinels.set(k,raw)
+          if(!protectedSlots.has(k))this.unprotected.add(k)
+        }
         this.cache.set(k,v)
         this.durable.set(k,v)
         this.owned.add(k)
@@ -421,6 +470,41 @@ export class IdbDraftStore {
       return 0
     }
     return loaded
+  }
+
+  async reconcile(storage:Storage,keep:(key:string,token:string,raw:string)=>Promise<boolean>){
+    for(const path of this.displaced){
+      const [,key,token]=path
+      const transfer=async()=>{
+        const db=await this.open()
+        const value=await new Promise<unknown>((ok,no)=>{
+          const tx=db.transaction(this.storeName)
+          const req=tx.objectStore(this.storeName).get(path)
+          tx.oncomplete=()=>ok(req.result)
+          tx.onabort=()=>no(tx.error)
+        })
+        const current=storage.getItem(key)
+        // A live 5.x writer may have completed or reverted while we waited.
+        if(value===undefined||current===token)return
+        if(!value||typeof value!=='object'||!('raw' in value)||typeof value.raw!=='string')throw Error('Invalid rollback draft')
+        // A removed slot is an explicit clear, never a request to restore.
+        if(current!==null&&current!==value.raw&&!await keep(key,token,value.raw))return
+        if(storage.getItem(key)!==current)throw Error('Draft changed during recovery')
+        const payload=payloadKey(key,token)
+        if(payload!==key)await this.persistDelete(payload,path)
+        else await this.persistDelete(path)
+      }
+      if(globalThis.navigator?.locks)await navigator.locks.request('nkdb:draft:'+this.dbName+':'+key,transfer)
+      else await transfer()
+    }
+    this.displaced.length=0
+    // Cover 4.5 payloads and an interrupted 5.x publication before allowing
+    // the editor to write anything. Already protected slots cost no writes.
+    for(const key of this.unprotected){
+      const token=this.sentinels.get(key),raw=this.durable.get(key)
+      if(token&&raw&&storage.getItem(key)===token)await this.protect(key,token,raw,null)
+    }
+    this.unprotected.clear()
   }
 
   async migrateLegacyDraft(storage: Storage, key: string, value: string): Promise<boolean> {
@@ -453,6 +537,8 @@ export class IdbDraftStore {
     this.revisions.clear()
     this.cache.clear()
     this.sentinels.clear()
+    this.displaced.length=0
+    this.unprotected.clear()
     this.owned.clear()
     this.keyChains.clear()
   }

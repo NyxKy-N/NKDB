@@ -1,3 +1,4 @@
+import {runBuiltin} from '../packages/plugin-sdk'
 import {differences} from './history-diff'
 import {parseDDL} from './ddl-parser'
 import {buildSchema} from './er-schema'
@@ -16,23 +17,6 @@ export type ComputeRequest={
 export type ComputeResponse=
   |{id:number,ok:true,value:unknown}
   |{id:number,ok:false,error:string}
-
-export type ParseDdlPayload={
-  sql:string
-  existing?:{name:string}[]
-  lang?:string
-  idPrefix?:string
-}
-
-export type HistoryDiffPayload={
-  saved:Record<string,unknown>
-  current:Record<string,unknown>
-}
-
-export type ErSchemaPayload={
-  model:Model
-  linked?:boolean
-}
 
 const isRecord=(v:unknown):v is Record<string,unknown>=>
   v!==null&&typeof v==='object'&&!Array.isArray(v)
@@ -72,7 +56,10 @@ export async function executeComputeTask(op:ComputeOp,payload:unknown):Promise<u
       const existing=Array.isArray(req.existing)?req.existing as {name:string}[]:[]
       const uid=makeUid(typeof req.idPrefix==='string'&&req.idPrefix?req.idPrefix:'cw')
       const tr=makeLangTr(typeof req.lang==='string'?req.lang:'en')
-      return parseDDL(req.sql,existing,uid,tr)
+      return runBuiltin({
+        id:'translatER.ddl-preview',version:1,requires:['model.import'],
+        execute:({sql,existing})=>parseDDL(sql,existing.map(item=>({...item})),uid,tr)
+      },{sql:req.sql,existing},new Set(['model.import']))
     }
     case 'er-schema':{
       if(isExamMode())throw new Error('Operation er-schema is disabled in Exam edition')

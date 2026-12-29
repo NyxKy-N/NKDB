@@ -38,7 +38,7 @@ export interface Runtime {
   ui:{popFrom:(...args:unknown[])=>void,toast:(s:string,status?:string)=>void,confirm:(p:{title:string,message:string,okLabel:string,danger?:boolean})=>Promise<boolean>,
     prompt:(p:{title:string,label:string,value:string,hint?:string})=>Promise<string|null>,
     switchPanel?:(panels:HTMLElement[],target:HTMLElement)=>void,
-    modal:(p:{title:string,body:string,wide?:boolean,actions?:{label:string,onClick:(close:()=>void)=>void}[]})=>HTMLElement}
+    modal:(p:{title:string,content?:import('react').ReactNode,body?:string,wide?:boolean,actions?:{label:string,onClick:(close:()=>void)=>void}[]})=>HTMLElement}
   draft:{load:(k:string)=>Draft|null,save:(k:string,d:Draft)=>void}
   store:{save:(k:string,n:string,m:Model)=>boolean,list:(k:string)=>{name:string,savedAt:number}[],load:(k:string,n:string)=>{model:Model,name:string}|null,remove:(k:string,n:string)=>void}
   io:{copy:(s:string)=>Promise<boolean>,download:(a:string,b:string,c:string)=>void,pickFile:(accept:string)=>Promise<{name:string,text:string}|null>}

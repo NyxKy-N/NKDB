@@ -45,7 +45,10 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
     if(!active||ready)return
     // Release the inert overlay before a route retry, even when offline.
     dispose()
-    location.replace('#/tools/projects')
+    if(root.dataset.phoneOnly){
+      view.replaceChildren()
+      actions.prepare(home)
+    }else location.replace('#/tools/projects')
   }
   const timeout=window.setTimeout(fallback,12000)
   let curtain:HTMLElement|undefined,curtainTimer=0
@@ -93,6 +96,7 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
     restoreScroll(){return homeEntry.last?.scroll||0},
     launch(path:string,button:HTMLElement){
       if(!active||path!==prepared||button.ownerDocument!==frame.contentDocument)return
+      if(root.dataset.phoneOnly){actions.enter(path);return}
       const m=window.nkMotion
       if(!m?.enabled('shared')||!m.enabled('page')){actions.enter(path);return}
       const source=capture(button,frame)
@@ -117,7 +121,7 @@ export function mountLanding(view:HTMLElement,actions:LandingActions){
         actions.prepare(path)
         prepared=path
       }
-      // Let Vue flush and the editor measure its real viewport behind the overlay.
+      // Let React flush and the editor measure its real viewport behind the overlay.
       await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
       if(!active||ticket!==revision||!view.childElementCount)throw new Error('Workspace unavailable')
     },

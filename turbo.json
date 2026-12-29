@@ -1,0 +1,10 @@
+{
+  "$schema":"https://turbo.build/schema.json",
+  "globalDependencies":["assets/**","preview-motion/**","desktop/build/**","tools/collab/*.ts","packages/**","index.html","favicon.ico","sw.js","webmanifest.json","README.md","LICENSE.md","THIRD_PARTY_NOTICES.txt"],
+  "globalEnv":["NKDB_PLATFORM","NKDB_FEATURES","VITE_SUPABASE_URL","VITE_SUPABASE_PUBLISHABLE_KEY"],
+  "tasks":{
+    "build":{"outputs":["dist/**"],"cache":false},
+    "exam":{"outputs":["dist-exam/**"],"cache":false},
+    "check:collab":{"outputs":[]}
+  }
+}

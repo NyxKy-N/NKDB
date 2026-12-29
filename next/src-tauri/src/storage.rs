@@ -12,7 +12,7 @@ fn dir(app: &tauri::AppHandle) -> Result<PathBuf> {
         .map_err(|_| "storage unavailable")?
         .join("projects-v4"))
 }
-fn file(dir: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn file(dir: &Path, id: &str) -> Result<PathBuf> {
     if id.is_empty()
         || id.len() > 128
         || !id
@@ -23,7 +23,7 @@ fn file(dir: &Path, id: &str) -> Result<PathBuf> {
     }
     Ok(dir.join(format!("project-{id}.json")))
 }
-fn validate(payload: &str) -> Result<serde_json::Value> {
+pub(crate) fn validate(payload: &str) -> Result<serde_json::Value> {
     if payload.len() > 128 * 1024 * 1024 {
         return Err("project too large".into());
     }
@@ -37,20 +37,36 @@ fn save(dir: &Path, id: &str, payload: &str) -> Result<()> {
     let path = file(dir, id)?;
     validate(payload)?;
     fs::create_dir_all(dir).map_err(|_| "storage unavailable")?;
-    // Serialize the backup and replacement pair across windows and processes.
+    let _lock = backup_lock(dir)?;
+    save_locked(dir, id, payload, &path)
+}
+
+// Serialize backup, upgrade capture and replacement across windows and processes.
+pub(crate) fn backup_lock(dir: &Path) -> Result<fs::File> {
+    let path = dir.join(".backup-lock");
+    // try_exists follows a dangling link and would allow create(true) to
+    // create an unrelated file outside the backup directory.
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        _ => return Err("invalid backup lock".into()),
+    }
     let lock = fs::File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join(".backup-lock"))
+        .open(path)
         .map_err(|_| "backup unavailable")?;
     lock.lock().map_err(|_| "backup busy")?;
+    Ok(lock)
+}
+fn save_locked(dir: &Path, id: &str, payload: &str, path: &Path) -> Result<()> {
     if let Some(db) = catalog(dir, false)? {
         if catalog_row(&db, id)?.is_some() {
             return save_pair(db, id, payload, None);
         }
     }
-    let old = match read_valid(&path) {
+    let old = match read_valid(path) {
         Ok((old, _)) if old == payload => return Ok(()),
         Ok((old, _)) => Some(old),
         Err(_) if !path.try_exists().map_err(|_| "cannot inspect backup")? => None,
@@ -60,7 +76,7 @@ fn save(dir: &Path, id: &str, payload: &str) -> Result<()> {
         if let Some(old) = &old {
             replace(dir, &path.with_extension("previous"), old)?;
         }
-        replace(dir, &path, payload)
+        replace(dir, path, payload)
     };
     match write() {
         Err(err) if err == "cross-device rename" => {
@@ -162,12 +178,17 @@ fn replace(dir: &Path, path: &Path, payload: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_valid(path: &Path) -> Result<(String, serde_json::Value)> {
+pub(crate) fn read_payload(path: &Path) -> Result<String> {
     use std::io::Read;
     let mut raw = String::new();
     fs::File::open(path)
         .and_then(|f| f.take(128 * 1024 * 1024 + 1).read_to_string(&mut raw))
         .map_err(|_| "no backup")?;
+    Ok(raw)
+}
+
+fn read_valid(path: &Path) -> Result<(String, serde_json::Value)> {
+    let raw = read_payload(path)?;
     let obj = validate(&raw)?;
     Ok((raw, obj))
 }
@@ -181,9 +202,12 @@ fn source(root: &Path, id: &str) -> Result<PathBuf> {
 #[tauri::command]
 pub async fn store_project(app: tauri::AppHandle, id: String, payload: String) -> Result<()> {
     let root = dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || save(&root, &id, &payload))
-        .await
-        .map_err(|_| "write interrupted")?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::workspace::upgrade::protect_projects(root.parent().ok_or("storage unavailable")?)?;
+        save(&root, &id, &payload)
+    })
+    .await
+    .map_err(|_| "write interrupted")?
 }
 #[tauri::command]
 pub async fn read_project(app: tauri::AppHandle, id: String) -> Result<String> {

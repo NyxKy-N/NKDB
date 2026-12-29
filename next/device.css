@@ -1,4 +1,9 @@
-body:is([data-route=account],[data-route=login],[data-route=devices]) #view:focus:not(:focus-visible){outline:none}
+/* The route receives focus before the account store resolves. Keep that tab
+   order, but draw keyboard focus at the title instead of around the page. */
+body:is([data-route=account],[data-route=login],[data-route=devices]) #view:focus{outline:none!important}
+#view[data-key-route]:focus-visible .nk-account header>h1{
+  justify-self:start;outline:2px solid var(--brand);outline-offset:4px;border-radius:4px
+}
 body.nk-companion{margin:0;background:#f5f5fa;color:#232132;font:16px/1.5 'Space Grotesk',system-ui;--accent:#6741c2;--line:#c8c7d5;--surface:white;--danger:#b42938}
 .nk-account{--ink:var(--text,inherit);--brand:var(--accent,#6741c2);--edge:var(--line,#c9c8d6);width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;line-height:1.55;padding:clamp(16px,5vw,64px) 16px max(56px,env(safe-area-inset-bottom));text-align:start}
 .nk-account *{box-sizing:border-box}
@@ -326,6 +331,46 @@ html[data-theme=dark] .nk-account[data-page=login]{--hero-accent:#c2a8ff}
 .nk-account .nk-device-sync-panel>label>input[type=checkbox]{order:1;flex:none;margin:0}
 .nk-account .nk-device-sync-panel>details{font-size:14px;padding-top:12px}
 .nk-account .nk-device-sync-panel>details summary,.nk-account .nk-fleet summary{font-weight:600;cursor:pointer}
+.nk-account .nk-overview>.nk-sync-diagnostics{
+  border:0;padding:0;min-width:0;align-self:start;font-size:var(--nk-ui-small,14px)
+}
+.nk-account .nk-device-card details{justify-self:stretch}
+.nk-account .nk-sync-diagnostics>p{margin-block:12px}
+.nk-account:is([data-page=account],[data-page=devices]) details>summary{
+  display:flex;align-items:center;gap:8px;list-style:none;min-height:36px;padding:6px 8px;
+  border-radius:var(--nk-inner);line-height:1.4;overflow-wrap:anywhere;user-select:none;
+  background:var(--surface-2,color-mix(in srgb,var(--brand) 6%,var(--surface)))
+}
+.nk-account:is([data-page=account],[data-page=devices]) details>summary::-webkit-details-marker{display:none}
+.nk-account:is([data-page=account],[data-page=devices]) details>summary:hover{
+  background:color-mix(in srgb,var(--brand) 12%,var(--surface))
+}
+.nk-account:is([data-page=account],[data-page=devices]) details>summary::after{
+  content:'';flex:none;width:14px;height:14px;margin-inline-start:auto;background:currentColor;
+  mask:var(--nk-arrow) center / contain no-repeat
+}
+.nk-account:is([data-page=account],[data-page=devices]) details[open]>summary::after{transform:rotate(180deg)}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+ html[data-nk-fold]:not([data-room-static],[data-nk-economy],[data-nk-motion=reduced])
+ .nk-account:is([data-page=account],[data-page=devices]) details>summary::after{
+   transition:transform calc(175ms * var(--nk-rate)) cubic-bezier(.2,.8,.25,1)
+ }
+}
+/* The standalone companion does not ship the workspace icon mask. */
+html:not([data-nk-motion]) .nk-account:is([data-page=account],[data-page=devices]) details>summary::after{
+  width:7px;height:7px;margin-inline-end:4px;background:none;border:solid currentColor;
+  border-width:0 2px 2px 0;transform:rotate(45deg)
+}
+html:not([data-nk-motion]) .nk-account:is([data-page=account],[data-page=devices]) details[open]>summary::after{
+  transform:rotate(225deg)
+}
+@media(pointer:coarse){
+  .nk-account:is([data-page=account],[data-page=devices]) details>summary{min-height:44px}
+}
+@media(forced-colors:active){
+  .nk-account:is([data-page=account],[data-page=devices]) details>summary{border:1px solid ButtonText}
+  .nk-account:is([data-page=account],[data-page=devices]) details>summary::after{forced-color-adjust:none;color:ButtonText}
+}
 .nk-device-sync-panel>.btn--primary{width:100%}
 .nk-account .nk-synced-copies>.nk-device-card{padding:16px}
 .nk-account :is(.nk-fleet,.nk-device-sync-panel,.nk-synced-copies)>*{min-width:0}
@@ -397,3 +442,180 @@ html[data-theme=dark] .nk-account[data-page=login]{--hero-accent:#c2a8ff}
  .nk-session>:is(h3,details){grid-column:1/-1}
 }
 @media(forced-colors:active){.nk-device-card::before{border:1px solid CanvasText}}
+
+/* A continuous diagram grid and linked paths echo the login prints. */
+.nk-account:is([data-page=account],[data-page=devices]){
+ --map-ink:color-mix(in srgb,var(--brand) 13%,transparent);
+ min-height:calc(100dvh - 60px);
+ background:radial-gradient(ellipse at 82% 0%,var(--map-ink),transparent 58%),
+   radial-gradient(circle,var(--map-ink) .8px,transparent 1px) center top / 20px 20px;
+}
+.nk-account:is([data-page=account],[data-page=devices]) .nk-account-body{
+ max-width: min(1240px,94vw);align-content:start
+}
+.nk-account:is([data-page=account],[data-page=devices]) header{
+ display:flex;align-items:center;gap:12px;flex-wrap:wrap
+}
+.nk-account:is([data-page=account],[data-page=devices]) header nav{margin-left:auto;background:var(--surface);border:1px solid var(--edge)}
+.nk-account:is([data-page=account],[data-page=devices]) header nav a[aria-current=page]{
+ color:var(--ink);background:var(--accent-soft)
+}
+.nk-account .nk-profile-flow::after{
+ content:'';position:absolute;inset:0;
+ background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 128' fill='none' stroke='%237851ca' stroke-width='2'%3E%3Cpath d='M95 64H165V24H233M165 64V104H233'/%3E%3Cg fill='%23f1ebff'%3E%3Crect x='14' y='42' width='81' height='44' rx='11'/%3E%3Crect x='233' y='6' width='94' height='36' rx='10'/%3E%3Crect x='233' y='86' width='94' height='36' rx='10'/%3E%3Ccircle cx='165' cy='64' r='6'/%3E%3C/g%3E%3Cpath d='M30 59H78M30 70H58M248 24H306M248 104H306'/%3E%3C/svg%3E") right 48px center / auto 88% no-repeat
+}
+.nk-account:is([data-page=account],[data-page=devices]) .nk-profile-flow{opacity:.68}
+.nk-account .nk-account-head h3{margin:0}
+.nk-account .nk-account-head{margin-bottom:8px}
+@media(max-width:620px){
+ .nk-account:is([data-page=account],[data-page=devices]) header nav{width:100%;margin:0}
+ .nk-account:is([data-page=account],[data-page=devices]) header nav a{padding:8px}
+}
+@media(forced-colors:active),(prefers-reduced-transparency:reduce){
+ .nk-account:is([data-page=account],[data-page=devices]){background:none}
+ .nk-account .nk-profile-flow{display:none}
+}
+
+.nk-account:is([data-page=account],[data-page=devices]) header :is(nav,nav a,.nk-account-flight){
+ border-radius:999px!important;corner-shape:round!important
+}
+.nk-account:is([data-page=account],[data-page=devices]) header nav a{
+ justify-content:center;min-height:36px;padding:6px 14px;line-height:1.3
+}
+@media(pointer:coarse){
+ .nk-account:is([data-page=account],[data-page=devices]) header nav a{min-height:44px}
+}
+@media(forced-colors:none){
+ .nk-account:is([data-page=account],[data-page=devices]) header nav a[aria-current=page],
+ .nk-account header .nk-account-flight{
+   background:var(--brand);color:var(--accent-ink,#fff);box-shadow:none
+ }
+ .nk-account:is([data-page=account],[data-page=devices]) header nav a:has(.nk-account-flight){background:none}
+ .nk-account header nav a:not([aria-current]):hover{background:var(--accent-soft);color:var(--ink)}
+}
+
+
+/* A shared identity column anchors both views. The panes below stay in
+   document order on phones, including approval prompts and recovery actions. */
+#view .nk-account .nk-dashboard{
+ max-width:1160px;gap:20px;align-items:start;grid-template-columns:minmax(0,1fr)
+}
+#view .nk-dashboard>header{gap:16px;padding:0 0 8px}
+#view .nk-dashboard>section{padding:24px;min-width:0;background:var(--panel);border-color:var(--border);gap:16px}
+#view .nk-dashboard>.nk-profile{
+ position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-content:end;
+ gap:16px;min-height:224px;background:linear-gradient(145deg,color-mix(in srgb,var(--brand) 13%,var(--panel)),var(--panel) 90%)
+}
+#view .nk-dashboard .nk-profile-flow{
+ inset:0 0 auto;height:148px;background:var(--brand);opacity:.62;mask:var(--nk-weave) right top / 100% 100% no-repeat
+}
+#view .nk-dashboard .nk-profile-flow::after{content:none}
+#view .nk-dashboard .nk-profile>strong{
+ width:72px;height:72px;border:4px solid var(--panel);box-shadow:none;font-size:28px
+}
+#view .nk-dashboard .nk-identity{gap:4px}
+#view .nk-dashboard .nk-identity small{font-size:14px;color:var(--muted)}
+#view .nk-dashboard .nk-identity strong{font-size:24px;letter-spacing:-.025em}
+#view .nk-dashboard .nk-account-head{margin:0;gap:8px 12px}
+#view .nk-dashboard :is(h3,.nk-account-head h3){font-size:18px;font-weight:650;line-height:1.35}
+#view .nk-dashboard h3::before{content:none}
+#view .nk-dashboard [role=status]:not(.nk-context),#view .nk-dashboard .nk-local-device{
+ background:color-mix(in srgb,var(--brand) 12%,var(--panel));color:var(--accent);border-radius:999px;
+ padding:5px 12px;font-size:13px;font-weight:550;line-height:1.4
+}
+#view .nk-dashboard .nk-metrics{
+ padding:0;background:none;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))
+}
+#view .nk-dashboard .nk-metrics>div{
+ padding:16px;gap:8px;background:color-mix(in srgb,var(--brand) 7%,var(--panel));
+ border-radius:16px;corner-shape:var(--nk-corner-panel)
+}
+#view .nk-dashboard .nk-metrics dt{font-size:13px;color:var(--muted)}
+#view .nk-dashboard .nk-metrics dd{font-size:clamp(24px,2.1vw,32px);letter-spacing:-.03em}
+#view .nk-dashboard .nk-has-conflict dd{color:var(--danger)}
+#view .nk-dashboard .nk-last-copy{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px}
+#view .nk-dashboard .nk-last-copy strong{font:550 14px var(--mono)}
+#view .nk-dashboard .nk-overview>a{align-self:end;font-weight:600;font-size:14px;min-height:36px}
+#view .nk-dashboard .nk-session{grid-template-columns:minmax(0,1fr)}
+#view .nk-dashboard .nk-session .nk-account-head{justify-content:space-between}
+#view .nk-dashboard .nk-session label{display:flex;align-items:flex-start;gap:8px;max-width:none;line-height:1.55}
+#view .nk-dashboard .nk-session input{flex:none}
+#view .nk-dashboard .nk-session a{grid-column:1/-1}
+#view .nk-dashboard .nk-session .ws-row{justify-content:flex-start}
+#view .nk-dashboard :is(.nk-device-card,.nk-session,.nk-device-actions,.nk-binding) button.btn,
+#view .nk-dashboard .nk-device-sync-panel>button.btn,#view .nk-dashboard .nk-erase-account{
+ border-radius:999px!important;corner-shape:round!important;padding-inline:16px
+}
+#view .nk-dashboard .nk-binding{border:0;padding:4px 0}
+#view .nk-dashboard .nk-security{grid-template-rows:auto;align-items:center}
+#view .nk-dashboard .nk-account-danger{margin:0;gap:12px;padding-top:16px;border-top:1px solid var(--edge)}
+#view .nk-dashboard .nk-device-actions{gap:8px}
+#view .nk-dashboard .nk-device-actions .nk-scan{border-radius:999px!important;corner-shape:round!important}
+#view .nk-dashboard .nk-session label,#view .nk-dashboard .nk-device-sync-panel>small{text-wrap:pretty}
+#view .nk-dashboard .nk-identity .nk-signed-in,#view .nk-dashboard .nk-local-device{corner-shape:round!important;border-radius:999px!important}
+#view .nk-dashboard .nk-device-sync-panel>details{border:none;padding-top:0}
+#view .nk-dashboard .nk-device-sync-panel>details summary{min-height:44px}
+#view .nk-dashboard .nk-device-sync-panel{align-content:space-between}
+#view .nk-dashboard .nk-device-card[data-kind] :is(button,summary){min-height:38px}
+#view .nk-dashboard .nk-device-card[data-kind]{border-radius:18px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px}
+#view .nk-dashboard .nk-device-card[data-kind]>strong{display:flex;gap:8px;align-items:center;flex-wrap:wrap;grid-column:1/-1}
+#view .nk-dashboard .nk-device-card[data-kind]>small{color:var(--muted)}
+#view .nk-dashboard .nk-device-card[data-kind]>p{font-size:13px;justify-self:end}
+#view .nk-dashboard .nk-device-card[data-kind]>:is(details,.ws-row,button){grid-column:1/-1;min-width:0;margin-top:8px}
+#view .nk-dashboard .nk-device-card[data-kind]>button{justify-self:start}
+#view .nk-dashboard .nk-device-card[data-online=true]::after{background:var(--success,#23885b)}
+#view .nk-dashboard details summary{padding:10px 12px;min-height:42px}
+#view .nk-dashboard .nk-device-sync-panel>label{padding:12px 14px;border-radius:var(--nk-radius)}
+#view .nk-dashboard .nk-device-sync-panel>small{color:var(--muted)}
+@media(min-width:861px){
+ #view .nk-account[data-page] .nk-dashboard{
+   grid-template-columns:minmax(320px, .87fr) minmax(0,1.43fr);grid-auto-flow:row
+ }
+ #view .nk-account[data-page] .nk-dashboard>:not(section){grid-column:1/-1}
+ #view .nk-account[data-page] .nk-dashboard>.nk-profile{grid-column:1}
+ #view .nk-account[data-page] .nk-dashboard>:is(.nk-overview,.nk-device-sync-panel){
+   grid-column:2;grid-row:span 2;align-self:stretch
+ }
+ #view .nk-account[data-page] .nk-dashboard>.nk-overview{align-content:space-between}
+ #view .nk-account[data-page] .nk-dashboard>.nk-session{grid-column:1}
+ #view .nk-account[data-page] .nk-dashboard>.nk-security{
+   grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px
+ }
+ #view .nk-dashboard .nk-security>:is(h3,.nk-account-danger){grid-column:1/-1}
+ #view .nk-account[data-page=devices] .nk-dashboard{grid-template-columns:minmax(0,1.14fr) minmax(340px,1fr)}
+ #view .nk-account[data-page=devices] .nk-dashboard>.nk-profile{
+   min-height:156px;grid-template-columns:auto minmax(0,1fr);align-content:center
+ }
+ #view .nk-account[data-page=devices] .nk-profile-flow{
+   inset:0 0 0 auto;width:58%;height:auto;opacity:.46;
+   mask:linear-gradient(94deg,transparent,#000 76%),var(--nk-weave) center / 100% 100% no-repeat;mask-composite:intersect
+ }
+ #view .nk-dashboard>.nk-fleet{grid-column:1}
+ #view .nk-dashboard>.nk-device-sync-panel{grid-column:2;grid-row:span 2}
+ #view .nk-account[data-page=devices] .nk-dashboard{grid-auto-flow:row dense}
+ #view .nk-dashboard>.nk-synced-copies{grid-column:1/-1}
+}
+@media(max-width:860px){
+ #view .nk-account .nk-dashboard{gap:14px;max-width:680px}
+ #view .nk-dashboard>section{padding:16px;gap:12px}
+ #view .nk-dashboard>.nk-profile{min-height:134px;grid-template-columns:auto minmax(0,1fr);align-content:center}
+ #view .nk-dashboard .nk-profile-flow{
+   inset:0 0 0 auto;width:50%;height:auto;opacity:.26;
+   mask:linear-gradient(94deg,transparent,#000),var(--nk-weave) center / 100% 100% no-repeat;mask-composite:intersect
+ }
+ #view .nk-dashboard .nk-profile>strong{width:56px;height:56px;font-size:21px}
+ #view .nk-dashboard .nk-identity strong{font-size:19px}
+}
+@media(max-width:600px){
+ #view .nk-dashboard>header{gap:8px;padding:0}
+ #view .nk-dashboard>header nav{width:auto;margin-left:auto}
+ #view .nk-dashboard>header nav:has(a:nth-child(3)){width:100%}
+ #view .nk-dashboard .nk-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #view .nk-dashboard .nk-metrics>div{padding:12px}
+ #view .nk-dashboard .nk-metrics dt{font-size:12px}
+ #view .nk-dashboard .nk-device-card[data-kind]{grid-template-columns:minmax(0,1fr)}
+ #view .nk-dashboard .nk-device-card[data-kind]>p{justify-self:start}
+}
+@media(forced-colors:active){
+ #view .nk-dashboard :is(.nk-local-device,.nk-metrics>div){border:1px solid CanvasText}
+}

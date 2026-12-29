@@ -13,7 +13,7 @@ def compare(browser,url,n):
     errors=[]
     page.on('pageerror',lambda e: errors.append(str(e)))
     page.goto(url+'#/about')
-    page.wait_for_function('window.WS && document.querySelector(".info-page")')
+    page.wait_for_function('window.WS && document.querySelector(".info-page,.release-page")')
     page.evaluate("""async n=>{
       const entities=Array.from({length:n},(_,i)=>({
         id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),

@@ -9,5 +9,6 @@ self.onmessage=({data}:MessageEvent<{config:RimConfig}|{id:number,t:number}>)=>{
   }
   const {id,t}=data
   const bitmap=render(t)
-  self.postMessage({id,t,bitmap},{transfer:[bitmap]})
+  try{self.postMessage({id,t,bitmap},{transfer:[bitmap]})}
+  catch(error){bitmap.close();throw error}
 }

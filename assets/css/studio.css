@@ -995,7 +995,7 @@ html:not([data-sql-unlock='1'])
 .ws-shell .ws-row .ws-labeled {
   flex: 1 1 130px;
 }
-.ws-shell .ws-row:has(.ws-labeled) button {
+.ws-shell .ws-row:has(.ws-labeled) .btn {
   margin-top: 16px;
 }
 .ws-shell .ws-labeled input[type='color'] {
@@ -1032,7 +1032,7 @@ html:not([data-sql-unlock='1'])
   .collab-panel[open] {
     padding: 16px;
   }
-  .ws-shell .ws-row:has(.ws-labeled) button {
+  .ws-shell .ws-row:has(.ws-labeled) .btn {
     margin-top: 0;
   }
   .tr-guide {

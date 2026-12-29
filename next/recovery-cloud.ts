@@ -47,7 +47,7 @@ export type CloudEnvironment = Merge&{
   b64:(bytes:Uint8Array)=>string
   restore:(data:unknown)=>Promise<unknown>
   bind:(connection:Connection)=>Promise<void>
-  stopSync:()=>Promise<void>
+  stopSync:(expected?:string)=>Promise<void>
   strong:(tag:string)=>boolean
   lock:(action:()=>Promise<void>)=>Promise<unknown>
   privateSlot:(id:string)=>string
@@ -230,9 +230,13 @@ export function createCloud(env:CloudEnvironment){
       return env.binding?.message
     },statusBar)
     button(t('Stop sync','Ferma sincronizzazione','停止同步'),async()=>{
+      const job=env.binding
+      if(!job)throw problem(409)
       if(!(await confirmAction(t, t('Save locally and disconnect? Both copies will be kept.','Salvare e scollegare? Le due copie verranno mantenute.','保存到本地并断开？本地和云端副本均会保留。'))))return
+      if(env.binding!==job)throw problem(412)
       await WS.saveLocal()
-      await stopSync()
+      if(env.binding!==job)throw problem(412)
+      await stopSync(job.uid)
       refreshControls()
     },statusBar)
     const resolve=document.createElement('div');
@@ -396,15 +400,22 @@ export function createCloud(env:CloudEnvironment){
         btn.className='btn';
         btn.textContent=t('Disconnect','Disconnetti','断开授权')+' · '+project.name;
         btn.onclick=async()=>{
-          if(!(await confirmAction(t, btn.textContent+'?')))return;
           try{
-            if(project.id===WS.id)await stopSync();
+            const k=project.id+'/dav-v2'
+            const expected=(await WS.file(k))?.uid
+            if(!(await confirmAction(t, btn.textContent+'?')))return
+            if(project.id===WS.id){
+              if(env.binding&&(env.binding.private||env.binding.uid!==expected))throw problem(412)
+              await stopSync(expected)
+            }
             else{
-              const k=project.id+'/dav-v2';
-              WS.set('dav-active-'+project.id,false);
-              const bus=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+k):null;
-              bus?.postMessage('stop');bus?.close();
-              const remove=()=>WS.file(k,null);
+              const remove=async()=>{
+                if((await WS.file(k))?.uid!==expected)throw problem(412)
+                await WS.file(k,null)
+                WS.set('dav-active-'+project.id,false)
+                const bus=typeof BroadcastChannel==='function'?new BroadcastChannel('nkdb-'+k):null
+                bus?.postMessage('stop');bus?.close()
+              }
               await (navigator.locks?navigator.locks.request('nkdb-'+k,remove):remove());
             }
             btn.remove();

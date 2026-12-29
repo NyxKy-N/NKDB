@@ -1,6 +1,6 @@
-import {primaryFields} from './tr-reference'
+import {primaryFields} from './reference-model'
 import {showDialog,closeDialog} from './dialog-motion'
-import {h,render,ref,defineComponent,type VNode} from 'vue'
+import {createPanelStore,reactElement,nativeRef,mount as mountRoot,type UIElement} from './react-ui'
 import type {AnalysisResult,DecompRelation} from './fd-worker'
 type Translate=(en:string,it:string,zh:string)=>string
 type Attr={id:string,name:string,pk?:boolean}
@@ -51,13 +51,14 @@ export function dependencyDialog(
  const original=JSON.stringify(t)
  const names=t.attrs.map(a=>a.name)
  const display=(ids:string[])=>ids.map(id=>t.attrs.find(a=>a.id===id)?.name||'?').join(', ')
- const draft=ref((t.dependencies||[]).map(r=>display(r.left)+' → '+display(r.right)).join('\n'))
- const atomic=ref(!!t.atomic),seed=ref(names[0]||''),message=ref(''),running=ref(false)
- const result=ref<AnalysisResult|null>(null)
- const errorMsg=ref('')
- const applyErr=ref('')
- const nf3Names=ref<string[]>([])
- const bcnfNames=ref<string[]>([])
+ const panelStore=createPanelStore()
+ const draft=panelStore.field((t.dependencies||[]).map(r=>display(r.left)+' → '+display(r.right)).join('\n'))
+ const atomic=panelStore.field(!!t.atomic),seed=panelStore.field(names[0]||''),message=panelStore.field(''),running=panelStore.field(false)
+ const result=panelStore.field<AnalysisResult|null>(null)
+ const errorMsg=panelStore.field('')
+ const applyErr=panelStore.field('')
+ const nf3Names=panelStore.field<string[]>([])
+ const bcnfNames=panelStore.field<string[]>([])
  let worker:Worker|undefined
  const cancel=()=>{worker?.terminate();worker=undefined;running.value=false}
  const invalidate=()=>{cancel();message.value='';errorMsg.value='';applyErr.value='';result.value=null;nf3Names.value=[];bcnfNames.value=[]}
@@ -168,100 +169,97 @@ export function dependencyDialog(
  const badge=(text:string,tone:'ok'|'warn'|'accent'='ok')=>{
   const color=tone==='warn'?'var(--danger)':tone==='accent'?'var(--accent)':'var(--ink)'
   const bg=tone==='warn'?'color-mix(in srgb,var(--danger) 14%,transparent)':tone==='accent'?'var(--accent-soft)':'color-mix(in srgb,currentColor 8%,transparent)'
-  return h('span',{style:`display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;color:${color};background:${bg};border:1px solid color-mix(in srgb,${color} 28%,transparent)`},text)
+  return reactElement('span',{ref:nativeRef({cssText:`display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;color:${color};background:${bg};border:1px solid color-mix(in srgb,${color} 28%,transparent)`})},text)
  }
 
  const existingLower=new Set(existingNames.map(n=>n.trim().toLowerCase()).filter(Boolean))
- const renderRelationList=(rels:DecompRelation[],nameListRef:{value:string[]},mode:'3nf'|'bcnf'):VNode=>{
+ const renderRelationList=(rels:DecompRelation[],nameListRef:{value:string[]},mode:'3nf'|'bcnf'):UIElement=>{
   const list=nameListRef.value
   const counts=new Map<string,number>()
   for(const n of list){
    const k=n.trim().toLowerCase()
    if(k)counts.set(k,(counts.get(k)||0)+1)
   }
-  return h('div',{style:'display:grid;gap:6px;margin-top:6px'},rels.map((rel,i)=>{
+  return reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:6px;margin-top:6px'})},rels.map((rel,i)=>{
    const curName=list[i]??''
    const k=curName.trim().toLowerCase()
    const dup=!k||(counts.get(k)||0)>1
    const collides=!!k&&existingLower.has(k)
-   return h('div',{style:'padding:6px 8px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);font-size:13px'},[
-    h('div',{style:'display:flex;flex-wrap:wrap;gap:6px;align-items:center'},[
+   return reactElement('div',{ref:nativeRef({cssText:'padding:6px 8px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);font-size:13px'})},[
+    reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:6px;align-items:center'})},[
      applyDecomp
-      ?h('input',{
+      ?reactElement('input',{
         type:'text',
-        value:curName,
         'aria-label':tr('Result table name','Nome tabella risultante','目标表名')+' · '+mode.toUpperCase()+' #'+(i+1),
-        spellcheck:false,
-        style:`width:160px;min-width:110px;padding:2px 6px;border-radius:6px;font:inherit;font-weight:600;background:transparent;color:inherit;border:1px solid ${dup?'var(--danger)':collides?'var(--accent)':'color-mix(in srgb,currentColor 22%,transparent)'}`,
+        spellCheck:false,ref:nativeRef({
+        value:curName,
+        cssText:`width:160px;min-width:110px;padding:2px 6px;border-radius:6px;font:inherit;font-weight:600;background:transparent;color:inherit;border:1px solid ${dup?'var(--danger)':collides?'var(--accent)':'color-mix(in srgb,currentColor 22%,transparent)'}`,events:{
         onInput:(e:Event)=>{
          const next=list.slice()
          next[i]=(e.target as HTMLInputElement).value
          nameListRef.value=next
          applyErr.value=''
-        }
+        }}})
        })
-      :h('b',curName||((t.name||'R')+'_'+(i+1))),
-     h('span','('+rel.attrs.join(', ')+')'),
-     rel.keys.length?h('small',{style:'opacity:.8'},tr('PK / Keys','PK / Chiavi','主键 / 候选键')+': '+rel.keys.join(' | ')):null,
-     collides?h('small',{style:'color:var(--accent)'},tr('Will auto-suffix to avoid collision','Verrà aggiunto un suffisso per evitare conflitti','与现有表重名，应用时将自动追加后缀')):null
+      :reactElement('b',null,curName||((t.name||'R')+'_'+(i+1))),
+     reactElement('span',null,'('+rel.attrs.join(', ')+')'),
+     rel.keys.length?reactElement('small',{ref:nativeRef({cssText:'opacity:.8'})},tr('PK / Keys','PK / Chiavi','主键 / 候选键')+': '+rel.keys.join(' | ')):null,
+     collides?reactElement('small',{ref:nativeRef({cssText:'color:var(--accent)'})},tr('Will auto-suffix to avoid collision','Verrà aggiunto un suffisso per evitare conflitti','与现有表重名，应用时将自动追加后缀')):null
     ]),
-    h('div',{style:'font-size:12px;opacity:.85;margin-top:2px'},
-     tr('Projected FDs','FD proiettate','投影函数依赖')+': '+(rel.fds.length?rel.fds.join(' ; '):tr('None (all FDs trivial)','Nessuna (solo banali)','无（仅平凡依赖）'))
-    )
+    reactElement('div',{ref:nativeRef({cssText:'font-size:12px;opacity:.85;margin-top:2px'})},
+     tr('Projected FDs','FD proiettate','投影函数依赖')+': '+(rel.fds.length?rel.fds.join(' ; '):tr('None (all FDs trivial)','Nessuna (solo banali)','无（仅平凡依赖）')))
    ])
   }))
  }
 
- const renderResults=(r:AnalysisResult):VNode=>{
-  const sections:VNode[]=[
-   h('div',{style:'display:grid;gap:4px;padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);font-size:13px'},[
-    h('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center'},[
-     h('b',tr('Normal form','Forma normale','范式判定')),
+ const renderResults=(r:AnalysisResult):UIElement=>{
+  const sections:UIElement[]=[
+   reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:4px;padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);font-size:13px'})},[
+    reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:8px;align-items:center'})},[
+     reactElement('b',null,tr('Normal form','Forma normale','范式判定')),
      badge(r.normal,'accent'),
      r.superkey?badge(seed.value+'⁺ '+tr('Superkey','Superchiave','超键'),'ok'):null
     ]),
-    h('div',tr('Candidate keys','Chiavi candidate','候选键')+': '+r.keys.join(' / ')),
-    h('div',tr('Prime / non-prime','Primi / non primi','主属性 / 非主属性')+': '+r.prime+' / '+r.nonprime),
-    h('div',`${seed.value}⁺ = ${r.closure}`),
-    h('div',tr('Minimal cover','Copertura minima','最小覆盖')+': '+r.cover.join(' ; ')),
-    r.trivial.length?h('div',{style:'opacity:.8'},tr('Trivial','Banali','平凡依赖')+': '+r.trivial.join(' ; ')):null,
-    r.violation?h('div',{style:'color:var(--danger)'},tr('Violation','Violazione','违反依赖')+': '+r.violation):null
-   ].filter(Boolean) as VNode[])
+    reactElement('div',null,tr('Candidate keys','Chiavi candidate','候选键')+': '+r.keys.join(' / ')),
+    reactElement('div',null,tr('Prime / non-prime','Primi / non primi','主属性 / 非主属性')+': '+r.prime+' / '+r.nonprime),
+    reactElement('div',null,`${seed.value}⁺ = ${r.closure}`),
+    reactElement('div',null,tr('Minimal cover','Copertura minima','最小覆盖')+': '+r.cover.join(' ; ')),
+    r.trivial.length?reactElement('div',{ref:nativeRef({cssText:'opacity:.8'})},tr('Trivial','Banali','平凡依赖')+': '+r.trivial.join(' ; ')):null,
+    r.violation?reactElement('div',{ref:nativeRef({cssText:'color:var(--danger)'})},tr('Violation','Violazione','违反依赖')+': '+r.violation):null
+   ].filter(Boolean) as UIElement[])
   ]
 
   if(!atomic.value){
-   sections.push(h('div',{style:'padding:8px 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);font-size:13px'},
+   sections.push(reactElement('div',{ref:nativeRef({cssText:'padding:8px 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);font-size:13px'})},
     tr('Confirm "All values are atomic" (1NF) to inspect 3NF synthesis and BCNF decomposition.',
        'Conferma "Tutti i valori sono atomici" (1NF) per visualizzare sintesi 3NF e decomposizione BCNF.',
-       '勾选“所有值均为原子值”（满足 1NF）后，才展示 3NF 综合分解与 BCNF 分解方案。')
-   ))
+       '勾选“所有值均为原子值”（满足 1NF）后，才展示 3NF 综合分解与 BCNF 分解方案。')))
   }else{
    // Before / After baseline header
-   sections.push(h('div',{style:'font-size:12px;opacity:.85'},
-    tr('Before','Prima','分解前')+': '+t.name+' ('+names.join(', ')+')'
-   ))
+   sections.push(reactElement('div',{ref:nativeRef({cssText:'font-size:12px;opacity:.85'})},
+    tr('Before','Prima','分解前')+': '+t.name+' ('+names.join(', ')+')'))
 
    // 3NF Synthesis card
-   sections.push(h('section',{style:'padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);display:grid;gap:6px'},[
-    h('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'},[
-     h('b',tr('3NF Synthesis (Bernstein)','Sintesi 3NF (Bernstein)','3NF 综合分解（Bernstein）')),
-     h('div',{style:'display:flex;flex-wrap:wrap;gap:6px'},[
+   sections.push(reactElement('section',{ref:nativeRef({cssText:'padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);display:grid;gap:6px'})},[
+    reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'})},[
+     reactElement('b',null,tr('3NF Synthesis (Bernstein)','Sintesi 3NF (Bernstein)','3NF 综合分解（Bernstein）')),
+     reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:6px'})},[
       badge(r.nf3.lossless?tr('Lossless join ✓','Senza perdita ✓','无损连接 ✓'):tr('Lossy ⚠','Con perdita ⚠','非无损 ⚠'),r.nf3.lossless?'ok':'warn'),
       badge(r.nf3.preserved?tr('Dependency preserving ✓','Conserva dipendenze ✓','保持依赖 ✓'):tr('Dependencies lost ⚠','Dipendenze perse ⚠','丢失依赖 ⚠'),r.nf3.preserved?'ok':'warn')
      ])
     ]),
     renderRelationList(r.nf3.relations,nf3Names,'3nf'),
-    applyDecomp?h('div',{class:'ws-row',style:'justify-content:flex-end;margin-top:4px'},[
-     h('button',{type:'button',class:'btn btn--sm',onClick:()=>onApplyDecomp('3nf',r.nf3.relations)},
+    applyDecomp?reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end;margin-top:4px'})},[
+     reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>onApplyDecomp('3nf',r.nf3.relations)},
       tr('Apply 3NF tables','Applica tabelle 3NF','一键应用 3NF 分解'))
     ]):null
-   ].filter(Boolean) as VNode[]))
+   ].filter(Boolean) as UIElement[]))
 
    // BCNF Decomposition card
-   sections.push(h('section',{style:'padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);display:grid;gap:6px'},[
-    h('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'},[
-     h('b',tr('BCNF Decomposition','Decomposizione BCNF','BCNF 分解')),
-     h('div',{style:'display:flex;flex-wrap:wrap;gap:6px'},[
+   sections.push(reactElement('section',{ref:nativeRef({cssText:'padding:10px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);display:grid;gap:6px'})},[
+    reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'})},[
+     reactElement('b',null,tr('BCNF Decomposition','Decomposizione BCNF','BCNF 分解')),
+     reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:6px'})},[
       badge(r.bcnf.lossless?tr('Lossless join ✓','Senza perdita ✓','无损连接 ✓'):tr('Lossy ⚠','Con perdita ⚠','非无损 ⚠'),r.bcnf.lossless?'ok':'warn'),
       badge(
        r.bcnf.preserved
@@ -271,52 +269,52 @@ export function dependencyDialog(
       )
      ])
     ]),
-    !r.bcnf.preserved?h('div',{role:'alert',style:'padding:8px 10px;border-radius:8px;border:1px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);font-size:13px'},[
-     h('b',{style:'color:var(--danger)'},tr('Warning — Lost dependencies in BCNF','Attenzione — Dipendenze perse in BCNF','警告 — BCNF 分解未能保持以下函数依赖')),
-     h('div',{style:'margin-top:4px;font-family:monospace'},r.bcnf.lost.join('  |  '))
+    !r.bcnf.preserved?reactElement('div',{role:'alert',ref:nativeRef({cssText:'padding:8px 10px;border-radius:8px;border:1px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);font-size:13px'})},[
+     reactElement('b',{ref:nativeRef({cssText:'color:var(--danger)'})},tr('Warning — Lost dependencies in BCNF','Attenzione — Dipendenze perse in BCNF','警告 — BCNF 分解未能保持以下函数依赖')),
+     reactElement('div',{ref:nativeRef({cssText:'margin-top:4px;font-family:monospace'})},r.bcnf.lost.join('  |  '))
     ]):null,
     r.bcnf.alreadyBcnf
-     ?h('div',{style:'font-size:13px;opacity:.85'},tr('Already in BCNF — no decomposition step needed.','Già in BCNF — nessuna decomposizione necessaria.','当前关系已满足 BCNF，无需拆分。'))
-     :h('div',{style:'display:grid;gap:4px'},[
-       h('div',{style:'font-size:12px;font-weight:600;opacity:.85'},tr('Derivation steps','Passaggi di decomposizione','分步推导过程')),
-       ...r.bcnf.steps.map((st,i)=>h('div',{style:'font-size:12px;padding:5px 8px;border-radius:6px;background:color-mix(in srgb,currentColor 5%,transparent)'},[
-        h('b',`${tr('Step','Passo','步骤')} ${i+1}: `),
+     ?reactElement('div',{ref:nativeRef({cssText:'font-size:13px;opacity:.85'})},tr('Already in BCNF — no decomposition step needed.','Già in BCNF — nessuna decomposizione necessaria.','当前关系已满足 BCNF，无需拆分。'))
+     :reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:4px'})},[
+       reactElement('div',{ref:nativeRef({cssText:'font-size:12px;font-weight:600;opacity:.85'})},tr('Derivation steps','Passaggi di decomposizione','分步推导过程')),
+       ...r.bcnf.steps.map((st,i)=>reactElement('div',{ref:nativeRef({cssText:'font-size:12px;padding:5px 8px;border-radius:6px;background:color-mix(in srgb,currentColor 5%,transparent)'})},[
+        reactElement('b',null,`${tr('Step','Passo','步骤')} ${i+1}: `),
         `(${st.relation}) `,
-        h('span',{style:'color:var(--danger)'},tr('violates','viola','违反')+' '+st.violation),
+        reactElement('span',{ref:nativeRef({cssText:'color:var(--danger)'})},tr('violates','viola','违反')+' '+st.violation),
         ` ⇒ (${st.split[0]}) , (${st.split[1]})`
        ]))
       ]),
     renderRelationList(r.bcnf.relations,bcnfNames,'bcnf'),
-    applyErr.value?h('div',{role:'alert',style:'color:var(--danger);font-size:12px'},applyErr.value):null,
-    applyDecomp?h('div',{class:'ws-row',style:'justify-content:flex-end;margin-top:4px'},[
-     h('button',{type:'button',class:'btn btn--sm btn--primary',onClick:()=>onApplyDecomp('bcnf',r.bcnf.relations)},
+    applyErr.value?reactElement('div',{role:'alert',ref:nativeRef({cssText:'color:var(--danger);font-size:12px'})},applyErr.value):null,
+    applyDecomp?reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end;margin-top:4px'})},[
+     reactElement('button',{type:'button',className:'btn btn--sm btn--primary',onClick:()=>onApplyDecomp('bcnf',r.bcnf.relations)},
       tr('Apply BCNF tables','Applica tabelle BCNF','一键应用 BCNF 分解'))
     ]):null
-   ].filter(Boolean) as VNode[]))
+   ].filter(Boolean) as UIElement[]))
   }
 
-  return h('div',{style:'display:grid;gap:10px;max-height:42vh;overflow:auto;padding-inline-end:4px'},sections)
+  return reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:10px;max-height:42vh;overflow:auto;padding-inline-end:4px'})},sections)
  }
 
- const app=defineComponent(()=>()=>h('div',{class:'tr-dialog-body'},[
-  h('h2',{id:'tr-fd-title'},(t.name.trim()?t.name+' · ':'')+tr('Dependencies & Normal Forms','Dipendenze e forme normali','函数依赖与范式分解')),
-  h('div',{class:'ws-row'},[...names,'→'].map(n=>h('button',{type:'button',class:'btn btn--sm',onClick:()=>{
+ const app=panelStore.view(()=>reactElement('div',{className:'tr-dialog-body'},[
+  reactElement('h2',{id:'tr-fd-title'},(t.name.trim()?t.name+' · ':'')+tr('Dependencies & Normal Forms','Dipendenze e forme normali','函数依赖与范式分解')),
+  reactElement('div',{className:'ws-row'},[...names,'→'].map(n=>reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>{
    invalidate();draft.value+=(n==='→'?' → ':(/[^\n→\s]$/.test(draft.value)?', ':'')+n)
   }},n))),
-  h('textarea',{'aria-label':tr('Functional dependencies','Dipendenze funzionali','函数依赖'),rows:4,value:draft.value,placeholder:'A, B → C',onInput:(e:Event)=>{invalidate();draft.value=(e.target as HTMLTextAreaElement).value}}),
-  h('div',{style:'display:flex;flex-wrap:wrap;gap:12px;align-items:center'},[
-   h('label',{style:'display:inline-flex;align-items:center;gap:6px'},[tr('Closure','Chiusura','闭包'),h('input',{value:seed.value,style:'width:140px',onInput:(e:Event)=>{invalidate();seed.value=(e.target as HTMLInputElement).value}})]),
-   h('label',{style:'display:inline-flex;align-items:center;gap:6px'},[h('input',{type:'checkbox',checked:atomic.value,onChange:()=>{invalidate();atomic.value=!atomic.value}}),tr('All values are atomic (1NF)','Tutti i valori sono atomici (1NF)','所有值均为原子值（1NF）')])
+  reactElement('textarea',{'aria-label':tr('Functional dependencies','Dipendenze funzionali','函数依赖'),rows:4,placeholder:'A, B → C',ref:nativeRef({value:draft.value,events:{onInput:(e:Event)=>{invalidate();draft.value=(e.target as HTMLTextAreaElement).value}}})}),
+  reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:12px;align-items:center'})},[
+   reactElement('label',{ref:nativeRef({cssText:'display:inline-flex;align-items:center;gap:6px'})},[tr('Closure','Chiusura','闭包'),reactElement('input',{ref:nativeRef({value:seed.value,cssText:'width:140px',events:{onInput:(e:Event)=>{invalidate();seed.value=(e.target as HTMLInputElement).value}}})})]),
+   reactElement('label',{ref:nativeRef({cssText:'display:inline-flex;align-items:center;gap:6px'})},[reactElement('input',{type:'checkbox',ref:nativeRef({checked:atomic.value,events:{onChange:()=>{invalidate();atomic.value=!atomic.value}}})}),tr('All values are atomic (1NF)','Tutti i valori sono atomici (1NF)','所有值均为原子值（1NF）')])
   ]),
   result.value?renderResults(result.value):null,
-  h('div',{role:'status',style:result.value?'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)':'white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;font-size:13px;'+(errorMsg.value?'color:var(--danger)':'')},message.value),
-  h('div',{class:'ws-row tr-dialog-actions'},[
-   h('button',{type:'button',class:'btn',onClick:()=>closeDialog(d)},tr('Close','Chiudi','关闭')),
-   h('button',{type:'button',class:'btn',onClick:()=>running.value?invalidate():analyze(false)},running.value?tr('Cancel','Annulla','取消'):tr('Analyze','Analizza','分析')),
-   h('button',{type:'button',class:'btn btn--primary',disabled:running.value,onClick:()=>analyze(true)},tr('Save','Salva','保存'))
+  reactElement('div',{role:'status',ref:nativeRef({cssText:result.value?'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)':'white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;font-size:13px;'+(errorMsg.value?'color:var(--danger)':'')})},message.value),
+  reactElement('div',{className:'ws-row tr-dialog-actions'},[
+   reactElement('button',{type:'button',className:'btn',onClick:()=>closeDialog(d)},tr('Close','Chiudi','关闭')),
+   reactElement('button',{type:'button',className:'btn',onClick:()=>running.value?invalidate():analyze(false)},running.value?tr('Cancel','Annulla','取消'):tr('Analyze','Analizza','分析')),
+   reactElement('button',{type:'button',className:'btn btn--primary',disabled:running.value,onClick:()=>analyze(true)},tr('Save','Salva','保存'))
   ])
  ]))
- const destroy=()=>{cancel();signal.removeEventListener('abort',destroy);render(null,d);d.remove()}
+ const destroy=()=>{cancel();signal.removeEventListener('abort',destroy);mountRoot(null,d);d.remove()}
  d.onclose=destroy;signal.addEventListener('abort',destroy,{once:true})
- document.body.append(d);render(h(app),d);showDialog(d)
+ document.body.append(d);mountRoot(reactElement(app,null),d);showDialog(d)
 }

@@ -129,5 +129,5 @@ export function resolve(host:HTMLElement,e:MouseEvent){
   return grids.get(host)?.hit(e)
 }
 const nkHits={resolve}
-export type { nkHits }
+export { nkHits }
 Object.assign(window,{nkHits})

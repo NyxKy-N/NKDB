@@ -17,6 +17,7 @@ export function bindErFeedback(signal:AbortSignal){
     const origin=anchor+'% 50%'
     active=el.animate([{transform:'scaleX(0)',transformOrigin:origin},{transform:'scaleX(1)',transformOrigin:origin}],
       {pseudoElement:'::after',duration:ms,easing:'ease-out'})
+    window.nkMotion?.track(active)
   },{signal})
   document.addEventListener('focusout',stop,{signal})
   for(const name of ['nk:room-motion','nk:motion','pagehide'])window.addEventListener(name,stop,{signal})

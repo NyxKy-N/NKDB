@@ -56,8 +56,8 @@ def fade(p,key,layer='.nk-morph'):
 
 def menus():
     p=new()
-    for current,dest in [('er','translater'),('translater','noer'),('noer','ra'),('ra','er'),('er','about')]:
-        if dest!='about':
+    for current,dest in [('er','translater'),('translater','noer'),('noer','ra'),('ra','er'),('er','changelog')]:
+        if dest!='changelog':
             p.locator('.dd-file-menu summary').first.click()
             fade(p,current+'-file')
             if current=='translater':
@@ -166,7 +166,7 @@ def controls():
         f=p.locator('.nk-file-choice').first
         f.scroll_into_view_if_needed()
         assert f.locator('label').inner_text().strip()==dict(en='Choose file',it='Scegli file',zh='选择文件')[lang]
-        assert p.locator('.nk-file-choice input[type=file]').count()==2
+        assert p.locator('.nk-file-choice input[type=file]').count()==3
         f.locator('input').set_input_files(dict(name='NKDB-test.json',mimeType='application/json',buffer=b'{}'))
         p.wait_for_timeout(320)
         assert 'NKDB-test.json' in f.inner_text() and '2 B' in f.inner_text()

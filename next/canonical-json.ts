@@ -328,8 +328,18 @@ export function assembleProjectFromFiles(files: Record<string, string>): Project
         throw new Error('Forbidden section key: ' + kind)
       }
       data[kind] = parseJsonValue(content, filePath)
+      continue
     }
+    if(filePath.endsWith('.json'))throw new Error('Unsupported project file: '+filePath)
   }
+
+  // A partial folder copy must not look like a valid project with empty tools.
+  // Older manifests without a section list remain readable.
+  if(meta.tools!==undefined&&(!Array.isArray(meta.tools)||new Set(meta.tools).size!==meta.tools.length||
+    meta.tools.length!==Object.keys(data).length||meta.tools.some(k=>typeof k!=='string'||!Object.hasOwn(data,k))))
+    throw new Error('Incomplete split project')
+  if(meta.history!==undefined&&!Array.isArray(meta.history))throw new Error('Invalid project history')
+  if(meta.database!==undefined&&typeof meta.database!=='string')throw new Error('Invalid project database')
 
   const archive: ProjectArchive = {
     format: 'deepDB/2',

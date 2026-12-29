@@ -7,7 +7,7 @@ import {nodeFeedback,outline} from './er-motion'
 import type {NodeShape} from './nodes'
 import {ViewportIndex} from './viewport-index'
 import {attach} from './hits'
-// Vue owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
+// React owns hit targets and editable text. Draw active shapes last so selection stays above its neighbours.
 import {attributes} from './attribute-canvas'
 type View={x:number,y:number,s:number}
 export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attrHost:HTMLElement,edges:SVGElement){
@@ -37,7 +37,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   nodes.before(sheet)
   const css=document.createElement('style')
   // The ER geometry index uses model sizes, not DOM border boxes. Remove
-  // distant markers from screen layout without unmounting Vue edit targets.
+  // distant markers from screen layout without unmounting React edit targets.
   css.textContent=`@media screen {
     #erCanvas{overflow:clip}
     /* Preserve the native layout tree during a camera gesture. Removing
@@ -55,8 +55,7 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     #erCanvas #erNodes .er-node,#erCanvas #erNodes .nk-diamond,
     #erCanvas #erAttrNodes .er-attr-node{transition:none!important}
     #erNodes > .nk-field-page,#erAttrNodes > .nk-field-page{display:contents}
-    #erNodes > .nk-field-page:not(:has(> [data-node]:not([data-er-culled]))){display:none}
-    #erAttrNodes > .nk-field-page:not(:has(> [data-attr-node]:not([data-er-culled]))){display:none}
+    #erNodes > .nk-field-page[hidden],#erAttrNodes > .nk-field-page[hidden]{display:none}
     #erNodes [data-raster],#erAttrNodes [data-raster]{opacity:0!important}
     #erNodes [data-er-culled],#erAttrNodes [data-er-culled],#erOverlay > :is(.er-card,.isa-label)[data-er-culled]:not(:focus){display:none!important}
   }`
@@ -93,12 +92,18 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   // detached, with one visible layer for input and presentation.
   const buffer=document.createElement('canvas')
   let brush:CanvasRenderingContext2D|null=null
+  // A new document has no nodes, fields or removal pulses to rasterise.
+  // Keep the hit index live without allocating a transparent DPR-sized
+  // texture. Once populated, keep drawing even after the last deletion
+  // so its exit and connection pulses finish normally.
+  let populated=false
   let dense=false
   function discardBuffer(){
     buffer.width=buffer.height=0
     brush=null
   }
   function setNodes(rows:Shape[]){
+    if(rows.length)populated=true
     if(rows.length<=80){
       if(requested){
         finishLayout?.()
@@ -175,8 +180,6 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     const ratio=Math.min(devicePixelRatio,2,4096/width,4096/height)
     const span=Math.max(width,Math.min(capacity,Math.floor(4096/ratio)))
     const w=Math.ceil(span*ratio),h=Math.ceil(height*ratio)
-    if(sheet.width!==w)sheet.width=w
-    if(sheet.height!==h)sheet.height=h
     if(span!==lastW||height!==lastH){
       sheet.style.width=span+'px'
       sheet.style.height=height+'px'
@@ -186,6 +189,14 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
       sheet.style.transform='translate('+(-x/s)+'px,'+(-y/s)+'px) scale('+1/s+')'
       lastX=x;lastY=y;lastScale=s
     }
+    // Keep the viewport footprint and transform identical to a populated
+    // sheet. Only backing allocation can wait for the first paint.
+    if(!populated&&!nodes.childElementCount&&!attrHost?.childElementCount){
+      grid.rebuild()
+      return
+    }
+    if(sheet.width!==w)sheet.width=w
+    if(sheet.height!==h)sheet.height=h
     if(dense){
       if(buffer.width!==w)buffer.width=w
       if(buffer.height!==h)buffer.height=h
@@ -344,8 +355,10 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
   observer.observe(edges,{childList:true})
   observer.observe(nodes,{subtree:true,attributes:true,attributeFilter:['class','style','contenteditable'],childList:true,characterData:true})
   observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','data-accent','style','data-motion']})
-  const size=new ResizeObserver(()=>{
-    const w=host.clientWidth,h=host.clientHeight
+  const size=new ResizeObserver(([{contentRect}])=>{
+    // The drawing surface has no padding. Read the observed size without
+    // forcing layout after another observer has changed the projection.
+    const w=Math.round(contentRect.width),h=Math.round(contentRect.height)
     if(width===w&&height===h)return
     clearTimeout(resizeEnd)
     if(width&&w&&height===h){
@@ -382,4 +395,3 @@ export function nodeCanvas(host:HTMLElement,nodes:HTMLElement,view:()=>View,attr
     discardBuffer();clear();index.clear();grid.destroy();sheet.remove();sheet.width=sheet.height=0;css.remove();fallback.remove()
   }}
 }
-Object.assign(window,{nkNodeCanvas:nodeCanvas})

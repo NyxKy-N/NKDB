@@ -1,4 +1,4 @@
-"""Regression coverage for retained Vue nodes and selection after undo."""
+"""Regression coverage for retained editor nodes and selection after undo."""
 import os
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
@@ -10,7 +10,11 @@ with sync_playwright() as pw:
     page.goto(os.environ['TEST_URL']+'#/tools/er')
     page.locator('#erCanvas').dblclick(position={'x':40,'y':60})
     assert page.locator('#erNodes [data-node]').count()==0
+    # A blank first document keeps only a placeholder. Do not allocate
+    # the full DPR-sized node texture until there is something to draw.
+    assert page.locator('.nk-node-sheet').evaluate('c=>c.width*c.height<=300*150')
     page.locator('[data-act=add-entity]').first.click()
+    page.wait_for_function("document.querySelector('.nk-node-sheet').width>300")
     add=page.locator('[data-act=add-attr-sel]').first
     add.click()
     page.wait_for_selector('#erAttrNodes [data-attr-node].selected')

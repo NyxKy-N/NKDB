@@ -1,4 +1,4 @@
-import {mergeAnnotations,normalizeAnnotations,type ToolAnnotation} from './tool-annotations'
+import {mergeAnnotations,normalizeAnnotations,type ToolAnnotation} from './annotation-model'
 
 export interface ReviewSnapshotPayload {
   format: string
