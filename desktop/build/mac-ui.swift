@@ -119,7 +119,16 @@ if !app.isActive {
 guard app.isActive else { fail("Installed NKDB window is not active") }
 func send(_ event: CGEvent?) {
     guard let event = event, !app.isTerminated else { fail("Event delivery failed") }
-    event.postToPid(pid)
+    // postToPid can deliver shortcuts but leaves pointer routing to an
+    // unspecified AppKit window. Let the active test window hit-test them.
+    if [.leftMouseDown,.leftMouseDragged,.leftMouseUp,.mouseMoved,.scrollWheel].contains(event.type) {
+        guard app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            fail("Target lost focus")
+        }
+        event.post(tap:.cghidEventTap)
+    } else {
+        event.postToPid(pid)
+    }
     Thread.sleep(forTimeInterval:0.012)
 }
 func point(_ i: Int) -> CGPoint {

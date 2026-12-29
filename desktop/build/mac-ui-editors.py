@@ -18,8 +18,8 @@ upgrade = runpy.run_path(str(HERE/'test-mac-upgrade.py'))
 snapshot = runpy.run_path(str(HERE/'mac-editor-native/run.py'))['snapshot']
 MacUI = runpy.run_path(str(HERE/'mac-ui.py'))['MacUI']
 tools = {
-    'er': ('designer', (501,84), (490,340), 397, 'Airport'),
-    'noer': ('noer', (340,84), (512,344), 272, 'Passenger'),
+    'er': ('designer', (478,84), (490,340), 397, 'Airport'),
+    'noer': ('noer', (329,84), (512,344), 272, 'Passenger'),
     'ra': ('designqt', (510,387), (155,181), 338, 'Departure'),
     'translater': ('translater', (875,338), None, 420, 'Booking'),
 }
@@ -106,7 +106,11 @@ def history():
 
 def edit(ui,tool):
     _,(ax,ay),node,fy,value=tools[tool]
-    navigate(ui,tool)
+    labels=navigate(ui,tool)
+    label={'er':'entity','noer':'collection','ra':'relation','translater':'table'}[tool]
+    choice=next((v for v in labels if v['text'].strip().lower().lstrip('+ ').strip()==label),None)
+    if choice:
+        ax,ay=choice['x'],choice['y']-TITLE
     ui.click(ax,ay+TITLE)
     time.sleep(.7)
     shot(ui,tool+'-add')
@@ -115,7 +119,7 @@ def edit(ui,tool):
         ui.drag(x,y+TITLE,x+64,y+TITLE+34)
         time.sleep(.5)
         shot(ui,tool+'-moved')
-        ui.click(981,150+TITLE)
+        ui.click(994,145+TITLE)
         time.sleep(.7)
         shot(ui,tool+'-inspect')
         texts(ui,tool+'-inspect')
@@ -136,7 +140,7 @@ def edit(ui,tool):
     time.sleep(.9)
     shot(ui,tool+'-saved')
     print('After save',tool,record(tool),'history',len(history()),flush=True)
-    wait(lambda:len(history())>before and record(tool) and record(tool)['name'].lower()==value.lower())
+    wait(lambda:len(history())>before and record(tool) and record(tool)['name'].lower()==value.lower(),5)
     row=record(tool)
     if tool=='translater':
         assert any(c['name'].lower()=='ticket' for c in row['attrs']),row
