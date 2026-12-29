@@ -1,17 +1,28 @@
 import type {Project,Translate} from './projects'
+import {catalogueWrites,commitProjects} from './catalogue-writes'
 
 export type Space={cloud?:import('./space-transport').Binding,id:string,name:string,auto:boolean,favorite?:boolean,archived?:boolean,deleted?:boolean}
 export type Move={id:string,from:string,to:string,updated:number}
 export const owner=(p:{workspaceId?:string})=>p.workspaceId||'local'
 // Report a rejected operation to the caller, outside the browser's lock
 // callback. Firefox can also report a rejected callback as a page exception.
-export async function lockedCatalogue(run:()=>Promise<void>){
+export async function lockedCatalogue<T>(run:()=>Promise<T>){
   if(!navigator.locks)return run()
-  const failure=await navigator.locks.request('nkdb:catalog',async()=>{
-    try{await run();return null}
-    catch(error){return {error}}
+  const result=await navigator.locks.request('nkdb:catalog',async()=>{
+    try{return {ok:true as const,value:await run()}}
+    catch(error){return {ok:false as const,error}}
   })
-  if(failure)throw failure.error
+  if(!result.ok)throw result.error
+  return result.value
+}
+
+// Only rebase the exact source revision written by this save. An older
+// plan or one already transferred to another workspace stays untouched.
+function refreshPlans(moves:Move[],revisions:Map<string,{from:string,before:number,after:number}>){
+  return moves.map(m=>{
+    const revision=revisions.get(m.id)
+    return revision&&revision.from===m.from&&revision.before===m.updated?{...m,updated:revision.after}:m
+  })
 }
 
 export function catalogue(storage:Storage,list:()=>Project[],id:string,t:Translate,flush:()=>Promise<void>){
@@ -25,7 +36,31 @@ export function catalogue(storage:Storage,list:()=>Project[],id:string,t:Transla
     return result
   }
   const current=()=>owner(list().find(p=>p.id===id)||{})
-  const active=()=>spaces().find(s=>s.id===current())
+  const active=()=>{
+    const sid=current()
+    return spaces().find(s=>s.id===sid)
+  }
+  // Save state is consulted repeatedly on both sides of async boundaries.
+  // Check the actual storage strings each time, including in the writing tab
+  // where no storage event fires. Never share parsed, mutable catalogue rows.
+  function readSaveContext(){
+    const project=list().find(p=>p.id===id)
+    const sid=owner(project??{})
+    const space=spaces().find(s=>s.id===sid)
+    return Object.freeze({sid,temporary:!!project?.temporary,auto:!!space?.auto,
+      cloud:!!space?.cloud,uid:space?.cloud?.uid})
+  }
+  let saved:{rows:string|null,links:string|null,value:ReturnType<typeof readSaveContext>}|undefined
+  function saveContext(){
+    const rows=storage.getItem(catalog),links=storage.getItem(key)
+    if(saved&&saved.rows===rows&&saved.links===links)return saved.value
+    const value=readSaveContext()
+    // On a miss, the list reader also validates the underlying storage.
+    // Do not associate a concurrent writer's values with the old revision.
+    if(storage.getItem(catalog)!==rows||storage.getItem(key)!==links)throw changed()
+    saved={rows,links,value}
+    return value
+  }
   const projects=(sid=current())=>list().filter(p=>owner(p)===sid)
   const put=(k:string,data:unknown)=>{
     const text=JSON.stringify(data)
@@ -42,12 +77,19 @@ export function catalogue(storage:Storage,list:()=>Project[],id:string,t:Transla
     put(key,[...rows,space])
     return space.id
   }
-  function change(sid:string,values:Partial<Omit<Space,'id'>>,delta=0){
+  function change(sid:string,values:Partial<Omit<Space,'id'>>,delta=0,neighbor?:string){
     const rows=spaces(),i=rows.findIndex(s=>s.id===sid)
     if(i<0||((values.archived||values.deleted)&&(sid===current()||sid==='local'||plans().some(p=>[p.from,p.to].includes(sid)))))throw changed()
     if(values.name!==undefined)values.name=check(values.name,rows,sid)
     Object.assign(rows[i],values)
-    if(delta&&rows[i+delta])[rows[i],rows[i+delta]]=[rows[i+delta],rows[i]]
+    if(delta){
+      const step=Math.sign(delta)
+      const group=(s:Space)=>!s.deleted&&!!s.favorite===!!rows[i].favorite
+      let j=i+step
+      while(rows[j]&&(!group(rows[j])||neighbor!==undefined&&rows[j].id!==neighbor))j+=step
+      if(rows[i].deleted||neighbor!==undefined&&!rows[j])throw changed()
+      if(rows[j])[rows[i],rows[j]]=[rows[j],rows[i]]
+    }
     put(key,rows)
   }
   function uid(){return Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('')}
@@ -62,6 +104,7 @@ export function catalogue(storage:Storage,list:()=>Project[],id:string,t:Transla
   }
   function plan(ids:string[],to:string){
     ensureMovable()
+    if(!spaces().some(s=>s.id===to&&!s.deleted&&!s.archived))throw changed()
     const moves=plans().filter(m=>!ids.includes(m.id))
     const all=new Map(projects().map(p=>[p.id,p]))
     for(const pid of new Set(ids)){
@@ -71,37 +114,90 @@ export function catalogue(storage:Storage,list:()=>Project[],id:string,t:Transla
     }
     put(pending,moves)
   }
-  async function commitMoves(){
+  function verifyPlans(expected:Move[]){
+    if(JSON.stringify(expected)!==JSON.stringify(plans()))throw changed()
+  }
+  async function commitMoves(expected=plans(),ready=()=>true){
+    // Bind the operation before waiting for a different window's lock.
+    verifyPlans(expected)
+    if(!expected.length)return
+    const raw=storage.getItem(pending),before=storage.getItem(catalog)
+    const links=storage.getItem(key)
+    let expectedCatalog=before
+    const bound=(pid:string)=>(window as Window&{NKStorage?:{boundProject?:(pid:string)=>boolean}}).NKStorage?.boundProject?.(pid)??true
+    let checked:Move[]=[]
+    const validCommit=()=>ready()&&raw===storage.getItem(pending)&&
+      links===storage.getItem(key)&&expectedCatalog===storage.getItem(catalog)&&
+      !checked.some(m=>bound(m.id))
     const commit=async()=>{
+      if(!validCommit())throw changed()
       await flush()
-      const raw=storage.getItem(pending),before=storage.getItem(catalog)
+      if(!validCommit())throw changed()
       const moves=plans(),rows=list(),map=new Map(rows.map(p=>[p.id,p]))
-      if(!moves.length)return
-      const valid=new Set(spaces().filter(s=>!s.deleted&&!s.archived).map(s=>s.id))
+      if(map.size!==rows.length||!moves.length||new Set(moves.map(m=>m.id)).size!==moves.length)throw changed()
+      const available=spaces().filter(s=>!s.deleted&&!s.archived)
+      const valid=new Set(available.map(s=>s.id))
+      const linked=new Set(available.filter(s=>s.cloud).map(s=>s.id))
+      const cloudMoves=moves.filter(m=>linked.has(m.from)||linked.has(m.to))
+      let changedOwner=false
       // Only ownership changes. Database, versions and tool slots stay under
       // the original immutable project ID; no copy/delete gap on interruption.
       for(const {id:pid,from,to,updated} of moves){
         const p=map.get(pid)
-        if(!p||p.deleted||p.temporary||!valid.has(to)||!valid.has(from)||!([from,to].includes(owner(p)))||p.updated!==updated)throw changed()
-        if((window as Window&{NKStorage?:{boundProject?:(pid:string)=>boolean}}).NKStorage?.boundProject?.(pid)??true)
+        if(!p||from===to||p.deleted||p.temporary||!valid.has(to)||!valid.has(from)||!([from,to].includes(owner(p))))throw changed()
+        // An older desktop build could commit ownership before clearing the
+        // journal. Later edits at a local destination must never be replayed
+        // or reverted. Cloud transfers still require an exact revision.
+        if(owner(p)===to&&!linked.has(from)&&!linked.has(to))continue
+        if(p.updated!==updated)throw changed()
+        if(bound(pid))
           throw Error(t('Disconnect sync before moving a linked project.','Scollega la sincronizzazione prima dello spostamento.','请先断开项目的同步连接再移动。'))
-        p.workspaceId=to
+        if(owner(p)!==to){p.workspaceId=to;changedOwner=true}
       }
-      const links=JSON.stringify(spaces())
-      const linked=new Set(spaces().filter(s=>s.cloud).map(s=>s.id))
-      const cloud=moves.some(m=>linked.has(m.from)||linked.has(m.to))
-      if(cloud){
+      checked=moves
+      if(cloudMoves.length){
         if(!window.nkSpaces)throw changed()
-        await window.nkSpaces.transfer(moves,false)
+        await window.nkSpaces.transfer(cloudMoves,false,validCommit)
       }
-      if(links!==JSON.stringify(spaces())||raw!==storage.getItem(pending)||before!==storage.getItem(catalog))throw changed()
-      put(catalog,rows)
-      await flush()
-      if(cloud)await window.nkSpaces!.transfer(moves,true)
-      if(raw===storage.getItem(pending)){storage.removeItem(pending);await flush()}
+      if(!validCommit())throw changed()
+      const ownership=catalogueWrites(storage,changed)
+      if(changedOwner){
+        expectedCatalog=JSON.stringify(rows)
+        ownership.stage(catalog,before,expectedCatalog)
+        ownership.apply()
+      }
+      if(cloudMoves.length){
+        // Never retire cloud sources before durable ownership and verified
+        // destinations. Purely local moves need only one SQLite transaction.
+        await flush()
+        if(!validCommit())throw changed()
+        await window.nkSpaces!.transfer(cloudMoves,true,validCommit)
+        if(!validCommit())throw changed()
+      }
+      const journal=catalogueWrites(storage,changed)
+      journal.stage(pending,raw,null)
+      try{
+        journal.apply()
+        await flush()
+        ownership.verify()
+      }
+      catch(error){
+        // The destination may already be durable. Restore only our own
+        // recovery marker, never clobber a later plan or undo the move.
+        if(storage.getItem(pending)===null){
+          const failures=journal.rollback()
+          if(failures.length)throw new AggregateError(failures,changed().message,{cause:error})
+        }
+        throw error
+      }
     }
     await lockedCatalogue(commit)
   }
-  return {spaces,projects,current,active,change,add,plans,plan,commitMoves,undo:()=>{ensureMovable();storage.removeItem(pending)}}
+  const updateProjects=(before:Project[],after:Project[])=>commitProjects(storage,flush,changed,before,after)
+  return {spaces,projects,current,active,saveContext,change,add,plans,plan,refreshPlans,commitMoves,updateProjects,undo:(expected=plans())=>{
+    verifyPlans(expected)
+    ensureMovable()
+    storage.removeItem(pending)
+  }}
 }
 export type Catalogue=ReturnType<typeof catalogue>

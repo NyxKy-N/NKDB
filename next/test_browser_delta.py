@@ -27,9 +27,17 @@ with sync_playwright() as pw:
     assert p.evaluate("saveFixture('old')")
     p.wait_for_selector('[data-recover-drafts]')
     p.wait_for_function("async()=> (await readFixture()).some(x=>x.text?.includes('old'))")
+    p.evaluate("""()=>{
+      window.oldRecovery=document.querySelector('[data-recover-drafts]')
+      oldRecovery.focus()
+    }""")
     assert p.evaluate("saveFixture('new')")
     p.wait_for_function("async()=> (await readFixture()).some(x=>x.middle==='new')")
     assert p.evaluate("async()=>{const a=await readFixture();return a.length===2&&a.some(x=>x.text?.includes('old'))}")
+    # Wait for the next IndexedDB key read and verify that the same-count
+    # update preserves the keyboard target as well as the recovery rows.
+    p.evaluate("readFixture()")
+    assert p.evaluate("oldRecovery.isConnected && document.activeElement===oldRecovery")
     p.close(run_before_unload=False)
     q=projects()
     q.locator('[data-recover-drafts]').click()

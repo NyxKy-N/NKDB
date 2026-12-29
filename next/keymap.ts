@@ -1,6 +1,7 @@
 import {confirmRemoval} from './removal'
+import {archiveWarning} from './archive-compatibility'
 import {navigationChord} from './command-palette'
-import {defineComponent,h,ref} from 'vue'
+import {useRef,useState,reactElement,nativeRef} from './react-ui'
 
 import type {Translate} from './projects'
 export type EditorId='er'|'translater'|'noer'|'ra'
@@ -11,7 +12,7 @@ declare const WS:{
   modules:Record<string,()=>string>,syncSnapshot():Promise<{name:string}>,saveAll():Promise<boolean>
 }
 const editors:Record<EditorId,string>={er:'designER',translater:'translatER',noer:'noER',ra:'designQT'}
-declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<void>},ui:{toast(s:string,k?:string):void},io:{download(n:string,s:string,m:string):void}}
+declare const DDB:{room:{guest:boolean,active:boolean,saveTogether():Promise<void>},ui:{toast(s:string,k?:string):void},io:{download(n:string,s:string,m:string):Promise<boolean>}}
 declare const __EXAM__:boolean
 const shared=['save-as','delete','left','right','present','zoom-selection','save','open','undo','redo','layout','zoom-in','zoom-out','zoom-fit','export-json','import-json','search','rename','duplicate']
 const actions:Record<EditorId,string[]>={
@@ -22,7 +23,7 @@ const actions:Record<EditorId,string[]>={
 }
 function labels(t:Translate):Bindings{
   return {
-    'save-as':t('Save a project copy (.nkdb)','Salva copia progetto (.nkdb)','项目另存为 .nkdb'),
+    'save-as':t('Save current version (.nkdb, no history)','Salva versione corrente (.nkdb, senza cronologia)','另存当前版本（.nkdb，不含历史）'),
     'add-child':t('Add subattribute','Aggiungi sottoattributo','添加子属性'),
     'add-field':t('Add field','Aggiungi campo','添加字段'),
     ...Object.fromEntries(Array.from({length:9},(_,i)=>['bookmark-'+(i+1),t('Saved view','Vista salvata','收藏视角')+' '+(i+1)])),
@@ -192,7 +193,9 @@ export function bindEditorKeys(
   handlers:EditorKeyHandlers,
   signal?:AbortSignal
 ){
+  if(signal?.aborted)return ()=>{}
   bindBoardKeys(root,handlers)
+  const binding=bound.get(root)
   const doc=root.ownerDocument
   if(!doc||typeof doc.addEventListener!=='function')return ()=>{}
   const onKeyDown=(e:KeyboardEvent)=>{
@@ -208,7 +211,13 @@ export function bindEditorKeys(
     run()
   }
   doc.addEventListener('keydown',onKeyDown,{signal})
-  return ()=>{doc.removeEventListener('keydown',onKeyDown)}
+  const dispose=()=>{
+    if(bound.get(root)===binding)bound.delete(root)
+    doc.removeEventListener('keydown',onKeyDown)
+    signal?.removeEventListener('abort',dispose)
+  }
+  signal?.addEventListener('abort',dispose,{once:true})
+  return dispose
 }
 
 async function project(action:string){
@@ -221,7 +230,11 @@ async function project(action:string){
     // A guest's draft store belongs to their private workspace, never to this room.
     if(DDB.room.guest){DDB.ui.toast(t('Only the host can save a project copy','Solo l’host può salvare una copia del progetto','仅房主可另存项目副本'));return}
     const snapshot=await WS.syncSnapshot()
-    DDB.io.download(snapshot.name+'.nkdb',JSON.stringify(snapshot),'application/json')
+    if(await DDB.io.download(snapshot.name+'.nkdb',JSON.stringify(snapshot),'application/json')===false)return
+    const warning=archiveWarning(snapshot,t)
+    DDB.ui.toast([t('Current version only. Export from Projects to include history.',
+      'Solo versione corrente. Esporta da Progetti per includere la cronologia.',
+      '仅含当前版本。如需历史，请从项目中心导出。'),warning].filter(Boolean).join(' '))
   }catch{DDB.ui.toast(t('Save failed','Salvataggio non riuscito','保存失败'),'err')}
 }
 
@@ -249,8 +262,7 @@ function execute(root:HTMLElement,tool:string,action:string):boolean{
 // Parity actions dispatched globally across editors that do not already intercept them locally.
 const globalParityActions=new Set(['search','rename','duplicate','zoom-fit','zoom-selection'])
 
-if(typeof window!=='undefined'){
-  Object.assign(window,{nkBindEditorKeys:bindBoardKeys,nkBindSharedKeys:bindEditorKeys})
+export function installKeymap(signal:AbortSignal){
   // A one-character v1 entry still means Mod+Alt. Shift adds a second safe namespace.
   // Other modifiers, transient IME keys, browser navigation and text input stay native.
   window.addEventListener('keydown',e=>{
@@ -290,12 +302,14 @@ if(typeof window!=='undefined'){
     if(route){location.hash='#/tools/'+route;return}
     const root=document.querySelector<HTMLElement>('#view .view-tool')
     if(action&&root&&!root.closest('[inert]'))execute(root,tool,action)
-  },true)
+  },{capture:true,signal})
 }
 
-export const Keymap=defineComponent({
-  setup(){
-    const t=WS.t,search=ref(''),map=ref(current()),notice=ref(''),file=ref<HTMLInputElement>()
+export function Keymap(){
+    const t=WS.t,file=useRef<HTMLInputElement|null>(null)
+    const [map,setMap]=useState(current)
+    const [search,setSearch]=useState('')
+    const [notice,setNotice]=useState('')
     const names=labels(t)
     const groups:[string,string,string[]][]=[
       ['',t('Navigation','Navigazione','页面导航'),Object.keys(navigation())],
@@ -306,9 +320,10 @@ export const Keymap=defineComponent({
         WS.set('shortcuts',next)
         const stored=current()
         if(JSON.stringify(stored)!==JSON.stringify(next))throw Error('storage')
-        map.value=stored
-        notice.value=t('Saved','Salvato','已保存')
-      }catch{notice.value=t('Could not save','Salvataggio non riuscito','保存失败')}
+        setMap(stored)
+        setNotice(t('Saved','Salvato','已保存'))
+        return stored
+      }catch{setNotice(t('Could not save','Salvataggio non riuscito','保存失败'));return map}
     }
     function record(id:string,e:KeyboardEvent){
       if(isImeEvent(e)||e.repeat)return
@@ -316,7 +331,7 @@ export const Keymap=defineComponent({
       const key=keyCode(e)
       if(key==='delete'||key==='backspace'){e.preventDefault();input.value='';update(id,e);return}
       if(!/^[a-z0-9]$/.test(key))return
-      if(e.altKey!==!!(e.ctrlKey||e.metaKey)){notice.value=bad;return}
+      if(e.altKey!==!!(e.ctrlKey||e.metaKey)){setNotice(bad);return}
       e.preventDefault()
       input.value=(e.shiftKey?'shift+':'')+key
       update(id,e)
@@ -324,60 +339,58 @@ export const Keymap=defineComponent({
     function update(id:string,event:Event){
       const el=event.target as HTMLInputElement
       const value=el.value.toLowerCase()
-      if(value&&(!/^(?:shift\+)?[a-z0-9]$/.test(value)||conflict(map.value,id,value))){
-        notice.value=bad
-        el.value=map.value[id]||''
+      if(value&&(!/^(?:shift\+)?[a-z0-9]$/.test(value)||conflict(map,id,value))){
+        setNotice(bad)
+        el.value=map[id]||''
         return
       }
-      const next={...map.value}
+      const next={...map}
       if(value)next[id]=value
       else delete next[id]
-      save(next)
-      el.value=map.value[id]||''
+      el.value=save(next)[id]||''
     }
     async function read(){
-      const input=file.value,selected=input?.files?.[0]
+      const input=file.current,selected=input?.files?.[0]
       if(!input||!selected)return
       try{
         if(selected.size>16384)throw Error('size')
         const raw=JSON.parse(await selected.text())
         if(raw.format!=='nkdb-shortcuts/1')throw Error('format')
         save(decode(raw.bindings,true))
-      }catch{notice.value=bad}
+      }catch{setNotice(bad)}
       finally{input.value=''}
     }
     function download(){
       const link=document.createElement('a')
-      link.href=URL.createObjectURL(new Blob([JSON.stringify({format:'nkdb-shortcuts/1',bindings:map.value},null,2)],{type:'application/json'}))
+      link.href=URL.createObjectURL(new Blob([JSON.stringify({format:'nkdb-shortcuts/1',bindings:map},null,2)],{type:'application/json'}))
       link.download='NKDB-shortcuts.json'
       link.click()
       setTimeout(()=>URL.revokeObjectURL(link.href),1000)
     }
     const searchLabel=t('Search commands','Cerca comandi','搜索命令')
-    return ()=>h('section',{class:'nk-keymap'},[
-      h('p',t('Enter a letter or digit, optionally with Shift. Use Ctrl + Alt or ⌘ + Option with it. Clear to restore the default.',
+    return reactElement('section',{className:'nk-keymap'},[
+      reactElement('p',null,t('Enter a letter or digit, optionally with Shift. Use Ctrl + Alt or ⌘ + Option with it. Clear to restore the default.',
         'Inserisci una lettera o cifra, anche con Maiusc. Usala con Ctrl + Alt o ⌘ + Opzione. Cancella per ripristinare.',
         '输入字母或数字，可加 Shift。使用时搭配 Ctrl + Alt 或 ⌘ + Option。清空可恢复默认键位。')),
-      h('input',{type:'search',placeholder:searchLabel,'aria-label':searchLabel,onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value.toLowerCase()}),
-      h('div',{class:'ws-row'},[
-        h('button',{class:'btn',onClick:()=>file.value?.click()},t('Import','Importa','导入')),
-        h('button',{class:'btn',onClick:download},t('Export','Esporta','导出')),
-        h('button',{class:'btn',onClick:async()=>{if(await confirmRemoval(t,t('Clear all custom shortcuts?','Rimuovere tutte le scorciatoie personalizzate?','清除全部自定义快捷键？'),{label:t('Reset','Ripristina','恢复默认')}))save({})}},t('Reset','Ripristina','恢复默认')),
-        h('input',{hidden:true,ref:file,type:'file',accept:'.json',onChange:read})
+      reactElement('input',{type:'search',placeholder:searchLabel,'aria-label':searchLabel,ref:nativeRef({events:{onInput:(e:Event)=>setSearch((e.target as HTMLInputElement).value.toLowerCase())}})}),
+      reactElement('div',{className:'ws-row'},[
+        reactElement('button',{className:'btn',onClick:()=>file.current?.click()},t('Import','Importa','导入')),
+        reactElement('button',{className:'btn',ref:nativeRef({events:{onClick:download}})},t('Export','Esporta','导出')),
+        reactElement('button',{className:'btn',onClick:async()=>{if(await confirmRemoval(t,t('Clear all custom shortcuts?','Rimuovere tutte le scorciatoie personalizzate?','清除全部自定义快捷键？'),{label:t('Reset','Ripristina','恢复默认')}))save({})}},t('Reset','Ripristina','恢复默认')),
+        reactElement('input',{hidden:true,type:'file',accept:'.json',ref:nativeRef({setNode:(node:HTMLInputElement|null)=>{file.current=node},events:{onChange:read}})})
       ]),
-      h('small',{role:'status'},notice.value),
+      reactElement('small',{role:'status'},notice),
       ...groups.map(([scope,title,items])=>{
         const rows=items.flatMap(action=>{
           const id=scope?scope+':'+action:action
           const label=scope?names[action]:navigation()[action]()
           const key=Object.entries(defaults[scope]||{}).filter(([,v])=>v===action).map(([k])=>display(k)).join(' / ')
-          if(!(title+' '+label+' '+(map.value[id]||key)).toLowerCase().includes(search.value))return []
-          return [h('label',{class:'ws-row',key:id},[label,h('small',{style:{marginInlineStart:'auto'}},map.value[id]?'Ctrl + Alt / ⌘ + ⌥':key),h('input',{style:{width:'7em'},maxlength:7,
-            onKeydown:(e:KeyboardEvent)=>record(id,e),onFocus:(e:Event)=>(e.target as HTMLInputElement).select(),
-            'data-shortcut':id,'aria-label':title+' '+label,value:map.value[id]||'',onInput:(e:Event)=>update(id,e)})])]
+          if(!(title+' '+label+' '+(map[id]||key)).toLowerCase().includes(search))return []
+          return [reactElement('label',{className:'ws-row',key:id},[label,reactElement('small',{style:{marginInlineStart:'auto'}},map[id]?'Ctrl + Alt / ⌘ + ⌥':key),reactElement('input',{style:{width:'7em'},maxLength:7,
+            'data-shortcut':id,'aria-label':title+' '+label,ref:nativeRef({value:map[id]||'',events:{
+            onKeydown:(e:KeyboardEvent)=>record(id,e),onFocus:(e:Event)=>(e.target as HTMLInputElement).select(),onInput:(e:Event)=>update(id,e)}})})])]
         })
-        return rows.length?h('details',{key:title,open:!!search.value||!scope},[h('summary',title),...rows]):null
+        return rows.length?reactElement('details',{key:title,open:!!search||!scope},[reactElement('summary',null,title),...rows]):null
       })
     ])
-  }
-})
+}

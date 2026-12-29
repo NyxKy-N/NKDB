@@ -1,5 +1,5 @@
 import type {Table,TableForeignKey,Translate,Field} from './tables'
-import {checkReferences,primaryFields} from './tr-reference'
+import {checkReferences,primaryFields} from './reference-model'
 
 export type MergePolicy='keep'|'incoming'
 const signature=(f:TableForeignKey)=>JSON.stringify([f.columns,f.refTable,f.refColumns])

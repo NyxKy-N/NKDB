@@ -1,8 +1,8 @@
 import type {Translate} from './projects'
 declare const window:Window & typeof globalThis & {deepdbDesktop?:object,isTauri?:boolean}
 declare const DEEPDB_VERSION:string
-declare const WS:{t:Translate,saveForUpdate:()=>Promise<unknown>}
-declare const DDB:{room:{active:boolean,checkpoint:()=>Promise<unknown>}}
+declare const WS:{t:Translate,saveForUpdate:()=>Promise<()=>boolean>}
+declare const __EXAM__:boolean
 
 // Only accept release channels used by NKDB. Stable clients never install a preview.
 function newer(value:string,current:string){
@@ -19,38 +19,68 @@ function newer(value:string,current:string){
   if (window.deepdbDesktop || window.isTauri || !/^https?:$/.test(location.protocol)) return;
   const { t } = WS;
   const current = DEEPDB_VERSION;
+  if(current.includes("-"))return;
   let checking = false, offered = false, later = '', nextCheck = 0;
   async function version() {
     const url = new URL('assets/js/version.js', document.baseURI);
     url.searchParams.set('check', current);
     const r = await fetch(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw Error('Version check failed');
-    return (await r.text()).match(/^\s*self\.DEEPDB_VERSION\s*=\s*['"](\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)['"]\s*;/)?.[1];
+    const body=await r.text()
+    const version=body.match(/^\s*self\.DEEPDB_VERSION\s*=\s*['"](\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)['"]\s*;/)?.[1]
+    const revision=body.match(/self\.NKDB_BUILD='([0-9a-f]{16})';/)?.[1]
+    const edition=body.includes("self.NKDB_EDITION='exam';")?'exam':'standard'
+    if(version&&revision&&edition===(__EXAM__?'exam':'standard'))return {version,revision,edition}
   }
-  async function activate() {
+  type Release=NonNullable<Awaited<ReturnType<typeof version>>>
+  const busy=Error('Other tabs open')
+  async function activate(next:Release,recheck:()=>void) {
     const reg = await navigator.serviceWorker?.getRegistration();
-    if (!reg) return;
-    if (!reg.waiting) await reg.update();
-    const candidate = reg.waiting || reg.installing;
-    if (!candidate) return;
+    if (!reg) {
+      if(navigator.serviceWorker)throw Error('Missing registration')
+      return
+    }
+    if(reg.scope!==new URL('./',document.baseURI).href)throw Error('Wrong scope')
+    await reg.update()
+    // A previous attempt can have activated a verified worker but stayed
+    // open because a new edit arrived before the final reload check.
+    const candidate = reg.waiting || reg.installing || reg.active;
+    if (!candidate) throw Error('Missing worker')
     const worker:ServiceWorker = candidate;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => done(false), 30000);
-      function done(ok:boolean) {
+      let requested=false,accepted=false
+      const channel=new MessageChannel()
+      const timer = setTimeout(() => done(Error('Update unavailable')), 30000);
+      function done(error?:unknown) {
         clearTimeout(timer);
+        channel.port1.close()
         worker.removeEventListener('statechange', changed);
-        if (ok) resolve(); else reject(Error('Update unavailable'));
+        if (error) reject(error); else resolve();
+      }
+      channel.port1.onmessage=({data})=>{
+        if(data?.status==='busy')return done(busy)
+        if(data?.status!=='accepted'||data.version!==next.version||data.edition!==next.edition||
+           data.revision!==next.revision)return done(Error('Wrong release'))
+        accepted=true
+        changed()
       }
       function changed() {
-        if (worker.state === 'installed') worker.postMessage({ type: 'NKDB_ACTIVATE' });
-        if (worker.state === 'activated') done(true);
-        if (worker.state === 'redundant') done(false);
+        if ((worker.state==='installed'||worker.state==='activated')&&!requested) {
+          try{
+            recheck()
+            requested=true
+            worker.postMessage({type:worker.state==='activated'?'NKDB_CURRENT':'NKDB_ACTIVATE',...next},[channel.port2])
+          }catch(error){done(error)}
+        }
+        if (worker.state === 'activated'&&accepted) done();
+        if (worker.state === 'redundant') done(Error('Worker replaced'));
       }
       worker.addEventListener('statechange', changed);
       changed();
     });
   }
-  function offer(next:string) {
+  function offer(release:Release) {
+    const next=release.version
     offered=true;
     const notice = document.createElement('aside');
     notice.className = 'site-update';
@@ -75,18 +105,27 @@ function newer(value:string,current:string){
       const wasInert = view.inert;
       view.inert = true;
       try {
-        if (await version() !== next) throw Error('Deployment changed');
-        await WS.saveForUpdate();
+        const fresh=await version()
+        if (fresh?.version!==next||fresh.revision!==release.revision)throw Error('Deployment changed')
+        const verify=await WS.saveForUpdate()
+        const recheck=()=>{
+          if(typeof verify!=='function'||verify()!==true)
+            throw Error('Unsaved edits')
+        }
+        recheck()
         text.textContent = t('Updating…', 'Aggiornamento…', '正在更新…');
-        await activate();
-        if (DDB.room.active) await DDB.room.checkpoint();
+        await activate(release,recheck)
+        const deployed=await version()
+        if(deployed?.version!==next||deployed.revision!==release.revision)throw Error('Deployment changed')
+        recheck()
         view.inert = wasInert;
         accept.disabled = defer.disabled = false;
         location.reload();
-      } catch {
+      } catch (error) {
         view.inert = wasInert;
         accept.disabled = defer.disabled = false;
-        text.textContent = t('Save or update failed. Page kept open.',
+        text.textContent = error===busy?t('Close other NKDB tabs after saving, then retry.',
+          'Salva e chiudi le altre schede NKDB, poi riprova.', '请先保存并关闭其他 NKDB 标签页，再重试。'):t('Save or update failed. Page kept open.',
           'Salvataggio o aggiornamento fallito. Pagina lasciata aperta.', '保存或更新失败，已保留当前页面。');
       }
     };
@@ -98,7 +137,7 @@ function newer(value:string,current:string){
     checking = true;
     try {
       const next = await version();
-      if (next && newer(next,current) && !document.hidden && (next !== later || Date.now() >= nextCheck)) offer(next);
+      if (next && newer(next.version,current) && !document.hidden && (next.version !== later || Date.now() >= nextCheck)) offer(next);
     } catch { /* Offline operation must remain available. */ }
     finally { checking = false; }
   }

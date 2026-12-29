@@ -23,28 +23,46 @@ export async function store(name){
    open.onerror=()=>no(open.error)
  })
  db.onversionchange=()=>db.close()
- function tx(mode,fn){
+ function tx(mode,fn,guard){
    return new Promise((ok,no)=>{
     const t=db.transaction('records',mode,{durability:'strict'})
-    const r=fn(t.objectStore('records'))
+    const records=t.objectStore('records')
+    let r,failure
     t.oncomplete=()=>ok(r?.result)
-    t.onabort=()=>no(t.error||Error('ABORT'))
+    t.onabort=()=>no(failure||t.error||Error('ABORT'))
+    function abort(error){
+      failure=error
+      t.abort()
+    }
+    function write(){
+      try{
+        guard?.()
+        r=fn(records)
+        // The channel may close while IndexedDB processes the write.
+        // The success callback is still inside the abortable transaction.
+        if(guard)r.onsuccess=()=>{try{guard()}catch(e){abort(e)}}
+      }catch(e){abort(e)}
+    }
+    // A transaction may queue behind another tab. Check policy when
+    // granted access, not only when the caller initially requested it.
+    if(guard)records.getKey('').onsuccess=write
+    else write()
    })
  }
  return {
    get:k=>tx('readonly',s=>s.get(k)),
    list:prefix=>tx('readonly',s=>s.getAll(IDBKeyRange.bound(prefix,prefix+'\uffff'))),
-   put:(k,v)=>tx('readwrite',s=>s.put(v,k)),
+   put:(k,v,guard)=>tx('readwrite',s=>s.put(v,k),guard),
    prune:(rows,blocks)=>tx('readwrite',s=>{
      for(const r of rows)s.put({...r,compact:true},'r:'+r.id)
      for(const id of blocks)s.delete('b:'+id)
    }),
    clear:()=>tx('readwrite',s=>s.clear()),
    del:k=>tx('readwrite',s=>s.delete(k)),
-   commit:(rev,link)=>tx('readwrite',s=>{
-     s.add(rev,'r:'+rev.id)
-     if(link)s.put(link,'l:'+link.local)
-   }),
+   commit:(rev,link,guard)=>tx('readwrite',s=>{
+     const added=s.add(rev,'r:'+rev.id)
+     return link?s.put(link,'l:'+link.local):added
+   },guard),
    close:()=>db.close()
  }
 }
@@ -65,6 +83,9 @@ export async function identity(db){
  })
 }
 const max=32*1024*1024,blockSize=8192
+export async function validBlock(raw,id){
+ return raw instanceof Uint8Array&&raw.length>0&&raw.length<=blockSize&&await hash(raw)===id
+}
 const idOk=s=>typeof s==='string'&&/^[\w-]{43}$/.test(s)
 const uuid=s=>typeof s==='string'&&/^[0-9a-f-]{36}$/.test(s)
 async function transform(input,compress){
@@ -109,6 +130,10 @@ export function heads(revs){
 export function lineage(revs,project){
  return revs.filter(r=>r.meta.project===project)
 }
+export function verifyStored(saved,expected){
+ ensure(saved?.id===expected.id&&saved.proof===expected.proof&&
+   JSON.stringify(saved.meta)===JSON.stringify(expected.meta),'INTEGRITY')
+}
 export async function vault(account,who,endpoint){
  const db=await store(endpoint+":"+account)
  async function read({meta,compact}){
@@ -116,7 +141,7 @@ export async function vault(account,who,endpoint){
    const parts=[]
    for(const id of meta.blocks){
      const raw=await db.get('b:'+id)
-     ensure(raw&&await hash(raw)===id,'INTEGRITY')
+     ensure(await validBlock(raw,id),'INTEGRITY')
      parts.push(raw)
    }
    const data=await transform(new Blob(parts),false)
@@ -140,11 +165,14 @@ export async function vault(account,who,endpoint){
      ensure(p?.meta.project===m.project,'PARENT')
    }
  }
- async function commit(rev,link){
+ async function commit(rev,link,beforeWrite){
    await read(rev)
-   try{await db.commit(rev,link)}catch(e){if(e.name!=='ConstraintError'||link)throw e}
+   // Decompression and validation are asynchronous. Re-evaluate the live
+   // receive policy immediately before opening the write transaction.
+   beforeWrite?.()
+   try{await db.commit(rev,link,beforeWrite)}catch(e){if(e.name!=='ConstraintError'||link)throw e}
    const saved=await db.get('r:'+rev.id)
-   ensure(saved?.id===rev.id)
+   verifyStored(saved,rev)
    await read(saved)
    return saved
  }
@@ -161,7 +189,7 @@ export async function vault(account,who,endpoint){
    const packed=await transform(raw,true),blocks=[]
    for(let i=0;i<packed.length;i+=blockSize){
      const part=packed.slice(i,i+blockSize),id=await hash(part)
-     if(!await db.get('b:'+id))await db.put('b:'+id,part)
+     if(!await validBlock(await db.get('b:'+id),id))await db.put('b:'+id,part)
      blocks.push(id)
    }
    const meta={account,project,origin:who.id,parents,v:1,schema:1,operation:crypto.randomUUID(),deleted,blocks,size:raw.length,content}

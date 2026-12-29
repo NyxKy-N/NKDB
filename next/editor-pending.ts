@@ -18,8 +18,13 @@ export function editorPending(guest:()=>boolean,write:()=>boolean|void,view?:()=
     const current=view?.()
     if(!pending&&(!current||!savedView||(current.x===savedView.x&&current.y===savedView.y&&current.s===savedView.s)))return
     cancel()
-    if(write()===false)pending=true
-    else if(current)savedView={...current}
+    try{
+      if(write()===false)pending=true
+      else if(current)savedView={...current}
+    }catch(error){
+      pending=true
+      throw error
+    }
   }
   function schedule(){
     if(closed)return

@@ -1,5 +1,6 @@
 """From repo root: python docker/test-browser.py (Playwright and Chrome)."""
 import json
+import re
 import sys
 import subprocess
 from playwright.sync_api import sync_playwright
@@ -12,13 +13,29 @@ with subprocess.Popen(
     try:
         config = json.loads(server.stdout.readline())
         url = config["base"].replace("127.0.0.1", "nkdb.test")
+        def check_unlinked_secret(page):
+            assert page.input_value('#token') == ''
+            assert not page.evaluate('token => [localStorage, sessionStorage].some(s => JSON.stringify(s).includes(token))', config['token'])
+
+        def stop_sync(page):
+            page.wait_for_function("document.querySelector('#room').readOnly && document.querySelector('#token').value === ''")
+            assert not page.evaluate('token=>JSON.stringify(localStorage).includes(token)',config['token'])
+            page.get_by_role('button',name=re.compile('^(Stop sync|Ferma sincronizzazione)$')).click()
+            page.locator('dialog.nk-confirm[open] button[value=ok]').click()
+            page.wait_for_function("!document.querySelector('#room').readOnly")
+            check_unlinked_secret(page)
+            page.click('[data-do="unlink"]')
+            assert page.input_value('#server')=='/api/projects/'
+            assert not page.input_value('#room')
+            check_unlinked_secret(page)
+
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", args=[
                 "--host-resolver-rules=MAP nkdb.test 127.0.0.1", "--no-proxy-server",
             ])
             for action in ["push", "pull"]:
                 page = browser.new_page(viewport={"width":390,"height":844})
-                page.add_init_script("localStorage.setItem('designerdb:v1:lang','it')")
+                page.add_init_script("localStorage.setItem('designerdb:v1:lang','it');localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
                 errors=[]
                 page.on("pageerror",lambda e: errors.append(str(e)))
                 page.set_default_timeout(10000)
@@ -50,14 +67,18 @@ with subprocess.Popen(
                     page.fill('#token',config['token'])
                 page.evaluate("location.hash='#/tools/report'")
                 page.wait_for_selector('body[data-route=report]')
+                assert not page.evaluate('token=>JSON.stringify(sessionStorage).includes(token)',config['token'])
                 page.evaluate("location.hash='#/tools/projects'")
                 page.wait_for_selector('#room')
+                check_unlinked_secret(page)
+                page.fill('#token',config['token'])
                 page.reload()
                 page.wait_for_selector('#room')
                 assert page.input_value('#room')=='office'
                 assert page.input_value('#server')==url+'/api/projects/'
-                assert page.input_value('#token')==config['token']
-                assert not page.evaluate('JSON.stringify(localStorage).includes(document.querySelector("#token").value)')
+                check_unlinked_secret(page)
+                page.fill('#token',config['token'])
+                assert not page.evaluate('token=>JSON.stringify(localStorage).includes(token)',config['token'])
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
                 with page.expect_response(lambda r:r.url==url+'/api/projects/office' and r.request.method==('POST' if action=='push' else 'GET')) as response:
                     page.click('[data-do="' + action + '"]')
@@ -71,12 +92,7 @@ with subprocess.Popen(
                     assert page.evaluate("async()=> (await WS.readProject('local')).data.notes.text==='keep local'")
                     page.evaluate("location.hash='#/tools/projects'")
                     page.wait_for_selector('#token')
-                assert page.input_value('#token')==config['token']
-                page.wait_for_function("document.querySelector('#room').readOnly && !document.querySelector('[data-do=push]').disabled")
-                page.click('[data-do="unlink"]')
-                assert page.input_value('#server')=='/api/projects/'
-                assert not page.input_value('#token') and not page.input_value('#room')
-                assert not page.evaluate('token=>JSON.stringify(sessionStorage).includes(token)',config['token'])
+                stop_sync(page)
                 page.reload()
                 page.wait_for_selector('#token',state='attached')
                 assert page.input_value('#token')==''
@@ -89,9 +105,11 @@ with subprocess.Popen(
                 assert page.locator('.workspace-prefs').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 assert not errors,errors
                 page.close()
+                print("PASS",action,"draft privacy, isolated transfer, save and disconnect, 390px settings")
             # Two independent sessions, without routing or a simulated browser network.
             def connect():
                 tab=browser.new_page(service_workers='block')
+                tab.add_init_script("localStorage.setItem('nkdb:welcome:4','seen');localStorage.setItem('nkdb:workspace-tour:1','done')")
                 tab.set_default_timeout(14500)
                 tab.on('pageerror',lambda e: errors.append(str(e)))
                 tab.on('dialog',lambda dialog:dialog.accept())
@@ -99,15 +117,19 @@ with subprocess.Popen(
                 tab.locator('#token').evaluate("e => e.closest('details').open=true")
                 tab.fill('#token',config['token'])
                 tab.fill('#room','office')
+                tab.locator('form.ws-private + div select:has(option[value=smart])').select_option('smart')
+                tab.locator('form.ws-private + div select:has(option[value=all])').select_option('all')
                 tab.click('[data-do=pull]')
                 tab.wait_for_url('**/tools/er')
                 tab.evaluate("location.hash='#/tools/projects'")
                 tab.wait_for_selector('#server-status')
+                tab.locator('.nk-space-trigger + label input[type=checkbox]').check()
+                tab.wait_for_function('WS.autoSaveEnabled()')
+                tab.wait_for_selector('#cloud-state[data-phase=synced]', state='attached')
+                assert tab.input_value('#token') == ''
                 return tab
             x,y=connect(),connect()
             # The index must not fetch snapshots until a restore is requested.
-            x.wait_for_selector('#cloud-state')
-            y.wait_for_selector('#cloud-state')
             with x.expect_response(lambda r:'/nkdbi_' in r.url and r.request.method=='POST' and r.ok):
                 x.evaluate("WS.snapshot('Shared test')")
             requested=[]
@@ -124,6 +146,7 @@ with subprocess.Popen(
             assert len(requested)==1
             assert y.evaluate('WS.list().some(p=>p.name.includes("Recovered")&&p.id!==WS.id)')
             x.locator('.ws-remote-history').get_by_text('Delete shared version',exact=True).click()
+            x.locator('dialog.nk-removal[open] button[value=ok]').click()
             x.locator('.ws-remote-history').get_by_text('0 / 100',exact=True).wait_for()
             assert x.evaluate("WS.pack().then(p=>p.history.some(v=>v.label==='Shared test'))")
             assert y.evaluate('WS.list().length')==count+1
@@ -139,7 +162,11 @@ with subprocess.Popen(
             y.context.set_offline(False)
             for tab in [y,x]:
                 tab.wait_for_function("WS.get('notes')?.text==='second' && WS.get('notes')?.owner==='b'")
-                assert tab.evaluate("async()=>!JSON.stringify(await WS.file(WS.id+'/private-base')).includes(document.querySelector('#token').value)")
+                assert tab.input_value('#token') == ''
+                assert tab.evaluate("""async token => {
+                    const saved = await WS.file(WS.id+'/private-base')
+                    return !!saved && !JSON.stringify(saved).includes(token) && !JSON.stringify(localStorage).includes(token)
+                }""", config['token'])
             y.context.set_offline(True)
             y.evaluate("WS.save('notes',{text:'mine',owner:'b'})")
             with x.expect_response(lambda r:r.request.method=='POST' and r.ok):
@@ -148,23 +175,26 @@ with subprocess.Popen(
             y.wait_for_selector('[data-conflict]:not([hidden])')
             assert y.evaluate("WS.get('notes').text==='mine'")
             y.locator('[data-conflict] button').first.click()
-            y.locator('.ws-compare button').click()
+            y.locator('.ws-compare button.nk-close').click()
             if local:
                 y.get_by_text('Replace local project',exact=True).click()
+                y.locator('dialog.nk-confirm[open] button[value=ok]').click()
             else:
                 y.locator('.ws-conflicts select').select_option('r')
-                y.locator('.ws-conflicts button').click()
+                y.locator('.ws-conflicts').get_by_text('Save merged version',exact=True).click()
             y.wait_for_function("WS.get('notes').text==='theirs'")
-            y.click('[data-do=unlink]')
-            y.evaluate("WS.save('notes',{text:'detached'})")
-            y.wait_for_timeout(2100)
-            x.evaluate("window.dispatchEvent(new Event('focus'))")
-            x.wait_for_timeout(1200)
+            stop_sync(y)
+            y.evaluate("async()=>{WS.save('notes',{text:'detached'}); await WS.saveLocal()}")
+            assert y.evaluate("WS.get('notes').text==='detached'")
+            with x.expect_response(lambda r:r.url==url+'/api/projects/office' and r.request.method=='GET') as refresh:
+                x.evaluate("window.dispatchEvent(new Event('focus'))")
+            assert refresh.value.status in (200, 304)
+            x.wait_for_selector('#cloud-state[data-phase=synced]', state='attached')
             assert x.evaluate("WS.get('notes').text==='theirs'")
             assert not errors,errors
             print('PASS two-way sync, restart, offline merge, conflict resolution and disconnect')
             browser.close()
-            print("PASS session retention, invalid token, isolated transfer of four tools, disconnect and mobile settings")
+            print("PASS authorized sync, invalid token, isolated transfer of four tools, disconnect and narrow desktop settings")
     finally:
         if server.poll() is None:
             server.stdin.write("done\n")

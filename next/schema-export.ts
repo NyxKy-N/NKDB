@@ -1,6 +1,6 @@
 import {inferType} from './field-type'
 declare const __EXAM__:boolean
-import {primaryFields,checkReferences,SAFE_TYPE_RE,safeSqlExpr,type GeneratedDef,type IndexDef as RefIndexDef,type Reference,type TableCheck,type TableForeignKey} from './tr-reference'
+import {primaryFields,checkReferences,SAFE_TYPE_RE,safeSqlExpr,type GeneratedDef,type IndexDef as RefIndexDef,type Reference,type TableCheck,type TableForeignKey} from './reference-model'
 export type IndexDef=Omit<RefIndexDef,'name'>&{name?:string}
 export type DomainDef={
   id?:string,name:string,type:string,description?:string,min?:string,max?:string,values?:string,defaultValue?:string

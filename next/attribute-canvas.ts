@@ -28,7 +28,8 @@ function captions({el,w,h}:Mark,border:number,styles:Map<string,TextPaint>){
       if(styles.size>=128)styles.clear()
       styles.set(key,paint)
     }
-    const text=label.textContent||'',height=paint.h
+    const simple=label.lastElementChild?.classList.contains('nk-data-type')&&!label.closest('[data-density=detail]')
+    const text=(simple?label.firstChild:label)?.textContent||'',height=paint.h
     const width=textWidth(text,paint.font)+2*paint.pad
     const dir=el.dataset.dir||'up'
     if(isAk){
@@ -66,7 +67,7 @@ function paintField(c:CanvasRenderingContext2D,a:number,b:number,w:number,h:numb
       c.beginPath();c.roundRect(a+l.x,b+l.y,l.w,l.h,4)
       c.fillStyle=l.bg;c.fill()
       if(l.border&&l.border!=='rgba(0, 0, 0, 0)'){c.strokeStyle=l.border;c.lineWidth=1;c.stroke()}
-    }else{
+    }else if(l.bg!=='rgba(0, 0, 0, 0)'&&l.bg!=='transparent'){
       c.fillStyle=l.bg;c.fillRect(a+l.x,b+l.y,l.w,l.h)
     }
     c.fillStyle=l.ink;c.fillText(l.text,a+l.x+l.w/2,b+l.y+l.h/2,l.w)
@@ -112,6 +113,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   const palette=new Map<string,Palette>()
   const styles=new Map<string,TextPaint>()
   let cache=new WeakMap<HTMLElement,Caption[]>()
+  let detail=false
   // Positions and hit sizes come from the same world rows used by the edge
   // router. Ignore transform writes and retain the spatial index across pans.
   function mark(el:HTMLElement,x:number,y:number,w:number,h:number,translationOnly=false){
@@ -127,7 +129,7 @@ export function attributes(host:HTMLElement,schedule:()=>void){
   const observer=new MutationObserver(records=>{
     for(const r of records){
       if(r.target===host||(r.target instanceof HTMLElement&&r.target.classList.contains('nk-field-page'))){
-        // Vue may move a keyed child within this host without a fresh layout.
+        // React may move a keyed child within this host without a fresh layout.
         for(const n of r.removedNodes)if(n instanceof HTMLElement&&!host.contains(n)){
           marks.delete(n)
           if(n.classList.contains('nk-field-page'))for(const child of n.children)if(child instanceof HTMLElement)marks.delete(child)
@@ -150,6 +152,13 @@ export function attributes(host:HTMLElement,schedule:()=>void){
     },
     draw(c:CanvasRenderingContext2D,x:number,y:number,s:number,width:number,height:number,next:Set<HTMLElement>,add:(s:{kind:"pill",el:HTMLElement,x:number,y:number,w:number,h:number})=>void,zoom:number,fast:boolean){
 
+      // Type badges are part of the detail view only. Invalidate once at
+      // the boundary, while keeping cached positions for ordinary pans.
+      const showTypes=!!host.closest('[data-density=detail]')
+      if(detail!==showTypes){
+        detail=showTypes
+        cache=new WeakMap()
+      }
       let panel:string|undefined
       const batch:Field[]|undefined=zoom&&pass!==null?[]:undefined
       // During a dense overview zoom the native layer is hidden. Retain all

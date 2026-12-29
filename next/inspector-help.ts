@@ -1,11 +1,11 @@
-import {h,isVNode,type VNodeChild} from 'vue'
+import {reactElement,nativeRef,classNames,isUIElement,type UIChild} from './react-ui'
 import {springOpen,springClose} from './container-motion'
 import {effect,stopEffect} from './surface-effect'
 import type {Translate} from './projects'
 declare const WS:{t:Translate}
 
 // Separate help copy from current values, statuses and active instructions.
-export const advice=(text:string)=>h('span',{class:'nk-advice'},text)
+export const advice=(text:string)=>reactElement('span',{className:'nk-advice'},text)
 let active:{source:HTMLElement,close:(now?:boolean)=>void}|undefined
 
 function toggle(source:HTMLElement,content:string[]){
@@ -67,24 +67,24 @@ function toggle(source:HTMLElement,content:string[]){
   for(const name of ['resize','hashchange','pagehide','visibilitychange','ddb:lang'])window.addEventListener(name,clear,{signal})
 }
 
-export function inspectorSection(title:string,body:VNodeChild[],badge?:string|number){
+export function inspectorSection(title:string,body:UIChild[],badge?:string|number){
   const copy:string[]=[]
   const rows=body.filter(node=>{
-    if(isVNode(node)&&node.props?.class==='nk-advice'){
-      copy.push(String(node.children));return false
+    if(isUIElement(node)&&node.props?.className==='nk-advice'){
+      copy.push(String(node.props.children));return false
     }
     return !!node
   })
-  const help=copy.length?h('button',{
-    type:'button',class:'nk-advice-button','aria-expanded':'false',
-    'aria-label':WS.t('Help','Aiuto','帮助')+' · '+title,
-    onClick:(e:MouseEvent)=>{e.stopPropagation();toggle(e.currentTarget as HTMLElement,copy)},
-    onVnodeBeforeUnmount:({el}:import("vue").VNode)=>{if(active&&active.source===el)active.close(true)}
+  const help=copy.length?reactElement('button',{
+    type:'button',className:'nk-advice-button','aria-expanded':'false',
+    'aria-label':WS.t('Help','Aiuto','帮助')+' · '+title,ref:nativeRef({
+    onHostBeforeUnmount:(el:Element)=>{if(active&&active.source===el)active.close(true)},events:{
+    onClick:(e:MouseEvent)=>{e.stopPropagation();toggle(e.currentTarget as HTMLElement,copy)}}})
   },'!'):null
-  return h('div',{class:['insp-section',{'nk-compact-section':!rows.length}]},[
-    h('div',{class:'insp-title'},[
-      h('span',{class:'nk-insp-name'},title),help,
-      badge!=null?h('span',{class:typeof badge==='string'?'badge':'hint'},String(badge)):null
+  return reactElement('div',{className:classNames(['insp-section',{'nk-compact-section':!rows.length}])},[
+    reactElement('div',{className:'insp-title'},[
+      reactElement('span',{className:'nk-insp-name'},title),help,
+      badge!=null?reactElement('span',{className:typeof badge==='string'?'badge':'hint'},String(badge)):null
     ]),...rows
   ])
 }

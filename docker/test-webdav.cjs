@@ -210,7 +210,9 @@ async function run() {
   const split = js.includes('WS.mountStudio');
   if (split) assert(js.includes('const dockerDAV = true;'));
   const client = split ? await (await fetch(base+'/assets/js/next.js')).text() : js;
-  assert(client.includes('davList') && !client.includes('app-password') && !js.includes('app-password'));
+  // The DAV actions may be bundled with the studio shell or the split client.
+  assert(js.includes('davList') || client.includes('davList'));
+  assert(!client.includes('app-password') && !js.includes('app-password'));
   new Function(js);
   assert.deepEqual(fs.readdirSync(tmp),[]);
   if (process.argv.includes('--browser')) {

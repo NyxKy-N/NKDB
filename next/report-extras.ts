@@ -6,7 +6,7 @@ import {exportTranslaterSvg,exportRaSvg} from './vector-export'
 import {formatAlgebra} from './algebra-text'
 import {inferSchema,type Expression} from './algebra-engine'
 import {designIndex,titles} from './design-index'
-import {checkReferences} from './tr-reference'
+import {checkReferences} from './reference-model'
 import {analyze as analyzeFds} from './fd-worker'
 import type {Table as FullTrTable} from './tables'
 import type {Translate} from './projects'
@@ -15,10 +15,10 @@ type Column={name:string,type?:string,nn?:boolean,uniq?:boolean,pk?:boolean,fkGr
   fk?:{table:string,group?:string,column:string}}
 declare const nkSchemaExport:{schemaSqlOf:(schema:Schema,dialect?:string)=>string,ddlOf:(tables:unknown[],name:string,dialect?:string,domains?:Model['domains'])=>string}
 type Schema={tables:{name:string,columns:Column[],uniqueGroups?:string[][]}[]}
-declare const ERSCHEMA:{build:(model:Model)=>Schema,checks:(model:Model)=>{level?:string,msg?:string,text?:string,message?:string}[]}
+type Source={ntype:string,id:string,attrId?:string}
+declare const ERSCHEMA:{build:(model:Model)=>Schema,checks:(model:Model,t:Translate)=>{level:string,msg:string,target?:Source}[]}
 declare const DDB:{sqlUnlocked:()=>boolean}
-declare const DDB_I18N:{text:(value:string)=>string}
-const translate=(value:string)=>DDB_I18N.text(value)||value
+declare const DDB_I18N:{check:(value:string,target:string)=>string}
 
 type TrAttr={id:string,name:string,_type?:string,pk?:boolean,fk?:boolean,_nn?:boolean,_uniq?:boolean,_fkGroup?:string,
   _fk?:{table:string,column:string,group?:string,onDelete?:string,onUpdate?:string}}
@@ -125,6 +125,29 @@ function derivedToFullTables(schema:Schema):FullTrTable[]{
 }
 
 export function reportExtras(get:(key:string)=>Record<string,unknown>,pre:(v:string)=>string):Pick<ReportHooks,'extras'|'sql'|'sectionHtml'|'latexData'>{
+  function diagnostics(m:Model|undefined,rt:Translate){
+    const language=rt('en','it','zh')
+    const rows:{line:string,target?:Source}[]=[]
+    let errors=0,warnings=0,info=0
+    if(m)for(const issue of ERSCHEMA.checks(m,rt)){
+      const {level,target,msg}=issue
+      if(level==='err')errors++
+      else if(level==='warn')warnings++
+      else info++
+      rows.push({line:'[designER · '+level.toUpperCase()+'] '+DDB_I18N.check(msg,language),target})
+    }
+    const all={er:get('er'),translater:get('translater'),noer:get('noer'),ra:get('ra')}
+    const tr=all.translater as {tables?:TrTable[]}|null
+    if(tr?.tables?.length)for(const msg of checkReferences(tr.tables,rt)){
+      errors++
+      rows.push({line:'[translatER · FK] '+msg})
+    }
+    for(const row of designIndex(all,rt))if(row.issues.length){
+      warnings+=row.issues.length
+      rows.push({line:'['+titles[row.tool]+' · '+row.path+'] '+row.issues.join('; ')})
+    }
+    return {rows,errors,warnings,info}
+  }
   const renderSection=(key:Exclude<ReportSectionKey,'er'>,m:Model|undefined,rt:Translate,nextNum:()=>number):string=>{
     const heading=(title:string)=>'<h2>'+String(nextNum()).padStart(2,'0')+' / '+esc(title)+'</h2>'
 
@@ -372,32 +395,15 @@ export function reportExtras(get:(key:string)=>Record<string,unknown>,pre:(v:str
     }
 
     if(key==='checks'){
-      const checkLines:string[]=[]
-      let errCount=0,warnCount=0
-      if(m){
-        const erChecks=ERSCHEMA.checks(m)
-        for(const x of erChecks){
-          const lv=x.level||'info'
-          if(lv==='err')errCount++
-          else if(lv==='warn')warnCount++
-          checkLines.push('[designER · '+lv.toUpperCase()+'] '+translate(x.msg||x.text||x.message||''))
-        }
-      }
-      const trRaw=get('translater') as {tables?:TrTable[]}|null
-      if(Array.isArray(trRaw?.tables)&&trRaw!.tables.length){
-        const fkErrs=checkReferences(trRaw!.tables,rt)
-        errCount+=fkErrs.length
-        for(const msg of fkErrs)checkLines.push('[translatER · FK] '+msg)
-      }
-      const allData={er:get('er'),translater:get('translater'),noer:get('noer'),ra:get('ra')}
-      const dictIssues=designIndex(allData,rt).filter(r=>r.issues.length)
-      for(const r of dictIssues){
-        warnCount+=r.issues.length
-        checkLines.push('['+titles[r.tool]+' · '+r.path+'] '+r.issues.join('; '))
-      }
-      const summary='<p>'+esc(rt('Errors','Errori','错误'))+' · '+errCount+' &nbsp; '
-        +esc(rt('Warnings','Avvisi','警告'))+' · '+warnCount+'</p>'
-      return heading(rt('Model Check Summary','Riepilogo controlli','模型检查汇总'))+summary+pre(checkLines.join('\n')||'✓')
+      const {rows,errors,warnings,info}=diagnostics(m,rt)
+      const summary='<p>'+esc(rt('Errors','Errori','错误'))+' · '+errors+' &nbsp; '
+        +esc(rt('Warnings','Avvisi','警告'))+' · '+warnings+' &nbsp; '+esc(rt('Info','Informazioni','信息'))+' · '+info+'</p>'
+      const lines=rows.map(({line,target})=>{
+        if(!target||!['entity','relationship'].includes(target.ntype))return esc(line)
+        const data=esc(JSON.stringify({kind:target.ntype,id:target.id,attr:target.attrId}))
+        return '<span role="link" tabindex="0" data-check-source="'+data+'">'+esc(line)+'</span>'
+      })
+      return heading(rt('Model Check Summary','Riepilogo controlli','模型检查汇总'))+summary+'<pre data-check-lines>'+ (lines.join('\n')||'✓')+'</pre>'
     }
 
     return ''
@@ -464,21 +470,7 @@ export function reportExtras(get:(key:string)=>Record<string,unknown>,pre:(v:str
         data.noerCollections=list
       }
 
-      const checks:string[]=[]
-      if(m){
-        for(const x of ERSCHEMA.checks(m)){
-          checks.push('[designER · '+(x.level||'info').toUpperCase()+'] '+translate(x.msg||x.text||x.message||''))
-        }
-      }
-      const trRaw=get('translater') as {tables?:TrTable[]}|null
-      if(Array.isArray(trRaw?.tables)&&trRaw!.tables.length){
-        for(const msg of checkReferences(trRaw!.tables,rt))checks.push('[translatER · FK] '+msg)
-      }
-      const allData={er:get('er'),translater:get('translater'),noer:get('noer'),ra:get('ra')}
-      for(const r of designIndex(allData,rt).filter(row=>row.issues.length)){
-        checks.push('['+titles[r.tool]+' · '+r.path+'] '+r.issues.join('; '))
-      }
-      data.checks=checks
+      data.checks=diagnostics(m,rt).rows.map(row=>row.line)
       return data
     },
     sql:()=>{

@@ -1,7 +1,7 @@
 import {collectTableFkRefs} from './schema-export'
 import type {Table} from './tables'
 import {parseDDL} from './ddl-parser'
-import {primaryFields,SAFE_TYPE_RE,safeSqlExpr} from './tr-reference'
+import {primaryFields,SAFE_TYPE_RE,safeSqlExpr} from './reference-model'
 
 // Reparse the source on demand. No offsets, duplicate snapshots or parser
 // internals are persisted, and raw SQL is never sent to the execution worker.

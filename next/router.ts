@@ -5,6 +5,7 @@ declare const __EXAM__:boolean
 type Route={key:string,nav:string,title:string,scripts:string[]}
 type Runtime=Window & {
   nkDeviceModels?:unknown
+  nkActivateRoute?:(path:string,keys:string[],commit:(path:string)=>void)=>void
   NKDB_EDITION?:string,DDB_HOMEALT?:unknown, boardTools?:unknown, nkMap?:unknown,mountChangelog?:unknown,
   DDB?:{tools?:Record<string,unknown>}
 }
@@ -33,8 +34,15 @@ export function createRouter(modules:Record<string,()=>string>){
     const raw=hash.split('?join=')[0].replace(/^#\/?/,'').replace(/\/+$/,'')
     if(__NEXT__&&raw==='tools/settings')return routes.get('tools/projects')!
     const path=raw==='about'?'changelog':/^tools\/(sql|normalize|documents|learn|bridge|preferences)$/.test(raw)?'tools/projects':
-      /^changelog(?:\/\d+\.\d+\.\d+)?$/.test(raw)?'changelog':raw
+      /^changelog(?:\/\d+\.\d+\.\d+(?:-[\w.-]+)?)?$/.test(raw)?'changelog':raw
     return routes.get(path)??routes.get('')!
+  }
+  function activate(route:Route,commit:()=>void){
+    const select=runtime.nkActivateRoute
+    if(!select)return commit()
+    const keys=[...routes.keys()]
+    const path=keys.find(key=>routes.get(key)===route)
+    if(path!==undefined)select(path,keys,id=>{if(routes.get(id)===route)commit()})
   }
   function routeReady({key}:Route){
     if(key==='home')return __NEXT__||!!runtime.DDB_HOMEALT
@@ -171,6 +179,6 @@ export function createRouter(modules:Record<string,()=>string>){
     button.addEventListener('click',action,{once:true})
     view.append(button)
   }
-  return {parseRoute,ensureRoute,routeReady,loadStudio,loadRecovery,retry}
+  return {parseRoute,activate,ensureRoute,routeReady,loadStudio,loadRecovery,retry}
 }
 Object.assign(window,{createNkRouter:createRouter})

@@ -6,7 +6,7 @@ function compile(file){
  const code=readFileSync(new URL(file,import.meta.url),'utf8').replace(/^import .*$/gm,'')
  return ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
 }
-const mod=await import('data:text/javascript;base64,'+Buffer.from(compile('./tr-reference.ts')+compile('./ddl-parser.ts')).toString('base64'))
+const mod=await import('data:text/javascript;base64,'+Buffer.from(compile('./reference-model.ts')+compile('./ddl-parser.ts')).toString('base64'))
 const {parseDDL,inspectReferences,detectFkCycles}=mod
 
 let sequence=0
@@ -134,7 +134,7 @@ const parse=(sql,tables=[])=>parseDDL(sql,tables,prefix=>prefix+(++sequence),en=
  const tablesCode=readFileSync(new URL('./tables.ts',import.meta.url),'utf8')
   .replace(/^import .*$/gm,'')
   .replace(/Object\.assign\(window,.*$/gm,'')
- const refCode=compile('./tr-reference.ts').replace(/\bexport\s+/g,'')
+ const refCode=compile('./reference-model.ts').replace(/\bexport\s+/g,'')
  const exportCode=(compile('./field-type.ts')+compile('./schema-export.ts')).replace(/\bexport\s*\{[^}]*\};?/g,'').replace(/\bexport\s+/g,'')
  const ddlModSrc='const __EXAM__=false;\n'+refCode+'\n'+exportCode+'\nconst fkActions=actions;\n'+
   ts.transpileModule(tablesCode,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText

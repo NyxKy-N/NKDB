@@ -20,7 +20,7 @@ with sync_playwright() as pw:
           const pcs=[],sent=[]
           window.RTCPeerConnection=class {
             constructor(){pcs.push(this);this.iceGatheringState=held?'gathering':'complete'}
-            createDataChannel(label){return {label,readyState:'connecting'}}
+            createDataChannel(label){return Object.assign(new EventTarget(),{label,readyState:'connecting'})}
             async createOffer(){return {type:'offer',sdp:'fixture'}}
             async setLocalDescription(o){this.localDescription=o}
             close(){this.closed=true}
@@ -60,6 +60,8 @@ with sync_playwright() as pw:
             return {now:Date.now(),bound:[],signals:[],devices:[{...who,status:polls===1?'pending':'trusted'}]}
           }
           const run=await engine({public:true,who,session,endpoint:'fixture',api,current:async()=>session},()=>{})
+          // Let the initial battery notification finish before counting manual polls.
+          await navigator.getBattery?.().catch(()=>{})
           const timer=window.setTimeout,delays=[]
           try{
             window.setTimeout=(fn,ms,...args)=>{delays.push(ms);return timer(fn,ms,...args)}

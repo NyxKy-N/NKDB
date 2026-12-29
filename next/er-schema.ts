@@ -244,7 +244,8 @@ function analyze(source:Model){
   }
 
   /* ---------------- 检查 ---------------- */
-  function checks(model:Model) {
+  function checks(model:Model,translate:Translate=defaultLangTr) {
+    const tr=(zh:string,en:string,it:string)=>translate(en,it,zh)
     const out:Issue[] = [];
     const err = function (msg:string, target?:Target, fix?:string) { out.push({fix, level: 'err', msg: msg, target: target }); };
     const warn = function (msg:string, target?:Target, fix?:string) { out.push({fix, level: 'warn', msg: msg, target: target }); };
@@ -272,7 +273,7 @@ function analyze(source:Model){
     for(const rel of model.relationships)for(const end of rel.participants)participants.add(end.entityId)
     const rename=tr('同一层级的属性需要不同的名称，以便生成独立的列。','Give each field a distinct name so it maps to its own column.','Usa nomi distinti per ottenere colonne separate.')
     model.entities.forEach(function (ent) {
-      const label = ent.name || '（未命名实体）';
+      const label = ent.name || tr('（未命名实体）','(unnamed entity)','(entità senza nome)');
       const target = { ntype: 'entity', id: ent.id };
       if(ent.candidateKeys?.length)for(const {key,error} of inspectKeys(ent)){
         if(error)err(label+' · '+key.name+' · '+keyMessage(error,(en,it,zh)=>tr(zh,en,it)),target)
@@ -318,13 +319,13 @@ function analyze(source:Model){
           for (const ow of owners) {
             if (ow.badMax) {
               warn(tr(
-                '弱实体「' + label + '」在标识关系「' + (ow.rel.name || '（未命名关系）') + '」中的最大基数不是 1，建议设为 (1,1)。',
+                '弱实体「' + label + '」在标识关系「' + (ow.rel.name || tr('（未命名关系）','(unnamed relationship)','(relazione senza nome)')) + '」中的最大基数不是 1，建议设为 (1,1)。',
                 'Weak entity "' + label + '" has max ≠ 1 in identifying relationship "' + (ow.rel.name || 'unnamed') + '"; set cardinality to (1,1).',
                 'L’entità debole "' + label + '" ha cardinalità massima ≠ 1 nella relazione identificativa "' + (ow.rel.name || '') + '".'
               ), target);
             }
             if (ow.partialMin) {
-              warn('弱实体「' + label + '」的标识关系「' + (ow.rel.name || '（未命名关系）') + '」最小基数为 0，建议改为 (1,1) 以表示必须依附于所有者实体。', target);
+              warn('弱实体「' + label + '」的标识关系「' + (ow.rel.name || tr('（未命名关系）','(unnamed relationship)','(relazione senza nome)')) + '」最小基数为 0，建议改为 (1,1) 以表示必须依附于所有者实体。', target);
             }
             const ownerIsa = model.isas.find(i => i.parentId === ow.owner.id && (i.childIds || []).some(cid => cid !== ow.owner.id && !!getEntity(cid)));
             if (ownerIsa && isaStrategyOf(ownerIsa) === 'concrete-subtypes') {
@@ -367,7 +368,7 @@ function analyze(source:Model){
     });
 
     model.relationships.forEach(function (rel) {
-      const label = rel.name || '（未命名关系）';
+      const label = rel.name || tr('（未命名关系）','(unnamed relationship)','(relazione senza nome)');
       const target = { ntype: 'relationship', id: rel.id };
       if (!rel.name || !rel.name.trim()) err('存在未命名的关系。', target);
       if (!rel.participants.length) {
@@ -2219,7 +2220,7 @@ export function analyzeIsaStrategy(model:Model,isa:Isa,strategy:IsaStrategy,t:Tr
   return analyzeMapping(model,isa,strategy,t,util)
 }
 
-export function checkModel(model:Model){return analyze(model).checks(model)}
+export function checkModel(model:Model,translate?:Translate){return analyze(model).checks(model,translate)}
 export function buildSchema(model:Model,linked=false){return analyze(model).build(model,linked)}
 export {inferType,guessType}
 if(typeof window!=='undefined'){

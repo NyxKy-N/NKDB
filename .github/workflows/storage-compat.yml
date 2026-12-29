@@ -1,0 +1,53 @@
+name: NKDB storage compatibility
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'next/**'
+      - 'tools/migration/**'
+      - '.github/workflows/storage-compat.yml'
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build and browser dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install playwright
+          python -m playwright install --with-deps chrome
+          rustup target add wasm32-unknown-unknown
+          cargo fetch --locked --manifest-path next/src-tauri/Cargo.toml
+          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          npm ci --prefix next --no-audit --no-fund
+      - name: Verify the shared SQLite store against all historical writers
+        run: python next/src-tauri/tests/roundtrip.py
+      - name: Build both editions and the five tagged web releases
+        run: |
+          set -euo pipefail
+          npm --prefix next run wasm
+          npm --prefix next run build
+          npm --prefix next run exam
+          python tools/migration/build_legacy.py
+      - name: Verify rollback, recovery and offline edits
+        run: |
+          set -euo pipefail
+          python tools/migration/regression.py compatibility upgrade_backup upgrade_ui rollback_ui archive_compatibility downgrade_drafts large_backup draft_recovery save_conflict --jobs 1
+          python next/test_rollback_current.py
+          python next/test_rollback_current.py --tag v4.5.0
+          python tools/migration/test_repeated_rollback.py
+          python tools/migration/test_repeated_rollback.py --offline

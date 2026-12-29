@@ -168,13 +168,18 @@ export function terminateComputeWorker(){
   if(worker){
     worker.onmessage=null
     worker.onerror=null
-    worker.onmessageerror=null
+    worker.removeEventListener('messageerror',decodeFailed)
     try{worker.terminate()}catch{/* ignore */}
     worker=null
   }
   if(pending.size)rejectAllPending(new Error('Compute worker terminated'))
 }
 
+function decodeFailed(event:Event){
+  if(event.currentTarget!==worker)return
+  workerBroken=true
+  terminateComputeWorker()
+}
 function ensureWorker():Worker|null{
   if(workerBroken||typeof window==='undefined'||typeof Worker==='undefined')return null
   if(worker)return worker
@@ -198,10 +203,7 @@ function ensureWorker():Worker|null{
       workerBroken=true
       terminateComputeWorker()
     }
-    w.onmessageerror=()=>{
-      workerBroken=true
-      terminateComputeWorker()
-    }
+    w.addEventListener('messageerror',decodeFailed)
     worker=w
     return w
   }catch{

@@ -14,13 +14,33 @@ with sync_playwright() as pw:
     p.set_default_timeout(8000)
     p.add_init_script("""sessionStorage.setItem('designerdb:v1:devsql','1');
         document.addEventListener('DOMContentLoaded',()=>document.documentElement.setAttribute('data-sql-unlock','1'))""")
+    p.add_init_script('''localStorage.setItem("nkdb:welcome:4","seen")
+        localStorage.setItem("nkdb:workspace-tour:1","done")''')
     p.goto(url + "#/about")
-    p.locator("img.about-avatar").first.evaluate("el=>{for(let i=0;i<6;i++)el.click()}")
+    # The current About alias opens the changelog. Exercise the original
+    # avatar when present and both delegated selectors even on this route.
+    p.locator("img.about-avatar,.release-page h1").first.wait_for()
+    p.evaluate('''()=>{
+      const probe=document.createElement("img")
+      probe.className="about-avatar"
+      probe.dataset.authorAvatar=""
+      document.body.append(probe)
+      try {
+        for(const target of document.querySelectorAll("img.about-avatar,[data-author-avatar]")){
+          for(let i=0;i<6;i++){
+            target.click()
+            if("sqlUnlocked" in DDB || "setSqlUnlocked" in DDB)throw Error("Exam unlock")
+          }
+        }
+      }finally{probe.remove()}
+    }''')
     assert p.evaluate("!('sqlUnlocked' in DDB) && !('setSqlUnlocked' in DDB)")
     for k in ("er", "translater", "noer", "ra", "report", "projects"):
         p.evaluate("k=>location.hash='#/tools/'+k", k)
         p.wait_for_selector("body[data-route=" + k + "]")
-        p.wait_for_timeout(500)
+        p.wait_for_selector({"er":"#erCanvas","translater":"#trSrc","noer":"#noerCanvas",
+                             "ra":"#raCanvas","report":"#paperBody","projects":"#sort"}[k],
+                            state="attached")
         if k == "projects":
             p.wait_for_selector(".ws-tabs")
             assert p.locator("[data-do=templates],.nk-templates").count() == 0

@@ -1,36 +1,30 @@
 {
-  "version": "4.5.0",
-  "date": "2026-12-26",
-  "title": "Model review and diagram navigation",
+  "version": "5.0.0-alpha.1",
+  "date": "2026-12-29",
+  "title": "Workspace recovery across versions",
   "changes": [
     {
       "category": "improvement",
-      "text": "Explore ER neighborhoods, bookmark selections and present diagrams. Export a selection as transparent SVG or interactive offline HTML."
+      "text": "Keep a separate copy of saved history and named models when older versions overwrite them. Export a full backup before testing this alpha."
     },
     {
-      "category": "improvement",
-      "text": "Review model links and name changes, filter design issues and restore selected changes from history."
-    },
-    {
-      "category": "improvement",
-      "text": "Search saved local models, review sync status and manage linked devices."
+      "category": "fix",
+      "text": "Preserve canvas position on reopen and prevent empty fields from triggering a recovery warning."
     }
   ],
   "translations": {
     "zh": {
-      "title": "模型审查与画布导航",
+      "title": "跨版本工作区恢复",
       "changes": [
-        "聚焦 ER 关联对象、收藏选区并演示图表。支持将选区导出为透明 SVG 或交互式离线 HTML。",
-        "预览模型映射和名称变更，筛选设计问题，按需恢复历史版本中的多项改动。",
-        "搜索已保存的本地模型，查看同步状态并管理关联设备。"
+        "旧版覆盖已保存的历史或同名模型后，可以将保留的内容恢复为独立项目。试用此预发行版前请先导出完整备份。",
+        "重新打开时保留画布位置，修复空字段触发恢复提示的问题。"
       ]
     },
     "it": {
-      "title": "Revisione dei modelli e navigazione nei diagrammi",
+      "title": "Recupero dei progetti tra versioni",
       "changes": [
-        "Esplora le relazioni ER, salva selezioni e presenta i diagrammi. Esporta la selezione in SVG trasparente o HTML interattivo offline.",
-        "Verifica le corrispondenze e le modifiche ai nomi, filtra i problemi e ripristina modifiche dalla cronologia.",
-        "Cerca modelli locali salvati, controlla la sincronizzazione e gestisci i dispositivi collegati."
+        "Ripristina in un progetto separato la cronologia e i modelli salvati con lo stesso nome se una versione precedente li sovrascrive. Esporta un backup completo prima di provare questa versione alfa.",
+        "Alla riapertura viene mantenuta la posizione del diagramma. I campi vuoti non generano più avvisi di recupero."
       ]
     }
   }

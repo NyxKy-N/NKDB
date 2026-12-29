@@ -145,7 +145,7 @@ def inspector():
     for lang in ['en','it','zh']:
         p=new(1440,900,lang)
         p.goto(base+'#/about')
-        p.wait_for_selector('.info-page')
+        p.wait_for_selector('.release-page')
         p.evaluate("""()=>{WS.save('er',{model:{name:'Example',entities:[
           {id:'one',name:'Student',x:30,y:100,attributes:Array.from({length:36},(_,i)=>({id:'a'+i,name:'Field '+i,key:i===0})),fks:[{id:'coursefk',refEntityId:'two',refAttrId:'courseid',relId:'rel',inPk:false}]},
           {id:'two',name:'Course',x:640,y:100,attributes:[{id:'courseid',name:'Code',key:true}],fks:[]}],
@@ -193,7 +193,7 @@ def inspector():
         host.locator('[data-act=link-part]').wait_for()
         check()
         shot(p,'participants-'+lang)
-        host.evaluate("""e=>nkInspector.er(e,{entities:[],relationships:[],isas:[{id:'gen',childIds:[]}]},
+        host.evaluate("""e=>e.closest('.view-tool')[Symbol.for('nkdb.editor.layout')].services.nkInspector.er(e,{entities:[],relationships:[],isas:[{id:'gen',childIds:[]}]},
           {id:'gen',ntype:'isa'},undefined,'',[],{},[])""")
         check()
         if lang!='zh':assert not p.evaluate('leaks'),p.evaluate('leaks')

@@ -6,7 +6,7 @@ with sync_playwright() as pw:
         page=browser.new_page()
         page.set_default_timeout(4000)
         page.goto(os.environ['TEST_URL']+'#/about')
-        page.wait_for_selector('.info-page')
+        page.wait_for_selector('.release-page')
         page.evaluate('''() => {
           const open=(i,origin)=> {
             DDB.ui.modal({origin,title:String(i),body:'<button id="open'+i+'">Next</button>'})

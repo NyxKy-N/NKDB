@@ -1,7 +1,7 @@
-import {h,ref,defineComponent} from 'vue'
+import {createPanelStore,reactElement,nativeRef} from './react-ui'
 import type {Translate} from './projects'
 import {designIndex,sqlDomainToNoerType} from './design-index'
-import {SAFE_TYPE_RE,safeSqlExpr} from './tr-reference'
+import {SAFE_TYPE_RE,safeSqlExpr} from './reference-model'
 
 export type Domain={id:string,name:string,type:string,description:string,min:string,max:string,values:string,defaultValue:string}
 type Data={er?:{model?:{domains?:Domain[]}}}
@@ -148,7 +148,8 @@ export function domainEditor<T>(data:T,t:Translate,save:(value:T)=>Promise<void>
   const model=(copy as Data).er!.model!
   const domains=model.domains??=[]
   const rows=designIndex(copy,t).filter(r=>r.owner&&(r.tool==='er'||r.tool==='translater'||r.tool==='noer'))
-  const active=ref(empty()),error=ref(''),busy=ref(false),search=ref(''),preview=ref(false)
+  const panelStore=createPanelStore()
+  const active=panelStore.field(empty()),error=panelStore.field(''),busy=panelStore.field(false),search=panelStore.field(''),preview=panelStore.field(false)
   const selected=new Set<Rows[number]>()
   const used=(d:Domain)=>rows.filter(r=>!!d.id&&r.item.domainId===d.id)
   const label=(r:Rows[number])=>r.tool+' · '+r.path
@@ -156,7 +157,7 @@ export function domainEditor<T>(data:T,t:Translate,save:(value:T)=>Promise<void>
     active.value={...d};error.value='';selected.clear();search.value=''
     used(d).forEach(r=>selected.add(r))
   }
-  const deleting=ref(false)
+  const deleting=panelStore.field(false)
   function review(remove=false){
     const d=active.value
     error.value=''
@@ -232,7 +233,7 @@ export function domainEditor<T>(data:T,t:Translate,save:(value:T)=>Promise<void>
       preview.value=false
     }finally{busy.value=false}
   }
-  const btn=(label:string,click:()=>void)=>h('button',{type:'button',disabled:busy.value,onClick:click},label)
+  const btn=(label:string,click:()=>void)=>reactElement('button',{type:'button',disabled:busy.value,ref:nativeRef({events:{onClick:click}})},label)
   const inputs:[keyof Domain,string][]=[
     ['name',t('Name','Nome','名称')],['type',t('SQL type including size','Tipo SQL con dimensione','SQL 类型（含长度或精度）')],
     ['min','Min'],['max','Max'],['values',t('Values separated by commas','Valori separati da virgole','枚举值（逗号分隔）')],
@@ -264,25 +265,25 @@ export function domainEditor<T>(data:T,t:Translate,save:(value:T)=>Promise<void>
     if(d.description.trim()&&!(r.item._comment&&String(r.item._comment).trim()))parts.push('COMMENT')
     return parts.join(' · ')
   }
-  return defineComponent(()=>()=>{
+  return panelStore.view(()=>{
     const d=active.value
     const affected=new Set([...used(d),...selected])
-    return h('div',{style:{display:'grid',gap:'12px',maxHeight:'68vh',overflow:'auto'}},[
-      preview.value?h('div',[
-        h('strong',d.name+' · '+affected.size),
-        ...Array.from(affected,r=>h('p',label(r)+' → '+describeTarget(r,d))),
+    return reactElement('div',{style:{display:'grid',gap:'12px',maxHeight:'68vh',overflow:'auto'}},[
+      preview.value?reactElement('div',null,[
+        reactElement('strong',null,d.name+' · '+affected.size),
+        ...Array.from(affected,r=>reactElement('p',null,label(r)+' → '+describeTarget(r,d))),
         btn(t('Back','Indietro','返回'),()=>preview.value=false),
         btn(t('Apply','Applica','应用'),apply)
-      ]):h('div',[
-        h('div',{class:'ws-row'},[btn(t('Back','Indietro','返回'),back),btn('+ Domain',()=>select(empty())),...domains.map(v=>btn(v.name+' · '+used(v).length,()=>select(v)))]),
-        ...inputs.map(([key,text])=>h('label',{style:{display:'grid',marginBlock:'8px'}},[text,h('input',{value:d[key],maxlength:240,onInput:(e:Event)=>d[key]=(e.target as HTMLInputElement).value})])),
-        h('input',{type:'search',placeholder:t('Find fields','Cerca campi','查找字段'),value:search.value,onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value}),
-        ...rows.filter(r=>label(r).toLowerCase().includes(search.value.toLowerCase())).slice(0,40).map(r=>h('label',{class:'ws-row'},[
-          h('input',{type:'checkbox',checked:selected.has(r),onChange:(e:Event)=>(e.target as HTMLInputElement).checked?selected.add(r):selected.delete(r)}),label(r)
+      ]):reactElement('div',null,[
+        reactElement('div',{className:'ws-row'},[btn(t('Back','Indietro','返回'),back),btn('+ Domain',()=>select(empty())),...domains.map(v=>btn(v.name+' · '+used(v).length,()=>select(v)))]),
+        ...inputs.map(([key,text])=>reactElement('label',{style:{display:'grid',marginBlock:'8px'}},[text,reactElement('input',{maxLength:240,ref:nativeRef({value:d[key],events:{onInput:(e:Event)=>d[key]=(e.target as HTMLInputElement).value}})})])),
+        reactElement('input',{type:'search',placeholder:t('Find fields','Cerca campi','查找字段'),ref:nativeRef({value:search.value,events:{onInput:(e:Event)=>search.value=(e.target as HTMLInputElement).value}})}),
+        ...rows.filter(r=>label(r).toLowerCase().includes(search.value.toLowerCase())).slice(0,40).map(r=>reactElement('label',{className:'ws-row'},[
+          reactElement('input',{type:'checkbox',ref:nativeRef({checked:selected.has(r),events:{onChange:(e:Event)=>(e.target as HTMLInputElement).checked?selected.add(r):selected.delete(r)}})}),label(r)
         ])),
-        h('div',{class:'ws-row'},[btn(t('Preview','Anteprima','预览'),()=>review()),d.id?btn(t('Delete and detach','Elimina e scollega','删除并解除绑定'),()=>review(true)):null])
+        reactElement('div',{className:'ws-row'},[btn(t('Preview','Anteprima','预览'),()=>review()),d.id?btn(t('Delete and detach','Elimina e scollega','删除并解除绑定'),()=>review(true)):null])
       ]),
-      h('p',{role:'alert'},error.value)
+      reactElement('p',{role:'alert'},error.value)
     ])
   })
 }

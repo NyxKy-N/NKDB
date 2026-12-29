@@ -1,5 +1,5 @@
-import {h,render,Fragment,type VNode} from 'vue'
-import {primaryFields,actions as fkActions,resolveTableFk,targetOf,type CheckDef,type FkMatch,type GeneratedDef,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './tr-reference'
+import {hostFor,reactElement,nativeRef,classNames,mount as mountRoot,Fragment,type UIElement} from './react-ui'
+import {primaryFields,actions as fkActions,resolveTableFk,targetOf,type CheckDef,type FkMatch,type GeneratedDef,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './reference-model'
 import {ddlOf,type DomainDef,type Table as SchemaTable} from './schema-export'
 
 declare const __EXAM__:boolean
@@ -46,13 +46,12 @@ export type Table={
   _ddl?:string
   _columnOrder?:boolean
 }
-type Source={name:string,attributes?:unknown[]}
+type Source={name?:string,attributes?:{name:string}[]}
 
 export const SQL_DIALECTS=['PostgreSQL','MySQL','SQLite','MariaDB','SQL Server','Oracle'] as const
-export type SqlDialect=typeof SQL_DIALECTS[number]
 
-function names(model?:{entities:Source[],relationships:Source[]}){
-  const list:{name:string,kind:string,attrs:unknown[]}[]=[]
+function names(model?:{entities:Source[],relationships:Source[]}|null){
+  const list:{name:string,kind:string,attrs:{name:string}[]}[]=[]
   if(model)for(const kind of ['entity','relationship']){
     for(const n of kind==='entity'?model.entities:model.relationships)
       if(n.name)list.push({kind,name:n.name,attrs:n.attributes||[]})
@@ -145,16 +144,16 @@ export type TableViewHooks={
 export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewHooks){
   const {match:findMatch,t,exam,inputs,onMutate,onEditField,onDependencies,onConstraints}=hooks
   if(!tables.length){
-    render(h('div',{class:'tr-empty tr-empty-editor'},[
-      h('b',t('No tables yet','Nessuna tabella','暂无表')),
-      h('span',t('Add a table and enter its name.','Aggiungi una tabella e inserisci il nome.','添加表后输入表名。'))
+    mountRoot(reactElement('div',{className:'tr-empty tr-empty-editor'},[
+      reactElement('b',null,t('No tables yet','Nessuna tabella','暂无表')),
+      reactElement('span',null,t('Add a table and enter its name.','Aggiungi una tabella e inserisci il nome.','添加表后输入表名。'))
     ]),host)
     return ()=>{}
   }
 
   let activeLinkKey=''
   const svgRef:{el:SVGSVGElement|null}={el:null}
-  const fields=new Map<string,VNode>()
+  const fields=new Map<string,UIElement>()
   const esc=(v:string)=>typeof CSS!=='undefined'&&typeof CSS.escape==='function'?CSS.escape(v):v.replace(/["\\]/g,'\\$&')
   const fkEdges:{key:string,srcRow:string,dstRow:string,dstTable:string,label:string}[]=[]
   const fkEdgeByKey=new Map<string,{key:string,srcRow:string,dstRow:string,dstTable:string,label:string}>()
@@ -198,11 +197,11 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
 
   const cards=tables.map((item,i)=>{
     const linked=findMatch(item.name)
-    const field=h('input',{
-      class:'tr-attr-input',
+    const field=reactElement('input',{
+      className:'tr-attr-input',
       'data-attr-input':item.id,
       placeholder:t('Attributes separated by commas, Enter to add','Attributi separati da virgole, Invio per aggiungere','逗号分隔，回车添加属性'),
-      spellcheck:false
+      spellCheck:false,ref:nativeRef()
     })
     fields.set(item.id,field)
 
@@ -252,139 +251,139 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
       const hasAnyFk=!!(a.fk||tblFkRefs.length)
       const indexed=columnHasIndex(item,a.name)
       const toggleBtn=(label:string,on:boolean,title:string,onClick:()=>void)=>
-        h('button',{
+        reactElement('button',{
           type:'button',
           title,
-          'aria-pressed':String(on),
-          style:`padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid ${on?'var(--accent)':'color-mix(in srgb,currentColor 20%,transparent)'};background:${on?'var(--accent-soft)':'transparent'};color:${on?'var(--accent)':'inherit'}`,
-          onClick
+          'aria-pressed':String(on),ref:nativeRef({
+          cssText:`padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid ${on?'var(--accent)':'color-mix(in srgb,currentColor 20%,transparent)'};background:${on?'var(--accent-soft)':'transparent'};color:${on?'var(--accent)':'inherit'}`,events:{
+          onClick}})
         },label)
 
-      return h('tr',{key:a.id,'data-col-row':rowKey,style:'transition:background 120ms ease'},[
-        h('td',[
-          h('button',{
+      return reactElement('tr',{key:a.id,'data-col-row':rowKey,ref:nativeRef({cssText:'transition:background 120ms ease'})},[
+        reactElement('td',null,[
+          reactElement('button',{
             type:'button',
-            class:['tr-chip',a.pk?'pk':'',hasAnyFk?'fk':''],
+            className:classNames(['tr-chip',a.pk?'pk':'',hasAnyFk?'fk':'']),
             'data-chip':a.id,
             'data-table':item.id
-          },[a.name,hasAnyFk?h('i','(FK)'):null])
+          },[a.name,hasAnyFk?reactElement('i',null,'(FK)'):null])
         ]),
-        h('td',[
-          h('input',{
+        reactElement('td',null,[
+          reactElement('input',{
             type:'text',
-            value:a._type||'',
             placeholder:'AUTO',
-            'aria-label':t('Type','Tipo','类型')+' · '+a.name,
-            style:'width:110px;min-width:86px;padding:3px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:transparent;color:inherit;font:inherit',
-            onChange:(e:Event)=>{a._type=(e.target as HTMLInputElement).value.trim().toUpperCase();onMutate(item)}
+            'aria-label':t('Type','Tipo','类型')+' · '+a.name,ref:nativeRef({
+            value:a._type||'',
+            cssText:'width:110px;min-width:86px;padding:3px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:transparent;color:inherit;font:inherit',events:{
+            onChange:(e:Event)=>{a._type=(e.target as HTMLInputElement).value.trim().toUpperCase();onMutate(item)}}})
           })
         ]),
-        h('td',[
-          h('div',{style:'display:flex;flex-wrap:wrap;gap:4px'},[
+        reactElement('td',null,[
+          reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:4px'})},[
             toggleBtn('PK',!!a.pk,t('Primary key','Chiave primaria','主键'),()=>{a.pk=!a.pk;delete a._pkOrder;if(a.pk)a._nn=true;onMutate(item)}),
-            a.pk&&primary.length>1?h('select',{
-              'aria-label':t('Primary key position','Posizione nella chiave primaria','主键顺序')+' · '+a.name,
-              value:primary.indexOf(a),
+            a.pk&&primary.length>1?reactElement('select',{
+              'aria-label':t('Primary key position','Posizione nella chiave primaria','主键顺序')+' · '+a.name,ref:nativeRef({
+              value:primary.indexOf(a),events:{
               onChange:(event:Event)=>{
                 const reordered=primary.filter(key=>key!==a)
                 reordered.splice(Number((event.target as HTMLSelectElement).value),0,a)
                 reordered.forEach((field,i)=>field._pkOrder=i)
                 item._columnOrder=true
                 onMutate(item)
-              }
-            },primary.map((_,i)=>h('option',{value:i},'PK '+(i+1)))):null,
+              }}})
+            },primary.map((_,i)=>reactElement('option',{value:i},'PK '+(i+1)))):null,
             toggleBtn('NN',!!(a._nn||a.pk),'NOT NULL',()=>{if(a.pk)return;a._nn=!a._nn;onMutate(item)}),
             toggleBtn('UQ',!!a._uniq,'UNIQUE',()=>{a._uniq=!a._uniq;onMutate(item)}),
             toggleBtn('AI',!!a._auto,t('Auto-increment / Identity','Auto-incremento / Identity','自增 / Identity'),()=>{a._auto=!a._auto;if(!a._auto)delete a._auto;onMutate(item)}),
             toggleBtn('IDX',indexed,t('Index','Indice','索引'),()=>{toggleColumnIndex(item,a.name,!!a._uniq);onMutate(item)}),
-            a._generated?.expr?h('span',{
-              title:`GENERATED ALWAYS AS (${a._generated.expr}) ${a._generated.stored?'STORED':'VIRTUAL'}`,
-              style:'padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--surface-2)'
+            a._generated?.expr?reactElement('span',{
+              title:`GENERATED ALWAYS AS (${a._generated.expr}) ${a._generated.stored?'STORED':'VIRTUAL'}`,ref:nativeRef({
+              cssText:'padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;border:1px solid var(--border);background:var(--surface-2)'})
             },a._generated.stored?'GEN·S':'GEN·V'):null
           ])
         ]),
-        h('td',[
-          h('div',{style:'display:grid;gap:4px;min-width:130px'},[
-            h('input',{
+        reactElement('td',null,[
+          reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:4px;min-width:130px'})},[
+            reactElement('input',{
               type:'text',
-              value:a._default||'',
               placeholder:'DEFAULT',
-              'aria-label':'DEFAULT · '+a.name,
-              style:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',
-              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._default=v;else delete a._default;onMutate(item)}
+              'aria-label':'DEFAULT · '+a.name,ref:nativeRef({
+              value:a._default||'',
+              cssText:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',events:{
+              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._default=v;else delete a._default;onMutate(item)}}})
             }),
-            h('input',{
+            reactElement('input',{
               type:'text',
-              value:a._check||'',
               placeholder:'CHECK (...)',
-              'aria-label':'CHECK · '+a.name,
-              style:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',
-              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._check=v;else delete a._check;onMutate(item)}
+              'aria-label':'CHECK · '+a.name,ref:nativeRef({
+              value:a._check||'',
+              cssText:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',events:{
+              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._check=v;else delete a._check;onMutate(item)}}})
             }),
-            h('input',{
+            reactElement('input',{
               type:'text',
-              value:a._comment||'',
               placeholder:t('Comment','Commento','注释'),
-              'aria-label':t('Comment','Commento','注释')+' · '+a.name,
-              style:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',
-              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._comment=v;else delete a._comment;onMutate(item)}
+              'aria-label':t('Comment','Commento','注释')+' · '+a.name,ref:nativeRef({
+              value:a._comment||'',
+              cssText:'width:100%;padding:2px 6px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:transparent;color:inherit;font-size:12px',events:{
+              onChange:(e:Event)=>{const v=(e.target as HTMLInputElement).value.trim();if(v)a._comment=v;else delete a._comment;onMutate(item)}}})
             })
           ])
         ]),
-        h('td',[
-          h('div',{style:'display:grid;gap:4px;min-width:140px'},[
+        reactElement('td',null,[
+          reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:4px;min-width:140px'})},[
             a.fk
-              ?h(Fragment,null,[
-                h('div',{style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'},[
+              ?reactElement(Fragment,null,[
+                reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'})},[
                   refTarget.t&&refTarget.a
-                    ?h('button',{
+                    ?reactElement('button',{
                       type:'button',
                       title:t('Jump to target','Vai alla destinazione','跳转并高亮目标字段'),
-                      style:'padding:2px 7px;border-radius:999px;font-size:12px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',
+                      onClick:()=>highlightLink(linkKey,{tableId:refTarget.t!.id!,colId:refTarget.a!.id!}),ref:nativeRef({
+                      cssText:'padding:2px 7px;border-radius:999px;font-size:12px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',events:{
                       onMouseenter:()=>highlightLink(linkKey),
-                      onMouseleave:()=>highlightLink(''),
-                      onClick:()=>highlightLink(linkKey,{tableId:refTarget.t!.id!,colId:refTarget.a!.id!})
+                      onMouseleave:()=>highlightLink('')}})
                     },'→ '+refTarget.t.name+'.'+refTarget.a.name)
-                    :h('span',{style:'color:var(--danger);font-size:12px'},t('Unbound','Non collegata','未绑定')),
-                  h('button',{
+                    :reactElement('span',{ref:nativeRef({cssText:'color:var(--danger);font-size:12px'})},t('Unbound','Non collegata','未绑定')),
+                  reactElement('button',{
                     type:'button',
-                    class:'btn btn--sm',
-                    style:'padding:1px 6px;min-height:24px;font-size:11px',
-                    onClick:()=>onEditField(item,a,true)
+                    className:'btn btn--sm',
+                    onClick:()=>onEditField(item,a,true),ref:nativeRef({
+                    cssText:'padding:1px 6px;min-height:24px;font-size:11px'})
                   },t('Edit','Modifica','编辑'))
                 ]),
-                h('div',{style:'display:flex;gap:4px;flex-wrap:wrap'},[
-                  h('select',{
-                    'aria-label':'ON DELETE · '+a.name,
+                reactElement('div',{ref:nativeRef({cssText:'display:flex;gap:4px;flex-wrap:wrap'})},[
+                  reactElement('select',{
+                    'aria-label':'ON DELETE · '+a.name,ref:nativeRef({
                     value:a._fk?.onDelete||'NO ACTION',
-                    style:'font-size:11px;padding:2px 4px;border-radius:6px',
-                    onChange:(e:Event)=>{if(a._fk){a._fk.onDelete=(e.target as HTMLSelectElement).value;onMutate(item)}}
-                  },fkActions.map(act=>h('option',{value:act},'DEL: '+act))),
-                  h('select',{
-                    'aria-label':'ON UPDATE · '+a.name,
+                    cssText:'font-size:11px;padding:2px 4px;border-radius:6px',events:{
+                    onChange:(e:Event)=>{if(a._fk){a._fk.onDelete=(e.target as HTMLSelectElement).value;onMutate(item)}}}})
+                  },fkActions.map(act=>reactElement('option',{value:act},'DEL: '+act))),
+                  reactElement('select',{
+                    'aria-label':'ON UPDATE · '+a.name,ref:nativeRef({
                     value:a._fk?.onUpdate||'NO ACTION',
-                    style:'font-size:11px;padding:2px 4px;border-radius:6px',
-                    onChange:(e:Event)=>{if(a._fk){a._fk.onUpdate=(e.target as HTMLSelectElement).value;onMutate(item)}}
-                  },fkActions.map(act=>h('option',{value:act},'UPD: '+act)))
+                    cssText:'font-size:11px;padding:2px 4px;border-radius:6px',events:{
+                    onChange:(e:Event)=>{if(a._fk){a._fk.onUpdate=(e.target as HTMLSelectElement).value;onMutate(item)}}}})
+                  },fkActions.map(act=>reactElement('option',{value:act},'UPD: '+act)))
                 ])
               ])
-              :(!tblFkRefs.length?h('button',{
+              :(!tblFkRefs.length?reactElement('button',{
                 type:'button',
-                class:'btn btn--sm',
-                style:'padding:2px 8px;min-height:26px;font-size:12px;justify-self:start',
-                onClick:()=>onEditField(item,a,false)
+                className:'btn btn--sm',
+                onClick:()=>onEditField(item,a,false),ref:nativeRef({
+                cssText:'padding:2px 8px;min-height:26px;font-size:12px;justify-self:start'})
               },t('Settings','Opzioni','设置')):null),
-            ...tblFkRefs.map(entry=>h('div',{style:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'},[
+            ...tblFkRefs.map(entry=>reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:4px;align-items:center'})},[
               entry.target&&entry.targetCol
-                ?h('button',{
+                ?reactElement('button',{
                   type:'button',
                   title:(entry.fk.name?entry.fk.name+': ':'')+'('+entry.fk.columns.join(', ')+') → '+entry.target.name+' ('+entry.fk.refColumns.join(', ')+')',
-                  style:'padding:2px 7px;border-radius:999px;font-size:11.5px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',
+                  onClick:()=>highlightLink(entry.linkKey,{tableId:entry.target!.id,colId:entry.targetCol!.id}),ref:nativeRef({
+                  cssText:'padding:2px 7px;border-radius:999px;font-size:11.5px;cursor:pointer;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent)',events:{
                   onMouseenter:()=>highlightLink(entry.linkKey),
-                  onMouseleave:()=>highlightLink(''),
-                  onClick:()=>highlightLink(entry.linkKey,{tableId:entry.target!.id,colId:entry.targetCol!.id})
+                  onMouseleave:()=>highlightLink('')}})
                 },'⇒ '+entry.target.name+'.'+entry.targetCol.name+(entry.fk.name?' ['+entry.fk.name+']':''))
-                :h('span',{style:'color:var(--danger);font-size:11.5px'},'⇒ '+entry.fk.refTable+' (?)')
+                :reactElement('span',{ref:nativeRef({cssText:'color:var(--danger);font-size:11.5px'})},'⇒ '+entry.fk.refTable+' (?)')
             ]))
           ])
         ])
@@ -393,69 +392,67 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
 
     const conCount=(item._indexes?.length||0)+(item._uniqueGroups?.length||0)+(item._checks?.length||0)+(item.foreignKeys?.length||0)+(item._comment?.trim()?1:0)
     const hasMeta=conCount>0
-    return h('div',{key:item.id,class:'tr-table','data-table':item.id},[
-      h('div',{class:'tr-table-head'},[
-        h('span',{class:'tr-table-idx'},i+1),
-        h('input',{class:'tr-table-name','data-table-name':item.id,value:item.name,placeholder:t('Table name','Nome tabella','表名'),spellcheck:false}),
-        linked?h('span',{class:'tr-match'},'= '+linked.name):null,
-        onConstraints?h('button',{
+    return reactElement('div',{key:item.id,className:'tr-table','data-table':item.id},[
+      reactElement('div',{className:'tr-table-head'},[
+        reactElement('span',{className:'tr-table-idx'},i+1),
+        reactElement('input',{className:'tr-table-name','data-table-name':item.id,placeholder:t('Table name','Nome tabella','表名'),spellCheck:false,ref:nativeRef({value:item.name})}),
+        linked?reactElement('span',{className:'tr-match'},'= '+linked.name):null,
+        onConstraints?reactElement('button',{
           type:'button',
-          class:'btn btn--sm tr-constraints-btn',
+          className:'btn btn--sm tr-constraints-btn',
           'data-tr-constraints':item.id,
           onClick:()=>onConstraints(item)
         },[
           t('Constraints & Indexes','Vincoli e indici','约束与索引'),
-          conCount?h('span',{class:'tr-con-badge'},String(conCount)):null
+          conCount?reactElement('span',{className:'tr-con-badge'},String(conCount)):null
         ]):null,
-        !exam&&onDependencies?h('button',{
+        !exam&&onDependencies?reactElement('button',{
           type:'button',
-          class:'btn btn--sm tr-fds-btn',
+          className:'btn btn--sm tr-fds-btn',
           onClick:()=>onDependencies(item)
         },t('FDs / BCNF','FD / BCNF','依赖 / BCNF')):null,
-        h('button',{class:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
+        reactElement('button',{className:'btn btn--sm tr-del-table','data-del-table':item.id},t('Delete','Elimina','删除'))
       ]),
-      h('div',{class:'nk-table-scroll'},[
-        h('table',{class:'nk-columns'},[
-          h('thead',[h('tr',[
+      reactElement('div',{className:'nk-table-scroll'},[
+        reactElement('table',{className:'nk-columns'},[
+          reactElement('thead',null,[reactElement('tr',null,[
             t('Column','Colonna','字段'),
             t('Type','Tipo','类型'),
             t('Flags','Vincoli','约束标志'),
             t('Default / Check / Comment','Default / Check / Note','默认 / 检查 / 注释'),
             t('Reference & Actions','Riferimento e azioni','外键与动作')
-          ].map(label=>h('th',{scope:'col'},label)))]),
-          h('tbody',rows)
+          ].map(label=>reactElement('th',{scope:'col'},label)))]),
+          reactElement('tbody',null,rows)
         ]),
-        hasMeta?h('div',{class:'tr-table-meta'},[
-          item._comment?.trim()?h('span',{class:'tr-meta-pill'},[h('b',t('Comment','Commento','注释')+': '),item._comment.trim()]):null,
-          ...(item._indexes||[]).map(ix=>h('span',{class:'tr-meta-pill'},
-            (ix.unique?'UNIQUE ':'')+'IDX '+ix.name+(ix.method?' ['+ix.method+']':'')+' ('+ix.columns.map((c,idx)=>c+(ix.directions?.[idx]?' '+ix.directions[idx]:'')).join(', ')+')'+(ix.include?.length?' INCLUDE('+ix.include.join(', ')+')':'')+(ix.where?' WHERE '+ix.where:'')
-          )),
-          ...(item._uniqueGroups||[]).map(g=>h('span',{class:'tr-meta-pill'},'UNIQUE ('+g.join(', ')+')')),
+        hasMeta?reactElement('div',{className:'tr-table-meta'},[
+          item._comment?.trim()?reactElement('span',{className:'tr-meta-pill'},[reactElement('b',null,t('Comment','Commento','注释')+': '),item._comment.trim()]):null,
+          ...(item._indexes||[]).map(ix=>reactElement('span',{className:'tr-meta-pill'},
+            (ix.unique?'UNIQUE ':'')+'IDX '+ix.name+(ix.method?' ['+ix.method+']':'')+' ('+ix.columns.map((c,idx)=>c+(ix.directions?.[idx]?' '+ix.directions[idx]:'')).join(', ')+')'+(ix.include?.length?' INCLUDE('+ix.include.join(', ')+')':'')+(ix.where?' WHERE '+ix.where:''))),
+          ...(item._uniqueGroups||[]).map(g=>reactElement('span',{className:'tr-meta-pill'},'UNIQUE ('+g.join(', ')+')')),
           ...(item._checks||[]).map(c=>{
             const name=typeof c==='string'?'':(c.name||'')
             const expr=typeof c==='string'?c:c.expr
-            return h('span',{class:'tr-meta-pill'},(name?name+': ':'')+'CHECK ('+expr+')')
+            return reactElement('span',{className:'tr-meta-pill'},(name?name+': ':'')+'CHECK ('+expr+')')
           }),
-          ...(item.foreignKeys||[]).map(fk=>h('span',{class:'tr-meta-pill'},
-            (fk.name?fk.name+': ':'')+'FK ('+fk.columns.join(', ')+') → '+fk.refTable+' ('+fk.refColumns.join(', ')+')'+(fk.match==='FULL'?' MATCH FULL':'')+(fk.deferrable?' DEFERRABLE':'')
-          ))
+          ...(item.foreignKeys||[]).map(fk=>reactElement('span',{className:'tr-meta-pill'},
+            (fk.name?fk.name+': ':'')+'FK ('+fk.columns.join(', ')+') → '+fk.refTable+' ('+fk.refColumns.join(', ')+')'+(fk.match==='FULL'?' MATCH FULL':'')+(fk.deferrable?' DEFERRABLE':'')))
         ]):null,
         field
       ])
     ])
   })
 
-  const overlay=h('svg',{
-    class:'tr-fk-overlay',
-    'aria-hidden':'true',
-    style:'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2',
-    onVnodeMounted:(v)=>{svgRef.el=v.el as SVGSVGElement},
-    onVnodeUpdated:(v)=>{svgRef.el=v.el as SVGSVGElement}
+  const overlay=reactElement('svg',{
+    className:'tr-fk-overlay',
+    'aria-hidden':'true',ref:nativeRef({
+    cssText:'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2',
+    onHostMounted:(v)=>{svgRef.el=v as SVGSVGElement},
+    onHostUpdated:(v)=>{svgRef.el=v as SVGSVGElement}})
   })
 
   host.style.position='relative'
-  render(h(Fragment,null,[...cards,overlay]),host)
-  for(const [id,field] of fields)if(field.el instanceof HTMLInputElement)inputs.set(id,field.el)
+  mountRoot(reactElement(Fragment,null,[...cards,overlay]),host)
+  for(const [id,field] of fields){const input=hostFor(field);if(input instanceof HTMLInputElement)inputs.set(id,input)}
 
   // Batched geometric read -> SVG path write for visual FK connection curves
   return ()=>{
@@ -514,4 +511,4 @@ export function renderTableView(host:HTMLElement,tables:Table[],hooks:TableViewH
   }
 }
 
-Object.assign(window,{nkTables:{add,order,names,match}})
+export const tableCommands={add,order,names,match}

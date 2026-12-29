@@ -1,0 +1,1855 @@
+{
+  "p2empty": [
+    {
+      "action": "empty",
+      "editor": null,
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 91.1,
+        "GpuChannel::ExecuteDeferredRequest": 91.1,
+        "BrowserRasterWorker": 91.1,
+        "CommandBuffer::Flush": 91.1,
+        "CommandBufferStub::OnAsyncFlush": 91.1,
+        "CommandBufferService:PutChanged": 91.1,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 91.0,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 91.0
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          11.9,
+          180.5,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -30.1,
+          43.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          13.9,
+          91.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          107.0,
+          73.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": []
+    }
+  ],
+  "p2controls": [
+    {
+      "action": "controls",
+      "editor": null,
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 89.5,
+        "GpuChannel::ExecuteDeferredRequest": 89.5,
+        "BrowserRasterWorker": 89.5,
+        "CommandBuffer::Flush": 89.5,
+        "CommandBufferStub::OnAsyncFlush": 89.5,
+        "CommandBufferService:PutChanged": 89.5,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 89.5,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 89.4,
+        "RendererRasterWorker": 34.6
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          13.6,
+          180.4,
+          null
+        ],
+        [
+          208.0,
+          34.7,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -31.3,
+          46.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          15.4,
+          89.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          107.7,
+          73.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": []
+    }
+  ],
+  "p2control": [
+    {
+      "action": "control",
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 273.5,
+        "GpuChannel::ExecuteDeferredRequest": 273.5,
+        "CommandBuffer::Flush": 273.5,
+        "CommandBufferStub::OnAsyncFlush": 273.5,
+        "CommandBufferService:PutChanged": 273.5,
+        "RendererRasterWorker": 273.5,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 273.1,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 273.1,
+        "BrowserRasterWorker": 108.6,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 65.2
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -285.2,
+          444.5,
+          null
+        ],
+        [
+          159.3,
+          132,
+          null
+        ],
+        [
+          305.2,
+          882.0,
+          null
+        ],
+        [
+          1187.2,
+          111.2,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -45.0,
+          95.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          50.7,
+          108.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          167.4,
+          42.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          170.2,
+          42.5,
+          "CrRendererMain",
+          "FunctionCall"
+        ],
+        [
+          227.2,
+          65.2,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          303.8,
+          52.3,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          336.3,
+          57.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          395.2,
+          146.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          543.4,
+          78.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          623.6,
+          114.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          683.2,
+          524.5,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          683.2,
+          613.9,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          770.1,
+          273.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1044.1,
+          101.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1239.3,
+          56.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 683.2,
+          "ms": 613.9,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "phase4er-cpu": [
+    {
+      "action": "control",
+      "cpu2d": true,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 211.7,
+        "GpuChannel::ExecuteDeferredRequest": 211.7,
+        "CommandBuffer::Flush": 211.7,
+        "CommandBufferStub::OnAsyncFlush": 211.7,
+        "CommandBufferService:PutChanged": 211.7,
+        "RendererRasterWorker": 211.7,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 211.3,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 211.3,
+        "BrowserRasterWorker": 95.8,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 60.1
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -273,
+          423.7,
+          null
+        ],
+        [
+          150.7,
+          118.1,
+          null
+        ],
+        [
+          275.7,
+          743.2,
+          null
+        ],
+        [
+          1018.9,
+          97.1,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -28.8,
+          88.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          60.0,
+          87.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          153.9,
+          37.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          155.6,
+          40.5,
+          "CrRendererMain",
+          "FunctionCall"
+        ],
+        [
+          210.0,
+          60.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          280.9,
+          38.6,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          317.7,
+          47.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          367.3,
+          79.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          448.5,
+          94.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          570.5,
+          211.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          700.7,
+          414.5,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          700.8,
+          337.4,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          782.3,
+          87.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          900.1,
+          104.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1063.2,
+          50.5,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 700.7,
+          "ms": 414.5,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "phase4er-control": [
+    {
+      "action": "control",
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 260.5,
+        "GpuChannel::ExecuteDeferredRequest": 260.5,
+        "CommandBuffer::Flush": 260.4,
+        "CommandBufferStub::OnAsyncFlush": 260.4,
+        "CommandBufferService:PutChanged": 260.4,
+        "RendererRasterWorker": 260.4,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 260.1,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 260.1,
+        "BrowserRasterWorker": 111.7,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 95.9
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -9.6,
+          868.1,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -14.2,
+          59.8,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          -11.9,
+          51.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          40.6,
+          143.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          184.9,
+          75.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          261.9,
+          109.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          406.4,
+          260.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          650.4,
+          157.3,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          650.4,
+          161.8,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          667.3,
+          94.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          823.2,
+          39.6,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          914.4,
+          95.9,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 650.4,
+          "ms": 161.8,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "phase4ra-cpu": [
+    {
+      "action": "control",
+      "cpu2d": true,
+      "editor": "ra",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 197.7,
+        "GpuChannel::ExecuteDeferredRequest": 197.7,
+        "CommandBuffer::Flush": 197.6,
+        "CommandBufferStub::OnAsyncFlush": 197.6,
+        "CommandBufferService:PutChanged": 197.6,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 197.6,
+        "RendererRasterWorker": 197.6,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 197.5,
+        "BrowserRasterWorker": 180.9,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 34.4
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -28.1,
+          208.3,
+          null
+        ],
+        [
+          201.1,
+          666.7,
+          null
+        ],
+        [
+          867.8,
+          41.7,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -33.2,
+          37.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          4.8,
+          141.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          205.0,
+          44.8,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          210.4,
+          150.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          363.2,
+          33.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          400.5,
+          71.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          476.0,
+          197.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          623.0,
+          243.8,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          623.0,
+          249.1,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          690.5,
+          86.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          782.5,
+          39.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          822.9,
+          35.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          873.8,
+          34.4,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 623.0,
+          "ms": 249.1,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "phase4ra-control": [
+    {
+      "action": "control",
+      "cpu2d": false,
+      "editor": "ra",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 196.1,
+        "GpuChannel::ExecuteDeferredRequest": 196.1,
+        "CommandBuffer::Flush": 196.1,
+        "CommandBufferStub::OnAsyncFlush": 196.1,
+        "CommandBufferService:PutChanged": 196.1,
+        "RendererRasterWorker": 196.1,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 196.0,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 196.0,
+        "BrowserRasterWorker": 98.1,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 59.1
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -304.2,
+          430.6,
+          null
+        ],
+        [
+          126.4,
+          111.2,
+          null
+        ],
+        [
+          244.6,
+          673.7,
+          null
+        ],
+        [
+          918.3,
+          55.5,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -66.8,
+          90.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          24.5,
+          97.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          129.8,
+          38.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          131.6,
+          37.7,
+          "CrRendererMain",
+          "FunctionCall"
+        ],
+        [
+          178.2,
+          59.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          244.4,
+          40.9,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          274.8,
+          119.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          396.7,
+          91.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          488.6,
+          69.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          584.1,
+          44.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          655.3,
+          38.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          665.6,
+          306.8,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          665.7,
+          272.0,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          713.7,
+          196.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 665.6,
+          "ms": 306.8,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "phase7er-trace": [
+    {
+      "action": "idle",
+      "headed": false,
+      "vizSubmissions": [
+        {
+          "count": 18,
+          "firstMs": 130.3,
+          "lastMs": 1907.2,
+          "p95Ms": 255.4,
+          "worstMs": 649.1,
+          "over33": 9
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 224.0,
+        "GpuChannel::ExecuteDeferredRequest": 224.0,
+        "CommandBuffer::Flush": 224.0,
+        "CommandBufferStub::OnAsyncFlush": 224.0,
+        "CommandBufferService:PutChanged": 224.0,
+        "RendererMainThread": 224.0,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 223.6,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 223.5,
+        "RendererRasterWorker": 197.1,
+        "BrowserRasterWorker": 85.6,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 58.1
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -267.6,
+          395.9,
+          null
+        ],
+        [
+          128.3,
+          111.2,
+          null
+        ],
+        [
+          246.4,
+          694.5,
+          null
+        ],
+        [
+          940.9,
+          104.2,
+          null
+        ],
+        [
+          1232.7,
+          250.0,
+          null
+        ],
+        [
+          1482.7,
+          138.9,
+          null
+        ],
+        [
+          1621.6,
+          222.2,
+          null
+        ],
+        [
+          1843.8,
+          41.8,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -38.1,
+          79.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          41.5,
+          83.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          131.6,
+          34.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          187.9,
+          51.0,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          246.2,
+          39.9,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          267.9,
+          52.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          321.7,
+          117.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          439.9,
+          62.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          504.2,
+          87.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          617.9,
+          196.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          709.2,
+          250.6,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          709.2,
+          331.5,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          815.1,
+          86.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          981.2,
+          58.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1229.6,
+          169.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1400.3,
+          76.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1486.7,
+          131.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1620.8,
+          223.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1847.2,
+          36.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 709.2,
+          "ms": 331.5,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    },
+    {
+      "action": "save",
+      "headed": false,
+      "vizSubmissions": [
+        {
+          "count": 163,
+          "firstMs": 165.2,
+          "lastMs": 2386.6,
+          "p95Ms": 11.9,
+          "worstMs": 779.9,
+          "over33": 4
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 235.6,
+        "GpuChannel::ExecuteDeferredRequest": 235.6,
+        "CommandBuffer::Flush": 235.6,
+        "CommandBufferStub::OnAsyncFlush": 235.6,
+        "CommandBufferService:PutChanged": 235.6,
+        "RendererRasterWorker": 235.6,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 235.3,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 235.2,
+        "BrowserRasterWorker": 97.3,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 81.4
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -287.5,
+          451.4,
+          0
+        ],
+        [
+          163.9,
+          159.9,
+          0
+        ],
+        [
+          344.6,
+          840.3,
+          861.1740000047023
+        ],
+        [
+          1184.9,
+          118.1,
+          979.2740000047022
+        ],
+        [
+          1358.6,
+          34.6,
+          1069.4740000047022
+        ]
+      ],
+      "tasks": [
+        [
+          -35.7,
+          92.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          57.9,
+          97.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          172.6,
+          52.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          242.7,
+          81.4,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          344.5,
+          58.6,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          369.8,
+          60.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          430.7,
+          167.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          599.4,
+          77.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          678.7,
+          105.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          685.0,
+          521.2,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          685.0,
+          603.5,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          816.3,
+          235.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1052.0,
+          87.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1238.6,
+          48.6,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1330.2,
+          39.2,
+          "DedicatedWorker thread",
+          "FunctionCall"
+        ],
+        [
+          1363.1,
+          33.1,
+          "CrRendererMain",
+          "Paint"
+        ],
+        [
+          1363.2,
+          33.1,
+          "CrRendererMain",
+          "Paint"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 685.0,
+          "ms": 603.5,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "viz-4518": [
+    {
+      "action": "idle",
+      "headed": true,
+      "vizSubmissions": [
+        {
+          "count": 26,
+          "firstMs": 742.0,
+          "lastMs": 1522.4,
+          "p95Ms": 70.3,
+          "worstMs": 305.4,
+          "over33": 4
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 211.6,
+        "GpuChannel::ExecuteDeferredRequest": 211.6,
+        "CommandBuffer::Flush": 211.5,
+        "CommandBufferStub::OnAsyncFlush": 211.5,
+        "CommandBufferService:PutChanged": 211.5,
+        "RendererRasterWorker": 211.5,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 211.3,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 211.2,
+        "RendererMainThread": 192.1,
+        "BrowserRasterWorker": 124.6,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 69.4,
+        "RendererCompositor": 49.5
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -27.0,
+          764.1,
+          null
+        ],
+        [
+          778.6,
+          62.7,
+          null
+        ],
+        [
+          924.5,
+          222.3,
+          null
+        ],
+        [
+          1153.7,
+          305.6,
+          null
+        ],
+        [
+          1459.3,
+          41.7,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -28.8,
+          50.4,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          -27.8,
+          51.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          24.0,
+          137.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          162.1,
+          69.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          233.2,
+          92.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          352.9,
+          211.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          564.7,
+          87.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          679.1,
+          62.2,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          679.2,
+          58.7,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          772.4,
+          69.4,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          921.6,
+          136.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1059.1,
+          76.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1153.4,
+          110.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1264.8,
+          192.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1459.5,
+          39.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 679.1,
+          "ms": 62.2,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    },
+    {
+      "action": "save",
+      "headed": true,
+      "vizSubmissions": [
+        {
+          "count": 153,
+          "firstMs": 181.0,
+          "lastMs": 2364.7,
+          "p95Ms": 10.5,
+          "worstMs": 764.8,
+          "over33": 5
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 239.3,
+        "GpuChannel::ExecuteDeferredRequest": 239.3,
+        "CommandBuffer::Flush": 239.3,
+        "CommandBufferStub::OnAsyncFlush": 239.3,
+        "CommandBufferService:PutChanged": 239.3,
+        "RendererRasterWorker": 239.3,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 238.8,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 238.7,
+        "BrowserRasterWorker": 117.6,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 78.0
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -316.4,
+          493.1,
+          0
+        ],
+        [
+          176.7,
+          125.1,
+          0
+        ],
+        [
+          315.7,
+          826.5,
+          840.4499999993714
+        ],
+        [
+          1142.2,
+          152.8,
+          993.2499999993713
+        ],
+        [
+          1295.0,
+          55.6,
+          1048.8499999993714
+        ],
+        [
+          1350.6,
+          48.5,
+          1097.3499999993714
+        ],
+        [
+          1399.1,
+          69.5,
+          1166.8499999993714
+        ],
+        [
+          1468.6,
+          41.7,
+          1208.5499999993715
+        ]
+      ],
+      "tasks": [
+        [
+          -34.6,
+          102.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          68.3,
+          105.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          183.1,
+          49.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          236.8,
+          68.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          319.6,
+          56.3,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          350.2,
+          54.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          406.8,
+          155.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          564.0,
+          71.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          637.0,
+          96.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          640.5,
+          525.2,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          640.5,
+          644.8,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          762.2,
+          238.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1002.2,
+          88.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1166.7,
+          34.0,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1205.0,
+          78.0,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1319.1,
+          35.0,
+          "CrRendererMain",
+          "Paint"
+        ],
+        [
+          1319.2,
+          35.0,
+          "CrRendererMain",
+          "Paint"
+        ],
+        [
+          1362.9,
+          40.3,
+          "CrRendererMain",
+          "Paint"
+        ],
+        [
+          1363.0,
+          40.2,
+          "CrRendererMain",
+          "Paint"
+        ],
+        [
+          1404.3,
+          78.9,
+          "DedicatedWorker thread",
+          "FunctionCall"
+        ],
+        [
+          1417.8,
+          48.1,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 640.5,
+          "ms": 644.8,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ],
+  "viz-4521": [
+    {
+      "action": "idle",
+      "headed": true,
+      "vizSubmissions": [
+        {
+          "count": 18,
+          "firstMs": 172.0,
+          "lastMs": 2045.0,
+          "p95Ms": 221.2,
+          "worstMs": 796.7,
+          "over33": 9
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 248.0,
+        "GpuChannel::ExecuteDeferredRequest": 248.0,
+        "CommandBuffer::Flush": 247.9,
+        "CommandBufferStub::OnAsyncFlush": 247.9,
+        "CommandBufferService:PutChanged": 247.9,
+        "RendererRasterWorker": 247.9,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 247.6,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 247.5,
+        "RendererMainThread": 188.3,
+        "BrowserRasterWorker": 148.6,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 84.9,
+        "SkiaOutputSurfaceImplOnGpu::Create": 13.8
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -413.7,
+          583.4,
+          null
+        ],
+        [
+          169.7,
+          131.9,
+          null
+        ],
+        [
+          308.5,
+          854.3,
+          null
+        ],
+        [
+          1162.8,
+          104.2,
+          null
+        ],
+        [
+          1461.6,
+          222.1,
+          null
+        ],
+        [
+          1683.7,
+          104.3,
+          null
+        ],
+        [
+          1788,
+          187.5,
+          null
+        ],
+        [
+          1975.5,
+          41.6,
+          null
+        ]
+      ],
+      "tasks": [
+        [
+          -55.8,
+          112.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          58.0,
+          105.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          174.0,
+          37.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          175.2,
+          38.7,
+          "CrRendererMain",
+          "FunctionCall"
+        ],
+        [
+          215.6,
+          84.9,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          313.3,
+          51.3,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          341.3,
+          62.9,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          405.7,
+          156.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          539.5,
+          649.3,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          539.5,
+          728.8,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          568.3,
+          76.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          645.4,
+          103.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          786.4,
+          247.5,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1034.2,
+          96.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1193.6,
+          72.6,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1459.3,
+          136.7,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1597.0,
+          75.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1681.9,
+          106.6,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1790.1,
+          188.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1980.2,
+          36.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 539.5,
+          "ms": 728.8,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    },
+    {
+      "action": "save",
+      "headed": true,
+      "vizSubmissions": [
+        {
+          "count": 130,
+          "firstMs": 165.4,
+          "lastMs": 2340.8,
+          "p95Ms": 11.9,
+          "worstMs": 892.0,
+          "over33": 6
+        }
+      ],
+      "cpu2d": false,
+      "editor": "er",
+      "gpuMaxMs": {
+        "Scheduler::RunTask": 245.7,
+        "GpuChannel::ExecuteDeferredRequest": 245.7,
+        "CommandBuffer::Flush": 245.7,
+        "CommandBufferStub::OnAsyncFlush": 245.7,
+        "CommandBufferService:PutChanged": 245.7,
+        "RendererRasterWorker": 245.7,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM": 245.4,
+        "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush": 245.4,
+        "BrowserRasterWorker": 115.5,
+        "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass": 80.0,
+        "SkiaOutputSurfaceImplOnGpu::Create": 11.7,
+        "SkiaOutputSurfaceImplOnGpu::Initialize": 11.6
+      },
+      "chrome": "159.0.8154.113",
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+      "gaps": [
+        [
+          -291.7,
+          451.5,
+          0
+        ],
+        [
+          159.8,
+          118.1,
+          0
+        ],
+        [
+          284.8,
+          937.6,
+          944.522999996855
+        ],
+        [
+          1222.4,
+          166.8,
+          1111.322999996855
+        ],
+        [
+          1389.2,
+          124.9,
+          1236.222999996855
+        ]
+      ],
+      "tasks": [
+        [
+          -16.0,
+          84.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          69.5,
+          90.1,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          167.2,
+          37.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          169.1,
+          38.4,
+          "CrRendererMain",
+          "FunctionCall"
+        ],
+        [
+          208.8,
+          70.6,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          289.7,
+          36.6,
+          "VizCompositorThread",
+          "Display::DrawAndSwap"
+        ],
+        [
+          311.5,
+          54.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          366.6,
+          156.0,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          525.4,
+          70.3,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          597.1,
+          75.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          654.3,
+          597.2,
+          "Compositor",
+          "RasterImplementation::Finish"
+        ],
+        [
+          654.3,
+          693.3,
+          "CrRendererMain",
+          "ProxyMain::Stop"
+        ],
+        [
+          674.4,
+          99.8,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          817.2,
+          245.4,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1063.3,
+          112.2,
+          "CrGpuMain",
+          "RasterDecoderImpl::DoEndRasterCHROMIUM::Flush"
+        ],
+        [
+          1268.2,
+          77.2,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ],
+        [
+          1431.0,
+          80.0,
+          "CrGpuMain",
+          "SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass"
+        ]
+      ],
+      "widgetStops": [
+        {
+          "at": 654.3,
+          "ms": 693.3,
+          "scheduledDelayUs": 1000000
+        }
+      ]
+    }
+  ]
+}

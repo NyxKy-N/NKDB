@@ -43,6 +43,14 @@ try {
         $since=[DateTime]::UtcNow
         node node_modules/@tauri-apps/cli/tauri.js @options
         if ($LASTEXITCODE -ne 0) {throw "$kind Tauri build failed"}
+        # The Windows platform config owns both associations, including 4.x
+        # upgrades. Reject packaging if a CLI/config change bypasses our hooks.
+        $installer=Get-Content -LiteralPath "$target/release/nsis/x64/installer.nsi" -Raw
+        if ($installer -notmatch '(?im)^\s*!include\s+"[^"]*associations\.nsh"' -or
+            $installer -match '(?im)^\s*!insertmacro\s+APP_(UN)?ASSOCIATE\b' -or
+            !$installer.Contains(('!define MAINBINARYNAME "{0}"' -f $name))) {
+            throw "$kind NSIS application or association policy mismatch"
+        }
         $bundle=Get-Item -LiteralPath "$target/release/bundle/nsis/${name}_${version}_x64-setup.exe"
         if ($bundle.LastWriteTimeUtc -lt $since) {throw 'Stale NSIS output'}
         $entries=& $archiveTool l -slt $bundle.FullName

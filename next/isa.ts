@@ -161,6 +161,6 @@ function draw(isas:Isa[],geo:Record<string,Box>,output:Output,paths?:ScenePath[]
   return scene
 }
 const nkIsa={draw,constraint}
-export type { nkIsa }
+export { nkIsa }
 Object.assign(window,{nkIsa})
 export {}

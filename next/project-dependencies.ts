@@ -1,4 +1,4 @@
-import {h,render} from 'vue'
+import {reactElement,nativeRef,mount as mountRoot} from './react-ui'
 import {designIndex,type Row} from './design-index'
 import type {Translate} from './projects'
 
@@ -37,25 +37,25 @@ export function dependencies(target:HTMLElement,data:unknown,t:Translate){
   const name=(row:Row)=>labels[row.tool]+' · '+row.path
   let query='',focus:Row|undefined,limit=24
   function draw(){
-    const node=(row:Row)=>h('button',{type:'button',class:'btn btn--sm',onClick:()=>{focus=row;limit=24;draw()}},name(row))
+    const node=(row:Row)=>reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>{focus=row;limit=24;draw()}},name(row))
     const result=focus?[]:rows.filter(r=>name(r).toLocaleLowerCase().includes(query))
-    const section=(title:string,group:Set<Row>)=>h('section',[
-      h('strong',title+' · '+group.size),...Array.from(group).slice(0,limit).map(node)
+    const section=(title:string,group:Set<Row>)=>reactElement('section',null,[
+      reactElement('strong',null,title+' · '+group.size),...Array.from(group).slice(0,limit).map(node)
     ])
     const more=focus?Math.max(upstream.get(focus)!.size,downstream.get(focus)!.size):result.length
-    render(h('div',{class:'nk-dependency-list'},[
-      h('input',{type:'search',placeholder:t('Find an object','Cerca un oggetto','搜索对象'),
-        'aria-label':t('Find an object','Cerca un oggetto','搜索对象'),onInput:(event:Event)=>{
+    mountRoot(reactElement('div',{className:'nk-dependency-list'},[
+      reactElement('input',{type:'search',placeholder:t('Find an object','Cerca un oggetto','搜索对象'),
+        'aria-label':t('Find an object','Cerca un oggetto','搜索对象'),ref:nativeRef({events:{onInput:(event:Event)=>{
           query=(event.target as HTMLInputElement).value.trim().toLocaleLowerCase()
           focus=undefined;limit=24;draw()
-        }}),
+        }}})}),
       ...(focus?[
-        h('button',{type:'button',class:'btn btn--sm',onClick:()=>{focus=undefined;draw()}},t('All objects','Tutti gli oggetti','全部对象')),
-        h('strong',name(focus)),...focus.issues.map(issue=>h('p',issue)),
+        reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>{focus=undefined;draw()}},t('All objects','Tutti gli oggetti','全部对象')),
+        reactElement('strong',null,name(focus)),...focus.issues.map(issue=>reactElement('p',null,issue)),
         section(t('Upstream','A monte','上游'),upstream.get(focus)!),
         section(t('Downstream','A valle','下游'),downstream.get(focus)!)
       ]:result.slice(0,limit).map(node)),
-      more>limit?h('button',{type:'button',class:'btn btn--sm',onClick:()=>{limit+=24;draw()}},t('Show more','Mostra altro','显示更多')):null
+      more>limit?reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>{limit+=24;draw()}},t('Show more','Mostra altro','显示更多')):null
     ]),target)
   }
   draw()

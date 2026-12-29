@@ -1,7 +1,41 @@
+import {selectionInk} from './selection-ink'
+import {changePage,type PageChange} from './page-transition'
 import {capture,mask,full,visibleBox,springOpen,springClose,type Anchor} from './container-motion'
 // Move an inert preview only. Never transform a live editor or its hit targets.
 const slot='nkdb.transition.bounds'
 let navStart:DOMRect|undefined
+// A single painted selection travels under the actual labels. Never move
+// hit targets, and sample the live marker before cancelling a reverse trip.
+function slideSelection(tab:HTMLElement,from:DOMRect,name:'nav'|'account'){
+  const group=tab.parentElement,m=window.nkMotion
+  if(!group||!m)return
+  const cls='nk-'+name+'-flight'
+  const previous=group.querySelector<HTMLElement>('.'+cls)
+  if(previous){
+    from=previous.getBoundingClientRect()
+    previous.getAnimations().forEach(a=>a.cancel())
+    previous.remove()
+  }
+  const to=tab.getBoundingClientRect()
+  if(!to.width||!from.width||!to.height||!from.height)return
+  const marker=document.createElement('i')
+  marker.className=cls
+  marker.ariaHidden='true'
+  group.classList.add('nk-nav-arrival')
+  const box=group.getBoundingClientRect()
+  Object.assign(marker.style,{width:to.width+'px',height:to.height+'px',
+    left:to.x-box.x+group.scrollLeft-group.clientLeft+'px',
+    top:to.y-box.y+group.scrollTop-group.clientTop+'px'})
+  group.append(marker)
+  const transform='translate('+(from.x-to.x)+'px,'+(from.y-to.y)+'px) scale('+from.width/to.width+','+from.height/to.height+')'
+  const flight=m.track(marker.animate([{transform},{transform:'none'}],{id:'nk-'+name,duration:m.ms(routeDuration),easing:springOpen}))
+  selectionInk(group,from,to,flight)
+  const done=()=>{
+    marker.remove()
+    if(!group.querySelector('.'+cls))group.classList.remove('nk-nav-arrival')
+  }
+  flight.finished.then(done,done)
+}
 type Source={key:string,time:number,cardId?:string,anchor:Anchor,selector:string}
 let pending:Source|undefined
 let back:Source|undefined
@@ -12,7 +46,7 @@ function clearSnap(){outgoingSnap=undefined}
 // Build a fast, inert visual mirror of the outgoing screen (canvas bitmap +
 // surface/header silhouette; zero IDs, form controls or event listeners) so
 // reverse transitions genuinely shrink the live page back into its origin button.
-function captureViewSnapshot(menu=false){
+function captureViewSnapshot(menu:boolean){
   try{
     const view=document.getElementById('view')
     if(!view||!view.childElementCount)return
@@ -20,29 +54,6 @@ function captureViewSnapshot(menu=false){
     snap.inert=true;snap.ariaHidden='true'
     const bodyBg=getComputedStyle(document.body).backgroundColor||'var(--surface,#f7f7fb)'
     snap.style.cssText='position:absolute;inset:0;pointer-events:none;overflow:hidden;background:'+bodyBg
-    // On tool changes retain the toolbar landmarks. Copy static labels only,
-    // never IDs, active inputs, editable text or full trees from a large model.
-    if(menu){
-      for(const row of document.querySelectorAll<HTMLElement>('.app-header,#view .tool-bar,#view .tool-left,#view .tool-right')){
-        const r=row.getBoundingClientRect()
-        if(!visibleBox(r)||row.inert)continue
-        const pane=document.createElement('div')
-        Object.assign(pane.style,{position:'absolute',left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
-          background:'var(--panel)',borderRadius:getComputedStyle(row).borderRadius,overflow:'hidden'})
-        const items=row.querySelectorAll<HTMLElement>('.brand,.dd-logo,.dd-projects,.dd-file-sum,.panel-title,.tab,.tool-name,:scope > button,.tr-pane-head h2')
-        for(let i=0;i<Math.min(items.length,14);i++){
-          const item=items[i],b=item.getBoundingClientRect()
-          if(!visibleBox(b))continue
-          const text=document.createElement('span'),s=getComputedStyle(item)
-          text.textContent=(item.textContent||'').trim().slice(0,42)
-          Object.assign(text.style,{position:'absolute',left:b.x-r.x+'px',top:b.y-r.y+'px',width:b.width+'px',height:b.height+'px',
-            font:s.font,color:s.color,background:s.backgroundColor,borderRadius:s.borderRadius,
-            display:'grid',placeItems:'center',whiteSpace:'nowrap',overflow:'hidden'})
-          pane.append(text)
-        }
-        snap.append(pane)
-      }
-    }else{
     // 1. Copy visible header / toolbar strip
     const header=document.querySelector<HTMLElement>('.app-header:not([style*="display: none"]),#view .tool-bar,#view .ws-shell section>header,#view .nk-info-bar,#view .about-hero,#view .release-page h1')
     if(header){
@@ -71,7 +82,6 @@ function captureViewSnapshot(menu=false){
           borderRight:'1px solid var(--border,#e2e0ec)'})
         snap.append(side)
       }
-    }
     }
     // 3. Copy live ER/board Canvas bitmap at 1x CSS size (< 2ms, zero DOM clone)
     const canvases=view.querySelectorAll<HTMLCanvasElement>('canvas')
@@ -162,7 +172,12 @@ function reset(){
   abort?.abort()
   abort=undefined
 }
-function transition(layer:HTMLElement,frames:Keyframe[],duration:number,target?:HTMLElement,start?:string,onEnd?:()=>void,dock?:HTMLElement,snap?:HTMLElement){
+type TransitionOptions={
+  target?:HTMLElement,start?:string,onEnd?:()=>void,dock?:HTMLElement,snap?:HTMLElement,
+  title?:HTMLElement,sign?:number
+}
+function transition(layer:HTMLElement,frames:Keyframe[],duration:number,effects:TransitionOptions={}){
+  const {target,start,onEnd,dock,snap,title,sign=1}=effects
   if(!layer.animate){onEnd?.();return}
   const life=abort=new AbortController()
   // The home document owns no editor runtime after unmount. Resolve the
@@ -196,6 +211,22 @@ function transition(layer:HTMLElement,frames:Keyframe[],duration:number,target?:
     const reverse=!target&&!!start
     const curve=reverse?'linear':target&&layer.dataset.sharedView==='about'?'cubic-bezier(.26,.08,.2,1)':springOpen
     animation=window.nkMotion!.track(layer.animate(frames,{duration:time,easing:curve,fill:'forwards'}))
+    if(title){
+      ink=m.track(title.animate([{translate:sign*7+'px 0',opacity:.8},{translate:'0 0',opacity:1}],
+        {id:'nk-tool-title',duration:time,easing:springOpen}))
+      // The mode badge may be localized after the route has committed.
+      // Follow changes in its intrinsic width only while the cue is alive.
+      if(typeof ResizeObserver!=='undefined'){
+        const observer=new ResizeObserver(()=>{
+          if(!title.isConnected)return finish()
+          const box=titleBox(title)
+          layer.style.width=box.width+'px'
+          layer.style.top=box.bottom+3+'px'
+        })
+        life.signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
+        observer.observe(title)
+      }
+    }
     const cx=Number(layer.dataset.x||0)+Number(layer.dataset.w||0)/2
     const cy=Number(layer.dataset.y||0)+Number(layer.dataset.h||0)/2
     if(snap){
@@ -246,7 +277,7 @@ function transition(layer:HTMLElement,frames:Keyframe[],duration:number,target?:
   }catch{finish()}
 }
 function allowed(){
-  return !document.hidden&&!document.documentElement.hasAttribute('data-nk-economy')&&!matchMedia('(prefers-reduced-motion: reduce),(forced-colors: active)').matches&&
+  return !document.hidden&&!matchMedia('(prefers-reduced-motion: reduce),(forced-colors: active)').matches&&
     window.nkMotion?.enabled('page')&&window.nkMotion.enabled('shared')
 }
 // Route state is bounded by the fixed set of destinations, independent of
@@ -256,24 +287,24 @@ type Origin={route:string,source?:Source,x:number,y:number,focus?:WeakRef<HTMLEl
 export const homeEntry:{last?:{id:string,scroll:number}}={}
 const origins=new Map<string,Origin>()
 const parents=new Map<number,Source>()
+// Shared route timing also applies to destinations mounted after session lookup.
+const routeDuration=280
 const accountRoutes=['account','login','devices']
-let accountEntry:Source|undefined
 let accountSlide:{key:string,sign:number,tab?:DOMRect}|undefined
-function revealAccount(key:string){
+function revealAccount(key:string,body:HTMLElement){
   const slide=accountSlide
   accountSlide=undefined
   const m=window.nkMotion
-  const body=document.querySelector<HTMLElement>('#view .nk-account-body')
-  if(slide?.key===key&&body&&m&&allowed()){
+  if(!m||!allowed()||document.querySelector('.nk-workspace-tour[data-moving]'))return
+  routeCue(key,undefined,false,slide?.sign)
+  if(slide?.key===key){
     const tab=body.querySelector<HTMLElement>('nav [aria-current=page]')
     const rect=tab?.getBoundingClientRect()
-    // The profile and navigation are shared landmarks. Only the changing
-    // panels enter, with a bounded stagger in the direction of travel.
-    const content=body.querySelectorAll<HTMLElement>(':scope > header h1,:scope > section:not(.nk-profile)')
+    // Keep landmarks fixed. Only changed content accompanies the tab marker.
     let index=0
-    for(const node of content){
-      const move=m.track(node.animate([{opacity:.32,transform:'translateX('+slide.sign*(index?18:8)+'px)'},{opacity:1,transform:'none'}],
-        {duration:m.ms(240),delay:m.ms(Math.min(index++,3)*18),fill:'backwards',easing:springOpen}))
+    for(const node of body.querySelectorAll<HTMLElement>(':scope > section:not(.nk-profile)')){
+      const move=m.track(node.animate([{opacity:.32,translate:slide.sign*18+'px 0'},{opacity:1,translate:'0 0'}],
+        {duration:m.ms(240),delay:m.ms(Math.min(++index,3)*18),fill:'backwards',easing:springOpen}))
       move.id='nk-account-slide'
     }
     const flow=body.querySelector<HTMLElement>('.nk-profile-flow')
@@ -283,51 +314,78 @@ function revealAccount(key:string){
       drift.id='nk-profile-flow'
     }
     if(tab&&rect&&slide.tab&&visibleBox(rect)&&visibleBox(slide.tab)){
-      const marker=document.createElement('i')
-      marker.ariaHidden='true'
-      marker.className='nk-account-flight'
-      tab.append(marker)
-      const from=slide.tab
-      const a=m.track(marker.animate([{transform:'translate('+(from.x-rect.x)+'px,'+(from.y-rect.y)+'px) scale('+from.width/rect.width+','+from.height/rect.height+')'},{transform:'none'}],{duration:m.ms(240),easing:springOpen}))
-      const clean=()=>marker.remove()
-      a.finished.then(clean,clean)
+      slideSelection(tab,slide.tab,'account')
     }
-    return true
+    return
   }
-  // Keep the original stagger on direct entry. Sibling travel above owns
-  // those same panels, so the two effects never compete for opacity.
-  if(body&&m&&key!=='login'&&m.enabled('page')&&!document.querySelector('.nk-workspace-tour[data-moving]')){
-    const sections=body.querySelectorAll<HTMLElement>('.nk-identity,:scope > section:not(.nk-profile)')
-    sections.forEach((section,i)=>{
-      const enter=m.track(section.animate([{opacity:.42,translate:'0 7px'},{opacity:1,translate:'0 0'}],
-        {duration:m.ms(225),delay:m.ms(Math.min(i,4)*24),easing:springOpen,fill:'backwards'}))
-      enter.id='nk-account-enter'
-    })
-  }
-  const source=accountEntry
-  accountEntry=undefined
-  if(!source||!allowed()||Date.now()-source.time>5000)return false
-  container(key,source.anchor,false)
-  return true
+  // The hero owns the login form. Signed-in cards share the title clock,
+  // with the stagger inside that clock so their endpoints stay synchronized.
+  if(key==='login')return
+  const sections=body.querySelectorAll<HTMLElement>(':scope > section')
+  const span=Math.max(routeDuration,Math.min(4,sections.length-1)*24+225)
+  sections.forEach((section,i)=>{
+    const start=Math.min(i,4)*24/span
+    const from={opacity:.42,translate:'0 7px'},to={opacity:1,translate:'0 0'}
+    const enter=m.track(section.animate([
+      from,{...from,offset:start,easing:springOpen},{...to,offset:start+225/span},to
+    ],{duration:m.ms(routeDuration)}))
+    enter.id='nk-account-enter'
+  })
+}
+function watchAccount(signal:AbortSignal){
+  const key=document.body.dataset.route
+  if(!key||!accountRoutes.includes(key))return
+  const host=document.querySelector<HTMLElement>('#view .nk-account')
+  if(!host||!window.nkMotion?.enabled('page'))return
+  // The session guard can redirect before any real content mounts. Release
+  // native capture at the existing loading threshold even on a slow identity
+  // lookup. The observer still starts the cards once, on actual insertion.
+  return new Promise<void>(resolve=>{
+    const timer=window.setTimeout(resolve,150)
+    const done=()=>{
+      clearTimeout(timer)
+      observer.disconnect()
+      resolve()
+    }
+    const ready=()=>{
+      if(signal.aborted||!host.isConnected)return done()
+      const body=host.querySelector<HTMLElement>('.nk-account-body')
+      if(!body||host.dataset.ready!==key)return
+      done()
+      if(document.body.dataset.route===key)revealAccount(key,body)
+    }
+    const observer=new MutationObserver(ready)
+    signal.addEventListener('abort',done,{once:true})
+    observer.observe(host,{childList:true,attributes:true,attributeFilter:['data-ready']})
+    if(host.dataset.ready===key&&host.querySelector('.nk-account-body'))queueMicrotask(ready)
+  })
 }
 const tiers=[['home'],['projects','report'],['er','translater','noer','ra'],['about','changelog',...accountRoutes]]
 const tier=(key:string)=>tiers.findIndex(row=>row.includes(key))
+// Keep persistent shells in place. The home portal owns both of its boundaries.
+export function transitionRoute(from:string|null,to:string,commit:()=>PageChange|undefined){
+  if(from===to||from==='home'||to==='home'||(from&&!allowed())||document.querySelector('.nk-workspace-tour[data-moving]')){
+    commit()
+    return
+  }
+  const panels=from&&accountRoutes.includes(from)&&accountRoutes.includes(to)
+  const workspace=from&&tier(from)===1&&tier(to)===1
+  changePage(commit,!!from&&!panels&&!workspace)
+}
 let mode:'enter'|'return'|'sibling'|undefined
 let direction=1
 let restore:Origin|undefined
 export function leaveView(from:string|null,to:string){
   accountSlide=undefined
   restore=back=mode=navStart=undefined
-  // The authentication guard may replace the route before the first surface mounts.
-  if(!from||!accountRoutes.includes(from)||!accountRoutes.includes(to))accountEntry=undefined
   clearSnap()
   if(typeof WeakRef==='undefined'||!from||from===to||document.documentElement.dataset.roomStatic==='1')return
-  navStart=allowed()&&!pending?.cardId&&['projects','report'].includes(to)?document.querySelector('.ws-shell>aside>a.current')?.getBoundingClientRect():undefined
+  navStart=allowed()&&!pending?.cardId&&['projects','report'].includes(to)?(document.querySelector('.ws-shell .nk-nav-flight')??document.querySelector('.ws-shell>aside>a.current'))?.getBoundingClientRect():undefined
   const a=tier(from),b=tier(to)
   mode=a===b?'sibling':b<a?'return':'enter'
   if(mode==='sibling'&&a>=0)direction=tiers[a].indexOf(to)>tiers[a].indexOf(from)?1:-1
   if(allowed()&&((from==='account'&&to==='devices')||(from==='devices'&&to==='account'))){
-    accountSlide={key:to,sign:direction,tab:document.querySelector('.nk-account nav [aria-current=page]')?.getBoundingClientRect()}
+    accountSlide={key:to,sign:direction,tab:(document.querySelector('.nk-account-flight')??document.querySelector('.nk-account nav [aria-current=page]'))?.getBoundingClientRect()}
   }
   const focused=document.activeElement
   const focus=focused instanceof HTMLElement&&focused!==document.body?focused:undefined
@@ -344,24 +402,25 @@ export function leaveView(from:string|null,to:string){
   if(to==='home')homeEntry.last??={id:'landing-0',scroll:0}
   restore=origins.get(to)
   if(mode==='enter'){
-    if(accountRoutes.includes(to))accountEntry=state.source
     if(state.source)parents.set(b,state.source)
     else parents.delete(b)
   }else if(mode==='return'){
     back=parents.get(b+1)
     const accountReturn=accountRoutes.includes(from)&&parents.get(a)
-    if(accountReturn&&accountRoutes.includes(accountReturn.key))back=accountReturn
+    if(accountReturn&&accountRoutes.includes(accountReturn.key)&&to!=='projects')back=accountReturn
     else if(to==='projects'&&accountRoutes.includes(from)){
       back={key:from,time:Date.now(),selector:'.nk-project-menu>summary',anchor:{rect:new DOMRect(),radius:'14px',bg:'',edge:'',label:''}}
     }else if(to==='projects'&&a>=2){
       const id=(window as Window&{WS?:{id?:string}}).WS?.id
       const card=parents.get(2)
-      if(id&&card?.cardId!==id)back={key:from,time:Date.now(),selector:'[data-card="'+CSS.escape(id)+'"]',cardId:id,
+      if(id&&(!card||card.cardId&&card.cardId!==id))back={key:from,time:Date.now(),selector:'[data-card="'+CSS.escape(id)+'"]',cardId:id,
         anchor:{rect:new DOMRect(),radius:'14px',bg:'',edge:'',label:''}}
     }
     for(const level of parents.keys())if(level>b)parents.delete(level)
   }
-  if(!accountSlide&&allowed()&&(mode==='return'||state.source||mode==='sibling'&&a>1))captureViewSnapshot(mode==='sibling'||state.source?.selector==='[data-menu-trigger]')
+  // The landing portal owns its return preview. Tool routes never clone
+  // a board, its canvas backing or a temporary copy of its text.
+  if(to==='home'&&allowed())captureViewSnapshot(state.source?.selector==='[data-menu-trigger]')
 }
 export function restoreView(key:string){
   const origin=restore
@@ -392,10 +451,7 @@ export function restoreView(key:string){
 }
 export function installSharedView(signal?:AbortSignal){
   if(!signal)return
-  // The motion and app entry points are bundled independently.
-  window.addEventListener('nk:account-ready',e=>{
-    if(revealAccount((e as CustomEvent<string>).detail))e.preventDefault()
-  },{signal})
+  const ready=watchAccount(signal)
   // Read the real link before the document-level menu handler closes its details.
   window.addEventListener('click',e=>{
     pending=undefined
@@ -406,12 +462,12 @@ export function installSharedView(signal?:AbortSignal){
       action.getAttribute('href')?.split('#/')[1]?.replace(/^tools\//,'').split(/[/?]/)[0]
     if(!key||key===document.body.dataset.route)return
     const card=action.closest<HTMLElement>('[data-card]')
-    const accountMenu=accountRoutes.includes(key)?action.closest('.nk-project-menu,.nk-navigation'):null
-    const source=accountMenu?.querySelector<HTMLElement>('summary')||card||action
+    const menu=action.closest('.nk-project-menu,.nk-navigation')
+    const source=menu?.querySelector<HTMLElement>('summary')||card||action
     const anchor=capture(source)
     if(card)anchor.label=card.querySelector('h2')?.textContent?.slice(0,80)||''
     if(!visibleBox(anchor.rect))return
-    const selector=accountMenu?.matches('.nk-project-menu')?'.nk-project-menu>summary':action.closest('.nk-navigation')?'[data-menu-trigger]':card?'[data-card="'+CSS.escape(card.dataset.card!)+'"]':
+    const selector=menu?.matches('.nk-project-menu')?'.nk-project-menu>summary':menu?'[data-menu-trigger]':card?'[data-card="'+CSS.escape(card.dataset.card!)+'"]':
       'a[href="'+CSS.escape(action.getAttribute('href')||'')+'"]'
     const time=Date.now(),rect=anchor.rect
     pending={anchor,time,key,selector,cardId:card?.dataset.card}
@@ -420,39 +476,16 @@ export function installSharedView(signal?:AbortSignal){
       sessionStorage.setItem(slot,JSON.stringify([time,rect.x,rect.y,rect.width,rect.height,key,card.getAttribute('data-card'),card.querySelector('h2')?.textContent?.slice(0,160)]))
     }catch{}
   },{capture:true,signal})
-  const clear=()=>{accountSlide=accountEntry=undefined;reset();clearSnap();pending=back=undefined;restore=undefined;origins.clear();parents.clear()}
+  const clear=()=>{accountSlide=undefined;reset();clearSnap();pending=back=undefined;restore=undefined;origins.clear();parents.clear()}
   signal.addEventListener('abort',()=>{reset();if(location.hash==='#/'||!location.hash){pending=back=undefined;restore=undefined;origins.clear();parents.clear()}},{once:true})
   window.addEventListener('pagehide',clear,{signal})
   window.addEventListener('nk:room-motion',clear,{signal})
+  return ready
 }
-export function sharedView(key:string){
+export function sharedView(key:string,initial:boolean):PageChange|undefined{
   reset()
-  let navMoved=false
   const current=document.querySelector<HTMLElement>('.ws-shell>aside>a.current')
-  if(current&&navStart&&allowed()){
-    const b=current.getBoundingClientRect(),a=navStart
-    if(a.width&&b.width&&b.height&&a.height){
-      navMoved=true
-      const m=window.nkMotion!
-      const indicator=document.createElement('i')
-      indicator.className='nk-nav-flight'
-      indicator.ariaHidden='true'
-      Object.assign(indicator.style,{width:b.width+'px',height:b.height+'px'})
-      const rail=current.parentElement!
-      const r=rail.getBoundingClientRect()
-      Object.assign(indicator.style,{left:b.x-r.x+rail.scrollLeft+'px',top:b.y-r.y+rail.scrollTop+'px'})
-      rail.append(indicator)
-      rail.classList.add('nk-nav-arrival')
-      const flight=m.track(indicator.animate([{transform:'translate('+(a.left-b.left)+'px,'+(a.top-b.top)+'px) scale('+a.width/b.width+','+a.height/b.height+')'},{transform:'none'}],{duration:m.ms(300),easing:springOpen}))
-      flight.id='nk-nav'
-      const done=()=>{indicator.remove();rail.classList.remove('nk-nav-arrival')}
-      flight.finished.then(done,done)
-      const main=document.querySelector<HTMLElement>('.ws-shell>section>main')
-      const heading=document.querySelector<HTMLElement>('.ws-shell>section>header>h1')
-      if(main?.animate)m.track(main.animate([{opacity:.35,transform:'translateX('+(12*direction)+'px)'},{opacity:1,transform:'none'}],{duration:m.ms(250),easing:springOpen}))
-      if(heading?.animate)m.track(heading.animate([{opacity:.4,transform:'translateX('+(6*direction)+'px)'},{opacity:1,transform:'none'}],{duration:m.ms(210),easing:springOpen}))
-    }
-  }
+  if(current&&navStart&&allowed())slideSelection(current,navStart,'nav')
   navStart=undefined
   let source=pending
   const reverse=back;back=undefined
@@ -460,11 +493,9 @@ export function sharedView(key:string){
   const travel=mode
   mode=undefined
   if(document.querySelector('.nk-workspace-tour[data-moving]')){
-    accountEntry=undefined
     clearSnap()
     return
   }
-  if(navMoved){clearSnap();return}
   try{
     const raw=sessionStorage.getItem(slot)
     if(raw){
@@ -479,37 +510,89 @@ export function sharedView(key:string){
     }
   }catch{}
   if(!allowed()||key==='home')return
-  if(accountEntry&&accountRoutes.includes(key))return
+  const origin=source&&Date.now()-source.time<5000&&
+    (source.key===key||key==='login'&&accountRoutes.includes(source.key))?source.anchor:undefined
+  if(accountRoutes.includes(key)){
+    if(!travel||accountSlide?.key===key||travel==='sibling'&&!origin)return
+    return {kind:travel,anchor:origin,sign:direction}
+  }
   if(travel==='sibling'){
-    const layer=outgoingSnap?.el
-    clearSnap()
-    if(layer){
-      Object.assign(layer.dataset,{sharedView:key,w:innerWidth,radius:'12px'})
-      Object.assign(layer.style,{position:'fixed',zIndex:'1098'})
-      transition(layer,[{opacity:tier(key)===3?.46:.82,transform:'translateX(0)',clipPath:full},
-        {opacity:0,transform:'translateX('+(-18*direction)+'px)',clipPath:direction>0?'inset(0 6% 0 0 round 12px)':'inset(0 0 0 6% round 12px)'}],205)
-    }
-    const target=document.getElementById('view')
-    // Async account surfaces own their entrance once their data is ready.
-    if(target&&!['login','account','devices'].includes(key)){
-      const animation=window.nkMotion!.track(target.animate([{opacity:.55,transform:'translateX('+(16*direction)+'px)'},{opacity:1,transform:'none'}],{duration:window.nkMotion!.ms(205),easing:springOpen}))
-      animation.id='nk-sibling'
-    }
-    return
+    routeCue(key,origin,false,direction)
+    return {kind:tier(key)===1?'workspace':'sibling',sign:direction}
   }
   if(reverse){
+    const change:PageChange={kind:'return'}
     const find=()=>{
       const el=Array.from(document.querySelectorAll<HTMLElement>(reverse.selector)).find(n=>visibleBox(n.getBoundingClientRect()))
       if(!el&&!document.querySelector('.ws-cards,.aboutpage,.release-page,.tool-bar')&&attempts++<12){
         waiting=requestAnimationFrame(find)
         return
       }
-      if(allowed())container(key,el?{...capture(el),label:reverse.anchor.label}:undefined,true,undefined,el)
+      change.anchor=el?capture(el):undefined
+      if(allowed())routeCue(key,change.anchor,true)
     }
     let attempts=0
     find()
-  }else if(travel==='return')container(key,undefined,true)
-  else if(source?.key===key&&Date.now()-source.time<5000)container(key,source.anchor,false)
+    return change
+  }
+  if(travel==='return'){
+    routeCue(key,undefined,true)
+    return {kind:'return'}
+  }
+  if(origin)routeCue(key,origin,false)
+  // A direct first load has no old picture. Start its content in this
+  // commit, before the first paint, never from a later animation frame.
+  if(travel||origin||initial&&document.querySelector('#view .view-tool,#view .release-page'))
+    return {kind:'enter',anchor:origin}
+}
+
+// A block heading can fill a whole row. Trace just its text, while the
+// inline editor label includes its mode badge and padding.
+function titleBox(title:HTMLElement){
+  const box=title.getBoundingClientRect()
+  if(!title.matches('h1'))return box
+  const range=document.createRange()
+  range.selectNodeContents(title)
+  const text=range.getBoundingClientRect()
+  return new DOMRect(text.left,box.top,Math.min(text.width,box.width),box.height)
+}
+
+// Keep both the visible document and its hit targets at their final geometry.
+// A narrow trace opens from the selected control, or closes towards it on
+// return. This cue is independent of the page surfaces and owns no editor pixels.
+function routeCue(key:string,origin:Anchor|undefined,reverse:boolean,sign=reverse?-1:1){
+  reset()
+  const b=origin?.rect
+  const x=b&&visibleBox(b)?Math.max(0,Math.min(innerWidth,b.x+b.width/2)):innerWidth/2
+  const layer=document.createElement('div')
+  layer.inert=true
+  layer.ariaHidden='true'
+  // Animate only the destination label, keeping controls and canvas hit
+  // targets fixed. The line travels in menu order on sibling switches.
+  const title=document.querySelector<HTMLElement>(tier(key)===2?'#view .tool-bar .tool-title':
+    '#view :is(.ws-shell>section>header,.nk-account-body>header,.log-heading) h1')
+  const rect=title&&titleBox(title)
+  if(title&&rect&&visibleBox(rect)){
+    Object.assign(layer.dataset,{sharedView:key,w:rect.width,radius:'2px'})
+    layer.style.cssText='position:fixed;pointer-events:none;z-index:1110;height:2px;border-radius:2px;background:var(--accent)'
+    Object.assign(layer.style,{left:rect.x+'px',top:rect.bottom+3+'px',width:rect.width+'px'})
+    const head='inset(0 100% 0 0)',tail='inset(0 0 0 100%)'
+    transition(layer,[
+      {clipPath:sign>0?head:tail,opacity:.35},
+      {clipPath:'inset(0 0 0 0)',opacity:.78,offset:.54},
+      {clipPath:sign>0?tail:head,opacity:0}
+    ],routeDuration,{title,sign})
+    return
+  }
+  Object.assign(layer.dataset,{sharedView:key,w:innerWidth,radius:'2px'})
+  layer.style.cssText='position:fixed;inset:0 0 auto;height:3px;pointer-events:none;z-index:1110;background:linear-gradient(90deg,transparent,var(--accent) 25%,var(--accent) 75%,transparent)'
+  const point='inset(0 '+Math.max(0,innerWidth-x-15)+'px 0 '+Math.max(0,x-15)+'px round 2px)'
+  const edge='inset(0 0px 0 0px round 2px)'
+  transition(layer,[
+    {clipPath:reverse?edge:point,opacity:.32},
+    {opacity:.85,offset:.32},
+    {clipPath:reverse?point:edge,opacity:0}
+  ],routeDuration)
 }
 
 // The inert layer carries only paint and bounds. The editor retains its final
@@ -525,7 +608,7 @@ export function container(key:string,origin:Anchor|undefined,reverse:boolean,don
   layer.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:1110;overflow:hidden;background:var(--panel,#fafafe);will-change:clip-path,opacity'
   if(!origin||!visibleBox(origin.rect)){
     if(snap)layer.append(snap)
-    transition(layer,[{opacity:snap?.94:.28,transform:'scale(1)'},{opacity:0,transform:'scale(.975)'}],200,undefined,undefined,done)
+    transition(layer,[{opacity:snap?.94:.28,transform:'scale(1)'},{opacity:0,transform:'scale(.975)'}],200,{onEnd:done})
     return
   }
   const b=origin.rect,start=mask(origin)
@@ -547,5 +630,5 @@ export function container(key:string,origin:Anchor|undefined,reverse:boolean,don
      {background:'var(--panel,#fafafe)',opacity:.65,offset:.22},
      {clipPath:full,opacity:0,offset:.72,boxShadow:'none'},
      {clipPath:full,opacity:0,boxShadow:'none'}]
-  transition(layer,frames,reverse?320:key==='about'?470:380,reverse?undefined:document.getElementById('view')!,start,done,dock,snap)
+  transition(layer,frames,reverse?320:key==='about'?470:380,{target:reverse?undefined:document.getElementById('view')!,start,onEnd:done,dock,snap})
 }

@@ -104,7 +104,7 @@ def run(pw,url,size,run,seconds,frames=240):
         emit(**meta,performance=perf,longTasks=page.evaluate('rcLong'))
         # Reopen saved project in the same context to retain browser caches.
         page.goto(url+'#/about')
-        page.wait_for_selector('.info-page')
+        page.wait_for_selector('.info-page,.release-page')
         page.evaluate("()=>{window.hot=performance.now();location.hash='#/tools/er'}")
         page.wait_for_selector('#erEdges[data-raster]',state='attached')
         hot=page.evaluate("""async n=>{

@@ -1,3 +1,6 @@
+import {moveBatch} from '../packages/core/layout-command'
+import {invoke,isTauri} from '@tauri-apps/api/core'
+import {sameJob,type Batch,type Stamp} from './geometry-protocol'
 import {scrub,approach} from './scrub'
 // Include nested edits as well as coordinates, without allocating a serialized model.
 function fingerprint(model:unknown){
@@ -81,7 +84,17 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
   let displayed=new Map<string,{x:number,y:number}>()
   let timer=0
   let watchdog=0
-  function stop(){clearTimeout(watchdog);clearTimeout(timer);stopMotion?.(false);stopMotion=undefined;worker?.terminate();worker=undefined}
+  let decodeFailed:(()=>void)|undefined
+  function stop(){
+    clearTimeout(watchdog)
+    clearTimeout(timer)
+    stopMotion?.(false)
+    stopMotion=undefined
+    if(decodeFailed)worker?.removeEventListener('messageerror',decodeFailed)
+    decodeFailed=undefined
+    worker?.terminate()
+    worker=undefined
+  }
   function draw(rows:Position[]){
     proposal=rows
     const map=new Map(rows.map(n=>[n.id,n]))
@@ -145,6 +158,7 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     if(nodes.length<220&&motion?.enabled('shared')&&motion.enabled('layout'))stopMotion=motion.tween('layout',330,tick,true)
     else tick(1)
   }
+  let serial=0
   function calculate(){
     stop();showSpacing();ok.disabled=true;summary.textContent=t('Calculating…','Calcolo…','计算中…')
     const job={model,geo,mode:mode.value,selected:only.checked?selected:[],spacing:Number(range.value)/100}
@@ -160,23 +174,40 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
     try{
       worker=new Worker(new URL('assets/js/layout-worker.js',document.baseURI))
       const active=worker
-      worker.onmessage=e=>{if(worker===active){stop();draw(e.data)}}
+      const stamp:Stamp={protocol:1,id:++serial,modelVersion:String(signature)}
+      const currentJob=()=>worker===active&&!signal.aborted&&dialog.open
+      worker.onmessage=async({data})=>{
+        if(!currentJob()||!sameJob(stamp,data))return
+        if(current()!==model||fingerprint(model)!==signature){stop();return}
+        if(data.boxes&&native){
+          try{
+            const reply=await invoke<Batch>('layout_batch',{batch:data})
+            if(currentJob()&&sameJob(stamp,reply))active.postMessage(reply)
+          }catch{if(currentJob())fallback()}
+          return
+        }
+        if(!Array.isArray(data.positions)){fallback();return}
+        stop();draw(data.positions)
+      }
       worker.onerror=e=>{e.preventDefault();if(worker===active)fallback()}
-      worker.onmessageerror=()=>{if(worker===active)fallback()}
+      decodeFailed=()=>{if(worker===active)fallback()}
+      worker.addEventListener('messageerror',decodeFailed)
       const large=model.entities.length+model.relationships.length>=512
-      const wasm=large&&currentProfile()!=='compatibility'&&job.mode==='smart'
+      const accelerate=large&&currentProfile()!=='compatibility'&&job.mode==='smart'
+      const native=accelerate&&isTauri()&&sessionStorage.getItem('nkdb:5:geometry')==='native'
+      const wasm=accelerate&&!native
         ? new URL('assets/js/relax.wasm',document.baseURI).href : undefined
       watchdog=window.setTimeout(()=>{
         if(worker!==active)return
         stop()
         summary.textContent=t('Layout timed out. Try another layout.','Tempo scaduto. Prova un’altra disposizione.','布局计算超时，请尝试其他布局。')
       },30000)
-      worker.postMessage({job,wasm})
+      worker.postMessage({...stamp,job,wasm,native})
     }catch{fallback()}
   }
   mode.onchange=range.onchange=only.onchange=calculate
-  cancel.onclick=()=>closeDialog(dialog)
-  const abort=()=>closeDialog(dialog)
+  cancel.onclick=()=>{stop();closeDialog(dialog)}
+  const abort=()=>{stop();closeDialog(dialog)}
   signal.addEventListener('abort',abort,{once:true})
   dialog.onclose=()=>{stop();signal.removeEventListener('abort',abort);dialog.remove()}
   ok.onclick=()=>{
@@ -185,8 +216,12 @@ export function preview(model:Model,current:()=>Model,geo:Geometry,selected:stri
       ok.disabled=true;summary.textContent=t('Model changed. Reopen the preview.','Modello modificato. Riapri l’anteprima.','模型已更改，请重新预览。')
       return
     }
-    const nodes=new Map([...model.entities,...model.relationships].map(n=>[n.id,n]))
-    for(const p of proposal){const n=nodes.get(p.id)!;n.x=p.x;n.y=p.y}
+    try{moveBatch([...model.entities,...model.relationships],proposal)}
+    catch{
+      ok.disabled=true
+      summary.textContent=t('Invalid layout. Model unchanged.','Layout non valido. Modello invariato.','布局无效，模型未改动。')
+      return
+    }
     closeDialog(dialog);apply()
   }
   showDialog(dialog);calculate()

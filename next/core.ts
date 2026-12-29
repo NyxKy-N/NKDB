@@ -7,7 +7,7 @@ import {store,draft} from './model-store'
 declare const __EXAM__:boolean
 type Animated=HTMLElement&{_switchAnim?:Animation|null,_popAnim?:Animation|null}
 type Motion={open?:number,close?:number,shift?:number,scale?:number}
-type Dialog={
+type Dialog={content?:import('react').ReactNode,
   origin?:Element|null,title?:string,body?:string,wide?:boolean,label?:string,message?:string,placeholder?:string,value?:string,
   okLabel?:string,cancelLabel?:string,danger?:boolean,hint?:string,onDismiss?:()=>void,onMount?:(el:HTMLElement,close:()=>void)=>void,
   actions?:{label:string,danger?:boolean,primary?:boolean,onClick:(close:()=>void,back:HTMLElement)=>void}[]
@@ -200,10 +200,10 @@ const ui = {
       host.style.display='contents'
       root.append(host)
     }
-    const vue=window.nkWorkspace;
-    if(!vue)host.replaceChildren();
+    const workspaceUI=window.nkWorkspace;
+    if(!workspaceUI)host.replaceChildren();
     let back:HTMLElement;
-    if(vue)back=vue.dialog(host,o);
+    if(workspaceUI)back=workspaceUI.dialog(host,o);
     else {
     back = document.createElement('div');
     back.className = 'modal-backdrop';
@@ -254,7 +254,7 @@ const ui = {
       const cleanup=()=>{
         exiting.delete(cleanup)
         if(back.parentNode===host){
-          if(vue)vue.dismiss(host)
+          if(workspaceUI)workspaceUI.dismiss(host)
           else back.remove()
         }
         if(parent)host.remove()
@@ -323,7 +323,7 @@ const ui = {
       life.signal.addEventListener('abort',()=>cancelAnimationFrame(firstFrame),{once:true})
       const stop=(event:Event)=>{
         if((event as KeyboardEvent).key==='Escape'||event.target instanceof Element&&event.target.closest('[data-close],.modal-foot'))return
-        if(opening?.playState==='running')opening.cancel()
+        if(opening?.playState==='running'||opening?.playState==='paused')opening.cancel()
       }
       for(const name of ['pointerdown','keydown','wheel','resize','orientationchange'])
         window.addEventListener(name,stop,{signal:life.signal,capture:true})
@@ -341,6 +341,8 @@ const POP_CLOSE_EASE = 'cubic-bezier(.4,0,1,1)';
 function popFrom(el:Animated, anchor:Element|{x:number,y:number}|null, mode:string, done?:()=>void, opts?:Motion) {
   if (!el) { if (done) done(); return; }
   var o = opts || {};
+  const current=el._popAnim&&getComputedStyle(el)
+  const interrupted=current?{opacity:current.opacity,transform:current.transform,origin:current.transformOrigin}:null
   if (el._popAnim) { try { el._popAnim.cancel(); } catch (e) {} el._popAnim = null; }
   if (document.documentElement.getAttribute('data-motion') === 'off' || !el.animate || (window.nkMotion&&!window.nkMotion.enabled('dialog'))) {
     el.style.transformOrigin = ''; el.style.transform = ''; el.style.opacity = '';
@@ -373,16 +375,22 @@ function popFrom(el:Animated, anchor:Element|{x:number,y:number}|null, mode:stri
   var frames = mode === 'open'
     ? [{ opacity: 0, transform: start }, { opacity: 1, transform: 'translate(0,0) scale(1)' }]
     : [{ opacity: 1, transform: 'translate(0,0) scale(1)' }, { opacity: 0, transform: start }];
+  if(interrupted){
+    el.style.transformOrigin=interrupted.origin
+    Object.assign(frames[0],{opacity:interrupted.opacity,transform:interrupted.transform})
+  }
   let anim:Animation;
   try { anim = el.animate(frames, { duration: dur, easing: easing, fill: 'both' }); }
   catch (err) { if (done) done(); return; }
+  window.nkMotion?.track(anim)
   el._popAnim = anim;
   var settled = false;
   var finish = function () {
     if (settled) return;
     settled = true;
     try { anim.cancel(); } catch (e) {}
-    if (el._popAnim === anim) el._popAnim = null;
+    if (el._popAnim !== anim) return;
+    el._popAnim = null;
     el.style.transformOrigin = ''; el.style.transform = ''; el.style.opacity = '';
     if (done) done();
   };
@@ -458,7 +466,7 @@ const io = {
     }
     return true
   },
-  pickFile(accept?:string) {
+  pickFile(accept?:string,maxBytes=64*1024*1024) {
     return new Promise<{name:string,text:string}|null>(function (resolve) {
       const input = document.createElement('input');
       input.type = 'file';
@@ -468,9 +476,17 @@ const io = {
       input.addEventListener('change', function () {
         const f = input.files && input.files[0];
         if (!f) { input.remove(); resolve(null); return; }
+        if(f.size>maxBytes){
+          input.remove()
+          const lang=document.documentElement.lang.split('-')[0]
+          const limit=maxBytes===1_000_000?'1 MB':'64 MiB'
+          ui.toast((lang==='zh'?'文件过大，上限为 ':lang==='it'?'File troppo grande. Limite ':'File too large. Limit ')+limit,'err')
+          resolve(null)
+          return
+        }
         const reader = new FileReader();
         reader.onload = function () { input.remove(); resolve({ name: f.name, text: String(reader.result || '') }); };
-        reader.onerror = function () { input.remove(); resolve(null); };
+        reader.onerror = reader.onabort = function () { input.remove(); resolve(null); };
         reader.readAsText(f, 'utf-8');
       });
       input.addEventListener('cancel',()=>{input.remove();resolve(null)},{once:true});

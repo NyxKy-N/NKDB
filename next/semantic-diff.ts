@@ -1,4 +1,4 @@
-import {primaryFields} from './tr-reference'
+import {primaryFields} from './reference-model'
 import type {Translate} from './projects'
 
 export type DiffTool = 'er' | 'translater' | 'noer' | 'ra'

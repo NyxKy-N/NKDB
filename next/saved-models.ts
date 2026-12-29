@@ -1,10 +1,10 @@
 import {confirmRemoval} from './removal'
-import {h,render} from 'vue'
+import {reactElement,classNames,createPanelStore} from './react-ui'
 
 declare const WS:{t:import('./projects').Translate}
 type Options={
   open:(name:string,close:()=>void)=>void
-  remove?:(name:string,close:()=>void)=>void|Promise<boolean>
+  remove?:(name:string,close:()=>void,savedAt:number)=>boolean|Promise<boolean>
   empty?:string
   document?:boolean
   primary?:boolean
@@ -13,37 +13,36 @@ type Options={
 
 // Keep project names as text nodes and keys, never as selector or HTML input.
 export function savedModels(records:ReadonlyArray<{name:string,savedAt:number}>,format:(at:number)=>string,options:Options){
-  let host:HTMLElement|null=null
+  const store=createPanelStore()
+  const rows=store.field(records.slice())
+  const busy=store.field(false)
+  let host:HTMLElement|undefined,close:()=>void
+  const attached=()=>!!host?.isConnected
+  async function remove(name:string,savedAt:number){
+    if(!options.remove||!attached()||busy.value)return
+    busy.value=true
+    try{
+      const message=WS.t('Delete saved model','Eliminare il modello','删除存档')+' “'+name+'”?'
+      if(!await confirmRemoval(WS.t,message)||!attached())return
+      if(await options.remove(name,close,savedAt)===false||!attached())return
+      rows.value=rows.value.filter(row=>row.name!==name)
+    }finally{busy.value=false}
+  }
+  const List=store.view(()=>rows.value.length?
+    reactElement('div',{className:'store-list'},rows.value.map(({name,savedAt})=>
+      reactElement('div',{className:'store-item',key:name},
+        reactElement('div',null,reactElement('div',{className:'si-name'},name),reactElement('div',{className:'si-meta'},format(savedAt))),
+        reactElement('div',{className:'si-actions'},
+          reactElement('button',{className:classNames(['btn btn--sm',{'btn--primary':options.primary}]),
+            [options.document?'data-load':'data-open']:name,disabled:busy.value,
+            onClick:()=>{if(attached()&&!busy.value)options.open(name,close)}},options.label||WS.t('Open','Apri','打开')),
+          options.remove?reactElement('button',{className:'btn btn--sm btn--danger',
+            [options.document?'data-rm':'data-del']:name,disabled:busy.value,
+            onClick:()=>void remove(name,savedAt)},WS.t('Delete','Elimina','删除')):null)))) :
+    reactElement('div',{className:'store-empty'},options.empty))
   return {
-    body:'<div data-saved-models></div>',
-    onMount(panel:HTMLElement,close:()=>void){
-      host=panel.querySelector<HTMLElement>('[data-saved-models]')!
-      let rows=records.slice()
-      function draw(){
-        if(!host)return
-        render(rows.length?h('div',{class:'store-list'},rows.map(({name,savedAt})=>
-          h('div',{class:'store-item',key:name},[
-            h('div',[h('div',{class:'si-name'},name),h('div',{class:'si-meta'},format(savedAt))]),
-            h('div',{class:'si-actions'},[
-              h('button',{class:['btn btn--sm',{'btn--primary':options.primary}],
-                [options.document?'data-load':'data-open']:name,onClick:()=>options.open(name,close)},options.label||'打开'),
-              options.remove?h('button',{class:'btn btn--sm btn--danger',
-                [options.document?'data-rm':'data-del']:name,onClick:async()=>{
-                  if(!await confirmRemoval(WS.t,WS.t('Delete saved model','Eliminare il modello','删除存档')+' “'+name+'”?')||!host)return
-                  const removed=await options.remove?.(name,close)
-                  if(removed===false||!host)return
-                  rows=rows.filter(row=>row.name!==name)
-                  draw()
-                }},'删除'):null
-            ])
-          ])
-        )):h('div',{class:'store-empty'},options.empty),host)
-      }
-      draw()
-    },
-    onDismiss(){
-      if(host)render(null,host)
-      host=null
-    }
+    content:reactElement('div',{'data-saved-models':''},reactElement(List,null)),
+    onMount(panel:HTMLElement,dismiss:()=>void){host=panel;close=dismiss},
+    onDismiss(){host=undefined}
   }
 }

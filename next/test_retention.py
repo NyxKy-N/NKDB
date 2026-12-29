@@ -53,7 +53,7 @@ with sync_playwright() as pw:
     page.on('pageerror',lambda e: errors.append(str(e)))
     page.add_init_script('('+probe+')()')
     page.goto(os.environ['TEST_URL']+'#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-page')
     page.evaluate("""()=>{
       const entities=Array.from({length:450},(_,i)=>({id:'e'+i,name:'E'+i,x:180*(i%20),y:145*Math.floor(i/20),
         attributes:[{id:'a'+i,name:'value'}],fks:[]}))

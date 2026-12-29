@@ -79,7 +79,11 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
   }
   let canvas=newLayer()
   let presenter:ImageBitmapRenderingContext|null=null
-  if(window.Worker&&window.OffscreenCanvas){
+  // Gecko can destroy an imported PTexture while the old editor is being
+  // detached after resize (OpRemoveTexture). Copy the same worker bitmap at
+  // native resolution into a canvas-owned backing store on that compositor.
+  const gecko=CSS.supports('-moz-appearance','none')
+  if(window.Worker&&window.OffscreenCanvas&&!gecko){
     try{presenter=canvas.getContext('bitmaprenderer')}catch{}
   }
   let ctx=presenter?null:canvas.getContext('2d')
@@ -169,9 +173,13 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
     edges.removeAttribute('data-raster')
   }
   let recover:(()=>void)|undefined
+  function decodeFailed(event:Event){
+    if(event.currentTarget===worker)failWorker()
+  }
   function releaseWorker(){
     clearTimeout(timeout)
     moving=null
+    worker?.removeEventListener('messageerror',decodeFailed)
     worker?.terminate()
     worker=undefined
     requested=undefined
@@ -291,7 +299,7 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
         worker=new Worker(new URL('assets/js/edge-worker.js',document.baseURI))
         const source=worker
         worker.onerror=e=>{e.preventDefault();if(worker===source)failWorker()}
-        worker.onmessageerror=()=>{if(worker===source)failWorker()}
+        worker.addEventListener('messageerror',decodeFailed)
         worker.onmessage=({data:{seq:id,revision:version,batched,bitmap}})=>{
           // Only the outstanding job may release the in-flight slot. A
           // duplicate late reply must not cancel a newer request's watchdog.
@@ -413,8 +421,10 @@ export function mountEdges(host:HTMLElement,edges:SVGElement,getView:()=>View,ge
       worker!.postMessage(job,transfer?[transfer.buffer]:[])
     }catch{failWorker()}
   }
-  const resize=new ResizeObserver(()=>{
-    const w=host.clientWidth,h=host.clientHeight
+  const resize=new ResizeObserver(([{contentRect}])=>{
+    // The drawing surface has no padding. Read the observed size without
+    // forcing layout after another observer has changed the projection.
+    const w=Math.round(contentRect.width),h=Math.round(contentRect.height)
     if(width===w&&height===h)return
     width=w;height=h
     // A splitter changes the clipping rectangle, not the world coordinates.

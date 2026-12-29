@@ -1,4 +1,6 @@
+import {decodeHistory} from './history-decode'
 import {draftPort} from './draft-port'
+import {decodeBase64,encodeBase64} from './backup-file'
 import {protectDesktopClose} from './desktop-close'
 import {imported,mergeWorkspaces} from './import-workspaces'
 import {nativeStorage,type Entry} from './platform-storage'
@@ -51,24 +53,11 @@ function encode(k:string,v:unknown){
     return JSON.stringify({pool,rows})
   }
   if(!(v instanceof Uint8Array||v instanceof ArrayBuffer))throw Error('Unsupported project database')
-  const bytes=new Uint8Array(v)
-  const chunks=[]
-  for(let i=0;i<bytes.length;i+=16000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+16000)))
-  return btoa(chunks.join(''))
+  return encodeBase64(v instanceof Uint8Array?v:new Uint8Array(v))
 }
 function decode(key:string,value:string){
-  if(key.endsWith('/db'))return Uint8Array.from(atob(value),c=>c.charCodeAt(0))
-  const {pool,rows}=JSON.parse(value)
-  if(!Array.isArray(pool)||!Array.isArray(rows))throw Error('Invalid project history')
-  for(const row of rows){
-    const i=row.obj?.database?.pool
-    if(i!==undefined){
-      if(!Number.isInteger(i)||typeof pool[i]!=='string')throw Error('Invalid history reference')
-      const {pool:reference,...metadata}=row.obj.database
-      row.obj.database={...metadata,value:pool[reference]}
-    }
-  }
-  return rows
+  if(key.endsWith('/db'))return decodeBase64(value)
+  return decodeHistory(value)
 }
 async function hydrate(db:IDBDatabase,rows:Entry[]){
   const values=rows.filter(r=>r.key.startsWith('file:')&&r.value!==null)

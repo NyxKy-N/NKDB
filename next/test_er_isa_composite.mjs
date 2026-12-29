@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import {build} from 'esbuild'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -63,7 +64,8 @@ const derivJs = stripImports(transpile('er-derivation'))
 const schemaJs = transpile('field-type').replace(/export\s+/g,'') + stripImports(transpile('er-isa-analysis')).replace(/export\s+/g,'') + stripImports(transpile('er-schema'))
 const extractJs = stripImports(transpile('er-extraction'))
 const modelsJs = stripImports(transpile('models'))
-const historyJs = transpile('editor-history')
+const historyJs = (await build({entryPoints:[resolve(here, 'editor-history.ts')],
+  write:false,bundle:true,platform:'node',format:'esm',target:'es2022'})).outputFiles[0].text
 
 const erSchema = await loadModule([
   fieldTreeJs.replace(/export\s+/g, ''),
@@ -102,26 +104,19 @@ const uniqueName = (base, taken) => {
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. Runtime VNode tests for Bug 1, Bug 2, Bug 3A, Bug 3C, Tasks 4-5 */
+/* 2. Runtime React element tests for Bug 1, Bug 2, Bug 3A, Bug 3C, Tasks 4-5 */
 /* ------------------------------------------------------------------ */
 {
-  // Build a lightweight VNode harness to execute rangeEditor and inspectER directly!
+  // Use the real React element factory to execute rangeEditor and inspectER directly!
   let renderedTree = null
   let rearrangeCalls = 0
   let sharedEffects = 0
-  const vnodeHelper = `
-    function h(type, propsOrChildren, maybeChildren) {
-      let props = {}, children = []
-      if (propsOrChildren && typeof propsOrChildren === 'object' && !Array.isArray(propsOrChildren) && !propsOrChildren.__vnode) {
-        props = propsOrChildren
-        children = maybeChildren === undefined ? [] : (Array.isArray(maybeChildren) ? maybeChildren : [maybeChildren])
-      } else if (propsOrChildren !== undefined) {
-        children = Array.isArray(propsOrChildren) ? propsOrChildren : [propsOrChildren]
-      }
-      return { __vnode: true, type, props, children: children.flat(Infinity).filter(x => x !== null && x !== undefined && x !== false) }
-    }
-    const isVNode = v => !!(v && v.__vnode)
-    const render = (vnode) => { globalThis.__LAST_VNODE__ = vnode }
+  const reactBundle = await build({entryPoints:[resolve(here, 'react-ui.ts')],
+    bundle:true,write:false,platform:'browser',format:'iife',globalName:'testUI',
+    define:{'process.env.NODE_ENV':'"production"'}})
+  const vnodeHelper = reactBundle.outputFiles[0].text + `
+    const {reactElement,nativeRef,hostFor,isUIElement,classNames,Fragment,ActionButton,ProjectLight}=testUI
+    const mountRoot = tree => { globalThis.__LAST_VNODE__ = tree }
     const __EXAM__ = false
     const WS = { t: (en) => en }
     const springOpen = 'ease'
@@ -129,8 +124,8 @@ const uniqueName = (base, taken) => {
     const rearrange = () => { globalThis.__REARRANGE_CALLS__++; return () => {} }
     const HTMLInputElement = class {}
     const CSS = { escape: (s) => String(s) }
-    const advice = (text) => h('span', { class: 'nk-advice' }, text)
-    const section = (title, body, badge) => h('div', { class: 'insp-section' }, [h('div', { class: 'insp-title' }, [title, badge]), ...body])
+    const advice = (text) => reactElement('span', { className: 'nk-advice' }, text)
+    const section = (title, body, badge) => reactElement('div', { className: 'insp-section' }, [reactElement('div', { className: 'insp-title' }, [title, badge]), ...body])
   `
   const controlsJs = stripImports(transpile('controls')).replace(/export\s+/g, '').replace(/\bconst section\b/, 'const _ctrlSection')
   const rangeJs = stripImports(transpile('er-range')).replace(/export\s+/g, '')
@@ -150,7 +145,7 @@ const uniqueName = (base, taken) => {
     if (!node || typeof node !== 'object') return
     if (Array.isArray(node)) { node.forEach(n => walkVNodes(n, visit)); return }
     visit(node)
-    if (Array.isArray(node.children)) node.children.forEach(c => walkVNodes(c, visit))
+    walkVNodes(node.props?.children, visit)
   }
   function findAll(root, pred) {
     const out = []
@@ -158,7 +153,7 @@ const uniqueName = (base, taken) => {
     return out
   }
   function hasClass(n, cls) {
-    const c = n?.props?.class
+    const c = n?.props?.className
     if (typeof c === 'string') return c.split(/\s+/).includes(cls)
     if (Array.isArray(c)) return c.some(x => typeof x === 'string' && x.split(/\s+/).includes(cls))
     return false

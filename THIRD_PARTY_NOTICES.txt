@@ -7,6 +7,17 @@ and the accompanying vendor files when redistributing relevant components.
 
 Web and desktop
 ---------------
+Animate UI 2.5.2 (Button), adapted from @animate-ui/react for NKDB.
+https://animate-ui.com/docs/primitives/animate-ui/button
+React Bits SpotlightCard, application adaptation from DavidHDev/react-bits
+7b3b7c299dcb84a213443be19245cbdf9df617a4.
+https://github.com/DavidHDev/react-bits
+These component adaptations are part of NKDB. Their MIT + Commons Clause
+conditions prohibit standalone component redistribution. See next/notices/
+and the distributed assets/js/animate-ui.LEGAL.txt and react-bits.LEGAL.txt.
+Anime.js 4.5.0 and Three.js 0.188.0 are used under MIT. See the accompanying
+assets/js/animejs.LEGAL.txt and three.LEGAL.txt in the packaged application.
+
 GSAP and ScrollTrigger 3.15.1: Copyright 2026, GreenSock. All rights reserved.
 https://gsap.com/standard-license/
 NKDB uses GSAP for interface animation. Its standard license restricts use

@@ -15,12 +15,17 @@ with sync_playwright() as pw:
         d=p.locator('#nk-welcome')
         d.wait_for()
         assert d.get_attribute('lang')==lang,d.inner_text()[:100]
-        assert d.locator('details').count()==13 and d.locator('li').count()==37
+        version=p.evaluate('DEEPDB_VERSION')
+        assert version in d.locator('article > small').inner_text() and '3.x →' not in d.inner_text()
+        assert d.locator('#nk-heading').inner_text()=={'zh':'欢迎使用 NKDB','en':'Welcome to NKDB','it':'Benvenuto in NKDB'}[lang]
+        assert d.locator('details').count()==4 and d.locator('li').count()==4
+        assert d.locator('details[open]').count()==1
         assert d.evaluate('d=>d.scrollWidth<=d.clientWidth+1 && d.getBoundingClientRect().bottom<=innerHeight')
         d.locator('footer button').first.click()
-        assert d.locator('details[open]').count()==13
+        assert d.locator('details[open]').count()==4
         d.locator('select').select_option('zh')
-        assert '迁移' in d.inner_text()
+        assert all(text in d.inner_text() for text in ['迁移','导出备份','当前设备','检查','报告'])
+        assert d.locator('details[open]').count()==4
         assert d.locator('article').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         if lang=='en':
             p.keyboard.press('Escape')
