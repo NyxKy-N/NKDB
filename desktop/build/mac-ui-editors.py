@@ -70,6 +70,23 @@ def navigate(ui,route):
     return texts(ui,route+'-screen')
 
 
+def projects(ui):
+    # The landing page is a separate document. Focusing it intercepts the
+    # application command palette, so use its actual navigation link.
+    initial=texts(ui,'landing')
+    for row in initial:
+        if row['text'].lower()=='decline':
+            ui.click(row['x'],row['y'])
+            time.sleep(.5)
+            break
+    if any('my workspace' in row['text'].lower() for row in initial):
+        return
+    ui.click(802,41+TITLE)
+    time.sleep(1.3)
+    shot(ui,'projects-initial')
+    texts(ui,'projects-initial')
+
+
 def record(key,pid='local'):
     records=snapshot(DB)
     path='designerdb:v1:draft:'+key+('' if pid=='local' else ':'+pid)
@@ -204,6 +221,7 @@ def run(archive):
                             assert record(tool)==row and record(tool,copy)==row
                         print('PASS committed native documents intact after restart',flush=True)
                         break
+                    projects(ui)
                     for tool in tools:
                         try:
                             rows[tool]=edit(ui,tool)
