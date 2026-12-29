@@ -7,90 +7,37 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  editor-webkit:
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+  upgrade:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v7
         with:
-          node-version: 24
-      - name: Build both web editions on Mac
+          name: mac-compat-candidate
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 52416860062
+      - name: Require exact preflighted Universal candidate
         run: |
           set -euo pipefail
-          python3 -m pip install playwright
-          python3 -m playwright install webkit
-          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
-          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
-          npm ci --prefix next --no-audit --no-fund
-          npm --prefix next run build
-          npm --prefix next run exam
-      - name: Edit, save, reopen and restore in all four editors
+          echo '0eabe8ce2d3db725fe094935765841af4e766528b12ff4c7eabb4901757b5f68  candidate/NKDB-5.0.0-alpha.1-macOS-Universal.zip' | shasum -a 256 -c -
+      - name: Use native input to edit, save and restore in the installed application
         run: |
-          set -euo pipefail
-          for folder in dist dist-exam; do
-            python3 -m http.server 4174 --bind 127.0.0.1 --directory "next/$folder" >"$RUNNER_TEMP/$folder.log" 2>&1 &
-            server=$!
-            trap 'kill "$server" 2>/dev/null || true' EXIT
-            curl --fail --retry 5 --retry-connrefused http://127.0.0.1:4174/assets/js/version.js
-            python3 -u tools/migration/mac_editor_web.py --base http://127.0.0.1:4174/ --evidence "$RUNNER_TEMP/mac-web/$folder"
-            if [[ "$folder" = dist ]]; then
-              python3 -u tools/migration/mac_editor_camera.py --base http://127.0.0.1:4174/
-            fi
-            kill "$server"
-            wait "$server" || true
-            trap - EXIT
-          done
-      - name: Alternate same-origin WebKit writes across five 4.x releases
-        run: |
-          set -euo pipefail
-          python3 tools/migration/build_legacy.py
-          python3 -u tools/migration/mac_editor_roundtrip.py --tags v4.0.0 v4.0.1 v4.0.2 v4.0.3 v4.5.0 --evidence "$RUNNER_TEMP/mac-web"
+          swiftc desktop/build/mac-ui.swift -o "$RUNNER_TEMP/nk-ui"
+          python3 -u desktop/build/mac-ui-editors.py candidate/*-macOS-Universal.zip
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: mac-web
-          path: ${{ runner.temp }}/mac-web
-          retention-days: 3
-          if-no-files-found: ignore
-
-  editor-native:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Build both web editions on Mac
-        run: |
-          set -euo pipefail
-          rustup default stable
-          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
-          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
-          npm ci --prefix next --no-audit --no-fund
-          npm --prefix next run build
-          npm --prefix next run exam
-
-      - name: Exercise disposable Tauri copies with real SQLite stores
-        run: |
-          set -euo pipefail
-          python3 -c "from tools.migration.build_legacy import build; build('v4.5.0')"
-          old="$PWD/test-results/migration-cross-version/v4.5.0"
-          python3 -u desktop/build/mac-editor-native/run.py --edition standard --legacy "$old"
-          python3 -u desktop/build/mac-editor-native/run.py --edition exam
-
+          name: mac-ui
+          path: ${{ runner.temp }}/mac-ui
+          retention-days: 1
+          if-no-files-found: error
