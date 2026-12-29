@@ -1,4 +1,4 @@
-"""Cross-editor Vue fields, retained models, rasterized cards and recovery from selection."""
+"""Cross-editor React fields, retained models, rasterized cards and recovery from selection."""
 from playwright.sync_api import sync_playwright
 import os
 
@@ -36,7 +36,7 @@ with sync_playwright() as pw:
     page.wait_for_selector('[data-owner-kind=attr] [contenteditable=true]')
     page.keyboard.type('Street')
     page.locator('#erCanvas').click(position={'x':36,'y':50})
-    assert page.locator('[data-owner-kind=attr] .er-attr-name').text_content()=='Street'
+    assert page.locator('[data-owner-kind=attr] .er-attr-name').evaluate("el=>el.firstChild.textContent")=='Street'
     page.wait_for_selector('#erAttrNodes .is-composite[data-raster]',state='attached')
     go('noer')
     page.locator('[data-act=add-col]').first.click()
@@ -76,7 +76,7 @@ with sync_playwright() as pw:
     page.locator('.tr-table-name').first.fill('Customer')
     go('er')
     assert page.locator('#erNodes [data-node]').count()==1
-    assert page.locator('[data-owner-kind=attr] .er-attr-name').text_content()=='Street'
+    assert page.locator('[data-owner-kind=attr] .er-attr-name').evaluate("el=>el.firstChild.textContent")=='Street'
     go('translater')
     assert page.locator('.tr-table-name').first.input_value()=='CUSTOMER'
     assert page.evaluate("WS.get('translater')?.tables?.[0]?.name==='CUSTOMER'")

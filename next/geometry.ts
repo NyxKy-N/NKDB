@@ -89,5 +89,5 @@ function angles(n:number,blocked:number[]){
   return free
 }
 const nkGeometry={angles,edgePoint}
-export type { nkGeometry }
+export { nkGeometry }
 Object.assign(window,{nkGeometry})

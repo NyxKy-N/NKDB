@@ -1,12 +1,32 @@
 html body :is(#erEdgeMenu,#erMenu,#cpkPop,.tr-chip-menu,.chip-menu,.node-menu)[data-nk-origin]{overflow:visible!important;background:transparent!important;box-shadow:none!important;border-color:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;isolation:isolate}
-.nk-menu-body{position:absolute;inset:-1px;transform-origin:0 0;border-radius:16px;pointer-events:none;z-index:-1;background:var(--glass-menu);-webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);box-sizing:border-box}
+/* An opacity animation (even will-change alone) makes the parent a
+   backdrop root. The moving surface must sample the actual diagram. */
+html body:not([data-route=home]) :is(#erEdgeMenu,#erMenu,#cpkPop,.tr-chip-menu,.chip-menu,.node-menu){
+  will-change:auto
+}
+html body:not([data-route=home]) :is(#erEdgeMenu,#erMenu,.node-menu){
+  /* The original menuPop now runs on the travelling surface. */
+  animation-name:none
+}
+html[data-theme] body:not([data-route=home]) :is(#erEdgeMenu,#erMenu,#cpkPop,.tr-chip-menu,.chip-menu,.node-menu):not([data-nk-origin]),
+.nk-menu-body{
+  background:var(--pane,var(--glass-menu))!important;
+  -webkit-backdrop-filter:var(--frost,var(--glass-soft))!important;
+  backdrop-filter:var(--frost,var(--glass-soft))!important;
+  border-color:var(--glass-edge)!important;
+  box-shadow:var(--glass-line),var(--lift,var(--glass-shadow))!important
+}
+.nk-menu-body{
+  position:absolute;inset:-1px;transform-origin:0 0;border-radius:inherit;corner-shape:inherit;
+  pointer-events:none;z-index:-1;border:1px solid var(--glass-edge);box-sizing:border-box
+}
 .edge-menu-head b span{display:inline-block;font-variant-numeric:tabular-nums}
 html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on{position:relative;isolation:isolate}
 html[data-nk-hover] #erEdgeMenu .edge-menu-opt.on:before{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;background:var(--accent);border-radius:inherit;animation:nk-bound var(--nk-normal) var(--nk-ease)}
 @keyframes nk-bound{from{transform:translateX(var(--from,0));opacity:.3}to{opacity:0}}
 @media(min-width:701px) and (min-height:541px){
-  .tool-canvas{--nk-zoom-inset:24px;--nk-qt-inset:12px}
-  @media(max-width:1024px){.tool-canvas{--nk-zoom-inset:78px;--nk-qt-inset:78px}}
+  .tool-canvas :is(.canvas-tools,.canvas-legend){--nk-zoom-inset:24px;--nk-qt-inset:12px}
+  @media(max-width:1024px){.tool-canvas :is(.canvas-tools,.canvas-legend){--nk-zoom-inset:78px;--nk-qt-inset:78px}}
   /* The canvas border sits 12px inside the positioning container. */
   html body .tool-canvas .canvas-tools:has(.zoom-chip){bottom:var(--nk-zoom-inset)!important;left:24px!important}
   /* In designQT the controls and long operator legend live inside the canvas. */
@@ -48,7 +68,13 @@ html[data-nk-hover] .side-toggle:hover .side-glyph:before{translate:1px 0}
     display:block;position:absolute;right:12px;bottom:76px;z-index:8;
   }
   .qt-key>summary {display:grid;place-items:center;cursor:pointer;width:44px;height:44px;
-    background:var(--glass-chip);border:1px solid var(--glass-edge);border-radius:50%}
+    border:1px solid var(--glass-edge);border-radius:50%}
+  @media (forced-colors:none){
+    html[data-theme] body[data-route=ra] #view .tool-canvas .qt-key>summary{
+      background:var(--glass-chip)!important;
+      -webkit-backdrop-filter:var(--glass-soft);backdrop-filter:var(--glass-soft)
+    }
+  }
   html body[data-route=ra] .tool-canvas .qt-key[open] .canvas-legend {
     display:block!important;position:absolute!important;bottom:52px!important;right:0!important;
     width:min(340px,78vw);max-width:none!important;max-height:30vh;overflow:auto;pointer-events:auto;
@@ -78,3 +104,101 @@ html[data-nk-motion]:not([data-room-static]) #erWorld .nk-muted-node{transition:
 #erWorld[data-density=hidden] #erAttrNodes:not(:focus-within){visibility:hidden}
 #erWorld[data-density=overview] [data-attr-node]:not(:is(:focus-within,:hover,.selected)),
 #erWorld[data-density=keys] [data-attr-node]:not(:is(:focus-within,:hover,.selected,.is-key,.is-key-white,.is-ak)){opacity:.12}
+
+/* Compact cardinality editor. Both columns may shrink below the native
+   input's default character width, including with a scrollbar present. */
+html body #erEdgeMenu[data-kind=card]{width:min(272px,calc(100% - 16px))!important;scroll-padding:8px}
+#erEdgeMenu [data-bounds]{margin:4px 0 0;padding:0;border:0;min-width:0}
+#erEdgeMenu [data-bounds]>summary{
+ list-style:none;display:flex;align-items:center;justify-content:space-between;
+ padding:8px;min-height:36px;border-radius:10px;font:600 13px/1.4 var(--sans);color:var(--ink);cursor:pointer
+}
+#erEdgeMenu [data-bounds]>summary::-webkit-details-marker{display:none}
+#erEdgeMenu [data-bounds]>summary::after{
+ content:'';width:8px;height:8px;border:solid currentColor;border-width:0 1.6px 1.6px 0;
+ transform:rotate(45deg);margin:0 4px 3px 8px;flex-shrink:0
+}
+html[data-nk-fold] #erEdgeMenu [data-bounds]>summary::after{transition:transform calc(200ms * var(--nk-rate)) var(--nk-ease)}
+#erEdgeMenu [data-bounds][open]>summary::after{transform:rotate(225deg)}
+#erEdgeMenu [data-bounds]>summary:hover,#erEdgeMenu .edge-menu-opt:not(.on):hover{
+ background:var(--accent-soft)!important;color:var(--ink)!important
+}
+html body #erEdgeMenu [data-bounds] .participant-card{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+ margin:0;padding:4px 2px;border:0;background:none
+}
+html body #erEdgeMenu [data-bounds] .participant-card label{
+ display:grid;gap:4px;min-width:0;font:550 12px/1.4 var(--sans);color:var(--ink-2)
+}
+html body #erEdgeMenu [data-bounds] .participant-card input{
+ box-sizing:border-box;min-width:0!important;width:100%!important;max-width:100%;
+ height:36px;padding:0 10px;border:1px solid var(--border-strong,var(--border));border-radius:12px;
+ background:var(--panel);color:var(--ink);font:500 14px/1 var(--mono)
+}
+html body #erEdgeMenu .nk-range-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 2px 4px}
+html body #erEdgeMenu .nk-range-actions button{width:100%;margin:0;padding:6px;min-width:0;min-height:36px}
+html body #erEdgeMenu[data-kind=card] .edge-menu-foot{border-top:1px solid var(--border);margin-top:8px;padding-top:8px}
+html body #erEdgeMenu .edge-menu-foot button.danger{
+ display:flex;justify-content:center;align-items:center;width:100%;min-height:36px;
+ background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);border-radius:12px
+}
+@media(pointer:coarse){
+ html body #erEdgeMenu :is(button,input,summary){min-height:44px!important}
+}
+
+/* An auto-sized absolute box shrinks to the space after its old left inset.
+   Keep the preferred width independent of placement, including during drags. */
+html body .tool-canvas .nk-map:not(.nk-map-ball){
+  width:calc(var(--map-width) + 2px);box-sizing:border-box;opacity:1;border-radius:var(--nk-menu)
+}
+/* Opacity on the whole minimap mixes the unfiltered scene back into the
+   blurred result. Only vary the tint. The glyphs and diagram stay crisp. */
+@supports (background:color-mix(in srgb,white,transparent)) and ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  @media screen and (forced-colors:none) and (not (prefers-reduced-transparency:reduce)){
+    html:not(.ws-contrast,[data-nk-economy],[data-nk-motion=reduced]) body .tool-canvas .nk-map:not(.nk-map-ball){
+      --map-tint:color-mix(in srgb,var(--glass-float) calc(var(--map-opacity,1) * 100%),transparent);
+      --glass-chip:var(--map-tint)
+    }
+    html:not(.ws-contrast,[data-nk-economy],[data-nk-motion=reduced]) body .tool-canvas .nk-map:not(.nk-map-ball):is(:hover,:focus-within){
+      --glass-chip:color-mix(in srgb,var(--map-tint) 65%,var(--glass-base))
+    }
+  }
+}
+/* The workspace already establishes an inline-size container. Decide the
+   legend mode in CSS, before layout observers measure any hit targets. */
+html body .tool-canvas .nk-legend-toggle{
+  display:none;place-items:center;position:absolute;right:24px;bottom:78px;
+  z-index:8;width:44px;height:44px;border-radius:50%;border:1px solid var(--border-strong);
+  color:var(--ink);background:var(--panel);cursor:pointer;font:600 16px var(--sans)
+}
+html body .tool .tool-canvas.nk-show-key:has(.nk-legend-toggle)>.canvas-legend{
+  gap:8px;flex-wrap:wrap;max-width:min(320px,74%);max-height:30vh;overflow:auto;
+  padding:12px;border-radius:14px;pointer-events:auto;background:var(--panel);z-index:8
+}
+@container(max-width:780px){
+  html body .tool-canvas .nk-legend-toggle{display:grid}
+  html body .tool .tool-canvas.nk-show-key>.canvas-legend{
+    display:flex!important;position:absolute;bottom:130px!important;right:24px!important
+  }
+  html body[data-route=ra] .tool-canvas .qt-key{
+    display:block;position:absolute;right:12px;bottom:76px;z-index:8
+  }
+  .tool-canvas .qt-key>summary{
+    display:grid;place-items:center;cursor:pointer;width:44px;height:44px;border-radius:50%;
+    background:var(--panel);color:var(--ink);border:1px solid var(--border-strong)
+  }
+  html body[data-route=ra] .tool-canvas .qt-key[open] .canvas-legend{
+    display:block!important;position:absolute;right:0!important;bottom:52px!important;white-space:normal;
+    overflow:auto;max-height:30vh;pointer-events:auto;background:var(--panel);
+    width:min(320px,64cqw);max-width:none!important
+  }
+}
+@media(max-width:700px),(max-height:540px){
+  html body .tool-canvas .nk-legend-toggle{display:grid}
+  html body .tool .tool-canvas:not(.nk-show-key)>.canvas-legend{display:none!important}
+  html body .tool .tool-canvas.nk-show-key>.canvas-legend{
+    display:flex!important;position:absolute;bottom:130px!important;right:24px!important
+  }
+  html body .tool-canvas .nk-map:not(.nk-map-ball){max-width:60%}
+  html body .tool-canvas .nk-map canvas{max-height:min(25vh,110px)}
+}

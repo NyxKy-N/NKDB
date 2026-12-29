@@ -1,7 +1,7 @@
 import {allows,effect,stopEffect} from './surface-effect'
 import {springClose} from './container-motion'
 import {confirmAction} from './dialog-motion'
-import {h,render,Fragment} from 'vue'
+import {reactElement,classNames,nativeRef,mount as mountRoot,Fragment} from './react-ui'
 import type {Translate} from './projects'
 import {evaluate,type EvaluateSemantics,type Expression,type Relation} from './algebra-engine'
 import tourStyle from './algebra-tour.css?inline'
@@ -81,8 +81,8 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   let semantics:EvaluateSemantics='set'
   let current:Expression|undefined,results:Map<Expression,Relation>|undefined
   function button(id:string,name:string,run:()=>void,disabled=false,primary=false){
-    return h('button',{'data-tour':id,type:'button',disabled,onClick:run,
-      class:['btn','btn--sm',primary?'btn--primary':'']},name)
+    return reactElement('button',{'data-tour':id,type:'button',disabled,
+      className:classNames(['btn','btn--sm',primary?'btn--primary':'']),ref:nativeRef({events:{onClick:run}})},name)
   }
   function toggleSemantics(){
     semantics=semantics==='set'?'bag':'set'
@@ -99,7 +99,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   }
   function semanticsButton(){
     const bag=semantics==='bag'
-    return h('button',{
+    return reactElement('button',{
       'data-tour':'semantics',
       type:'button',
       'aria-pressed':bag?'true':'false',
@@ -108,8 +108,8 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
         'Alterna tra Insieme (deduplica ogni passo) e Multinsieme (mantiene duplicati fino a δ Distinti)',
         '切换集合语义（每步自动去重）与包语义（保留重复行，由 δ 去重消除）'
       ),
-      class:['btn','btn--sm'],
-      onClick:toggleSemantics
+      className:classNames(['btn','btn--sm']),ref:nativeRef({events:{
+      onClick:toggleSemantics}})
     },bag?t('Mode: Bag','Modalità: Bag','包语义'):t('Mode: Set','Modalità: Set','集合语义'))
   }
   const flows=new Set<HTMLElement>()
@@ -155,7 +155,7 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
       leaving=false
       controls.hidden=true
       marker.remove()
-      render(null,controls)
+      mountRoot(null,controls)
       if(focused)start.focus({preventScroll:true})
     }
     if(immediate||!allows('teaching')){
@@ -179,14 +179,14 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
   }
   function input(){
     const names=[...new Set(steps.filter(n=>n.kind==='relation').map(n=>n.name.trim()))]
-    return h('div',{class:'qt-entry'},[
-      h('label',{for:'qt-rows'},t('Paste JSON rows','Incolla righe JSON','粘贴 JSON 数据')+' · '+names.join(', ')),
-      h('textarea',{id:'qt-rows',value:draft,spellcheck:false,autocomplete:'off',autocapitalize:'off',
-        placeholder:'{"Orders":[{"id":1,"price":12}]}',maxlength:500000,
-        onInput:(e:Event)=>{draft=(e.target as HTMLTextAreaElement).value}}),
-      h('small',t('Only in this tab. Rows are neither saved nor shared.','Solo in questa scheda. Le righe non vengono salvate né condivise.','仅在当前页面使用，数据不会保存或共享。')),
-      error?h('div',{class:'qt-error',role:'alert'},error):null,
-      h('div',{class:'qt-actions'},[
+    return reactElement('div',{className:'qt-entry'},[
+      reactElement('label',{htmlFor:'qt-rows'},t('Paste JSON rows','Incolla righe JSON','粘贴 JSON 数据')+' · '+names.join(', ')),
+      reactElement('textarea',{id:'qt-rows',spellCheck:false,autoComplete:'off',autocapitalize:'off',
+        placeholder:'{"Orders":[{"id":1,"price":12}]}',maxLength:500000,ref:nativeRef({value:draft,events:{
+        onInput:(e:Event)=>{draft=(e.target as HTMLTextAreaElement).value}}})}),
+      reactElement('small',null,t('Only in this tab. Rows are neither saved nor shared.','Solo in questa scheda. Le righe non vengono salvate né condivise.','仅在当前页面使用，数据不会保存或共享。')),
+      error?reactElement('div',{className:'qt-error',role:'alert'},error):null,
+      reactElement('div',{className:'qt-actions'},[
         button('run',t('Run','Esegui','运行'),load,false,true),
         semanticsButton(),
         button('example',t('Fill sample rows','Inserisci dati di esempio','填入示例数据'),async()=>{
@@ -206,27 +206,27 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     const inputs=steps[index].children.map(child=>results?.get(child)).filter((r):r is Relation=>!!r)
     const changes=inputs.map(duplicates).join(' / ')
     const modeTag=semantics==='bag'?t('Bag','Bag','包语义'):t('Set','Set','集合语义')
-    return h('div',{class:'qt-result',key:index},[
-      h('div',{class:'qt-summary'},[
-        h('strong',index===steps.length-1?t('Result','Risultato','最终结果'):t('Intermediate result','Risultato intermedio','中间结果')),
-        h('span',rows.length+' '+t('rows','righe','行')+' · '+columns.length+' '+t('columns','colonne','列')+' · '+modeTag),
-        last?h('div',{class:'qt-pages'},[
+    return reactElement('div',{className:'qt-result',key:index},[
+      reactElement('div',{className:'qt-summary'},[
+        reactElement('strong',null,index===steps.length-1?t('Result','Risultato','最终结果'):t('Intermediate result','Risultato intermedio','中间结果')),
+        reactElement('span',null,rows.length+' '+t('rows','righe','行')+' · '+columns.length+' '+t('columns','colonne','列')+' · '+modeTag),
+        last?reactElement('div',{className:'qt-pages'},[
           button('prev-rows',t('Previous','Indietro','上一页'),()=>{page--;paint()},!page),
-          h('span',(page+1)+' / '+(last+1)),
+          reactElement('span',null,(page+1)+' / '+(last+1)),
           button('next-rows',t('More','Altre','下一页'),()=>{page++;paint()},page===last)
         ]):null
       ]),
-      semantics==='bag'?h('small',{class:'qt-distinct'},t('Duplicate rows','Righe duplicate','重复行数')+' · '+(changes?changes+' → ':'')+duplicates(result)):null,
-      h('div',{class:'qt-scroll',tabindex:'0'},[
-        h('table',[
-          h('thead',[h('tr',headings.map(c=>h('th',{scope:'col'},c)))]),
-          h('tbody',rows.slice(start,start+pageSize).map(row=>h('tr',row.map(v=>
-            h('td',{class:v===null?'qt-null':''},v===null?'NULL':String(v))))))
+      semantics==='bag'?reactElement('small',{className:'qt-distinct'},t('Duplicate rows','Righe duplicate','重复行数')+' · '+(changes?changes+' → ':'')+duplicates(result)):null,
+      reactElement('div',{className:'qt-scroll',tabIndex:'0'},[
+        reactElement('table',null,[
+          reactElement('thead',null,[reactElement('tr',null,headings.map(c=>reactElement('th',{scope:'col'},c)))]),
+          reactElement('tbody',null,rows.slice(start,start+pageSize).map(row=>reactElement('tr',null,row.map(v=>
+            reactElement('td',{className:v===null?'qt-null':''},v===null?'NULL':String(v))))))
         ]),
-        !rows.length?h('small',t('Empty relation','Relazione vuota','空关系')):
-          !columns.length?h('small',t('One empty tuple','Una tupla vuota','一个空元组')):null
+        !rows.length?reactElement('small',null,t('Empty relation','Relazione vuota','空关系')):
+          !columns.length?reactElement('small',null,t('One empty tuple','Una tupla vuota','一个空元组')):null
       ]),
-      distinct?h('small',{class:'qt-distinct'},distinct.removed>0
+      distinct?reactElement('small',{className:'qt-distinct'},distinct.removed>0
         ?t('Distinct δ removed '+distinct.removed+' duplicate row(s) ('+distinct.before+' → '+distinct.after+')',
           'Distinti δ ha rimosso '+distinct.removed+' righe duplicate ('+distinct.before+' → '+distinct.after+')',
           '去重 δ 移除了 '+distinct.removed+' 条重复行（'+distinct.before+' → '+distinct.after+'）')
@@ -237,13 +237,13 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
           :t('No duplicate rows in input ('+distinct.before+' unique)',
             'Nessuna riga duplicata in ingresso ('+distinct.before+' uniche)',
             '输入无重复行（共 '+distinct.before+' 行唯一）')):null,
-      join?h('small',t('Nested loop pairs','Coppie con ciclo annidato','嵌套循环候选行对')+' '+join.pairs+
+      join?reactElement('small',null,t('Nested loop pairs','Coppie con ciclo annidato','嵌套循环候选行对')+' '+join.pairs+
         ' · '+t('Hash lookups','Ricerche hash','哈希查找')+' '+join.probes+
         ' · '+t('Matches','Corrispondenze','匹配行')+' '+join.matches):null,
-      pushdown?h('div',{class:'qt-comparison'},[
-        h('strong',pushdown.left?t('Filter the left input first','Filtra prima a sinistra','先筛选左表'):
+      pushdown?reactElement('div',{className:'qt-comparison'},[
+        reactElement('strong',null,pushdown.left?t('Filter the left input first','Filtra prima a sinistra','先筛选左表'):
           t('Filter the right input first','Filtra prima a destra','先筛选右表')),
-        h('span',t('Total input rows before filtering','Righe in ingresso senza filtro','原计划输入总行数')+' '+pushdown.before+' · '+
+        reactElement('span',null,t('Total input rows before filtering','Righe in ingresso senza filtro','原计划输入总行数')+' '+pushdown.before+' · '+
           t('With filter pushed down','Con filtro anticipato','筛选下推后')+' '+pushdown.after+' · '+
           t('Same result verified','Stesso risultato verificato','已验证结果相同'))
       ]):null
@@ -254,20 +254,20 @@ export function algebraTour(root:HTMLElement,tree:()=>Expression,kinds:Labels,t:
     const result=results?.get(item)
     const label=(index+1)+' / '+steps.length+'   '+kinds[item.kind].sym+'   '+detail(item,t)
     const dataLabel=t('Input data','Dati di input','输入数据')
-    render(h(Fragment,null,[
-      h('div',{class:'qt-header'},[
-        h('output',{'aria-live':'polite'},label),
+    mountRoot(reactElement(Fragment,null,[
+      reactElement('div',{className:'qt-header'},[
+        reactElement('output',{'aria-live':'polite'},label),
         button('close',t('Close','Chiudi','关闭'),()=>close())
       ]),
-      editing?input():[error?h('div',{class:'qt-error',role:'alert'},error):null,result?table(result):null],
-      editing?null:h('div',{class:'qt-actions'},[
+      editing?input():[error?reactElement('div',{className:'qt-error',role:'alert'},error):null,result?table(result):null],
+      editing?null:reactElement('div',{className:'qt-actions'},[
         button('back',t('Back','Indietro','上一步'),()=>show(index-1),index===0),
         button('play',running?t('Pause','Pausa','暂停'):last?t('Replay','Ripeti','重播'):t('Play','Avvia','播放'),
           ()=>{running=!running;show(last?0:index)},steps.length===1,true),
         button('next',t('Next','Avanti','下一步'),()=>show(index+1),last),
-        h('select',{'aria-label':t('Speed','Velocità','速度'),value:String(speed),disabled:steps.length===1,
-          onChange:(e:Event)=>{speed=Number((e.target as HTMLSelectElement).value);show(index)}},
-        [.5,1,1.5,2].map(s=>h('option',{value:String(s)},s+'×'))),
+        reactElement('select',{'aria-label':t('Speed','Velocità','速度'),disabled:steps.length===1,ref:nativeRef({value:String(speed),events:{
+          onChange:(e:Event)=>{speed=Number((e.target as HTMLSelectElement).value);show(index)}}})},
+        [.5,1,1.5,2].map(s=>reactElement('option',{value:String(s)},s+'×'))),
         semanticsButton(),
         button('data',dataLabel,()=>{
           running=false;clearTimeout(timer);editing=true;error='';draft=source

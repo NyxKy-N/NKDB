@@ -1,0 +1,8 @@
+packages:
+  - next
+  - packages/*
+  - tools/collab
+  - desktop
+  - docker
+  - device-service
+nodeLinker: isolated

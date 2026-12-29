@@ -1,0 +1,10 @@
+{
+  "name": "@nkdb/core",
+  "private": true,
+  "version": "5.0.0-alpha.1",
+  "type": "module",
+  "exports": {
+    "./edit-session": "./edit-session.ts",
+    "./layout-command": "./layout-command.ts"
+  }
+}

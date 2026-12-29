@@ -1,3 +1,4 @@
+mod geometry;
 mod storage;
 mod workspace;
 mod electron;
@@ -11,10 +12,15 @@ pub fn run() {
     macro_rules! commands {
         ($($extra:path),*) => { tauri::generate_handler![
             $($extra,)*
+            geometry::layout_batch,
             storage::store_project,
             storage::read_project,
             storage::list_projects,
             workspace::workspace_load,
+            workspace::history::workspace_history_backups,
+            workspace::history::workspace_history_backup,
+            workspace::upgrade::workspace_snapshot_available,
+            workspace::upgrade::workspace_recover_copy,
             electron::workspace_electron,
             update::desktop_update_info,
             update::desktop_open_update,

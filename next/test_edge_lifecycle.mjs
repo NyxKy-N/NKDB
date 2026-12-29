@@ -6,8 +6,8 @@ import ts from 'typescript'
 const source=readFileSync(new URL('./edges.ts',import.meta.url),'utf8')
 const js=ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022})
 let worker,scheduled,watchdog,shown=0,closed=0,disconnected=0,terminated=0
-class Worker {
-  constructor(){worker=this}
+class Worker extends EventTarget {
+  constructor(){super();worker=this}
   postMessage(job){this.job=job}
   terminate(){terminated++}
   reply({seq,revision}){
@@ -230,5 +230,11 @@ assert.equal(worker.job.w,782)
 worker.reply(worker.job)
 assert.equal(surface.style.width,'782px')
 assert.equal(surface.hidden,false)
+const priorStops=terminated
+const failedWorker=worker
+failedWorker.dispatchEvent(new Event('messageerror'))
+assert.equal(terminated,priorStops+1)
+failedWorker.dispatchEvent(new Event('messageerror'))
+assert.equal(terminated,priorStops+1)
 zoom.destroy()
 console.log('PASS live zoom-out reprojection, final correction and stale scene rejection')

@@ -1,5 +1,5 @@
 import {confirmRemoval} from './removal'
-import {defineComponent,h,ref} from 'vue'
+import {useState,reactElement,nativeRef} from './react-ui'
 import type {View} from './er-types'
 type Bounds={x:number,y:number,w:number,h:number}
 type Entry={name:string,center:View,selection?:string[],area?:Bounds}
@@ -122,8 +122,11 @@ export function boardViews(options:Options){
   function menu(selection:string[],close:()=>void){
     const storage=scope?'erViews:'+scope:null
     const current=()=>storage=== (project()?'erViews:'+project():null)
-    return h(defineComponent({setup(){
-      const entries=ref(saved()),name=ref(''),notice=ref(''),editing=ref<Entry>()
+    return reactElement(function SavedViews(){
+      const [entries,setEntries]=useState(saved)
+      const [name,setName]=useState('')
+      const [notice,setNotice]=useState('')
+      const [editing,setEditing]=useState<Entry>()
       const text=t('View name','Nome vista','视角名称')
       function store(rows:Entry[]){
         try{
@@ -131,18 +134,18 @@ export function boardViews(options:Options){
           if(storage)options.save(storage,rows)
           else guest=rows
           if(JSON.stringify(saved())!==JSON.stringify(rows))throw Error()
-          entries.value=rows
-          editing.value=undefined;name.value='';notice.value=''
-        }catch{notice.value=t('Could not save this view.','Salvataggio della vista non riuscito.','未能保存视角。')}
+          setEntries(rows)
+          setEditing(undefined);setName('');setNotice('')
+        }catch{setNotice(t('Could not save this view.','Salvataggio della vista non riuscito.','未能保存视角。'))}
       }
       function save(area=false){
-        const label=name.value.trim()
+        const label=name.trim()
         if(!label)return
-        if(entries.value.some(item=>item!==editing.value&&item.name.toLowerCase()===label.toLowerCase())){
-          notice.value=t('This name is in use.','Nome già in uso.','该名称已存在。');return
+        if(entries.some(item=>item!==editing&&item.name.toLowerCase()===label.toLowerCase())){
+          setNotice(t('This name is in use.','Nome già in uso.','该名称已存在。'));return
         }
-        if(editing.value){
-          store(entries.value.map(row=>row===editing.value?{...row,name:label}:row));return
+        if(editing){
+          store(entries.map(row=>row===editing?{...row,name:label}:row));return
         }
         const {x,y,s}=read()
         const entry:Entry={name:label,selection:selection.slice(),center:{x:(canvas.clientWidth/2-x)/s,y:(canvas.clientHeight/2-y)/s,s}}
@@ -158,35 +161,35 @@ export function boardViews(options:Options){
           if(!Number.isFinite(left))return
           entry.area={x:(left+right)/2,y:(top+bottom)/2,w:right-left,h:bottom-top}
         }
-        store([...entries.value,entry])
+        store([...entries,entry])
       }
       function go(entry:Entry){
         if(current()){close();visitEntry(entry)}
       }
       const button=(action:string,label:string,onClick:()=>void,disabled=false)=>
-        h('button',{type:'button','data-view-action':action,onClick,disabled,title:label,'aria-label':label,class:action==='remove'?'danger':''},action==='rename'?'✎':action==='remove'?'×':label)
-      return ()=>h('details',{'data-board-views':''},[
-        h('summary',t('Saved views','Viste salvate','收藏视角')+' · '+entries.value.length),
-        !storage?h('p',{class:'ct-hint'},t('Guest views last for this session.','Le viste ospite durano per la sessione.','访客收藏仅保留在本次会话。')):null,
-        h('input',{type:'text',maxlength:96,placeholder:text,'aria-label':text,value:name.value,
-          onInput:(e:Event)=>{name.value=(e.target as HTMLInputElement).value;notice.value=''},
-          onKeydown:(e:KeyboardEvent)=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save()}}}),
-        h('div',{class:'ct-grid'},[
-          button('save',editing.value?t('Rename','Rinomina','重命名'):t('Save view','Salva vista','保存视角'),()=>save(),!name.value.trim()),
-          editing.value?button('cancel',t('Cancel','Annulla','取消'),()=>{editing.value=undefined;name.value='';notice.value=''}):
-            button('area',t('Save selected area','Salva area selezionata','收藏选中区域'),()=>save(true),!selection.length||!name.value.trim())
+        reactElement('button',{type:'button','data-view-action':action,disabled,title:label,'aria-label':label,className:action==='remove'?'danger':'',ref:nativeRef({events:{onClick}})},action==='rename'?'✎':action==='remove'?'×':label)
+      return reactElement('details',{'data-board-views':''},[
+        reactElement('summary',null,t('Saved views','Viste salvate','收藏视角')+' · '+entries.length),
+        !storage?reactElement('p',{className:'ct-hint'},t('Guest views last for this session.','Le viste ospite durano per la sessione.','访客收藏仅保留在本次会话。')):null,
+        reactElement('input',{type:'text',maxLength:96,placeholder:text,'aria-label':text,ref:nativeRef({value:name,events:{
+          onInput:(e:Event)=>{setName((e.target as HTMLInputElement).value);setNotice('')},
+          onKeydown:(e:KeyboardEvent)=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();save()}}}})}),
+        reactElement('div',{className:'ct-grid'},[
+          button('save',editing?t('Rename','Rinomina','重命名'):t('Save view','Salva vista','保存视角'),()=>save(),!name.trim()),
+          editing?button('cancel',t('Cancel','Annulla','取消'),()=>{setEditing(undefined);setName('');setNotice('')}):
+            button('area',t('Save selected area','Salva area selezionata','收藏选中区域'),()=>save(true),!selection.length||!name.trim())
         ]),
-        notice.value?h('p',{role:'status'},notice.value):null,
-        ...entries.value.map((row,index)=>h('div',{key:row.name,class:'nk-view-row'},[
-          h('button',{type:'button','data-view-action':'go',style:{flex:'1 1 32%',overflowWrap:'anywhere'},onClick:()=>go(row)},
+        notice?reactElement('p',{role:'status'},notice):null,
+        ...entries.map((row,index)=>reactElement('div',{key:row.name,className:'nk-view-row'},[
+          reactElement('button',{type:'button','data-view-action':'go',style:{flex:'1 1 32%',overflowWrap:'anywhere'},onClick:()=>go(row)},
             (index<9?'Alt+Shift+'+(index+1)+' · ':'')+row.name+' · '+(row.area?t('Area','Area','区域'):Math.round(row.center.s*100)+'%')),
-          button('rename',t('Rename','Rinomina','重命名'),()=>{editing.value=row;name.value=row.name;notice.value=''}),
+          button('rename',t('Rename','Rinomina','重命名'),()=>{setEditing(row);setName(row.name);setNotice('')}),
           button('remove',t('Remove','Rimuovi','移除'),async()=>{
-            if(await confirmRemoval(t,t('Remove saved view','Rimuovi vista','移除收藏视角')+' “'+row.name+'”?'))store(entries.value.filter(v=>v!==row))
+            if(await confirmRemoval(t,t('Remove saved view','Rimuovi vista','移除收藏视角')+' “'+row.name+'”?'))store(entries.filter(v=>v!==row))
           })
         ]))
       ])
-    }}))
+    },null)
   }
   return {present,open:(index:number)=>{const entry=saved()[index];if(entry)visitEntry(entry)},destroy:()=>{endPresentation(false);window.removeEventListener("keydown",shortcut)},visit,observe,menu,back,available:()=>trail.length>0}
 }

@@ -1,13 +1,28 @@
 import {saveAurora} from './aurora.js'
 import {publicOrigin,publicClient,beginPublic,completePublic,cancelAuth,pendingAuth,ownPending} from './public-auth.js'
 import {nativeLan} from './lan.js'
-import {accountClient,serviceOrigin} from './account.js'
-import {engine} from './engine.js'
+import {accountClient,serviceOrigin,selectService,selectedService,serviceHint} from './account.js'
+import {engine,companionService} from './engine.js'
+import {channelReady,visiblePeerIssue} from './link.js'
 import {heads,ensure,ordered} from './vault.js'
 
 const companion=document.querySelector('[data-companion]')
+const phone=!companion&&document.documentElement.dataset.phoneOnly==='1'
 const lang=(document.documentElement.lang||navigator.language).slice(0,2)
-const t=(en,it,zh)=>window.WS?.t?WS.t(en,it,zh):lang==='zh'?zh:lang==='it'?it:en
+const t=(en,it,zh)=>{
+ const current=window.DDB_I18N?.lang||lang
+ return window.WS?.t?WS.t(en,it,zh):current==='zh'?zh:current==='it'?it:en
+}
+function connectionNotice(issue){
+ if(issue==='direct-stalled')return t(
+   'Direct setup failed repeatedly. No data channel opened on the last attempt. Check network settings on both devices.',
+   'Connessione diretta non riuscita dopo più tentativi. Nell’ultimo tentativo il canale dati non si è aperto. Verifica le impostazioni di rete su entrambi i dispositivi.',
+   '多次直连失败。上次尝试未建立数据通道，尚未开始传输。请检查两台设备的网络设置。')
+ if(issue==='interrupted')return t(
+   'The data channel was interrupted. Check the last confirmed copy and retry.',
+   'Canale dati interrotto. Verifica l’ultima copia confermata e riprova.',
+   '数据通道已中断。请核对最近确认的副本后重试。')
+}
 const ask=message=>window.nkDeviceModels?.confirmAction(t,message)??window.confirm(message)
 const pref='nkdb:account-origin:1'
 let auth,run,modal,refresh,login,error='',epoch=0
@@ -18,13 +33,10 @@ window.nkDeviceExit=async()=>{
  const pending=await Promise.race([run.pending().catch(()=>true),new Promise(resolve=>setTimeout(()=>resolve(true),1800))])
  return !pending||await ask(t('Another device has not confirmed the latest copy. Exit with local changes saved? Cancel to keep syncing.','La copia più recente non è confermata. Uscire con le modifiche locali salvate? Annulla per continuare la sincronizzazione.','其他设备尚未确认最新副本。保留本地修改并退出？取消可继续同步。'))
 }
-let nativeBackground=false
+const updateCompanion=companionService(enabled=>window.NKCompanion.background(enabled))
 function notify(){
  window.nkBackground=!!(run?.prefs.enabled&&run?.prefs.background&&run?.status==='trusted')
- if(window.NKCompanion&&nativeBackground!==window.nkBackground){
-   nativeBackground=window.nkBackground
-   NKCompanion.background(nativeBackground)
- }
+ if(window.NKCompanion)updateCompanion(run)
  if(run&&['401','403','signed-out'].includes(run.status)){
    const old=auth
    error=failures()[run.status]||failures()['401']
@@ -40,7 +52,7 @@ async function connect(origin){
  run?.stop()
  run=null
  auth=origin===publicOrigin?await publicClient():await accountClient(origin)
- if(auth?.session)run=await engine(auth,notify)
+ if(auth?.session&&!phone)run=await engine(auth,notify)
 }
 const failures=()=>({
  PUBLIC:t('Account service unavailable. Retry or continue offline.','Servizio non disponibile. Riprova o continua offline.','账号服务暂不可用，请重试或继续离线使用。'),
@@ -99,6 +111,10 @@ function toggle(label,value,change){
  l.append(i,' '+label);return l
 }
 function close(){if(!companion)location.hash='#/tools/projects'}
+const homeText=()=>t('Home','Home','首页')
+const phoneNotice=()=>t('On this phone you can visit the home page and sign in to verify your account. To edit projects, use a computer, tablet or foldable device.',
+ 'Su questo telefono puoi visitare la home e accedere per verificare il tuo account. Per modificare progetti usa un computer, un tablet o un dispositivo pieghevole.',
+ '普通手机可浏览首页、登录验证账号。编辑项目请使用电脑、平板或折叠屏设备。')
 const route=()=>location.hash.slice(2)
 const go=key=>location.replace('#/'+key)
 let confirmation
@@ -285,6 +301,8 @@ function heroMotion(scene,first){
      delay:m?m.ms(delay):delay,fill:'backwards',easing:'cubic-bezier(.2,.8,.25,1)'})
    animations.push(m?m.track(a):a)
  }
+ // Only a new login scene owns an entrance. Validation and language
+ // refreshes replace its content without replaying the posters or form.
  if(first){
    scene.querySelectorAll('.nk-hero-title span,.nk-hero-title em,.nk-hero-title p').forEach((node,i)=>
      play(node,{opacity:0,transform:'translateY(16px)'},520,i*65))
@@ -370,6 +388,39 @@ async function render(){
  if(!modal||!modal.isConnected)return
  const seq=++epoch,scroll=modal.scrollTop
  const root=el('div',undefined,'nk-account-body')
+ if(phone&&auth?.session&&!login){
+   const client=auth
+   const header=el('header')
+   header.append(el('h1',t('Signed in','Accesso effettuato','已登录')),linkTo(homeText(),'#/'))
+   const warning=el('p',error)
+   warning.setAttribute('role','alert')
+   root.append(header,el('p',phoneNotice(),'nk-intro-copy'),warning,
+     button(t('Sign out','Esci','退出登录'),async()=>{
+       try{
+         await client.logout()
+       }catch(cause){
+         if(client!==auth)return false
+         // A remote request may fail after the local session was removed.
+         // Keep the sign-out control when local revocation is unconfirmed.
+         const saved=await client.current()
+         if(client!==auth)return false
+         if(!saved){auth=null;confirmation=null;await render()}
+         else if(!client.session||saved.ticket!==client.session.ticket){
+           await connect(client.endpoint)
+           await render()
+         }
+         throw cause
+       }
+       if(client===auth){auth=null;confirmation=null;await render()}
+       return false
+     }))
+   endHero?.()
+   endHero=undefined
+   modal.dataset.page=modal.dataset.ready='login'
+   modal.replaceChildren(loginScene(root))
+   document.title=t('Signed in','Accesso effettuato','已登录')+' · NKDB'
+   return
+ }
  const signed=!!auth?.session&&!!run
  const page=login||!signed?'login':route()==='devices'?'devices':'account'
  const account=t('Account','Account','账号'),devices=t('Devices','Dispositivi','设备')
@@ -378,15 +429,27 @@ async function render(){
  if(companion)header.append(el('small','NKDB  /  Companion'))
  header.append(el('h1',heading))
  const nav=el('nav')
- if(!companion)nav.append(linkTo(t('Projects','Progetti','项目中心'),'#/tools/projects'))
+ if(phone||!companion){
+   const target=phone?'#/':modal.dataset.back||'#/tools/projects'
+   const label=t('Back','Indietro','返回')
+   const back=linkTo('',target)
+   back.className='nk-back'
+   back.title=label
+   back.setAttribute('aria-label',label)
+   if(page==='login')nav.append(back)
+   else header.prepend(back)
+   if(!phone&&target!=='#/tools/projects'&&page!=='login')
+     nav.append(linkTo(t('Projects','Progetti','项目中心'),'#/tools/projects'))
+ }
  if(signed&&!login)nav.append(linkTo(account,'#/account'),linkTo(devices,'#/devices'))
  header.append(nav)
  root.append(header)
- if(page==='login'&&!login)root.append(el('p',t('Choose a sign-in method to connect your devices.','Scegli come accedere per collegare i dispositivi.','选择登录方式，连接你的设备。'),'nk-intro-copy'))
+ if(phone)root.append(el('p',phoneNotice(),'nk-intro-copy'))
+ else if(page==='login'&&!login)root.append(el('p',t('Choose a sign-in method to connect your devices.','Scegli come accedere per collegare i dispositivi.','选择登录方式，连接你的设备。'),'nk-intro-copy'))
  if(companion&&!window.NKCompanion)root.append(el('p',t('Keep this page open while syncing. For quick access, add it to your Home Screen.','Tieni aperta questa pagina durante la sincronizzazione. Aggiungila alla schermata Home.','同步时请保持网页在前台。可通过浏览器菜单添加到主屏幕。'),'nk-context'))
  const warning=el('p',error);warning.setAttribute('role','alert');warning.style.color='var(--danger)'
  root.append(warning)
- const origin=localStorage.getItem(pref)||publicOrigin
+ const origin=serviceHint()||publicOrigin
  if(!auth?.session||login){
    if(login==='public'){
      root.append(el('p',t('Finish signing in in your browser.','Completa l’accesso nel browser.','请在系统浏览器中完成授权。')),button(t('Cancel','Annulla','取消'),()=>{cancelAuth();login=null;window.__TAURI_INTERNALS__?.invoke('device_cancel_authorize').catch(()=>{})}))
@@ -401,6 +464,12 @@ async function render(){
        const client=auth,host=modal
        const result=await client.redeem(code.value,window.NKCompanion?'Android':companion?'Mobile Web':navigator.platform)
        login=null
+       if(phone){
+         if(client!==auth||modal!==host||!host?.isConnected||route()!=='login')return false
+         confirmation={page:'login',client}
+         await mount(host)
+         return false
+       }
        if(result.linked){
          // Linking stays on the account route, so hashchange won't refresh the form.
          if(client===auth&&run)await run.tick()
@@ -431,8 +500,9 @@ async function render(){
      custom.onchange=()=>{error=warning.textContent='';update()}
      update()
      advanced.append(el('summary',t('Advanced settings','Impostazioni avanzate','高级设置')),customLabel,config,
-       button(t('Restore NKDB default','Ripristina servizio NKDB','恢复 NKDB 默认服务'),()=>{
-         custom.checked=false;endpoint.value='';custom.onchange();localStorage.setItem(pref,publicOrigin);advanced.open=false;return false
+       button(t('Restore NKDB default','Ripristina servizio NKDB','恢复 NKDB 默认服务'),async()=>{
+         await selectService(publicOrigin)
+         custom.checked=false;endpoint.value='';custom.onchange();advanced.open=false;return false
        }))
      if(origin!==publicOrigin)advanced.open=true
      function validate(){
@@ -454,8 +524,8 @@ async function render(){
        if(!custom.checked)return startPublic(provider,false)
        const url=validate()
        if(!url){endpoint.focus();return false}
+       await selectService(url)
        await connect(url)
-       localStorage.setItem(pref,url)
        try{await authorize(provider)}catch(e){
          if(!['TypeError','TimeoutError'].includes(e.name))throw e
          warning.textContent=t('Cannot reach the account service. Check the URL and connection.','Servizio account non raggiungibile. Verifica indirizzo e connessione.','无法连接账号服务，请检查地址和网络连接。')
@@ -476,7 +546,7 @@ async function render(){
      })
      const mine=ownPending()
      if(mine?.until>Date.now())root.append(button(t('Cancel authorization','Annulla autorizzazione','取消授权'),()=>cancelAuth(mine.id)))
-     if(!companion){
+     if(!companion&&!phone){
        const offline=button(t('Continue offline','Continua offline','继续离线使用'),close)
        offline.classList.add('nk-offline')
        root.append(offline)
@@ -488,6 +558,7 @@ async function render(){
    const {profile,device}=auth.session
    const cfg=run.prefs,db=run.repo.db
    const status=el('p');status.setAttribute('role','status')
+   root.classList.add('nk-dashboard')
    const state=k=>({offline:t('Offline · waiting for network','Offline · in attesa della rete','已离线，等待网络恢复'),trusted:t('Trusted','Attendibile','可信'),pending:t('Awaiting approval','In attesa','待授权'),revoked:t('Revoked','Revocato','已撤销')})[k]||failures()[k]||t('Waiting for service','In attesa del servizio','等待服务')
    const deviceList=()=>JSON.stringify(run.devices.map(d=>[d.id,d.status]).sort(([a],[b])=>a.localeCompare(b)))
    const initialDevices=deviceList()
@@ -546,7 +617,12 @@ async function render(){
    }
    const queue=localLinks.filter(l=>!l.detached&&l.base&&!confirmed.has(l.base))
    const metrics=el('dl',undefined,'nk-metrics')
-   const metric=(label,value)=>{const entry=el('div');entry.append(el('dt',label),typeof value==='function'?live(el('dd'),value):el('dd',String(value)));metrics.append(entry)}
+   const metric=(label,value)=>{
+     const entry=el('div')
+     entry.append(el('dt',label),typeof value==='function'?live(el('dd'),value):el('dd',String(value)))
+     metrics.append(entry)
+     return entry
+   }
    const deviceHead=el('div',undefined,'nk-account-head')
    deviceHead.append(el('h3',devices),status)
    overview.append(deviceHead,metrics)
@@ -555,12 +631,13 @@ async function render(){
    metric(t('Trusted devices','Dispositivi attendibili','可信设备'),count(d=>d.status==='trusted'))
    metric(t('Online','Online','在线'),count(d=>d.online&&d.status==='trusted'))
    metric(t('Pending approval','In attesa','待授权'),count(d=>d.status==='pending'))
-   metric(t('Conflicts','Conflitti','冲突'),conflicts)
-   metric(t('Connected peers','Dispositivi connessi','已连接设备'),()=>[...run.peers.links.values()].filter(l=>l.pc.connectionState==='connected').length)
+   metric(t('Conflicts','Conflitti','冲突'),conflicts).classList.toggle('nk-has-conflict',conflicts>0)
+   metric(t('Connected peers','Dispositivi connessi','已连接设备'),()=>[...run.peers.links.values()].filter(channelReady).length)
    metric(t('Awaiting receipt','In attesa di conferma','等待确认'),queue.length)
-   overview.append(
-     el('small',t('Last confirmed copy','Ultima copia confermata','最近确认副本')+' · '+(last?new Date(last).toLocaleString():'—')),
-     linkTo(t('Manage devices and sync','Gestisci dispositivi e sincronizzazione','管理设备和同步'),'#/devices'))
+   const receipt=el('div',undefined,'nk-last-copy')
+   receipt.append(el('span',t('Last confirmed copy','Ultima copia confermata','最近确认副本')),
+     el('strong',last?new Date(last).toLocaleString():'—'))
+   overview.append(receipt)
    const diagnostics=el('details',undefined,'nk-sync-diagnostics')
    diagnostics.append(el('summary',t('Sync diagnostics','Diagnostica sincronizzazione','同步诊断')))
    const diagnosis=()=>{
@@ -572,20 +649,21 @@ async function render(){
      const peers=run.devices.filter(d=>d.id!==device&&d.status==='trusted')
      if(!peers.length)return t('Approve another device to sync','Autorizza un altro dispositivo','请先授权另一台设备')
      if(!peers.some(d=>d.online))return t('No trusted peer online','Nessun dispositivo attendibile online','其他可信设备均离线')
-     const links=peers.filter(d=>run.peers.links.get(d.id)?.pc.connectionState==='connected')
-     const failed=peers.find(d=>d.online&&!links.includes(d)&&run.peers.issue(d.id))
+     const links=peers.filter(d=>channelReady(run.peers.links.get(d.id)))
+     const failed=peers.find(d=>visiblePeerIssue(run,d.id))
      if(failed){
-       const issue=run.peers.issue(failed.id)
-       const reason=issue==='credentials'?t('Renew TURN credentials','Rinnova le credenziali TURN','请更新 TURN 凭据'):
+       const issue=visiblePeerIssue(run,failed.id)
+       const reason=connectionNotice(issue)||(issue==='credentials'?t('Renew TURN credentials','Rinnova le credenziali TURN','请更新 TURN 凭据'):
          issue==='signaling'?t('Retry connection setup','Riprova la connessione','请重试连接协商'):
-         t('Check the network and relay settings','Controlla rete e relay','请检查网络与中继设置')
+         t('Check the network and relay settings','Controlla rete e relay','请检查网络与中继设置'))
        return failed.name+' · '+reason
      }
      return links.length?t('Connected','Connesso','已连接')+' · '+links.length:t('Connecting…','Connessione…','正在连接…')
    }
    diagnostics.append(live(el('p'),diagnosis),
      button(t('Check again','Verifica di nuovo','重新检查'),async()=>{await run.tick();refresh?.();return false}))
-   overview.append(diagnostics)
+   overview.append(diagnostics,
+     linkTo(t('Manage devices and sync','Gestisci dispositivi e sincronizzazione','管理设备和同步'),'#/devices'))
    root.append(overview)
    const session=el('section',undefined,'nk-session')
    const sessionHead=el('div',undefined,'nk-account-head')
@@ -598,7 +676,7 @@ async function render(){
        if(!await ask(t('Keep this account and all projects here. Sign in again and approve devices separately.','Mantieni account e progetti. Accedi di nuovo e autorizza i dispositivi separatamente.','保留旧账号和项目，另行登录并重新授权设备。不会自动合并项目。')))return false
        if((await auth.current())?.ticket!==auth.session.ticket)throw Error('401')
        localStorage.setItem('nkdb:previous-origin',origin)
-       localStorage.setItem(pref,publicOrigin)
+       await selectService(publicOrigin)
        location.replace(location.pathname+'#/login');location.reload();return false
      })
      session.append(migrate)
@@ -607,7 +685,7 @@ async function render(){
    const clearLabel=el('label');clearLabel.append(clearBox,' ',t('Clear sync copies here on sign out. Keep workspace projects.','Rimuovi le copie sincronizzate locali alla disconnessione. Conserva i progetti.','退出时清除此账号在本机的同步副本，保留工作区项目。'));session.append(clearLabel)
    session.append(row(button(t('Refresh','Aggiorna','刷新'),()=>run.tick()),button(t('Sign out / switch','Esci / cambia','退出或切换账号'),async()=>{
      if(clearBox.checked&&!await ask(t('Remove all local sync copies, including any without a remote receipt?','Eliminare tutte le copie sincronizzate, anche quelle non confermate?','清除本机所有同步副本？包含尚未获得其他设备确认的副本。')))return
-     run.stop();window.NKCompanion?.background(false);refresh=null
+     run.stop();refresh=null
      try{
        const active=run
        try{await auth.logout()}finally{
@@ -638,6 +716,7 @@ async function render(){
    const acks=await db.list('ack:')
    if(seq!==epoch||!run)return
    const lastByPeer=new Map()
+   const [stun,networkInput]=input('STUN URL')
    for(const a of acks)lastByPeer.set(a.peer,Math.max(a.at||0,lastByPeer.get(a.peer)||0))
 
    for(const d of run.devices){
@@ -653,7 +732,10 @@ async function render(){
      const meta=el('details')
      meta.append(el('summary',t('Device details','Dettagli dispositivo','设备详情')),el('small',d.id))
      if(d.approved)meta.append(el('small',t('Approved','Autorizzato','授权时间')+' · '+new Date(d.approved).toLocaleString()))
-     item.append(el('strong',(current?t('This device','Questo dispositivo','当前设备')+' · ':'')+d.name+' · '+d.os),presence,meta)
+     const label=el('strong',d.name)
+     if(current)label.append(el('span',t('This device','Questo dispositivo','当前设备'),'nk-local-device'))
+     const platform=el('small',d.os)
+     item.append(label,platform,presence,meta)
      if(d.provider)meta.append(el('small',d.provider))
      meta.append(live(el('small'),()=>t('Last seen','Ultimo accesso','上次在线')+' · '+(latest().seen?new Date(latest().seen).toLocaleString():'—')))
      const act=op=>async()=>{await auth.api(op,{target:d.id});run.peers.close();await run.tick()}
@@ -670,8 +752,10 @@ async function render(){
          const lastAck=lastByPeer.get(d.id)
          item.insertBefore(live(el('small'),()=>{
            const link=run.peers.links.get(d.id)
-           if(latest().online&&run.active&&link?.pc.connectionState!=='connected'){
-             const issue=run.peers.issue(d.id)
+           const issue=visiblePeerIssue(run,d.id)
+           if(issue){
+             const notice=connectionNotice(issue)
+             if(notice)return notice
              if(issue==='credentials')return t('TURN rejected access. Renew the temporary credentials.','Accesso TURN rifiutato. Rinnova le credenziali temporanee.','TURN 授权失败，请更新临时凭据。')
              if(issue==='unreachable')return t('Check the STUN or TURN address and network.','Verifica rete e indirizzo STUN o TURN.','请检查网络和 STUN 或 TURN 地址。')
              if(issue==='signaling')return t('Connection setup failed. Refresh to retry.','Connessione non riuscita. Aggiorna per riprovare.','连接协商失败，请刷新重试。')
@@ -679,13 +763,27 @@ async function render(){
                t('No path found. Check the relay on both devices.','Nessun percorso. Verifica il relay su entrambi i dispositivi.','连接未建立，请检查两端的中继设置。'):
                t('Direct connection failed. Try a trusted TURN relay.','Connessione diretta non riuscita. Prova un relay TURN affidabile.','直连失败，可在传输设置中配置可信 TURN 中继。')
            }
-           if(link&&['new','connecting'].includes(link.pc.connectionState))return t('Connecting…','Connessione…','正在连接…')
-           if(link?.pc.connectionState!=='connected')return t('Disconnected','Non connesso','未连接')
+           if(link&&!channelReady(link)&&['new','connecting','connected'].includes(link.pc.connectionState))return t('Connecting…','Connessione…','正在连接…')
+           if(!channelReady(link))return t('Disconnected','Non connesso','未连接')
            return link.progress?t('Receiving blocks','Blocchi in ricezione','接收数据块')+' · '+link.progress:
              t('Connected','Connesso','已连接')+' · '+link.path
          }),meta)
          meta.append(el('small',t('Last confirmed copy','Ultima copia confermata','最近确认副本')+' · '+(lastAck?new Date(lastAck).toLocaleString():'—')))
          controls.append(pause('blocked',d.id))
+         const network=el('button',t('Network settings','Impostazioni di rete','网络设置'),'btn')
+         network.type='button'
+         network.onclick=()=>{
+           if(!networkInput.isConnected||visiblePeerIssue(run,d.id)!=='direct-stalled')return
+           networkInput.closest('details').open=true
+           networkInput.focus()
+         }
+         const updateNetwork=()=>{
+           if(visiblePeerIssue(run,d.id)==='direct-stalled'){
+             if(!network.parentElement)controls.prepend(network)
+           }else network.remove()
+         }
+         updates.push(updateNetwork)
+         updateNetwork()
        }
        const revoke=button(t('Revoke','Revoca','撤销'),async()=>{
          if(await ask(t('Revoke access? Offline copies will remain.','Revocare? Le copie offline rimarranno.','撤销访问权限？无法清除已保存的离线副本。')))await act('revoke')()
@@ -800,7 +898,7 @@ async function render(){
        const value=await startup(null).catch(()=>null)
        if(value!==null)sync.append(toggle(t('Open NKDB at system login','Apri NKDB al login di sistema','登录系统时启动 NKDB'),value,async v=>{ensure(await startup(v)===v)}))
      }
-     const [stun,s]=input('STUN URL'),[turn,u]=input('TURN URL'),[user,n]=input('TURN '+t('User','Utente','用户名')),[password,p]=input('TURN '+t('Temporary credential','Credenziale temporanea','临时凭据'),'','password')
+     const [turn,u]=input('TURN URL'),[user,n]=input('TURN '+t('User','Utente','用户名')),[password,p]=input('TURN '+t('Temporary credential','Credenziale temporanea','临时凭据'),'','password')
      const [space,limit]=input(t('Storage limit','Limite spazio','存储上限')+' (MiB)',cfg.limit,'number')
      const [speed,rate]=input(t('Upload limit','Limite invio','上传限速')+' (KB/s)',cfg.rate,'number')
      section(t('Transfer settings','Trasferimento','传输设置'),...nativeLan?[line('lan','LAN discovery · allow cached trust for 1 hour offline','Rilevamento LAN · fiducia offline per 1 ora','局域网发现 · 允许离线沿用授权 1 小时')]:[],line('trim','Auto-clean confirmed sync history · keep the latest 30 per project, pins and branches','Pulisci cronologia confermata · conserva le ultime 30 versioni, quelle fissate e i rami','自动清理已确认的同步历史 · 每项目保留最近 30 版、置顶和分支'),line('history','Include saved history','Includi cronologia','包含已保存历史'),...companion&&!window.NKCompanion?[]:[line('background','Allow background and minimize to tray on desktop close','Consenti attività in background e riduci a icona alla chiusura','允许后台同步，桌面端关闭窗口后最小化到托盘')],line('wifi','Wi-Fi or Ethernet only','Solo Wi-Fi o Ethernet','仅 Wi-Fi 或有线网络'),line('battery','Pause at low battery','Pausa con batteria scarica','低电量暂停'),space,speed,
@@ -812,8 +910,8 @@ async function render(){
            '尚未配置 STUN 或 TURN。跨网时可在两端配置 STUN，直连失败时请使用可信的 TURN 中继。'),'nk-context'),
        stun,turn,user,password,button(t('Apply ICE for this session','Applica ICE per la sessione','本次会话应用 ICE 设置'),()=>{
          const list=[]
-         s.value=s.value.trim();u.value=u.value.trim()
-         if(s.value){ensure(/^stuns?:/.test(s.value));list.push({urls:s.value})}
+         networkInput.value=networkInput.value.trim();u.value=u.value.trim()
+         if(networkInput.value){ensure(/^stuns?:/.test(networkInput.value));list.push({urls:networkInput.value})}
          if(u.value){ensure(/^turns?:/.test(u.value));list.push({urls:u.value,username:n.value,credential:p.value})}
          new RTCPeerConnection({iceServers:list}).close();run.setIce(list)
        }))
@@ -821,7 +919,7 @@ async function render(){
    }
    if(page==='account'&&(auth.public||run.status==='trusted')){
      const security=el('section',undefined,'nk-security')
-     root.querySelector('.nk-session').before(security)
+     root.append(security)
      const bindings=['google','github'].map(provider=>{
        const methods=auth.public?auth.bound:run.bound
        const linked=methods.includes(provider),name=provider==='google'?'Google':'GitHub'
@@ -866,7 +964,7 @@ async function render(){
        await active.repo.db.del('grant')
        await client.db.del('session')
        if(auth!==client||run!==active)return false
-       auth=null;run=null;refresh=null;window.NKCompanion?.background(false);notify();go('login')
+       auth=null;run=null;refresh=null;notify();go('login')
      })
      erase.classList.add('btn--danger','nk-erase-account')
      erase.setAttribute('aria-haspopup','dialog')
@@ -879,7 +977,9 @@ async function render(){
    }
  }
  if(seq!==epoch||!modal)return
- const open=[...modal.querySelectorAll('details')].map(e=>e.open)
+ const switching=!companion&&signed&&page!==modal.dataset.ready&&
+   ['account','devices'].includes(page)&&['account','devices'].includes(modal.dataset.ready)
+ const open=switching?[]:[...modal.querySelectorAll('details')].map(e=>e.open)
  for(const box of root.querySelectorAll('input:not([type=checkbox]),select,label,.ws-row,button')){
    box.style.maxWidth='100%'
    box.style.minWidth='0'
@@ -896,7 +996,28 @@ async function render(){
    modal.replaceChildren(layout)
    heroMotion(layout,first)
  }else{
-   modal.replaceChildren(root)
+   const previous=switching&&modal.querySelector('.nk-account-body')
+   if(previous){
+     // Commit a tab only after its async data is ready. Keep the same focus,
+     // navigation strip and identity while replacing just the tab content.
+     const bar=previous.querySelector('header')
+     const profile=previous.querySelector('.nk-profile')
+     const incoming=root.querySelector('.nk-profile')
+     bar.querySelector('h1').textContent=heading
+     const back=bar.querySelector('.nk-back')
+     if(back)back.href=page==='devices'?'#/account':modal.dataset.back||'#/tools/projects'
+     for(const a of bar.querySelectorAll('nav a:not(.nk-back)')){
+       if(a.hash===location.hash)a.setAttribute('aria-current','page')
+       else a.removeAttribute('aria-current')
+     }
+     header.remove()
+     if(profile&&incoming){
+       if(profile.textContent===incoming.textContent)incoming.remove()
+       else profile.remove()
+     }
+     for(const child of [...previous.children])if(child!==bar&&child!==profile)child.remove()
+     previous.append(...root.childNodes)
+   }else modal.replaceChildren(root)
    const m=window.nkMotion
    if(first&&companion&&m?.enabled('page')&&!document.querySelector('.nk-workspace-tour')){
      for(const [i,node] of [...root.querySelectorAll('.nk-identity,.nk-device-card,.nk-overview,.nk-security')].slice(0,5).entries()){
@@ -906,13 +1027,13 @@ async function render(){
  }
  modal.dataset.ready=page
  modal.querySelectorAll('details').forEach((d,i)=>{if(i<open.length)d.open=open[i]})
- modal.scrollTop=scroll
+ modal.scrollTop=switching?0:scroll
 }
 function restoreLegacy(){
  return button(t('Return to private service','Torna al servizio privato','返回旧服务'),async()=>{
    const value=serviceOrigin(localStorage.getItem('nkdb:previous-origin')||'')
    if(value&&await ask(t('Switch services without moving projects?','Cambiare servizio senza spostare progetti?','切换回旧服务，项目保留在原处？'))){
-     localStorage.setItem(pref,value);location.reload()
+     await selectService(value);location.reload()
    }
    return false
  })
@@ -942,6 +1063,12 @@ async function receiveNative(code,id=pendingAuth()?.id){
 }
 async function activate(record){
  await connect(publicOrigin)
+ if(phone){
+   ensure(auth?.session,'PUBLIC')
+   login=null
+   if(route()==='login'&&!record.link)confirmation={page:'login',client:auth}
+   return
+ }
  ensure(run,'PUBLIC')
  if(!record.link)confirmation={page:record.target,client:auth}
  login=null
@@ -969,7 +1096,7 @@ const ready=(async()=>{
      failure(e)
    }
  }
- const origin=localStorage.getItem(pref)
+ const origin=await selectedService()
  if(origin){
    await connect(origin)
    if(run)await run.tick()
@@ -989,6 +1116,7 @@ if(!companion)window.nkRedirectSignedOut=page=>{
 window.addEventListener('nk:public-user',e=>{
  if(auth?.public&&auth.session.account!==e.detail){
    run?.stop();auth=run=refresh=null
+   if(phone&&modal?.isConnected){confirmation=null;render().catch(failure);return}
    if(modal?.isConnected)go('login')
  }
 })
@@ -1006,46 +1134,64 @@ window.addEventListener('pageshow',e=>{
  if(ownPending()?.id===id)cancelAuth(id).then(()=>{login=null;return render()}).catch(failure)
 })
 if(window.NKCompanion){
+ window.addEventListener('pagehide',event=>{if(!event.persisted)updateCompanion(null)})
  const consume=()=>{const code=NKCompanion.takeCallback?.();if(code)receiveNative(code)}
  window.addEventListener('nk:oauth',consume)
  ready.then(consume)
 }
+let mountTicket=0
 async function mount(host){
+ const ticket=++mountTicket
+ if(modal===host&&!companion&&route()!==host.dataset.ready){epoch++;refresh=null}
  if(confirmation&&route()!==confirmation.page&&route()!=='login')confirmation=null
  if(!companion&&modal!==host){refresh=login=pairCode=null;epoch++}
  modal=host
  host.dataset.i18nSkip=''
- host.textContent=t('Loading…','Caricamento…','加载中…')
  await ready
- if(host!==modal||!host.isConnected)return
+ if(ticket!==mountTicket||host!==modal||!host.isConnected)return
  const client=auth
  if(client?.session&&(await client.current())?.ticket!==client.session?.ticket&&client===auth){run?.stop();auth=run=null;refresh=null;notify()}
- if(host!==modal||!host.isConnected)return
+ if(ticket!==mountTicket||host!==modal||!host.isConnected)return
  if(!auth?.session&&route()!=='login'){
    destination=route()==='devices'?'devices':'account'
    go('login');return
  }
- if(auth?.session&&route()==='login'&&!document.querySelector('.nk-workspace-tour')){go('account');return}
- if(auth?.session&&route()==='login'){
+ if(!phone&&auth?.session&&route()==='login'&&!document.querySelector('.nk-workspace-tour')){go('account');return}
+ if(!phone&&auth?.session&&route()==='login'){
    const body=el('div',undefined,'nk-account-body'),header=el('header')
    header.append(el('h1',t('Signed in','Accesso effettuato','已登录')))
    body.append(header,linkTo(t('Account','Account','账号'),'#/account'),linkTo(t('Devices','Dispositivi','设备'),'#/devices'))
    host.replaceChildren(body);return
  }
- if(auth?.session&&(!['account','devices'].includes(route()))){go('account');return}
+ if(!phone&&auth?.session&&(!['account','devices'].includes(route()))){go('account');return}
  await render()
  // Browser OAuth leaves this document. Only allocate the effect on confirmation.
  if(confirmation&&modal===host&&host.isConnected&&confirmation.client===auth&&
     route()===confirmation.page&&host.dataset.page===confirmation.page){
    confirmation=null
-   arrive(host.querySelector('.nk-account-body'))
-   saveAurora()
+   const content=host.querySelector('.nk-account-body')
+   if(!content)return
+   const box=content.getBoundingClientRect()
+   const top=Math.max(0,box.top),bottom=Math.min(innerHeight,box.bottom)
+   const left=Math.max(0,box.left),right=Math.min(innerWidth,box.right)
+   if(top>=bottom||left>=right)return
+   arrive(content)
+   const timing={confirmationObserved:performance.now()}
+   Reflect.set(window,Symbol.for('nkdb.aurora.login.timing'),timing)
+   saveAurora({x:(left+right)/2,y:(top+bottom)/2},timing)
  }
 }
-window.addEventListener('nk:account-page',e=>mount(e.detail).catch(failure))
+window.addEventListener('nk:account-page',e=>{
+ const host=e.detail
+ const timer=setTimeout(()=>{
+   if(host===modal&&host.isConnected&&!host.firstChild)host.textContent=t('Loading…','Caricamento…','加载中…')
+ },150)
+ mount(host).catch(failure).finally(()=>clearTimeout(timer))
+})
 window.addEventListener('ddb:lang',()=>render().catch(failure))
 // The router may already have mounted the new form in this event.
 window.addEventListener('hashchange',event=>{
+ if(phone&&route()!=='login')confirmation=null
  if(event.newURL&&event.newURL!==location.href)return
  if(!companion&&modal?.isConnected)return
  modal=refresh=login=pairCode=null;epoch++

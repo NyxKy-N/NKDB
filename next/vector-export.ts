@@ -1,11 +1,24 @@
 import {inferSchema,type Expression} from './algebra-engine'
 import type {Table,Field as TableField} from './tables'
-import {targetOf,resolveTableFk} from './tr-reference'
-import type {Model as ErModel,Field as ErField} from './er-types'
+import {targetOf,resolveTableFk} from './reference-model'
+import type {Entity,Field,Isa,Relation} from './er-types'
 
 declare const __EXAM__:boolean
 
 export type ErNotation='crowsfoot'|'chen'|'uml'
+
+// Reports can read a saved diagram before the editor adds its runtime fields.
+type ErField=Pick<Field,'name'|'type'|'key'|'min'|'max'> & {
+  id?:string,multi?:boolean,derived?:unknown,children?:ErField[]
+}
+type ErNode=Pick<Entity,'id'|'name'|'x'|'y'> & {attributes:ErField[]}
+type ErModel={
+  entities:(ErNode & Partial<Pick<Entity,'weak'|'candidateKeys'>>)[]
+  relationships:(ErNode & {
+    identifying?:boolean,participants?:Pick<Relation['participants'][number],'entityId'|'min'|'max'|'role'>[]
+  })[]
+  isas?:(Pick<Isa,'parentId'|'childIds'> & Partial<Pick<Isa,'totality'|'exclusivity'>>)[]
+}
 
 function escXml(s:string):string{
   return String(s??'')
@@ -25,7 +38,10 @@ function approxTextWidth(s:string,charPx:number):number{
 }
 
 function clipText(s:string,maxChars:number):string{
-  return s.length>maxChars?s.slice(0,Math.max(1,maxChars-1))+'…':s
+  if(s.length<=maxChars)return s
+  // Keep encoded SVG data URLs valid when the cut falls inside a surrogate pair.
+  const end=Math.max(1,maxChars-1)
+  return s.slice(0,/[\uD800-\uDBFF]/.test(s[end-1])?end-1:end)+'…'
 }
 
 /* ============================================================================
@@ -83,7 +99,18 @@ type RaBox={
   children:RaBox[]
 }
 
+import {runBuiltin,type Capability} from '../packages/plugin-sdk'
 export function exportRaSvg(root:Expression|null|undefined,modelName?:string,options?:{includeSchema?:boolean}):string{
+  const exam=typeof __EXAM__!=='undefined'&&__EXAM__
+  const allowed=new Set<Capability>(['query.svg'])
+  if(!exam)allowed.add('schema.read')
+  const schema=!exam&&options?.includeSchema!==false
+  return runBuiltin<{root:typeof root},string>({
+    version:1,id:'designQT.svg',requires:schema?['query.svg','schema.read']:['query.svg'],
+    execute:snapshot=>renderRaSvg(snapshot.root as typeof root,modelName,{includeSchema:schema})
+  },{root},allowed)
+}
+function renderRaSvg(root:Expression|null|undefined,modelName?:string,options?:{includeSchema?:boolean}):string{
   const isExam=typeof __EXAM__!=='undefined'&&__EXAM__
   const includeSchema=!isExam&&options?.includeSchema!==false
   if(!root||root.kind==='slot'){
@@ -557,7 +584,7 @@ function exportCrowsFootSvg(model:ErModel):string{
     ]
     flat.forEach(({field:a,label},idx)=>{
       const ry=y+HEAD_H+6+idx*ROW_H+13
-      const badge=a.key?(e.weak?'PPK':'PK'):akIds.has(a.id)?'AK':a.derived?'ƒ':''
+      const badge=a.key?(e.weak?'PPK':'PK'):a.id&&akIds.has(a.id)?'AK':a.derived?'ƒ':''
       if(badge){
         g.push(`      <text class="attr-tag" x="${x+10}" y="${ry}">${badge}</text>`)
       }
@@ -742,9 +769,9 @@ function exportChenSvg(model:ErModel):string{
       }
       expand(ax-ow-6,ay-oh-6,ax+ow+6,ay+oh+6)
       // Composite sub-attributes
-      if(a.children?.length){
-        a.children.forEach((ch,ci)=>{
-          const subAngle=angle+((ci-(a.children!.length-1)/2)*0.42)
+      function drawChildren(children:ErField[],ax:number,ay:number,ow:number,oh:number,angle:number){
+        children.forEach((ch,ci)=>{
+          const subAngle=angle+((ci-(children.length-1)/2)*0.42)
           const sx=ax+Math.cos(subAngle)*(ow+52)
           const sy=ay+Math.sin(subAngle)*(oh+34)
           const sw=Math.max(32,Math.round(approxTextWidth(clipText(ch.name,14),6)/2+12))
@@ -753,8 +780,10 @@ function exportChenSvg(model:ErModel):string{
           attrSvg.push(`    <ellipse class="chen-oval" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" rx="${sw}" ry="${sh}"/>`)
           attrSvg.push(`    <text class="chen-attr-txt" x="${sx.toFixed(1)}" y="${(sy+3.5).toFixed(1)}" text-anchor="middle">${escXml(clipText(ch.name,14))}</text>`)
           expand(sx-sw-4,sy-sh-4,sx+sw+4,sy+sh+4)
+          if(ch.children?.length)drawChildren(ch.children,sx,sy,sw,sh,subAngle)
         })
       }
+      if(a.children?.length)drawChildren(a.children,ax,ay,ow,oh,angle)
     })
   }
 

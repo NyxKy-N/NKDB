@@ -16,7 +16,7 @@ import {peerColor} from './room-types'
 import {guides as createGuides,type Snap} from './er-guides'
 declare const __EXAM__:boolean
 import {ViewportIndex} from './viewport-index'
-import {h,render,ref,defineComponent,type VNode} from 'vue'
+import {createPanelStore,reactElement,nativeRef,placementProps,mount as mountRoot,type UIElement} from './react-ui'
 type XY={x:number,y:number}
 type Field={id:string,name:string,labelDir?:string,x?:number|null,y?:number|null,ox?:number|null,oy?:number|null,children?:Field[]}
 type Item=XY&{id:string,name:string,attributes:Field[],participants?:unknown[]}
@@ -41,7 +41,7 @@ function dialog(className:string){
   d.className='ws-dialog '+className
   d.dataset.i18nSkip=''
   document.body.append(d)
-  d.onclose=()=>{render(null,d);d.remove()}
+  d.onclose=()=>{mountRoot(null,d);d.remove()}
   return d
 }
 function controls(c:Board){
@@ -162,21 +162,21 @@ function controls(c:Board){
     },{once:true})
     const current=()=>state.model.annotations||[]
     const get=()=>current().find(n=>n.id===id)
-    const control=(text:string,onClick:()=>void)=>h('button',{type:'button',class:'btn btn--sm',onClick},text)
+    const control=(text:string,onClick:()=>void)=>reactElement('button',{type:'button',className:'btn btn--sm',ref:nativeRef({events:{onClick}})},text)
     function draw(){
       if(!d.isConnected)return
       const items=[control(t('Close','Chiudi','关闭'),()=>closeDialog(d))]
       if(!id){
         const filter=(title:string,value:string,values:string[][],update:(value:string)=>void)=>
-          h('select',{'aria-label':title,value,onChange:(e:Event)=>{update((e.target as HTMLSelectElement).value);draw()}},
-            [h('option',{value:''},title),...values.map(([k,v])=>h('option',{value:k},v))])
+          reactElement('select',{'aria-label':title,ref:nativeRef({value,events:{onChange:(e:Event)=>{update((e.target as HTMLSelectElement).value);draw()}}})},
+            [reactElement('option',{value:''},title),...values.map(([k,v])=>reactElement('option',{value:k},v))])
         const heads=current().filter(n=>!n.parentId)
         const latest=new Map<string,number>()
         for(const row of current()){
           const key=row.parentId||row.id
           latest.set(key,Math.max(latest.get(key)||0,stamp(row)))
         }
-        items.push(h('div',{class:'ws-row'},[
+        items.push(reactElement('div',{className:'ws-row'},[
           filter(t('All authors','Tutti gli autori','所有作者'),author,[...new Set(heads.map(label))].map(a=>[a,a]),v=>author=v),
           filter(t('All threads','Tutte le discussioni','所有讨论'),status,[
             ['open',t('Open','Aperte','未解决')],['done',t('Resolved','Risolte','已解决')],['new',t('Unread','Non lette','未读')]],v=>status=v)
@@ -184,7 +184,7 @@ function controls(c:Board){
         for(const n of heads){
           const unread=(latest.get(n.id)||0)>(seen[n.id]||0)
           if(author&&author!==label(n)||status==='open'&&n.resolved||status==='done'&&!n.resolved||status==='new'&&!unread)continue
-          items.push(h('p',[control((unread?'● ':'')+(n.resolved?'✓ ':'')+label(n)+' · '+n.name,()=>{id=n.id;draw()})]))
+          items.push(reactElement('p',null,[control((unread?'● ':'')+(n.resolved?'✓ ':'')+label(n)+' · '+n.name,()=>{id=n.id;draw()})]))
         }
       }else{
         const head=get()
@@ -193,12 +193,12 @@ function controls(c:Board){
         const rows=[head,...current().filter(n=>n.parentId===id).sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))]
         const field=head.fieldId&&findAttr(head.fieldId)
         const missing=head.target&&!list().some(n=>n.id===head.target)||head.fieldId&&!field
-        if(missing)items.push(h('p',{role:'status'},t('Anchor no longer available','Riferimento non più disponibile','原标注对象已不存在')))
-        if(field)items.push(h('strong',field.name))
+        if(missing)items.push(reactElement('p',{role:'status'},t('Anchor no longer available','Riferimento non più disponibile','原标注对象已不存在')))
+        if(field)items.push(reactElement('strong',null,field.name))
         seen[head.id]=rows.reduce((v,n)=>Math.max(v,stamp(n)),0)
         WS.set('seenComments',Object.fromEntries(Object.entries(seen).slice(-500)))
         for(const row of rows){
-          items.push(h('small',[label(row),row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),h('p',{key:row.id,'data-reply':row.id},row.name))
+          items.push(reactElement('small',null,[label(row),row.at?new Date(row.at).toLocaleString():''].filter(Boolean).join(' · ')),reactElement('p',{key:row.id,'data-reply':row.id},row.name))
           if(row.owner!==owner)continue
           const find=()=>current().find(n=>n.id===row.id&&n.owner===owner)
           items.push(control(t('Edit','Modifica','编辑'),()=>{
@@ -235,7 +235,7 @@ function controls(c:Board){
           if(input){input.setRangeText('@'+name+' ',input.selectionStart,input.selectionEnd,'end');input.focus()}
         }))
         const placeholder=t('Reply · @name','Rispondi · @nome','回复 · @昵称')
-        items.push(h('textarea',{placeholder,maxLength:4000,'aria-label':placeholder}))
+        items.push(reactElement('textarea',{placeholder,maxLength:4000,'aria-label':placeholder}))
         items.push(control(t('Reply','Rispondi','回复'),()=>{
           const parent=get(),input=d.querySelector('textarea')
           if(!parent||!input?.value.trim())return
@@ -254,7 +254,7 @@ function controls(c:Board){
           jump((target?.x||0)+n.x,(target?.y||0)+n.y);closeDialog(d)
         }))
       }
-      render(h('div',{style:'display:contents'},items),d)
+      mountRoot(reactElement('div',{ref:nativeRef({cssText:'display:contents'})},items),d)
       const replies=d.querySelectorAll<HTMLElement>('[data-reply]')
       if(d.open&&window.nkMotion?.enabled('collaboration')){
         if(id!==previousThread)window.nkMotion.enter(d,'member')
@@ -341,28 +341,29 @@ function controls(c:Board){
   function panel(search=false){
     const d=open('board-toolbox')
     d.setAttribute('aria-labelledby','board-toolbox-title')
-    const needle=ref(''),tab=ref(0)
+    const panelStore=createPanelStore()
+    const needle=panelStore.field(''),tab=panelStore.field(0)
     const close=()=>closeDialog(d)
-    const sections:{title:string,items:VNode[]}[]=[]
-    let actions:VNode[]=[]
+    const sections:{title:string,items:UIElement[]}[]=[]
+    let actions:UIElement[]=[]
     function group(title:string){actions=[];sections.push({title,items:actions})}
     function row(){
-      const items:VNode[]=[]
-      actions.push(h('div',{class:'ct-grid'},items))
+      const items:UIElement[]=[]
+      actions.push(reactElement('div',{className:'ct-grid'},items))
       return items
     }
-    function btn(label:string,fn:()=>void,where:VNode[],enabled=true,cls=''){
-      where.push(h('button',{type:'button',class:cls,disabled:!enabled,onClick:()=>{close();fn()}},label))
+    function btn(label:string,fn:()=>void,where:UIElement[],enabled=true,cls=''){
+      where.push(reactElement('button',{type:'button',className:cls,disabled:!enabled,onClick:()=>{close();fn()}},label))
     }
-    const heading=(name:string)=>actions.push(h('h3',name))
-    const hint=(text:string)=>actions.push(h('p',{class:'ct-hint'},text))
-    function field(name:string,control:VNode){
-      actions.push(h('label',{class:'ct-field'},[h('span',name),control]))
+    const heading=(name:string)=>actions.push(reactElement('h3',null,name))
+    const hint=(text:string)=>actions.push(reactElement('p',{className:'ct-hint'},text))
+    function field(name:string,control:UIElement){
+      actions.push(reactElement('label',{className:'ct-field'},[reactElement('span',null,name),control]))
     }
     function toggle(key:string,label:string,refresh?:()=>void){
-      field(label,h('input',{type:'checkbox',checked:!!config[key],onChange:(e:Event)=>{
+      field(label,reactElement('input',{type:'checkbox',ref:nativeRef({checked:!!config[key],events:{onChange:(e:Event)=>{
         config[key]=(e.target as HTMLInputElement).checked;saveConfig();refresh?.()
-      }}))
+      }}})}))
     }
     const nodes = selected(),
       count = nodes.length,
@@ -424,10 +425,10 @@ function controls(c:Board){
         const {hint,gesture}=placementDialog(box,c.canvas,t)
         const model=state.model
         let examples:Component[]=[]
-        const place=(v:Component)=>h('button',{class:'btn',type:'button',...gesture(v.name,e=>{
+        const place=(v:Component)=>reactElement('button',{className:'btn',type:'button',...placementProps(gesture(v.name,e=>{
           if(!box.open||model!==state.model||root.closest('[inert]'))return
           closeDialog(box);insert(v.items,true,e&&c.point(e),v.isas)
-        })},v.name+' · '+v.items.length)
+        }))},v.name+' · '+v.items.length)
         let query=''
         function update(id:string,patch:Partial<Component>){
           try{
@@ -438,29 +439,29 @@ function controls(c:Board){
         function draw(){
           const rows=library().filter(v=>[v.name,v.category||'',...v.items.flatMap(item=>[item.name,...item.attributes.map(a=>a.name)])]
             .some(s=>String(s).toLowerCase().includes(query))).sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite))
-          const button=(label:string,onClick:()=>void)=>h('button',{class:'btn',type:'button',onClick},label)
-          render(h('section',[
-            h('h2',t('Reusable components','Componenti riutilizzabili','可复用组件')),
-            h('p',t('Stored on this device. Include both ends of each relationship and all referenced entities.',
+          const button=(label:string,onClick:()=>void)=>reactElement('button',{className:'btn',type:'button',ref:nativeRef({events:{onClick}})},label)
+          mountRoot(reactElement('section',null,[
+            reactElement('h2',null,t('Reusable components','Componenti riutilizzabili','可复用组件')),
+            reactElement('p',null,t('Stored on this device. Include both ends of each relationship and all referenced entities.',
               'Salvati su questo dispositivo. Includi gli estremi delle relazioni e le entità referenziate.',
               '仅保存在本机。请选择关系两端及所有引用的实体。')),
-            h('input',{type:'search',placeholder:t('Search components','Cerca componenti','搜索组件'),
-              'aria-label':t('Search components','Cerca componenti','搜索组件'),onInput:(e:Event)=>{
+            reactElement('input',{type:'search',placeholder:t('Search components','Cerca componenti','搜索组件'),
+              'aria-label':t('Search components','Cerca componenti','搜索组件'),ref:nativeRef({events:{onInput:(e:Event)=>{
                 query=(e.target as HTMLInputElement).value.toLowerCase().trim();draw()
-              }}),
-            h('p',hint),
-            ...rows.map(v=>h('div',{class:'ws-row',key:v.id},[
+              }}})}),
+            reactElement('p',null,hint),
+            ...rows.map(v=>reactElement('div',{className:'ws-row',key:v.id},[
               place(v),
-              h('button',{class:'btn',type:'button','aria-pressed':!!v.favorite,
+              reactElement('button',{className:'btn',type:'button','aria-pressed':!!v.favorite,
                 onClick:()=>update(v.id,{favorite:!v.favorite})},
                 v.favorite?t('Unfavorite','Rimuovi dai preferiti','取消收藏'):t('Favorite','Preferito','收藏')),
               button(v.category||t('Category','Categoria','分类'),async()=>{
                 const category=await c.ask(t('Category','Categoria','分类'),v.category||'')
                 if(box.open&&category!==null)update(v.id,{category:category.trim().slice(0,64)})
               }),
-              h('details',{class:'ws-fold'},[
-                h('summary',t('Preview','Anteprima','预览')),
-                ...v.items.map(n=>h('p',{key:n.id},[h('strong',n.name),' · '+n.attributes.map(a=>a.name).join(', ')]))
+              reactElement('details',{className:'ws-fold'},[
+                reactElement('summary',null,t('Preview','Anteprima','预览')),
+                ...v.items.map(n=>reactElement('p',{key:n.id},[reactElement('strong',null,n.name),' · '+n.attributes.map(a=>a.name).join(', ')]))
               ]),
               button(t('Rename','Rinomina','重命名'),async()=>{
                 const name=(await c.ask(t('Component name','Nome componente','组件名称'),v.name))?.trim()
@@ -478,8 +479,8 @@ function controls(c:Board){
                 }
               })
             ])),
-            h('details',[h('summary',t('Insert an ER template','Inserisci un modello ER','插入 ER 模板')),
-              h('div',{class:'ws-row'},examples.filter(v=>v.name.toLowerCase().includes(query)).map(place))]),
+            reactElement('details',null,[reactElement('summary',null,t('Insert an ER template','Inserisci un modello ER','插入 ER 模板')),
+              reactElement('div',{className:'ws-row'},examples.filter(v=>v.name.toLowerCase().includes(query)).map(place))]),
             button(t('Close','Chiudi','关闭'),()=>closeDialog(box))
           ]),box)
         }
@@ -526,9 +527,9 @@ function controls(c:Board){
     if(!__EXAM__)btn(t('Suggest change','Proponi modifica','提出修改建议'),()=>note(false,true),notes,count===1)
     toggle('hideComments',t('Hide annotations','Nascondi annotazioni','隐藏标注'),paint)
     field(t('New annotation color','Colore delle nuove annotazioni','新标注颜色'),
-      h('input',{type:'color',value:config.color||'#fff0ae',onInput:(e:Event)=>{
+      reactElement('input',{type:'color',ref:nativeRef({value:config.color||'#fff0ae',events:{onInput:(e:Event)=>{
         config.color=(e.target as HTMLInputElement).value;saveConfig()
-      }}))
+      }}})}))
     group(t('Layout', 'Disposizione', '布局'));
     hint(
       t(
@@ -552,11 +553,11 @@ function controls(c:Board){
       layout,
       movable >= 3,
     );
-    field(t('Snap distance','Distanza magnetica','吸附距离'),h('select',{
-      'data-snap':'',value:String(config.snap??6),onChange:(e:Event)=>{
+    field(t('Snap distance','Distanza magnetica','吸附距离'),reactElement('select',{
+      'data-snap':'',ref:nativeRef({value:String(config.snap??6),events:{onChange:(e:Event)=>{
         config.snap=(e.target as HTMLSelectElement).value;saveConfig()
-      }
-    },[0,3,6,10].map(v=>h('option',{value:String(v)},v?v+' px':t('Off','Disattivato','关闭')))))
+      }}})
+    },[0,3,6,10].map(v=>reactElement('option',{value:String(v)},v?v+' px':t('Off','Disattivato','关闭')))))
     hint(t('Hold Ctrl or ⌘ to bypass snapping. Dashed guides show equal spacing or 15° steps.',
       'Tieni Ctrl o ⌘ per spostare liberamente. Le guide tratteggiate mostrano spazi uguali o angoli di 15°.',
       '按住 Ctrl 或 ⌘ 暂停吸附。虚线表示等距或 15° 角度。'))
@@ -620,11 +621,11 @@ function controls(c:Board){
     for(const [i,label] of [t('1 hop','1 livello','一层'),t('2 hops','2 livelli','两层'),t('All','Tutti','全部')].entries())
       btn(label,()=>c.focus(i===2?Infinity:i+1),depth,nodes.length===1)
     btn(t('Restore view','Ripristina vista','恢复视角'),()=>c.focus(0),depth,c.focused())
-    const recent:VNode[]=[]
+    const recent:UIElement[]=[]
     for(const n of c.recent())btn(n.name,()=>{
       ids.clear();select(n.participants?'relationship':'entity',n.id);jump(n.x+80,n.y+40)
     },recent)
-    if(recent.length)actions.push(h('details',[h('summary',t('Recently selected','Selezionati di recente','最近选中')),h('div',{class:'ct-grid'},recent)]))
+    if(recent.length)actions.push(reactElement('details',null,[reactElement('summary',null,t('Recently selected','Selezionati di recente','最近选中')),reactElement('div',{className:'ct-grid'},recent)]))
     actions.push(c.groups.menu(nodes.map(n=>n.id),close))
     actions.push(c.views.menu(nodes.map(n=>n.id),close))
     toggle('density',t('Semantic zoom','Zoom semantico','语义缩放'),paint)
@@ -643,9 +644,9 @@ function controls(c:Board){
     toggle('bridges', t('Draw bridges at crossings', 'Mostra ponti agli incroci', '交叉处显示跨线桥'), edges);
     const choices=[t('Straight','Retta','直线'),t('Curve','Curva','曲线'),t('Elbow','Angolo','折线'),t('Avoid nodes','Evita nodi','避让节点')]
     field(t('Line style','Stile delle linee','线条样式'),
-      h('select',{value:config.lines||'straight',onChange:(e:Event)=>{
+      reactElement('select',{ref:nativeRef({value:config.lines||'straight',events:{onChange:(e:Event)=>{
         config.lines=(e.target as HTMLSelectElement).value;saveConfig();edges()
-      }},['straight','curve','elbow','avoid'].map((value,i)=>h('option',{value},choices[i]))))
+      }}})},['straight','curve','elbow','avoid'].map((value,i)=>reactElement('option',{value},choices[i]))))
     group(t('Export', 'Esporta', '导出'));
     heading(t('PNG image', 'Immagine PNG', 'PNG 图片'));
     toggle('transparent', t('Transparent background', 'Sfondo trasparente', '透明背景'));
@@ -673,28 +674,28 @@ function controls(c:Board){
     ]
     const placeholder=t('Find an entity, relationship or attribute','Cerca entità, associazione o attributo','查找实体、联系或属性')
     const results=()=>{
-      const matches:VNode[]=[],q=needle.value.toLowerCase()
+      const matches:UIElement[]=[],q=needle.value.toLowerCase()
       if(q)for(const n of list()){
         const attr=fields(n.attributes).find(a=>a.name.toLowerCase().includes(q))
         if(attr||n.name.toLowerCase().includes(q))btn(n.name+(attr?' / '+attr.name:''),()=>{
           ids.clear();select(n.participants?'relationship':'entity',n.id,attr?.id);jump(n.x+80,n.y+40)
         },matches)
       }
-      if(q&&!matches.length)matches.push(h('p',t('No matches','Nessun risultato','没有找到匹配项')))
+      if(q&&!matches.length)matches.push(reactElement('p',null,t('No matches','Nessun risultato','没有找到匹配项')))
       return matches
     }
-    const Panel=defineComponent({setup:()=>()=>[
-      h('div',{class:'ct-top'},[h('h2',{id:'board-toolbox-title'},t('Canvas tools','Strumenti della tela','画布工具')),
-        h('button',{onClick:close},t('Close','Chiudi','关闭'))]),
-      h('input',{type:'search',placeholder,'aria-label':placeholder,onInput:(e:Event)=>needle.value=(e.target as HTMLInputElement).value,
-        onKeydown:(e:KeyboardEvent)=>{if(e.key==='Enter'&&!e.isComposing)d.querySelector<HTMLButtonElement>('.ct-results button')?.click()}}),
-      h('div',{class:'ct-results',hidden:!needle.value},results()),
-      h('div',{class:'ct-tabs'},sections.map(({title},i)=>h('button',{'aria-pressed':String(i===tab.value),onClick:()=>tab.value=i},title))),
-      ...sections.map(({items},i)=>h('div',{class:'ct-section',hidden:i!==tab.value},items)),
-      h('details',[h('summary',t('Keyboard and mouse','Tastiera e mouse','键盘与鼠标操作')),
-        ...shortcuts.map(([key,text])=>h('div',{class:'ct-key'},[h('kbd',key),h('span',text)]))])
-    ]})
-    render(h(Panel),d)
+    const Panel=panelStore.view(()=>[
+      reactElement('div',{className:'ct-top'},[reactElement('h2',{id:'board-toolbox-title'},t('Canvas tools','Strumenti della tela','画布工具')),
+        reactElement('button',{ref:nativeRef({events:{onClick:close}})},t('Close','Chiudi','关闭'))]),
+      reactElement('input',{type:'search',placeholder,'aria-label':placeholder,ref:nativeRef({events:{onInput:(e:Event)=>needle.value=(e.target as HTMLInputElement).value,
+        onKeydown:(e:KeyboardEvent)=>{if(e.key==='Enter'&&!e.isComposing)d.querySelector<HTMLButtonElement>('.ct-results button')?.click()}}})}),
+      reactElement('div',{className:'ct-results',hidden:!needle.value},results()),
+      reactElement('div',{className:'ct-tabs'},sections.map(({title},i)=>reactElement('button',{'aria-pressed':String(i===tab.value),onClick:()=>tab.value=i},title))),
+      ...sections.map(({items},i)=>reactElement('div',{className:'ct-section',hidden:i!==tab.value},items)),
+      reactElement('details',null,[reactElement('summary',null,t('Keyboard and mouse','Tastiera e mouse','键盘与鼠标操作')),
+        ...shortcuts.map(([key,text])=>reactElement('div',{className:'ct-key'},[reactElement('kbd',null,key),reactElement('span',null,text)]))])
+    ])
+    mountRoot(reactElement(Panel,null),d)
     showDialog(d)
     d.querySelector<HTMLElement>(search?'input[type=search]':'.ct-tabs button')?.focus()
   }
@@ -710,14 +711,15 @@ type Options=Pick<Board,'distribute'|'geometry'|'siblings'|'root'|'resetCache'|'
   state:Board['state']&Context['state'],all:()=>{ntype:string,node:Item}[],commit:()=>void,
   findAttr:(id:string)=>Field|undefined
   moveView?:(v:XY&{s:number})=>void
+  resizeView:()=>void
   guest:()=>boolean
   layers:{erNodes:HTMLElement,erAttrNodes:HTMLElement,erOverlay:HTMLElement,live:HTMLButtonElement}
   hasCanvas:()=>boolean
 }
 declare const WS:{id:string,t:Board['t'],ask:Board['ask'],json:<T>(key:string,fallback:T)=>T,set:(key:string,v:unknown)=>void}
 declare const DDB:{room:ReturnType<typeof import('./room-controller').createRoom>,io:{download:(name:string,value:string,mime:string,feedback:boolean)=>Promise<unknown>},util:{uid:Board['uid'],uniqueName:Board['uniqueName'],inField:Context['inField']},ui:{toast:(s:string)=>void}}
-declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean,fly?:Options['moveView'])=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
-function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
+declare const nkMap:(canvas:HTMLElement,world:HTMLElement,state:Options['state'],apply:()=>void,fit:()=>void,kind:string,visible:()=>boolean,moving:()=>boolean,fly?:Options['moveView'],resizeView?:()=>void)=>(()=>void)&{setStems:(rows:Record<string,{p1:XY,p2:XY}>|null,routes?:{p1:XY,p2:XY}[])=>void,destroy:()=>void}
+function boardTools({layers,hasCanvas,guest,nodeById,moveView,resizeView,distribute,geometry,siblings,occupied,resetCache,root,canvas,world,state,all,select,refresh,applyView,fitView,center,findAttr,commit,edges,live}:Options){
   const {t}=WS, ids=new Set<string>(), remote=new Map<string,Peer>(), uid=DDB.util.uid
   let space=false,follow:string|null=null
   const config=WS.json<Board['config']>('canvas',{}),
@@ -738,7 +740,7 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
   status.dataset.i18nSkip = '';
   canvas.append(status);
   config.map ??= true;
-  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map,occupied,moveView);
+  const updateMap = nkMap(canvas,world,state,applyView,fitView,'er',()=>!!config.map,occupied,moveView,resizeView);
   const marks = document.createElement('div');
   marks.className = 'board-marks';
   marks.dataset.i18nSkip = '';
@@ -754,9 +756,13 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
   // A guest starts on an empty board. Reuse its viewport for the first large
   // model so culling never asks layout to measure uncropped edit targets.
   function viewport(){return viewportSize=rect()}
-  const viewportObserver=new ResizeObserver(()=>{
-    viewportSize=undefined
-    if(canvas.isConnected)paint()
+  const viewportObserver=new ResizeObserver(([entry])=>{
+    const box=entry.contentRect
+    if(viewportSize?.width===box.width&&viewportSize.height===box.height)return
+    viewportSize=box
+    // The minimap's observer has already retained the camera. Only refresh
+    // visibility here. Selection, comments and remote cursors did not change.
+    if(canvas.isConnected&&(canvas.dataset.culling||state.model.entities.length+state.model.relationships.length>90))paint(true)
   })
   viewportObserver.observe(canvas)
   const point=(e:PointerEvent)=>worldPoint(canvas,state.view,e);
@@ -824,8 +830,20 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
     markers.set(el,{el,x,y})
     pendingMarkers.add(el)
   }
-  // Vue can move a keyed child between siblings. Retire only detached targets.
+  // A :has() dependency on each marker's visibility invalidated ancestor
+  // selectors across the editor. Reconcile only the affected 96-item pages.
+  const pages=new Set<Element>()
+  function reconcilePages(){
+    for(const page of pages){
+      const empty=!page.querySelector(':scope > :is([data-node],[data-attr-node]):not([data-er-culled])')
+      if(page.hasAttribute('hidden')!==empty)page.toggleAttribute('hidden',empty)
+    }
+    pages.clear()
+  }
+  // React can move a keyed child between siblings. Retire only detached targets.
   const observer=new MutationObserver(records=>{
+    for(const {target} of records)if(target instanceof Element&&target.classList.contains('nk-field-page'))pages.add(target)
+    reconcilePages()
     for(const r of records)for(const el of r.removedNodes){
       if(!(el instanceof HTMLElement)||el.parentNode===r.target)continue
       if(el.classList.contains('nk-field-page')){
@@ -893,29 +911,30 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
     return recentIds.flatMap(id=>items.get(id)??[])
   }
   let density=''
-  function paint() {
+  function paint(viewportOnly=false) {
     const v=state.view
-    groups.sync()
-    const scope=guest()?null:WS.id
-    if(recentProject!==scope){recentIds=[];recentProject=scope}
-    const current=state.selected?.id
-    if(current&&current!==recentIds[0])recentIds=[current,...recentIds.filter(id=>id!==current)].slice(0,8)
-    const next=config.hideFields?'hidden':!config.density?'full':v.s<.3?'overview':v.s<.6?'keys':v.s>1?'detail':'full'
-    if(density!==next){density=next;world.dataset.density=next}
-    cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
-    const zooming=v.s!==previousScale
-    previousScale=v.s
-    if(zooming&&region&&nodeById.size>1000&&!pendingMarkers.size&&!highlights.size&&!marked.size&&
-      (nodeById.size>=2500||window.nkMotion?.read().mode!=='full')&&!state.selectedAttr&&
-      !world.contains(document.activeElement)&&hasCanvas()){
-      clearTimeout(zoomTimer)
-      if(!zoomTimer)canvas.setAttribute('data-zooming','')
-      if(!zoomFrame)zoomFrame=requestAnimationFrame(()=>{zoomFrame=0})
-      zoomTimer=window.setTimeout(settleWhenIdle,125)
-      updateMap()
-      return
+    if(!viewportOnly){
+      groups.sync()
+      const scope=guest()?null:WS.id
+      if(recentProject!==scope){recentIds=[];recentProject=scope}
+      const current=state.selected?.id
+      if(current&&current!==recentIds[0])recentIds=[current,...recentIds.filter(id=>id!==current)].slice(0,8)
+      const next=config.hideFields?'hidden':!config.density?'full':v.s<.3?'overview':v.s<.6?'keys':v.s>1?'detail':'full'
+      if(density!==next){density=next;world.dataset.density=next}
+      const zooming=v.s!==previousScale
+      if(zooming||!cursors.style.getPropertyValue('--pointer-scale'))cursors.style.setProperty('--pointer-scale',String(1/Math.max(0.1,v.s)))
+      previousScale=v.s
+      if(zooming&&region&&nodeById.size>1000&&!pendingMarkers.size&&!highlights.size&&!marked.size&&
+        (nodeById.size>=2500||window.nkMotion?.read().mode!=='full')&&!state.selectedAttr&&
+        !world.contains(document.activeElement)&&hasCanvas()){
+        clearTimeout(zoomTimer)
+        if(!zoomTimer)canvas.setAttribute('data-zooming','')
+        if(!zoomFrame)zoomFrame=requestAnimationFrame(()=>{zoomFrame=0})
+        zoomTimer=window.setTimeout(settleWhenIdle,125)
+        updateMap()
+        return
+      }
     }
-    const nodes=state.model.annotations?.length?list():[]
     if(state.model.entities.length+state.model.relationships.length>90||canvas.dataset.culling){
       const fullScan=!canvas.dataset.culling
       if(fullScan){
@@ -935,16 +954,21 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
       // it on each scale jump remounted hundreds of native card controls.
       // Bound the retained area on a large display and never extend it on pan.
       const retain=onScreen.size<5000?5.25:2.5
+      const prior=region
       if(fullScan||!region||left<region.left||top<region.top||
           right>region.right||bottom>region.bottom||
           region.right-region.left>retain*(right-left)||
           region.bottom-region.top>retain*(bottom-top)){
-        region={left,top,right,bottom}
+        // Keep a small margin around the live rectangle. Reciprocal resizes
+        // inside that margin need no further spatial query or DOM churn.
+        const margin=Math.min(192,48/v.s)
+        region={left:left-margin,top:top-margin,right:right+margin,bottom:bottom+margin}
         if(!fullScan){
           for(const el of onScreen)pendingMarkers.add(el)
-          for(const {el} of markers.near(left,top,right,bottom))pendingMarkers.add(el)
+          for(const {el} of markers.near(region.left,region.top,region.right,region.bottom))pendingMarkers.add(el)
         }
       }
+      if(viewportOnly&&region===prior&&!pendingMarkers.size)return
       for(const el of pendingMarkers){
         const p=markers.get(el)
         if(!p)continue
@@ -954,12 +978,18 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
           onScreen.add(el)
           mountPose(el,p.x,p.y)
         }
-        if(fullScan&&outside)el.toggleAttribute('data-er-culled',true)
-        else if(el.hasAttribute('data-er-culled')!==outside)el.toggleAttribute('data-er-culled',outside)
+        if(el.hasAttribute('data-er-culled')!==outside){
+          el.toggleAttribute('data-er-culled',outside)
+          const page=el.parentElement
+          if(page?.classList.contains('nk-field-page'))pages.add(page)
+        }
       }
+      reconcilePages()
       renderCards?.(region)
       pendingMarkers.clear()
     }else {pendingMarkers.clear();renderCards?.()}
+    if(viewportOnly)return
+    const nodes=state.model.annotations?.length?list():[]
     if(ids.size||state.model.locked?.length||marked.size)markSelection()
     if(remote.size||highlights.size)highlight();
     updateMap();
@@ -1127,4 +1157,4 @@ function boardTools({layers,hasCanvas,guest,nodeById,moveView,distribute,geometr
 };
 Object.assign(window,{boardTools})
 
-export type { boardTools }
+export { boardTools }

@@ -12,7 +12,7 @@ with sync_playwright() as pw:
         page.set_default_timeout(10000)
         page.add_init_script("""localStorage.setItem('nkdb:welcome:4','seen')
           localStorage.setItem('nkdb:workspace-tour:1','done')
-          localStorage.setItem('nkdb.motion.v1','{"mode":"full"}')""")
+          localStorage.setItem('nkdb.motion.v1','{"mode":"full","saveEffect":"aurora"}')""")
         page.goto(base+'/#/tools/projects')
         button=page.locator('#nk-save')
         button.wait_for()

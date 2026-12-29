@@ -33,7 +33,7 @@ export function moveCursor(el:HTMLElement,transform:string,p:Timing,expire:()=>v
   const discard=()=>{if(trails.get(el)===state)expire()}
   state.timer=window.setTimeout(()=>{
     if(allowed && window.nkMotion?.enabled('cursor') && !document.hidden && el.isConnected){
-      state.fade=el.animate([{opacity:1},{opacity:.44}],{duration:window.nkMotion.ms(220),fill:'forwards'})
+      state.fade=window.nkMotion.track(el.animate([{opacity:1},{opacity:.44}],{duration:window.nkMotion.ms(220),fill:'forwards'}))
     }
     state.timer=window.setTimeout(discard,2050)
   },1450)

@@ -1,4 +1,4 @@
-import {primaryFields,actions,checkReferences,SAFE_TYPE_RE,safeSqlExpr,type FkMatch,type GeneratedDef,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './tr-reference'
+import {primaryFields,actions,checkReferences,SAFE_TYPE_RE,safeSqlExpr,type FkMatch,type GeneratedDef,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './reference-model'
 
 type Field={
  id:string,name:string,pk:boolean,_pkOrder?:number,fk:boolean,_type:string,_nn:boolean,_uniq:boolean,

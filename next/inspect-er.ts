@@ -10,7 +10,7 @@ const t:Translate=(en,it,zh)=>WS.t(en,it,zh)
 const levels=new WeakMap<HTMLElement,{owner:string,field?:string,top:number}>()
 import {rearrange} from './shared-frame'
 import {parentField} from './field-tree'
-import {h,isVNode,type VNodeChild} from 'vue'
+import {hostFor,reactElement,nativeRef,isUIElement,type UIChild} from './react-ui'
 import {actions,bind,button,check,danger,field,hint,input,options,show as renderControls,type Named,type Choice,type Data} from './controls'
 
 declare const __EXAM__:boolean
@@ -24,7 +24,7 @@ type Helpers={
   isaDraftStrategy?:(id:string)=>IsaStrategy|undefined
 }
 type Selection={ntype:string,id:string}
-const kv=(name:string,...content:VNodeChild[])=>h('div',{class:'kv'},[h('span',{class:'k'},name),h('span',{class:'v'},content)])
+const kv=(name:string,...content:UIChild[])=>reactElement('div',{className:'kv'},[reactElement('span',{className:'k'},name),reactElement('span',{className:'v'},content)])
 function hasMultiAncestor(items:Attribute[],targetId:string):boolean{
   let cur:Attribute|undefined=parentField(items,targetId)
   let guard=0
@@ -114,19 +114,19 @@ function constraintsPanel(m:Model,currentId:string){
     const selectedTargets=item?item.targets:(currentId?[currentId]:[])
     const orderedIds=[...new Set([...selectedTargets,...catalog.map(x=>x.id)])]
     const attrs={'data-constraint-id':cid}
-    return h('div',{class:'nk-constraint-form'},[
-      field(t('Name','Nome','名称'),h('input',{type:'text','data-constraint-name':'',value:item?.name||'',placeholder:t('e.g. Disjoint roles','es. Ruoli disgiunti','例如：互斥角色')})),
+    return reactElement('div',{className:'nk-constraint-form'},[
+      field(t('Name','Nome','名称'),reactElement('input',{type:'text','data-constraint-name':'',placeholder:t('e.g. Disjoint roles','es. Ruoli disgiunti','例如：互斥角色'),ref:nativeRef({value:item?.name||''})})),
       field(t('Kind','Tipo','类型'),options(kinds,item?.kind||'exclusion',{'data-constraint-kind':''})),
-      h('div',{class:'nk-constraint-targets'},[
-        h('div',{class:'nk-derived-title'},t('Target elements','Elementi coinvolti','目标元素')),
-        ...orderedIds.map(tid=>h('label',{class:'check',key:tid},[
-          h('input',{type:'checkbox','data-constraint-target':tid,checked:selectedTargets.includes(tid)}),
+      reactElement('div',{className:'nk-constraint-targets'},[
+        reactElement('div',{className:'nk-derived-title'},t('Target elements','Elementi coinvolti','目标元素')),
+        ...orderedIds.map(tid=>reactElement('label',{className:'check',key:tid},[
+          reactElement('input',{type:'checkbox','data-constraint-target':tid,ref:nativeRef({checked:selectedTargets.includes(tid)})}),
           ' '+(byId.get(tid)||t('Missing element','Elemento mancante','已缺失元素'))
         ]))
       ]),
-      field(t('Note (optional)','Nota (facoltativa)','备注（可选）'),h('input',{type:'text','data-constraint-note':'',value:item?.note||'',placeholder:t('Business rule or CHECK expression','Regola o espressione CHECK','业务规则或 CHECK 说明')})),
-      h('label',{class:'check'},[
-        h('input',{type:'checkbox','data-constraint-logical':'',checked:item?item.logical!==false:true}),
+      field(t('Note (optional)','Nota (facoltativa)','备注（可选）'),reactElement('input',{type:'text','data-constraint-note':'',placeholder:t('Business rule or CHECK expression','Regola o espressione CHECK','业务规则或 CHECK 说明'),ref:nativeRef({value:item?.note||''})})),
+      reactElement('label',{className:'check'},[
+        reactElement('input',{type:'checkbox','data-constraint-logical':'',ref:nativeRef({checked:item?item.logical!==false:true})}),
         ' '+t('Carry into logical schema notes','Riporta nello schema logico','带入逻辑模式说明')
       ]),
       actions(
@@ -136,25 +136,25 @@ function constraintsPanel(m:Model,currentId:string){
     ])
   }
   function editor(item:SemanticConstraint){
-    return h('details',{key:item.id,class:'nk-constraint-item','data-constraint-editor':''},[
-      h('summary',[
-        h('span',{class:'nk-constraint-summary-name'},item.name||constraintKindLabel(item.kind)),
-        h('span',{class:'badge nk-constraint-badge'},constraintShortTag(item.kind))
+    return reactElement('details',{key:item.id,className:'nk-constraint-item','data-constraint-editor':''},[
+      reactElement('summary',null,[
+        reactElement('span',{className:'nk-constraint-summary-name'},item.name||constraintKindLabel(item.kind)),
+        reactElement('span',{className:'badge nk-constraint-badge'},constraintShortTag(item.kind))
       ]),
       formFields(item)
     ])
   }
   const ordered=[...list].sort((a,b)=>(b.targets.includes(currentId)?1:0)-(a.targets.includes(currentId)?1:0))
-  return h('div',{class:'insp-section'},[
-    h('details',{class:'nk-constraints-fold','data-constraints-panel':''},[
-      h('summary',[
-        h('span',t('Advanced constraints','Vincoli avanzati','高级语义约束')),
-        list.length?h('span',{class:'badge nk-constraint-count'},String(list.length)):null
+  return reactElement('div',{className:'insp-section'},[
+    reactElement('details',{className:'nk-constraints-fold','data-constraints-panel':''},[
+      reactElement('summary',null,[
+        reactElement('span',null,t('Advanced constraints','Vincoli avanzati','高级语义约束')),
+        list.length?reactElement('span',{className:'badge nk-constraint-count'},String(list.length)):null
       ]),
-      h('div',{class:'nk-constraints-body'},[
+      reactElement('div',{className:'nk-constraints-body'},[
         ...ordered.map(editor),
-        h('div',{key:'new-constraint',class:'nk-constraint-new','data-constraint-editor':''},[
-          ordered.length?h('div',{class:'nk-constraint-new-title'},t('New constraint','Nuovo vincolo','新增语义约束')):null,
+        reactElement('div',{key:'new-constraint',className:'nk-constraint-new','data-constraint-editor':''},[
+          ordered.length?reactElement('div',{className:'nk-constraint-new-title'},t('New constraint','Nuovo vincolo','新增语义约束')):null,
           formFields()
         ])
       ])
@@ -166,16 +166,16 @@ function identifiers(entity:Entity){
   function edit(key?:typeof keys[number]){
     const attrs={'data-entity-id':entity.id,'data-key-id':key?.id||''}
     const order=[...new Set([...(key?.members||[]),...leaves.keys()])]
-    return h('details',{key:key?.id||'new','data-key-editor':''},[
-      h('summary',key?.name||t('+ Alternate key','+ Identificatore alternativo','＋ 备用标识符')),
-      field(t('Name','Nome','名称'),h('input',{type:'text','data-key-name':'',value:key?.name||''})),
+    return reactElement('details',{key:key?.id||'new','data-key-editor':''},[
+      reactElement('summary',null,key?.name||t('+ Alternate key','+ Identificatore alternativo','＋ 备用标识符')),
+      field(t('Name','Nome','名称'),reactElement('input',{type:'text','data-key-name':'',ref:nativeRef({value:key?.name||''})})),
       ...order.map(id=>{
         const item=leaves.get(id)
-        return h('label',{class:'check',key:id},[
-          h('input',{type:'checkbox','data-member':id,checked:key?.members.includes(id),disabled:!item?.eligible}),
+        return reactElement('label',{className:'check',key:id},[
+          reactElement('input',{type:'checkbox','data-member':id,disabled:!item?.eligible,ref:nativeRef({checked:key?.members.includes(id)})}),
           ' '+(item?.name||t('Missing','Mancante','已缺失'))])
       }),
-      h('div',{class:'row'},[
+      reactElement('div',{className:'row'},[
         button('save-candidate',t('Apply','Applica','应用'),attrs),
         key?button('del-candidate',t('Remove','Rimuovi','移除'),attrs,danger):null])
     ])
@@ -187,19 +187,19 @@ function foreignKeys(e:Entity,f:Helpers){
   if(__EXAM__&&!list.length&&!choices.length)return null
   const owner={'data-entity-id':e.id}
   return section(t('Foreign keys','Chiavi esterne','外键'),[
-    list.length?h('div',{class:'fk-list'},list.map(ref=>{
+    list.length?reactElement('div',{className:'fk-list'},list.map(ref=>{
       const pk=f.fkIsIdentifying(e,ref.fk),attrs={...owner,'data-fk-id':ref.fk.id}
       const label=f.fkLabel(ref)
-      return h('div',{class:'fk-row',key:ref.fk.id},[
-        h('span',{class:'fk-name',title:t('Foreign key · ','Chiave esterna · ','外键 ')+label},ref.ref.name+' → '+label),
+      return reactElement('div',{className:'fk-row',key:ref.fk.id},[
+        reactElement('span',{className:'fk-name',title:t('Foreign key · ','Chiave esterna · ','外键 ')+label},ref.ref.name+' → '+label),
         button('toggle-fk-pk','PK',{...attrs,'aria-pressed':String(pk),title:t('Toggle membership in the primary key','Includi o escludi dalla chiave primaria','切换是否参与实体主键 / 复合标识 (PK)')},'fk-pk-toggle'+(pk?' on':'')),
         button('del-fk','✕',{...attrs,title:t('Delete foreign key','Elimina chiave esterna','删除外键')},'icon-x')
       ])
     })):__EXAM__?null:advice(t('No foreign keys yet. Mark one as PK to show an external identifier.','Nessuna chiave esterna. Contrassegnala come PK per mostrare un identificatore esterno.','还没有外键。添加后可标记为外部标识（PK），在画布中显示外键标识符号。')),
-    choices.length?h('div',{class:'fk-add'},[
-      h('select',{'data-act':'fk-pick',...owner},choices.map(c=>{
+    choices.length?reactElement('div',{className:'fk-add'},[
+      reactElement('select',{'data-act':'fk-pick',...owner},choices.map(c=>{
         const value=c.entity.id+'|'+c.attr.id+'|'+c.relId
-        return h('option',{key:value,value},c.entity.name+'.'+c.attr.name+t(' (via ',' (tramite ','（经 ')+c.relName+t(')',')','）'))
+        return reactElement('option',{key:value,value},c.entity.name+'.'+c.attr.name+t(' (via ',' (tramite ','（经 ')+c.relName+t(')',')','）'))
       })),
       button('add-fk',t('+ Add foreign key','+ Aggiungi chiave esterna','＋ 添加外键'),owner)
     ]):__EXAM__?null:advice(t('Connect this entity first to reference the other entity’s primary key.','Collega prima questa entità per fare riferimento alla chiave primaria dell’altra.','先让该实体参与关系，另一端实体的主键才能作为外键。'))
@@ -209,33 +209,38 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
   const d=child||a
   const base={owner:kind==='entity'?'entity':'rel',ownerId:owner.id,attrId:a.id}
   const attrs={'data-owner':base.owner,'data-owner-id':base.ownerId,'data-attr-id':a.id}
+  const fieldTarget={...attrs,'data-attr-id':d.id}
   const binding=(f:string,c=child)=>({t:c?'child':'attr',...base,childId:c?.id,f})
   const composite=!child&&!!a.children?.length
   const card=d.max!==undefined?'range':d.nocard?'none':d.multi?d.min===1?'multi1':'multi0':'opt'
-  const controls:VNodeChild[]=[
-    h('div',{class:'insp-actions',style:'margin-bottom:10px'},[button('attr-close',t('← Back to attributes','← Torna agli attributi','← 返回属性列表'))]),
+  // Keep the exact spelling and parameters stored by older projects.
+  const type=d.type||'AUTO'
+  const typeChoices:Choice[]=types.map(v=>[v,v==='AUTO'?t('AUTO (infer type)','AUTO (tipo automatico)','AUTO（自动推断）'):v])
+  if(!types.includes(type))typeChoices.push(type)
+  const controls:UIChild[]=[
+    reactElement('div',{className:'insp-actions',ref:nativeRef({cssText:'margin-bottom:10px'})},[button('attr-close',t('← Back to attributes','← Torna agli attributi','← 返回属性列表'))]),
     field(t('Name','Nome','名称'),input(binding('name'),d.name)),
-    composite?null:field(t('Type','Tipo','类型'),options(types.map(v=>[v,v==='AUTO'?t('AUTO (infer type)','AUTO (tipo automatico)','AUTO（自动推断）'):v]),d.type||'AUTO',bind(binding('type')))),
+    composite?null:field(t('Type','Tipo','类型'),options(typeChoices,type,bind(binding('type')))),
     hint(child?t('Attribute “','Attributo «','属于属性「')+a.name+t('” · ','» · ','」 · ')+owner.name:
       (kind==='entity'?t('Entity · ','Entità · ','实体 · '):t('Relationship · ','Relazione · ','关系 · '))+owner.name),
     field(t('Cardinality','Cardinalità','基数'),options([['none',t('Required (1,1)','Obbligatorio (1,1)','普通必填 (1,1)')],['opt',t('Optional (0,1)','Facoltativo (0,1)','可选单值 (0,1)')],['multi0',t('Optional, multiple (0,N)','Multiplo facoltativo (0,N)','多值可选 (0,N)')],['multi1',t('Required, multiple (1,N)','Multiplo obbligatorio (1,N)','多值必填 (1,N)')],...(d.max!==undefined?[['range','('+d.min+','+d.max+')'] as Choice]:[])],card,
-      {...attrs,'data-attr-id':d.id,'data-act':'attr-card'}))
+      {...fieldTarget,'data-act':'attr-card'}))
   ]
-  controls.push(rangeEditor(t,d.nocard?1:d.min||0,d.max||(d.multi?'N':'1'),{'data-attr-id':d.id}))
+  controls.push(rangeEditor(t,d.nocard?1:d.min||0,d.max||(d.multi?'N':'1'),fieldTarget))
   if(!d.children?.length){
     const derivedSources=fields(owner.attributes).filter(f=>f.id!==d.id&&!f.children?.length)
-    controls.push(h('details',{class:'nk-derived-box','data-derived':''},[
-      h('summary',t('Derived attribute','Attributo derivato','派生属性')+(d.derived?' ƒ':'')),
-      h('div',{class:'nk-derived-body',style:'display:grid;gap:8px;margin-top:8px'},[
-        field(t('Expression (documentation only)','Espressione (solo descrizione)','表达式（仅说明）'),h('input',{'data-formula':'',value:d.derived?.expression||''})),
-        h('div',{class:'nk-derived-flag'},[
-          h('label',{class:'check'},[h('input',{type:'checkbox','data-stored':'',checked:!!d.derived?.stored}),' '+t('Store physically','Memorizza fisicamente','物理存储')])
+    controls.push(reactElement('details',{className:'nk-derived-box','data-derived':''},[
+      reactElement('summary',null,t('Derived attribute','Attributo derivato','派生属性')+(d.derived?' ƒ':'')),
+      reactElement('div',{className:'nk-derived-body',ref:nativeRef({cssText:'display:grid;gap:8px;margin-top:8px'})},[
+        field(t('Expression (documentation only)','Espressione (solo descrizione)','表达式（仅说明）'),reactElement('input',{'data-formula':'',ref:nativeRef({value:d.derived?.expression||''})})),
+        reactElement('div',{className:'nk-derived-flag'},[
+          reactElement('label',{className:'check'},[reactElement('input',{type:'checkbox','data-stored':'',ref:nativeRef({checked:!!d.derived?.stored})}),' '+t('Store physically','Memorizza fisicamente','物理存储')])
         ]),
-        h('div',{class:'nk-derived-sources',style:'display:grid;gap:6px'},[
-          h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('Source fields','Campi di origine','来源字段')),
+        reactElement('div',{className:'nk-derived-sources',ref:nativeRef({cssText:'display:grid;gap:6px'})},[
+          reactElement('div',{className:'nk-derived-title',ref:nativeRef({cssText:'font-size:12px;font-weight:600;color:var(--muted)'})},t('Source fields','Campi di origine','来源字段')),
           derivedSources.length
-            ? h('div',{class:'nk-derived-list',style:'display:grid;gap:6px'},derivedSources.map(f=>h('label',{class:'check',key:f.id},[
-                h('input',{type:'checkbox','data-source':f.id,checked:!!d.derived?.sources.includes(f.id)}),' '+f.name])))
+            ? reactElement('div',{className:'nk-derived-list',ref:nativeRef({cssText:'display:grid;gap:6px'})},derivedSources.map(f=>reactElement('label',{className:'check',key:f.id},[
+                reactElement('input',{type:'checkbox','data-source':f.id,ref:nativeRef({checked:!!d.derived?.sources.includes(f.id)})}),' '+f.name])))
             : hint(t('Add another leaf attribute to select as a source.','Aggiungi un altro attributo foglia come origine.','请先添加其它叶子属性作为来源字段。'))
         ]),
         actions(
@@ -256,7 +261,7 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
     }
     const branch={...attrs,'data-attr-id':child.id,'data-nk':kind,'data-nid':owner.id}
     if(child.children?.length){
-      controls.push(h('div',{class:'attr-children'},child.children.map(c=>
+      controls.push(reactElement('div',{className:'attr-children'},child.children.map(c=>
         button('sel-child',c.name,{...branch,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')}))))
       if(!child.multi)controls.push(actions(button('flatten-composite',t('Flatten composite…','Appiattisci composto…','展开复合属性…'),branch)))
     }
@@ -279,14 +284,14 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
     if(reason&&!__EXAM__)controls.push(advice(reason))
     else if(!__EXAM__)controls.push(advice(t('Included in the primary key of M:N or N-ary junction tables (e.g. semester).','Incluso nella chiave primaria delle tabelle associative M:N o n-arie.','在 M:N 或多元关联表中纳入复合主键（例如学期 semester）。')))
   }
-  if(composite)controls.push(h('div',{class:'insp-title',style:'margin-top:14px'},t('Subattribute','Sottoattributo','子属性')),
-    h('div',{class:'attr-children'},a.children!.map(c=>{
+  if(composite)controls.push(reactElement('div',{className:'insp-title',ref:nativeRef({cssText:'margin-top:14px'})},t('Subattribute','Sottoattributo','子属性')),
+    reactElement('div',{className:'attr-children'},a.children!.map(c=>{
       const reason=kind==='entity'?childKeyReason(owner,a,c):''
-      return h('div',{class:'attr-child-row',key:c.id},[
+      return reactElement('div',{className:'attr-child-row',key:c.id},[
         input(binding('name',c),c.name,t('Subattribute','Sottoattributo','子属性')),
         kind==='entity'
-          ? h('label',{class:'check check--mini',title:reason||t('Include in primary key','Includi nella chiave primaria','加入主键 / 复合键')},[
-              h('input',{type:'checkbox',...bind(binding('key',c)),checked:!!c.key,disabled:!!reason&&!c.key}),' PK'
+          ? reactElement('label',{className:'check check--mini',title:reason||t('Include in primary key','Includi nella chiave primaria','加入主键 / 复合键')},[
+              reactElement('input',{type:'checkbox',...bind(binding('key',c)),disabled:!!reason&&!c.key,ref:nativeRef({checked:!!c.key})}),' PK'
             ])
           : null,
         button('sel-child','›',{...attrs,'data-nk':kind,'data-nid':owner.id,'data-child-id':c.id,title:t('Edit subattribute','Modifica sottoattributo','编辑子属性')},'icon-x'),
@@ -298,35 +303,35 @@ function detail(owner:Owner,kind:string,a:Attribute,child:Attribute|undefined,ty
 }
 function attributes(owner:Owner,kind:string,guide?:string){
   const items=owner.attributes
-  const content=items.length?h('div',{class:'attr-editor'},items.map(a=>h('div',{
-    class:'attr-row',key:a.id,role:'button',tabindex:0,
+  const content=items.length?reactElement('div',{className:'attr-editor'},items.map(a=>reactElement('div',{
+    className:'attr-row',key:a.id,role:'button',tabIndex:0,'data-act':'sel-attr','data-nk':kind,'data-nid':owner.id,'data-owner':kind==='entity'?'entity':'rel',
+    'data-owner-id':owner.id,'data-attr-id':a.id,ref:nativeRef({events:{
     onKeydown:(event:KeyboardEvent)=>{
       if(event.target!==event.currentTarget||!['Enter',' '].includes(event.key))return
       event.preventDefault();event.stopPropagation();(event.currentTarget as HTMLElement).click()
-    },'data-act':'sel-attr','data-nk':kind,'data-nid':owner.id,'data-owner':kind==='entity'?'entity':'rel',
-    'data-owner-id':owner.id,'data-attr-id':a.id
+    }}})
   },[
-    h('span',{class:'an'},a.name),
-    h('span',{class:'tags'},[a.key?(owner.weak?t('Partial key','Chiave parziale','部分键'):'PK'):'',a.multi?t('Multivalued','Multivalore','多值'):'',a.children?.length?t('Composite','Composto','复合'):''].filter(Boolean).map(tag=>h('span',{class:'tag'},tag)))
+    reactElement('span',{className:'an'},a.name),
+    reactElement('span',{className:'tags'},[a.key?(owner.weak?t('Partial key','Chiave parziale','部分键'):'PK'):'',a.multi?t('Multivalued','Multivalore','多值'):'',a.children?.length?t('Composite','Composto','复合'):''].filter(Boolean).map(tag=>reactElement('span',{className:'tag'},tag)))
   ]))):advice(t('Use + Attribute to add the first attribute.','Usa + Attributo per aggiungere il primo attributo.','还没有属性，用上方「＋ 属性」添加。'))
   return section(kind==='entity'?t('Attributes','Attributi','属性'):t('Relationship attributes','Attributi della relazione','关系属性'),[content,items.length&&guide?advice(guide):null],items.length)
 }
 function participants(rel:Relation,choices:Choice[],linking:boolean){
   const attrs={'data-rel-id':rel.id}
   return section(t('Participating entities','Entità partecipanti','参与实体'),[
-    h('div',{class:'participant-list'},rel.participants.length?rel.participants.map(p=>{
+    reactElement('div',{className:'participant-list'},rel.participants.length?rel.participants.map(p=>{
       const by=(f:string)=>({t:'part',relId:rel.id,pid:p.id,f})
-      return h('div',{class:'participant',key:p.id},[
-        h('div',{class:'participant-top'},[
-          options(choices,p.entityId,{...bind(by('entityId')),style:'width:auto;flex:1'}),
+      return reactElement('div',{className:'participant',key:p.id},[
+        reactElement('div',{className:'participant-top'},[
+          options(choices,p.entityId,{...bind(by('entityId')),style:{width:'auto',flex:1}}),
           button('del-part','✕',{...attrs,'data-pid':p.id,title:t('Remove participant','Rimuovi partecipante','移除该端')},'icon-x')
         ]),
-        h('div',{class:'participant-card'},[
-          h('label',[t('Minimum cardinality','Cardinalità minima','最小基数'),options([...new Set(['0','1',String(p.min)])],p.min,bind(by('min')))]),
-          h('label',[t('Maximum cardinality','Cardinalità massima','最大基数'),options([...new Set(['1','N',p.max])],p.max,bind(by('max')))])
+        reactElement('div',{className:'participant-card'},[
+          reactElement('label',null,[t('Minimum cardinality','Cardinalità minima','最小基数'),options([...new Set(['0','1',String(p.min)])],p.min,bind(by('min')))]),
+          reactElement('label',null,[t('Maximum cardinality','Cardinalità massima','最大基数'),options([...new Set(['1','N',p.max])],p.max,bind(by('max')))])
         ]),
         rangeEditor(t,p.min,p.max,{'data-rel-id':rel.id,'data-pid':p.id}),
-        h('label',{class:'participant-role'},[h('span',t('Role name','Nome del ruolo','角色名')),input(by('role'),p.role,t('Optional, useful for recursive relationships','Facoltativo, utile per relazioni ricorsive','可选，自反关系建议填写'))])
+        reactElement('label',{className:'participant-role'},[reactElement('span',null,t('Role name','Nome del ruolo','角色名')),input(by('role'),p.role,t('Optional, useful for recursive relationships','Facoltativo, utile per relazioni ricorsive','可选，自反关系建议填写'))])
       ])
     }):[hint(t('No participants yet.','Nessuna entità partecipante.','还没有参与实体。'))]),
     actions(button('link-part',linking?t('Select an entity…','Seleziona un’entità…','正在链接…点击实体'):t('Link an entity','Collega entità','链接实体（添加参与端）'),attrs,'btn btn--sm '+(linking?'btn--on':'btn--primary')),
@@ -336,7 +341,7 @@ function participants(rel:Relation,choices:Choice[],linking:boolean){
   ])
 }
 export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:string|undefined,link:string,types:string[],helpers:Helpers,inputs:HTMLInputElement[]){
-  function show(panel:HTMLElement,key:string,children:VNodeChild[]){
+  function show(panel:HTMLElement,key:string,children:UIChild[]){
     const prior=levels.get(panel)
     const same=prior?.owner===id&&!!panel.querySelector('.insp')
     const field=attr?.id
@@ -360,9 +365,10 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     // Collect only this patch's bound text controls, in visual order.
     function index(child:unknown){
       if(Array.isArray(child))child.forEach(index)
-      else if(isVNode(child)){
-        if(child.type==='input'&&child.props?.['data-bind']&&child.el instanceof HTMLInputElement&&child.el.type==='text')inputs.push(child.el)
-        else if(child.type!=='select')index(child.children)
+      else if(isUIElement(child)){
+        const input=hostFor(child)
+        if(child.type==='input'&&child.props?.['data-bind']&&input instanceof HTMLInputElement&&input.type==='text')inputs.push(input)
+        else if(child.type!=='select')index(child.props.children)
       }
     }
     index(children)
@@ -372,13 +378,13 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
   const owner:Owner|undefined=entity?m.entities.find(e=>e.id===id):m.relationships.find(e=>e.id===id)
   const attr=owner&&selectedAttr?(owner.attributes.find(a=>a.id===selectedAttr)??parentField(owner.attributes,selectedAttr)):null
   const key=kind+':'+id+':'+(selectedAttr||'')
-  const children:VNodeChild[]=[]
+  const children:UIChild[]=[]
   const names=()=>new Map(m.entities.map(e=>[e.id,e.name]))
   const choices=():Choice[]=>m.entities.map(e=>[e.id,e.name])
   const nodeData:Data={'data-ntype':kind,'data-id':id}
   if(owner){
     const rel=owner as Relation
-    const base:VNodeChild[]=[field(t('Name','Nome','名称'),input({t:kind,id,f:'name'},owner.name))]
+    const base:UIChild[]=[field(t('Name','Nome','名称'),input({t:kind,id,f:'name'},owner.name))]
     if(entity){
       base.push(check(t('Weak entity (identified by its owner)','Entità debole (identificata dal proprietario)','弱实体（由所有者实体标识）'),{t:kind,id,f:'weak'},owner.weak))
       if(!__EXAM__)base.push(advice(owner.weak?t('Weak entity key = owner key + partial key.','Chiave dell’entità debole = chiave del proprietario + chiave parziale.','弱实体主键 = 所有者实体主键 + 部分键。'):t('A strong entity needs at least one key attribute.','Un’entità forte richiede almeno un attributo chiave.','强实体至少需要一个主键属性。')))
@@ -430,9 +436,9 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
           ['fk-second',t('FK on ','FK su ','外键放在 ')+(ids.get(rel.participants[1].entityId)||'B')],
           ['merge',t('Merge into one table','Fondi in una sola tabella','合并为单表')]
         ],rel.mapping||'auto',bind({t:'relationship',id,f:'mapping'}))):null,
-        h('details',{class:'nk-rel-actions','data-rel-actions':''},[
-          h('summary',t('Referential actions (ON DELETE / ON UPDATE)','Azioni referenziali (ON DELETE / ON UPDATE)','参照动作（ON DELETE / ON UPDATE）')),
-          h('div',{style:'display:grid;gap:8px;margin-top:8px'},[
+        reactElement('details',{className:'nk-rel-actions','data-rel-actions':''},[
+          reactElement('summary',null,t('Referential actions (ON DELETE / ON UPDATE)','Azioni referenziali (ON DELETE / ON UPDATE)','参照动作（ON DELETE / ON UPDATE）')),
+          reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:8px;margin-top:8px'})},[
             field('ON DELETE',options(fkChoices,rel.onDelete||'',bind({t:'relationship',id,f:'onDelete'}))),
             field('ON UPDATE',options(fkChoices,rel.onUpdate||'',bind({t:'relationship',id,f:'onUpdate'})))
           ])
@@ -469,29 +475,29 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
       advice(t('Select the constraint on the line. Total requires at least one subtype. Exclusive permits at most one.','Seleziona il vincolo sulla linea. Totale richiede almeno un sottotipo. Esclusiva ne consente al massimo uno.','约束显示在连接线上，点击也可选中。全参与＝每个父实体实例必须有子实体；排他＝只能属于一个子实体。'))
     ]),
     !__EXAM__&&analysis?section(t('Translation strategy','Strategia di traduzione','映射策略'),[
-      h('div',{class:'nk-isa-strategy',style:'display:grid;gap:8px'},[
+      reactElement('div',{className:'nk-isa-strategy',ref:nativeRef({cssText:'display:grid;gap:8px'})},[
         field(t('Strategy','Strategia','映射方案'),options(strategyChoices,draftStrategy,{'data-act':'preview-isa-strategy','data-isa-id':id})),
-        h('div',{class:'nk-isa-status',style:'display:flex;align-items:center;gap:6px;flex-wrap:wrap'},[
-          h('span',{class:'badge nk-isa-badge','data-level':levelAttr},statusText),
-          draftStrategy!==activeStrategy?h('span',{class:'hint'},t('Pending apply','Da applicare','待应用')):null
+        reactElement('div',{className:'nk-isa-status',ref:nativeRef({cssText:'display:flex;align-items:center;gap:6px;flex-wrap:wrap'})},[
+          reactElement('span',{className:'badge nk-isa-badge','data-level':levelAttr},statusText),
+          draftStrategy!==activeStrategy?reactElement('span',{className:'hint'},t('Pending apply','Da applicare','待应用')):null
         ]),
-        analysis.warnings.length?h('div',{class:'nk-isa-warnings',style:'display:grid;gap:6px'},analysis.warnings.map(w=>h('div',{class:analysis.severity==='err'?'err-note':'warn-note'},w))):null,
-        h('details',{class:'nk-isa-preview','data-isa-preview':''},[
-          h('summary',t('Live strategy preview','Anteprima strategia','实时策略预览')+' ('+(analysis.tableDelta>=0?'+':'')+analysis.tableDelta+' '+t('tables','tabelle','表')+')'),
-          h('div',{class:'nk-isa-preview-body',style:'display:grid;gap:8px;margin-top:8px'},[
-            h('div',{class:'hint'},analysis.summary),
+        analysis.warnings.length?reactElement('div',{className:'nk-isa-warnings',ref:nativeRef({cssText:'display:grid;gap:6px'})},analysis.warnings.map(w=>reactElement('div',{className:analysis.severity==='err'?'err-note':'warn-note'},w))):null,
+        reactElement('details',{className:'nk-isa-preview','data-isa-preview':''},[
+          reactElement('summary',null,t('Live strategy preview','Anteprima strategia','实时策略预览')+' ('+(analysis.tableDelta>=0?'+':'')+analysis.tableDelta+' '+t('tables','tabelle','表')+')'),
+          reactElement('div',{className:'nk-isa-preview-body',ref:nativeRef({cssText:'display:grid;gap:8px;margin-top:8px'})},[
+            reactElement('div',{className:'hint'},analysis.summary),
             kv(t('Table delta','Variazione tabelle','表数量变化'),(analysis.tableDelta>=0?'+':'')+analysis.tableDelta+(analysis.resultingTables.length?' · '+analysis.resultingTables.join(', '):'')),
             analysis.removedTables.length?kv(t('Removed tables','Tabelle rimosse','移除的表'),analysis.removedTables.join(', ')):null,
             kv(t('Added columns','Colonne aggiunte','新增/下沉列'),analysis.addedColumns.length?analysis.addedColumns.join(', '):t('None','Nessuna','无')),
-            analysis.pkFkChanges.length?h('div',{class:'nk-isa-list',style:'display:grid;gap:4px'},[
-              h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('PK / FK changes','Modifiche PK / FK','PK / FK 变化')),
-              ...analysis.pkFkChanges.map(line=>h('div',{class:'hint'},line))
+            analysis.pkFkChanges.length?reactElement('div',{className:'nk-isa-list',ref:nativeRef({cssText:'display:grid;gap:4px'})},[
+              reactElement('div',{className:'nk-derived-title',ref:nativeRef({cssText:'font-size:12px;font-weight:600;color:var(--muted)'})},t('PK / FK changes','Modifiche PK / FK','PK / FK 变化')),
+              ...analysis.pkFkChanges.map(line=>reactElement('div',{className:'hint'},line))
             ]):null,
             kv(t('NULL risk','Rischio NULL','NULL 风险'),analysis.nullRisk),
             kv(t('Redundancy','Ridondanza','数据冗余'),analysis.redundancyRisk),
-            analysis.unpreservedConstraints.length?h('div',{class:'nk-isa-list',style:'display:grid;gap:4px'},[
-              h('div',{class:'nk-derived-title',style:'font-size:12px;font-weight:600;color:var(--muted)'},t('Unpreserved constraints','Vincoli non garantiti','未自动保留的约束')),
-              ...analysis.unpreservedConstraints.map(line=>h('div',{class:'hint'},line))
+            analysis.unpreservedConstraints.length?reactElement('div',{className:'nk-isa-list',ref:nativeRef({cssText:'display:grid;gap:4px'})},[
+              reactElement('div',{className:'nk-derived-title',ref:nativeRef({cssText:'font-size:12px;font-weight:600;color:var(--muted)'})},t('Unpreserved constraints','Vincoli non garantiti','未自动保留的约束')),
+              ...analysis.unpreservedConstraints.map(line=>reactElement('div',{className:'hint'},line))
             ]):null
           ])
         ]),
@@ -503,7 +509,7 @@ export function inspectER(host:HTMLElement,m:Model,sel:Selection,selectedAttr:st
     constraintsPanel(m,id))
   }else return show(host,key,[hint(t('(deleted)','(eliminato)','（已删除）'))])
   const title=owner?.name??m.isas.find(v=>v.id===id)?.name??'ISA'
-  children.unshift(h('div',{class:'nk-inspector-head'},[h('strong',{'data-i18n-skip':'',title},title),actions(button('locate',t('Center','Centra','居中显示'),nodeData),
+  children.unshift(reactElement('div',{className:'nk-inspector-head'},[reactElement('strong',{'data-i18n-skip':'',title},title),actions(button('locate',t('Center','Centra','居中显示'),nodeData),
     button(kind==='isa'?'del-isa':'del-node',kind==='isa'?t('Delete ISA','Elimina ISA','删除 ISA'):entity?t('Delete entity','Elimina entità','删除实体'):t('Delete relationship','Elimina relazione','删除关系'),nodeData,danger))]))
   show(host,key,children)
 }

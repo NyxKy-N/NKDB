@@ -1,0 +1,221 @@
+{
+  "version": 1,
+  "layout": {
+    "columns": 12,
+    "xStep": 420,
+    "yStep": 300
+  },
+  "interaction": {
+    "from": [
+      0,
+      0
+    ],
+    "to": [
+      84,
+      48
+    ],
+    "steps": 12,
+    "zoom": [
+      1,
+      1.25,
+      0.8,
+      1
+    ],
+    "repetitions": 10,
+    "sessionSeconds": 1800
+  },
+  "cases": [
+    {
+      "file": "er-small.json.gz",
+      "tool": "er",
+      "size": "small",
+      "objects": 16,
+      "edgesOrRefs": 16,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 3353,
+      "sha256": "9158175a3880736411d81eda50f89c1d7e191dd2766489101fd5d57d03c8327e"
+    },
+    {
+      "file": "noer-small.json.gz",
+      "tool": "noer",
+      "size": "small",
+      "objects": 8,
+      "edgesOrRefs": 8,
+      "keys": [
+        "id"
+      ],
+      "bytes": 2162,
+      "sha256": "1cbd6948b477d0212c24e7c7de2058f4d7867c8c13e82bcf5f052cbca9674b3b"
+    },
+    {
+      "file": "translater-small.json.gz",
+      "tool": "translater",
+      "size": "small",
+      "objects": 8,
+      "edgesOrRefs": 8,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 9663,
+      "sha256": "c1ecbcd5239d87cb7e680e7f24d687c614c70aef7da13ea3d08fd55684f4575a"
+    },
+    {
+      "file": "ra-small.json.gz",
+      "tool": "ra",
+      "size": "small",
+      "objects": 15,
+      "edgesOrRefs": 14,
+      "keys": [],
+      "bytes": 1245,
+      "sha256": "59fa1bc467677304f505d0ea2855c05efc49a1ba7cdedede7eaeeb6c2fad0925"
+    },
+    {
+      "file": "er-medium.json.gz",
+      "tool": "er",
+      "size": "medium",
+      "objects": 128,
+      "edgesOrRefs": 128,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 27117,
+      "sha256": "b456975c68d1125d31581122d9f9a74f6b1f5fc447434e22aef2b1fd9f9bd4eb"
+    },
+    {
+      "file": "noer-medium.json.gz",
+      "tool": "noer",
+      "size": "medium",
+      "objects": 64,
+      "edgesOrRefs": 64,
+      "keys": [
+        "id"
+      ],
+      "bytes": 17584,
+      "sha256": "29b01c69e049aca3af1201dcac1f5b5652ca02077582af245ba94af7e61238b8"
+    },
+    {
+      "file": "translater-medium.json.gz",
+      "tool": "translater",
+      "size": "medium",
+      "objects": 64,
+      "edgesOrRefs": 64,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 78845,
+      "sha256": "04bbc663007a248bc87e71e97210c8b633c3699a8ce967481992bad9d3854986"
+    },
+    {
+      "file": "ra-medium.json.gz",
+      "tool": "ra",
+      "size": "medium",
+      "objects": 127,
+      "edgesOrRefs": 126,
+      "keys": [],
+      "bytes": 10288,
+      "sha256": "17c961c4fe9543593ce3592b08392ce1a94ca159ade560c1fe6b658e4e5aba72"
+    },
+    {
+      "file": "er-large.json.gz",
+      "tool": "er",
+      "size": "large",
+      "objects": 1024,
+      "edgesOrRefs": 1024,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 222893,
+      "sha256": "7c187f53a010f464020e6aca5a79829a3d754f85ce446f7b716007387f499614"
+    },
+    {
+      "file": "noer-large.json.gz",
+      "tool": "noer",
+      "size": "large",
+      "objects": 512,
+      "edgesOrRefs": 512,
+      "keys": [
+        "id"
+      ],
+      "bytes": 145306,
+      "sha256": "18cf82cd48339e9c5bb14f57b5f2944b4fdbf1a4394a5e962801438ea823d1d1"
+    },
+    {
+      "file": "translater-large.json.gz",
+      "tool": "translater",
+      "size": "large",
+      "objects": 512,
+      "edgesOrRefs": 512,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 649521,
+      "sha256": "fae85ef74a754a70095f938f4c54d35dd9fa4e2817df993291301414d3e7800c"
+    },
+    {
+      "file": "ra-large.json.gz",
+      "tool": "ra",
+      "size": "large",
+      "objects": 1023,
+      "edgesOrRefs": 1022,
+      "keys": [],
+      "bytes": 83747,
+      "sha256": "3fbbebc981e452d11d6bc97e9c3d41ee1fb2906fce4361ffdb02c82e51fc5bdc"
+    },
+    {
+      "file": "er-dense.json.gz",
+      "tool": "er",
+      "size": "dense",
+      "objects": 896,
+      "edgesOrRefs": 1536,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 183247,
+      "sha256": "8572b8869e4b51c098986d5d5285bd87319b0b8b52f0da6e39b43db0b80d66a4"
+    },
+    {
+      "file": "noer-dense.json.gz",
+      "tool": "noer",
+      "size": "dense",
+      "objects": 128,
+      "edgesOrRefs": 768,
+      "keys": [
+        "id"
+      ],
+      "bytes": 73018,
+      "sha256": "7ec63d9ff00f7d9729ea5d2c34af2f8796be5bea00f7de0913dff27594b099ee"
+    },
+    {
+      "file": "translater-dense.json.gz",
+      "tool": "translater",
+      "size": "dense",
+      "objects": 128,
+      "edgesOrRefs": 768,
+      "keys": [
+        "tenant",
+        "id"
+      ],
+      "bytes": 522919,
+      "sha256": "ef88202988fb4a979b688104167ae594b697dcde82ccd8e6fd6b8069ff8067f5"
+    },
+    {
+      "file": "ra-dense.json.gz",
+      "tool": "ra",
+      "size": "dense",
+      "objects": 255,
+      "edgesOrRefs": 254,
+      "keys": [],
+      "bytes": 20747,
+      "sha256": "6ca7a79ec4112c92f8bf58a45be1b87ae41b55513c1c6c138d5665b70c947970"
+    }
+  ]
+}

@@ -7,6 +7,18 @@
  position:fixed;inset:0;width:100%;height:100%;z-index:8990;pointer-events:none;
  opacity:0;contain:strict
 }
+.nk-save-aurora.nk-save-echo{
+ --radius:min(148px,36vmin);
+ inset:auto;width:calc(2 * var(--radius));height:calc(2 * var(--radius));
+ margin:calc(-1 * var(--radius));border-radius:50%;
+ /* Solid strokes avoid compiling gradient masks on the first save. */
+ box-sizing:border-box;border:2px solid #9068e7ae;
+}
+.nk-save-echo::before,.nk-save-echo::after{
+ content:"";position:absolute;inset:2%;border-radius:50%;
+ border:4px solid #62c8ee52;
+}
+.nk-save-echo::after{inset:14%;border:2px solid #ab77ef70}
 .nk-refracting{filter:url("#nk-wave-filter")}
 #view.nk-wave-composite{will-change:filter;isolation:isolate}
 .nk-wave-sample,.nk-wave-lens{
@@ -15,4 +27,13 @@
 }
 @media print,(forced-colors:active),(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce){
  .nk-save-aurora,.nk-wave-lens,.nk-wave-sample{display:none}
+}
+
+.nk-save-rim{
+ position:fixed;inset:0;width:100%;height:100%;z-index:8991;pointer-events:none;contain:strict;
+ fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;stroke-dasharray:13 37
+}
+.nk-save-rim rect{opacity:0;filter:drop-shadow(0 0 4px var(--accent))}
+@media print,(forced-colors:active),(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce){
+ .nk-save-rim{display:none}
 }

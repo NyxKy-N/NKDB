@@ -8,7 +8,7 @@ with sync_playwright() as pw:
  p.set_default_timeout(15000)
  p.add_init_script("localStorage.setItem('designerdb:v1:lang','zh')")
  p.goto(base+'#/about')
- p.wait_for_selector('.info-page')
+ p.wait_for_selector('.release-page')
  p.evaluate("""()=>{const entities=[0,1].map(i=>({id:'e'+i,name:'Node'+i,x:500*i,y:50,attributes:[{id:'a'+i,name:'field'}],fks:[]}))
  const relationships=[{id:'r',name:'Link',x:230,y:200,attributes:[],participants:entities.map((e,i)=>({entityId:e.id,id:'p'+i,role:'role',min:0,max:'N'}))}]
  WS.save('er',{model:{name:'Link',entities,relationships,isas:[]},view:{x:120,y:100,s:.75}})

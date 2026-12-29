@@ -46,7 +46,7 @@ with sync_playwright() as pw:
         page.on('pageerror',lambda e: errors.append(str(e)))
         try:
             page.goto(os.environ['TEST_URL']+'#/about')
-            page.wait_for_selector('.info-page')
+            page.wait_for_selector('.release-page')
             page.wait_for_function('!!window.nkMotion')
             result=page.evaluate(probe,lang)
             print(json.dumps(dict(width=w,height=h,deviceScale=dpr,language=lang,**result)),flush=True)

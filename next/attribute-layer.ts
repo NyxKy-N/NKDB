@@ -1,18 +1,18 @@
-import type {VNode} from 'vue'
+import {hostFor,type UIElement} from './react-ui'
 
 import type {Field,Entity,Relation} from './er-types'
 export type Group=[key:string,items:HTMLElement[],ids:string[],root:string]
-type View=Pick<Field,'id'|'name'|'type'|'min'|'max'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:VNode}
-declare const nkNodes:{
-  attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer:boolean)=>VNode
+type View=Pick<Field,'id'|'name'|'type'|'min'|'max'|'nocard'>&{classes:string,kind:string,owner:string,rootKind:string,root:string,vnode:UIElement}
+type AttributeNodes={
+  attribute:(a:Field,cls:string[],kind:string,owner:string,rootKind:string,root:string,defer:boolean)=>UIElement
   prepareAttribute:(el:HTMLElement,name:string,card:string,owner:string,rootKind:string,type?:string)=>void
-  fieldPages:(host:HTMLElement,items:VNode[])=>void
-  layer:(host:HTMLElement,items:VNode[])=>void
+  fieldPages:(host:HTMLElement,items:UIElement[])=>void
+  layer:(host:HTMLElement,items:UIElement[])=>void
 }
 
 // Cache scalar values, never model references. Undo and remote restores may
 // replace the entire object tree without changing the displayed attributes.
-export function attributeLayer(host:HTMLElement){
+export function attributeLayer(host:HTMLElement,nkNodes:AttributeNodes){
   const views:View[]=[],elements=new Map<string,HTMLElement>()
   let groups:Group[]=[]
   let paged=false
@@ -64,7 +64,7 @@ export function attributeLayer(host:HTMLElement){
     const index=new Map<string,Group>(),parents:Group[]=[],children:Group[]=[]
     elements.clear()
     for(const {kind,owner,id,root,vnode,name,type,nocard,min,max,classes,rootKind} of views){
-      const el=vnode.el
+      const el=hostFor(vnode)
       if(!(el instanceof HTMLElement))throw Error('Missing attribute view')
       if(lazy)nkNodes.prepareAttribute(el,(classes.includes('is-derived')?'ƒ ':'')+name,nocard?'':'('+(max!==undefined?String(min||0)+','+max:classes.includes('is-multi')?String(min||0)+',N':'0,1')+')',owner,rootKind,type)
       elements.set(id,el)

@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin && "$GITHUB_ACTIONS" == true ]]
 v=$(node -p "require('../next/src-tauri/tauri.conf.json').version")
 base="NKDB-$v-macOS"
-out="$PWD/dist/release/$base"
+stage=$(mktemp -d "$RUNNER_TEMP/nkdb-stage.XXXXXXXX")
+out="$stage/$base"
 export NKDB_VERSION="$v" MAC_MIN="$MACOSX_DEPLOYMENT_TARGET" NKDB_SIGNED=no
 mkdir -p "$out" ../out
 
@@ -58,7 +59,7 @@ verify() {
 verify "$out"
 node build/manuals.cjs "$out"
 dmgbuild -s build/dmg.py -D "folder=$out" "NKDB $v" "$out/NKDB-$v.dmg"
-mount="$RUNNER_TEMP/nkdb-mount"
+mount="$stage/nkdb-mount"
 hdiutil attach "$out/NKDB-$v.dmg" -readonly -nobrowse -mountpoint "$mount"
 trap 'hdiutil detach "$mount" || true' EXIT
 test "$(readlink "$mount/Applications")" = /Applications
@@ -67,8 +68,12 @@ hdiutil detach "$mount"
 trap - EXIT
 zip="$PWD/../out/$base-Universal.zip"
 ditto -c -k --keepParent --norsrc "$out" "$zip"
-ditto -x -k "$zip" "$RUNNER_TEMP/unpacked"
-check="$RUNNER_TEMP/unpacked/$base"
+ditto -x -k "$zip" "$stage/unpacked"
+check="$stage/unpacked/$base"
 verify "$check"
 python3 build/check-guides.py "$check" "$v"
-python3 build/check-mac4.py "$check"
+if [[ -n "${NKDB_MAC_PREVIOUS_ZIP:-}" ]]; then
+  python3 build/test-mac-upgrade.py "$NKDB_MAC_PREVIOUS_ZIP" "$zip"
+else
+  python3 build/check-mac4.py "$check"
+fi

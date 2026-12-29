@@ -28,4 +28,8 @@ __pycache__/
 
 # Local test evidence and lint cache
 /test-results/
+/next/test-results/
 /.ruff_cache/
+
+/node_modules/
+.turbo/

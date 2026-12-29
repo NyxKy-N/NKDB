@@ -1,0 +1,160 @@
+name: NKDB macOS upgrade and rollback
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ['compat-test/nkdb5-*']
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare WebAssembly, universal Rust targets and packaging dependencies
+        run: |
+          set -euo pipefail
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
+          npm ci --prefix next --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          npm install --prefix desktop/dist/qa --no-audit --no-fund playwright@1.58.2 @fontsource/noto-sans-sc@5.3.2
+      - name: Install prebuilt disk image and manual checks for both host architectures
+        run: |
+          python3 -m pip install --only-binary=:all: dmgbuild==2.0.0 pymupdf==1.28.2
+      - name: Compile geometry WebAssembly
+        run: |
+          set -euo pipefail
+          npm --prefix next run wasm
+      - name: Build and verify both editions and the disk image
+        run: |
+          bash desktop/build/mac4.sh
+          python3 desktop/build/test-mac-upgrade.py --inspect-only out/*-macOS-Universal.zip
+      - name: Assess local distribution readiness without submitting to Apple
+        run: |
+          set -euo pipefail
+          # This ad hoc test build is for upgrade testing only. Distribution
+          # must pass this same check separately, without the diagnostic fallback.
+          if ! python3 desktop/build/check-mac-distribution.py --archive out/*-macOS-Universal.zip; then
+            echo "::warning::Distribution blocked. This candidate may only be used for compatibility tests."
+            echo "Distribution blocked. See the local signature, Gatekeeper and ticket checks." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-compat-candidate
+          path: out/*-macOS-Universal.zip
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  editor-webkit:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Build both web editions on Mac
+        run: |
+          set -euo pipefail
+          python3 -m pip install playwright
+          python3 -m playwright install webkit
+          npm ci --prefix tools/collab --ignore-scripts --no-audit --no-fund
+          npm ci --prefix desktop --ignore-scripts --no-audit --no-fund
+          npm ci --prefix next --no-audit --no-fund
+          npm --prefix next run build
+          npm --prefix next run exam
+      - name: Edit, save, reopen and restore in all four editors
+        run: |
+          set -euo pipefail
+          for folder in dist dist-exam; do
+            python3 -m http.server 4174 --bind 127.0.0.1 --directory "next/$folder" >"$RUNNER_TEMP/$folder.log" 2>&1 &
+            server=$!
+            trap 'kill "$server" 2>/dev/null || true' EXIT
+            curl --fail --retry 5 --retry-connrefused http://127.0.0.1:4174/assets/js/version.js
+            python3 -u tools/migration/mac_editor_web.py --base http://127.0.0.1:4174/ --evidence "$RUNNER_TEMP/mac-web/$folder"
+            kill "$server"
+            wait "$server" || true
+            trap - EXIT
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-web
+          path: ${{ runner.temp }}/mac-web
+          retention-days: 1
+          if-no-files-found: ignore
+
+  upgrade:
+    needs: candidate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            cpu: arm64
+            versions: '4.5.0 4.0.0 4.0.1 4.0.2 4.0.3'
+          - runner: macos-15-intel
+            cpu: x86_64
+            versions: '4.0.3 4.0.0 4.0.1 4.0.2 4.5.0'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-compat-candidate
+          path: candidate
+      - name: Prepare isolated native window capture
+        run: |
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          python3 -m pip install Pillow
+          swiftc desktop/build/mac-window.swift -o "$RUNNER_TEMP/nk-window"
+      - name: Verify the original release, then install, upgrade, roll back and reopen
+        env:
+          NKDB_MAC_WINDOW: ${{ runner.temp }}/nk-window
+          VERSIONS: ${{ matrix.versions }}
+        run: |
+          set -euo pipefail
+          archives=()
+          for VERSION in $VERSIONS; do
+            file="NKDB-$VERSION-macOS-Universal.zip"
+            archives+=("$RUNNER_TEMP/$file")
+            curl --retry 3 --fail --location --silent --show-error --output "$RUNNER_TEMP/$file" \
+              "https://github.com/NyxKy-N/NKDB/releases/download/v$VERSION/$file"
+          done
+          python3 -u desktop/build/test-mac-upgrade.py "${archives[@]}" candidate/*-macOS-Universal.zip
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mac-title-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/mac-title/*.png
+          retention-days: 1
+          if-no-files-found: error

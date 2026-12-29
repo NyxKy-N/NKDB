@@ -224,10 +224,10 @@ function patternTranslateEn(base:string) {
   return null;
 }
 
-function patternTranslate(base:string) {
+function patternTranslate(base:string,target=lang) {
   for (var i = 0; i < PATTERNS.length; i++) {
     var m = PATTERNS[i][0].exec(base);
-    if (m) return PATTERNS[i][1](m, lang);
+    if (m) return PATTERNS[i][1](m, target);
   }
   return null;
 }
@@ -261,7 +261,10 @@ function doText(node:Node) {
     var val = toolLabel(node.parentElement,base) ?? lookup(mapOf('texts'), base);
     if (val == null && !skipped && lang !== 'zh') val = patternTranslate(base.trim());
     if (val == null && !skipped && lang !== 'en' && !isCJK) val = patternTranslateEn(base.trim());
-    if (val == null && !skipped && isCJK && base.trim().length >= 2) {
+    // Checks use whole-message templates. The captures in PATTERNS are literal
+    // user data (including mixed-language identifiers), never dictionary keys.
+    const message = node.parentElement?.closest('[data-check-message],.schema-note,.schema-warnings,.nk-resolution')
+    if (val == null && !message && !skipped && isCJK && base.trim().length >= 2) {
       var frag = fragReplace(base);
       if (frag !== base) val = frag;
     }
@@ -340,23 +343,27 @@ function setLang(next:string) {
 // Track only changed subtrees. A snap guide, peer pointer or minimap frame
 // must not restart translation of every label in a large workspace.
 const pending=new Set<Node>()
+let observer:MutationObserver|undefined
+function translatePending(){
+  const dirty=new Set(pending)
+  pending.clear()
+  for(const node of dirty){
+    if(!node.isConnected)continue
+    let parent=node.parentNode
+    while(parent&&!dirty.has(parent))parent=parent.parentNode
+    if(!parent)walk(node)
+  }
+}
 function schedule(){
   if(scheduled||applying||!pending.size||document.hidden)return
   scheduled=true
   requestAnimationFrame(()=>{
     scheduled=false
     if(document.hidden)return
-    const dirty=new Set(pending)
-    pending.clear()
-    for(const node of dirty){
-      if(!node.isConnected)continue
-      let parent=node.parentNode
-      while(parent&&!dirty.has(parent))parent=parent.parentNode
-      if(!parent)walk(node)
-    }
+    translatePending()
   })
 }
-function observe(records:MutationRecord[]){
+function observe(records:MutationRecord[],immediate=false){
   // Keyed canvas mounts produce thousands of adjacent records on the
   // same skipped layer. The observer never changes tree membership here.
   let ignored:Node|undefined
@@ -374,7 +381,8 @@ function observe(records:MutationRecord[]){
   }
   // Detached editors must not be retained while their tab is backgrounded.
   if(document.hidden&&pending.size){pending.clear();pending.add(document.body)}
-  schedule()
+  if(immediate)translatePending()
+  else schedule()
 }
 
 function boot() {
@@ -385,12 +393,17 @@ function boot() {
   try { walk(document.body); } finally { applying = false; }
 
   if (window.MutationObserver && document.body) {
-    const mo=new MutationObserver(observe)
-    mo.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS})
+    observer=new MutationObserver(records=>observe(records))
+    observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS})
     document.addEventListener('visibilitychange',schedule)
   }
   Object.assign(window,{DDB_I18N:{
     get lang() { return lang; },
+    check(value:string,target:string) {
+      // Only whole-message templates may translate model diagnostics.
+      if(target==='zh')return value
+      return patternTranslate(value,target)??lookup(dictFor(target).texts,value)??value
+    },
     text(value:unknown) {
       const node = document.createTextNode(String(value));
       doText(node);
@@ -398,7 +411,10 @@ function boot() {
     },
     setLang: setLang,
     translate: function () { walk(document.body); },
-  retranslate: function (el:Element) { if (el) walk(el); },
+    // A route may be committed inside rAF, after this frame's observer turn.
+    // Drain only pending UI mutations before measuring the destination title.
+    flush() { if(observer)observe(observer.takeRecords(),true); },
+    retranslate: function (el:Element) { if (el) walk(el); },
     available: Object.keys(DICT).filter(function (k) { return k !== 'zh' && DICT[k] && DICT[k].texts; })
   }});
 }

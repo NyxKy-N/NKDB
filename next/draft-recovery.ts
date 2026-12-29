@@ -5,8 +5,8 @@ import {showDialog,closeDialog} from './dialog-motion'
 import type {Archive} from './project-services'
 
 function unmountDiff(el:Element){
-  const vue=(window as unknown as {nkVue?:{render?:(v:null,container:Element)=>void}}).nkVue
-  try{vue?.render?.(null,el)}catch{}
+  const ui=(window as unknown as {nkUI?:{mount?:(v:null,container:Element)=>void}}).nkUI
+  try{ui?.mount?.(null,el)}catch{}
   el.replaceChildren()
 }
 type Options={
@@ -244,15 +244,24 @@ export function draftRecovery({id,db,kinds,current,t,notify,readProject,create,r
     document.body.append(dialog);showDialog(dialog)
   }
   let last:Element|null=null
+  let generation=0
   function refresh(){
+    const requestId=++generation
     const tabs=document.querySelector('.ws-tabs')
     if(!tabs)return
     void access('readonly',s=>s.getAllKeys(range)).then(keys=>{
       const count=keys.filter(key=>typeof key==='string'&&kinds.includes(key.slice(key.lastIndexOf('/')+1))).length
-      if(!tabs.isConnected)return
-      tabs.querySelector('[data-recover-drafts]')?.remove()
-      if(!count)return
-      const open=button(t('Recovery','Recupero','恢复未保存内容')+' ('+count+')',()=>void browse().catch(problem))
+      if(requestId!==generation||!tabs.isConnected)return
+      const existing=tabs.querySelector<HTMLButtonElement>('[data-recover-drafts]')
+      if(!count){existing?.remove();return}
+      const label=t('Recovery','Recupero','恢复未保存内容')+' ('+count+')'
+      // The write may settle between pointerdown and click. Replacing the
+      // button here would lose that click and keyboard focus.
+      if(existing){
+        if(existing.textContent!==label)existing.textContent=label
+        return
+      }
+      const open=button(label,()=>void browse().catch(problem))
       open.dataset.recoverDrafts=''
       tabs.append(open)
     }).catch(problem)

@@ -356,6 +356,5 @@ async function image(kind:'svg'|'png',name:string,empty:boolean,draw:()=>Drawing
   }catch{ui.toast('导出 '+kind.toUpperCase()+' 失败','err')}
 }
 const nkExport={build,json,image}
-export type { nkExport }
-Object.assign(window,{nkExport})
+export { nkExport }
 export {}

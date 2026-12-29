@@ -523,16 +523,16 @@ const syncMod = await loadBundle(`
     url: 'https://s3.us-east-1.amazonaws.com/my-bucket/projects/demo.json',
     region: 'us-east-1',
     service: 's3',
-    accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
-    secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    accessKeyId: 'NKDBLOCALTEST',
+    secretAccessKey: 'local-signing-fixture',
     body: '{"hello":"world"}',
     headers: { 'Content-Type': 'application/json' },
     now: new Date('2026-06-15T12:00:00.000Z')
   })
   assert.equal(signed.credentialScope, '20260615/us-east-1/s3/aws4_request')
-  assert.match(signed.headers.Authorization, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/20260615\/us-east-1\/s3\/aws4_request, SignedHeaders=.*, Signature=[a-f0-9]{64}$/)
+  assert.equal(signed.headers.Authorization, 'AWS4-HMAC-SHA256 Credential=NKDBLOCALTEST/20260615/us-east-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=6470b6d317b66dd7d25bd38cc7b66659765d073fddc8eb80d198797648148316')
   assert.equal(signed.headers['x-amz-date'], '20260615T120000Z')
-  assert.match(signed.headers['x-amz-content-sha256'], /^[a-f0-9]{64}$/)
+  assert.equal(signed.headers['x-amz-content-sha256'], '93a23971a914e5eacbf0a8d25154cda309c3c1c72fbb9914d47c60f3cb681588')
 
   // Mock globalThis.fetch for S3, GitHub, GitLab, and Generic REST ETag tests
   const originalFetch = globalThis.fetch

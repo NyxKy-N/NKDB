@@ -1,7 +1,9 @@
 import {createHash} from 'node:crypto'
 import {packShell} from './shell-build.mjs'
+import {sealWorker} from './seal-worker.mjs'
 import {rmSync, cpSync, readFileSync, writeFileSync, mkdtempSync, renameSync, existsSync, readdirSync, mkdirSync, lstatSync, unlinkSync, rmdirSync} from 'node:fs'
 import {build,loadEnv,transformWithEsbuild} from 'vite'
+import postcss from 'postcss'
 import {mountViews} from './controllers.mjs'
 import {stripExam} from '../desktop/build/strip-exam.mjs'
 
@@ -11,14 +13,58 @@ const env=loadEnv('production',process.cwd(),'VITE_SUPABASE_')
 const clientUrl=env.VITE_SUPABASE_URL
 const clientKey=env.VITE_SUPABASE_PUBLISHABLE_KEY
 if(!exam&&((clientUrl||clientKey)&&(!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(clientUrl)||!/^sb_publishable_[\w-]+$/.test(clientKey))))throw Error('Invalid public Supabase configuration')
-const destination = exam ? 'dist-exam' : 'dist'
+// A concurrent verification run must not change the build served to an
+// existing browser suite. Never install over a caller-provided directory.
+const isolated = process.argv.includes('--isolated')
+if(isolated)mkdirSync('../test-results/refactor5',{recursive:true})
+const edition = exam ? 'dist-exam' : 'dist'
+const destination = isolated ? mkdtempSync('../test-results/refactor5/check-')+'/'+edition : edition
+// Changing one toolbar media query can invalidate the whole document, including
+// thousands of SVG labels. Match those widths on the root container so only
+// dependent controls need restyling. Keep screen, height and pointer gates
+// outside the width query. Standalone landing and phone CSS are separate.
+const toolbarWidths = new Set([
+  '(max-width:1180px)', '(max-width:1150px)', '(min-width:1120px)',
+  '(min-width:761px) and (max-width:1100px)', '(max-width:1100px)',
+  '(min-width:1050px)', 'screen and (min-width:1040px)',
+  '(min-width:1001px)', '(max-width:1000px)',
+  '(max-width:1024px)', '(min-width:1025px)',
+  '(min-width:641px) and (max-width:1024px)', '(min-width:701px) and (max-width:1024px)',
+  '(max-width:1024px) and (min-width:901px)', 'screen and (min-width:641px) and (max-width:1024px)',
+  'screen and (max-height:580px) and (max-width:1024px)',
+  'screen and (max-width:1024px), screen and (pointer:coarse)'
+])
+const viewportQueries = {
+  postcssPlugin:'nk-toolbar-queries',
+  Once(root){
+    const queries=[]
+    root.walkAtRules('media',rule=>{queries.push(rule)})
+    for(const rule of queries){
+      const query=rule.params.replace(/:\s+/g,':').replace(/\)\s*and\s*\(/g,') and (').replace(/,\s*/g,', ')
+      // A container cannot query its own width.
+      if(!toolbarWidths.has(query)||rule.nodes?.some(n=>n.selector?.includes(':root')))continue
+      const [primary,alternative]=query.split(', ')
+      const screen=primary.match(/^screen(?: and \(max-height:580px\))?/)?.[0]
+      const width=screen?primary.slice(screen.length+5):primary
+      const container=rule.clone({name:'container',raws:{...rule.raws,afterName:' '},params:'nk-viewport '+width})
+      const fallback=postcss.atRule({name:'supports',params:'not (container-type:inline-size)'}).append(rule.clone())
+      const scoped=screen?postcss.atRule({name:'media',params:screen}).append(container):container
+      if(alternative)rule.before(rule.clone({params:alternative}))
+      rule.replaceWith(scoped,fallback)
+    }
+  }
+}
 const compile = (entry,plugins=[],editor=false) => build({
-  plugins:[...plugins,{name:'public-auth-config',transform(code,id){
+  css:{postcss:{plugins:[viewportQueries]}},
+  plugins:[...plugins,...(editor?[{
+    name:'shared-react-root',enforce:'pre',
+    resolveId(id){if(id==='./react-ui')return {id:'nkdb-ui',external:true}}
+  }]:[]),{name:'public-auth-config',transform(code,id){
     if(!exam&&clientUrl&&id.endsWith('/device-sync/public-config.js'))return 'export const endpoint='+JSON.stringify(clientUrl)+',publishable='+JSON.stringify(clientKey)
   }}],
   publicDir:false,
   define:{__NEXT__:'true',__EXAM__:JSON.stringify(exam),'process.env.NODE_ENV':'"production"'},
-  build:{rollupOptions:editor?{external:["vue"],output:{globals:{vue:"nkVue"}}}:{},write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
+  build:{rollupOptions:editor?{output:{globals:{'nkdb-ui':'nkUI'}}}:{},write:false,lib:{entry,name:'NKDB4',formats:['iife']}}
 })
 // Keep serving the last successful preview while both bundles compile.
 const stage=mkdtempSync('.nk-stage-')
@@ -32,10 +78,10 @@ try {
     const file=out+'/'+name
     if(lstatSync(file).isFile())revision.update(name.replaceAll('\\','/')).update(readFileSync(file))
   }
-  const worker=out+'/sw.js'
-  writeFileSync(worker,readFileSync(worker,'utf8').replace('BUILD_REVISION',revision.digest('hex').slice(0,16)))
+  sealWorker(out,revision.digest('hex').slice(0,16))
   if(!existsSync(destination))renameSync(out,destination)
   else await install(out,destination)
+  if(isolated)console.log('Verification build',destination)
 } finally {
   if(!existsSync(stage+'/old'))rmSync(stage,{force:true,recursive:true,maxRetries:3})
 }
@@ -95,6 +141,9 @@ async function prepare(){
   cpSync('../assets',out+'/assets',{recursive:true,filter:path=>
     !/\/assets\/(?:js\/home-alt\.js|css\/home-alt\.css|img\/shots)$/.test(path.replaceAll('\\','/'))})
   for (const name of ['favicon.ico','webmanifest.json','sw.js','README.md','LICENSE.md','THIRD_PARTY_NOTICES.txt'])cpSync('../'+name,out+'/'+name)
+  const licenses=['react/LICENSE','react-dom/LICENSE','react-router/LICENSE.md','zustand/LICENSE','motion/LICENSE.md']
+  const legalPath=out+'/THIRD_PARTY_NOTICES.txt'
+  writeFileSync(legalPath,[readFileSync(legalPath,'utf8'),...licenses.map(file=>file+'\n'+readFileSync('node_modules/'+file,'utf8'))].join('\n'))
   const fonts=readFileSync('../assets/css/home-alt.css','utf8').match(/@font-face\s*\{[^}]*\}/g)
   if(!fonts?.length)throw Error('Missing shared UI fonts')
   writeFileSync(out+'/assets/css/fonts.css',fonts.join('\n')+'\nbody[data-route="home"] .app-header{display:none!important}')
@@ -114,10 +163,15 @@ async function prepare(){
     .replaceAll('src=node_modules/','src=vendor/')
   cpSync('../preview-motion/hd',landing+'/hd',{recursive:true})
   const version=JSON.parse(readFileSync('package.json','utf8')).version
-  writeFileSync(landing+'/index.html',html.replace('<html ',`<html data-version="${version}" `))
+  // Unpublished builds must never advertise nonexistent binaries.
+  const downloads=version.includes('-')?JSON.parse(readFileSync('release-archive.json','utf8'))[0].version:version
+  writeFileSync(landing+'/index.html',html.replace('<html ',`<html data-version="${downloads}" `))
   writeFileSync(out+'/assets/js/version.js',`self.DEEPDB_VERSION = '${version}'; self.NKDB_NEXT=true;\n`)
-  if(existsSync('geometry/relax.wasm'))cpSync('geometry/relax.wasm',out+'/assets/js/relax.wasm')
-  cpSync('node_modules/animejs/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
+  // Both editions install the geometry solver as part of the offline shell.
+  // Leave the last successful output intact if the local build input is absent.
+  if(!existsSync('geometry/relax.wasm'))throw Error('Missing geometry/relax.wasm. Run npm --prefix next run wasm from the project root.')
+  cpSync('geometry/relax.wasm',out+'/assets/js/relax.wasm')
+  cpSync('node_modules/motion/LICENSE.md',out+'/assets/js/motion.js.LEGAL.txt')
   if(!exam){
     for(const file of ['sql-wasm.js','sql-wasm.wasm'])cpSync('node_modules/sql.js/dist/'+file,out+'/assets/js/'+file)
     cpSync('node_modules/sql.js/LICENSE',out+'/assets/js/sql-wasm.js.LEGAL.txt')
@@ -130,14 +184,12 @@ async function prepare(){
     enforce:'pre',
     resolveId(id){
       const norm=id.replaceAll('\\','/')
-      if(norm==='vue')return '\0cw-vue'
       if(/(?:^|\/)dialog-motion(?:\.ts)?$/.test(norm))return '\0cw-dialog'
       if(isExam&&/(?:^|\/)(?:tr-import|ddl-parser)(?:\.ts)?$/.test(norm))return '\0cw-exam-tr'
       if(isExam&&/(?:^|\/)er-schema(?:\.ts)?$/.test(norm))return '\0cw-exam-er'
       return null
     },
     load(id){
-      if(id==='\0cw-vue')return 'export const h=()=>{},ref=v=>({value:v}),render=()=>{},defineComponent=x=>x;'
       if(id==='\0cw-dialog')return 'export const showDialog=()=>{},closeDialog=()=>{};'
       if(id==='\0cw-exam-tr')return 'export function parseDDL(){throw new Error("Disabled in Exam edition")}'
       if(id==='\0cw-exam-er')return 'export function buildSchema(){throw new Error("Disabled in Exam edition")}'
@@ -149,6 +201,12 @@ async function prepare(){
     const [bundle]=await compile(editors.includes(name)?name+'-controller.ts':name+'.ts',isComputeWorker?[computeWorkerPlugin(exam)]:[],!isComputeWorker)
     writeFileSync(out+'/assets/js/'+name+'.js',bundle.output[0].code)
   }))
+  // The Three runtime lives only in this worker, never the landing shell.
+  const [gpu]=await compile('aurora-gpu.js')
+  writeFileSync(out+'/assets/js/aurora-gpu.js',gpu.output[0].code)
+  for(const [name,file] of Object.entries({'three':'node_modules/three/LICENSE','animejs':'node_modules/animejs/LICENSE.md',
+    'animate-ui':'notices/animate-ui.txt','react-bits':'notices/react-bits.txt'}))
+    cpSync(file,out+'/assets/js/'+name+'.LEGAL.txt')
   // Compress only the built styles. Keep the approved landing stylesheet and
   // theme variables byte-for-byte, and preserve declaration order and licences.
   for(const name of ['studio','editorial-ui','style','info']){
@@ -160,6 +218,7 @@ async function prepare(){
     writeFileSync(file,css.code)
   }
   const layouts=mountViews(out,exam)
+  const [[preload],[handset],[phone]]=await Promise.all(['room-preload.ts','phone-boot.ts','phone-shell.ts'].map(entry=>compile(entry)))
   const [result,studioBundle,disk,services,router,minimap]=await Promise.all([compile("main.ts",[layouts]),compile("studio.ts",[],true),compile("disk.ts"),compile("workspace-controller.ts"),compile("router.ts"),compile("minimap.ts")])
   // One shared runtime for all tools. The landing page does not load it.
   writeFileSync(out+'/assets/js/next.js',result[0].output[0].code)
@@ -185,14 +244,19 @@ async function prepare(){
       for(const path of [out+'/assets/js',mobile])cpSync('device-sync/auth-return.js',path+'/auth-return.js')
       const qrCode=qr.output[0].code
       const notices=['Supabase JS',readFileSync('node_modules/@supabase/supabase-js/LICENSE','utf8'),'qrcode-generator 2.0.4',
-        readFileSync('node_modules/vue/LICENSE','utf8').replace(/^Copyright.*$/m,'Copyright (c) 2009 Kazuhiko Arase'),
+        readFileSync('node_modules/react/LICENSE','utf8').replace(/^Copyright.*$/m,'Copyright (c) 2009 Kazuhiko Arase'),
         'jsQR 1.4.0',readFileSync('node_modules/jsqr/LICENSE','utf8')].join('\n')
       const legal=out+'/THIRD_PARTY_NOTICES.txt'
       writeFileSync(legal,readFileSync(legal,'utf8')+'\n'+notices)
       writeFileSync(mobile+'/NOTICES.txt',notices)
       writeFileSync(out+'/assets/js/device-qr.js',qrCode)
       writeFileSync(mobile+'/device-qr.js',qrCode)
-      writeFileSync(mobile+'/app.js',web.output[0].code)
+      // Only the hosted web companion uses this entry. Android packages
+      // device-sync/ directly and has its own device approval and sync flow.
+      writeFileSync(mobile+'/app.js',handset.output[0].code+
+        '\n;Promise.resolve(window.nkFormReady).then(()=>{\n'+
+        'if(window.nkPhone&&/\\/companion\\/(?:index\\.html)?$/.test(location.pathname)){location.replace("../#/login");return}\n'+
+        web.output[0].code+'\n});\n')
       cpSync('device-web.html',mobile+'/index.html')
       const index=out+'/index.html'
       writeFileSync(index,readFileSync(index,'utf8').replace('<head>','<head><meta name="referrer" content="no-referrer"><script src="assets/js/auth-return.js"></script>'))
@@ -207,7 +271,6 @@ async function prepare(){
     }
     writeFileSync(path,prefix+';((start)=>{if(window.nkReady)window.nkReady.then(start,()=>{'+failed+'});else start()})(()=>{\n'+runtime+'\n});\n')
   }
-  const [preload]=await compile('room-preload.ts')
   const boot=out+'/assets/js/boot.js'
   writeFileSync(boot,readFileSync(out+'/assets/js/network.js','utf8')+';\n'+preload.output[0].code+';\n'+readFileSync(boot,'utf8'))
   const theme=out+'/assets/css/theme.css'
@@ -216,15 +279,32 @@ async function prepare(){
   if(minTheme.warnings.length)throw Error('CSS transform failed: '+theme)
   writeFileSync(theme,minTheme.code)
   const bundleCss=['style','editorial-ui','studio','theme'].map(n=>readFileSync(out+'/assets/css/'+n+'.css','utf8')).join('\n')
-  writeFileSync(out+'/assets/css/bundle.css',bundleCss+(exam?'':'\n'+readFileSync('device.css','utf8')))
-  await packShell(out)
+  const sheet=bundleCss+(exam?'':'\n'+readFileSync('device.css','utf8'))
+  const styles=postcss([viewportQueries]).process(sheet,{from:undefined}).root
+  // The legacy header query must still target :root (which cannot use its
+  // own container). Isolate that declaration so a drawer breakpoint does
+  // not re-evaluate the entire editor stylesheet and all of its keyframes.
+  const header=[]
+  styles.walkAtRules('media',rule=>{
+    const item=rule.first
+    if(rule.parent!==styles||rule.params!=='(max-width:1024px)'||rule.nodes.length!==1||
+      item?.type!=='rule'||!item.selectors.includes(':root')||item.nodes.length!==1||
+      item.first?.prop!=='--header-h')return
+    header.push(rule.toString())
+    rule.remove()
+  })
+  writeFileSync(out+'/assets/css/bundle.css',styles.toString()+'\n:root{container:nk-viewport / inline-size}\n')
+  await packShell(out,phone.output[0].code)
   const index=out+'/index.html'
   const indexHtml=readFileSync(index,'utf8')
-    .replace(/\['sync\.min',(?:'er-schema',)?'er','peerjs\.min'\]/,"['next','minimap','er','sync.min','peerjs.min']")
+    .replace(/<script>\s*if \(\/\^#/,()=>'<script>\n'+handset.output[0].code+';\nif (!window.nkPhone && /^#')
+    .replace(/\['peerjs\.min','sync\.min',(?:'er-schema',)?'er'\]/,"['next','minimap','er','sync.min','peerjs.min']")
     .replace('<script src="assets/js/network.js"></script>\r\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
     .replace('<script src="assets/js/network.js"></script>\n<script src="assets/js/boot.js"></script>','<script src="assets/js/boot.js"></script>')
     .replace(/<link rel="stylesheet" href="assets\/css\/style\.css">[\s\S]*?<link rel="stylesheet" href="assets\/css\/theme\.css">/,'<link rel="stylesheet" href="assets/css/bundle.css"><link rel="stylesheet" href="assets/css/fonts.css">')
+    .replace('</head>',()=>header.length?'<style>'+header.join('')+'</style></head>':'</head>')
     .replace('<body>',()=>'<body>\n'+readFileSync('welcome.html','utf8'))
+  if(!indexHtml.includes('if (!window.nkPhone && /^#'))throw Error('Missing device check before editor preloads')
   writeFileSync(index,indexHtml)
   const history=out+'/assets/data/changelog.json'
   const catalog=JSON.parse(readFileSync(history,'utf8'))

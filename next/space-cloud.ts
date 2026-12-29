@@ -309,7 +309,7 @@ export function createSpaceCloud(){
       document.querySelector('.view-tool')?.dispatchEvent(new Event('ws:refresh'))
   }
 
-  async function transfer(moves:Move[],finish:boolean){
+  async function transfer(moves:Move[],finish:boolean,stillValid:()=>boolean=()=>true){
     // Called inside the catalogue lock. A retry reuses the destination ID even
     // after losing the response to the manifest update or restarting the app.
     const sessions=new Map<string,Awaited<ReturnType<typeof session>>>()
@@ -335,12 +335,43 @@ export function createSpaceCloud(){
           await dest.stage(l,local)
         }
       }
-      if(finish&&src&&prior&&orig)src.remove(prior,orig)
+      if(finish&&src&&prior&&orig){
+        if(!stillValid())throw problem(409)
+        src.remove(prior,orig)
+      }
     }
-    for(const s of sessions.values())await s.publish()
+    for(const s of sessions.values()){
+      if(!stillValid())throw problem(409)
+      await s.publish()
+    }
+  }
+  const uploadKey=(sid:string,uid:string)=>'nkdb:space-upload:'+JSON.stringify([sid,uid,WS.id])
+  function uploadState(sid:string){
+    const uid=get(sid)?.cloud?.uid
+    if(!uid)return
+    const value=localStorage.getItem(uploadKey(sid,uid))?.split('/')[0]
+    return value==='pending'||value==='failed'||value==='conflict'?value:undefined
   }
   async function sync(sid:string,mode:Mode='sync'){
-    await run(sid,()=>synchronize(sid,mode))
+    const uid=get(sid)?.cloud?.uid
+    if(!uid||mode==='download'||mode==='review')return run(sid,()=>synchronize(sid,mode))
+    const key=uploadKey(sid,uid)
+    if(inFlight.has(sid))throw problem(409)
+    const token='pending/'+unique()
+    localStorage.setItem(key,token)
+    try{
+      await run(sid,async()=>{
+        if(uid!==get(sid)?.cloud?.uid)throw problem(409)
+        await synchronize(sid,mode)
+        if(uid!==get(sid)?.cloud?.uid||!safe())throw problem(409)
+      })
+      if(localStorage.getItem(key)===token)localStorage.removeItem(key)
+    }catch(error){
+      const code=(error as {status?:number}).status
+      if(localStorage.getItem(key)===token&&code&&code>=400)
+        localStorage.setItem(key,code===412?'conflict':'failed')
+      throw error
+    }finally{window.dispatchEvent(new Event('nkdb:save-state'))}
   }
   async function connect(sid:string,form:Input,create:boolean){
     const access=await credentials(form,t)
@@ -418,5 +449,5 @@ export function createSpaceCloud(){
   addEventListener('pagehide',()=>{stopped=true;clearTimeout(timer)})
   addEventListener('pageshow',()=>{stopped=false;schedule(2200)})
   schedule(3000)
-  return {connect,disconnect,sync,transfer,message:(sid:string)=>messages.get(sid)}
+  return {connect,disconnect,sync,transfer,uploadState,message:(sid:string)=>messages.get(sid)}
 }

@@ -9,7 +9,7 @@ with sync_playwright() as pw:
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.goto(os.environ["TEST_URL"]+'#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-page')
     page.evaluate("""()=>{
       const entities=Array.from({length:600},(_,i)=>({id:'e'+i,name:'Node'+i,
         x:500*(i%2),y:Math.floor(i/2)*350,attributes:[],fks:[]}))

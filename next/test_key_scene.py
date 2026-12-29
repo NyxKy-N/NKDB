@@ -14,7 +14,7 @@ with sync_playwright() as pw:
             page.add_init_script("delete CanvasRenderingContext2D.prototype.roundRect")
         observe_edges(page)
         page.goto(os.environ["TEST_URL"]+"#/about")
-        page.wait_for_selector(".info-page")
+        page.wait_for_selector(".release-page")
         page.evaluate("""()=>{
           const attributes=['A','B'].map((name,i)=>({id:'a'+i,name,key:true,type:'INTEGER'}))
           const entities=[{id:'e',name:'Keys',x:200,y:180,attributes,fks:[]}]

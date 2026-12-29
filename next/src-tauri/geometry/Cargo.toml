@@ -1,0 +1,9 @@
+[package]
+name = "nkdb-geometry"
+version = "1.0.0"
+license = "PolyForm-Noncommercial-1.0.0"
+edition = "2024"
+
+[lib]
+path = "../../geometry/relax.rs"
+crate-type = ["rlib","cdylib"]

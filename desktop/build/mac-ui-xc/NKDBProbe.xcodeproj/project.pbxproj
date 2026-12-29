@@ -1,0 +1,87 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        D00000000000000000000001 = {
+            isa = PBXProject;
+            attributes = { LastUpgradeCheck = 1600; };
+            buildConfigurationList = D00000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = D00000000000000000000003;
+            productRefGroup = D00000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (D00000000000000000000005,);
+        };
+        D00000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D00000000000000000000006,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Debug;
+        };
+        D00000000000000000000003 = {
+            isa = PBXGroup;
+            children = (D00000000000000000000007,D00000000000000000000004,);
+            sourceTree = "<group>";
+        };
+        D00000000000000000000004 = {
+            isa = PBXGroup;
+            children = (D00000000000000000000008,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        D00000000000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = D00000000000000000000009;
+            buildPhases = (D0000000000000000000000A,D0000000000000000000000B,);
+            buildRules = ();
+            dependencies = ();
+            name = NKDBProbe;
+            productName = NKDBProbe;
+            productReference = D00000000000000000000008;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        D00000000000000000000006 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                MACOSX_DEPLOYMENT_TARGET = 14.0;
+                ONLY_ACTIVE_ARCH = YES;
+                SDKROOT = macosx;
+                SWIFT_VERSION = 5.0;
+            };
+            name = Debug;
+        };
+        D00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Probe.swift; sourceTree = "<group>"; };
+        D00000000000000000000008 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NKDBProbe.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        D00000000000000000000009 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (D0000000000000000000000C,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Debug;
+        };
+        D0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D0000000000000000000000D,); runOnlyForDeploymentPostprocessing = 0; };
+        D0000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        D0000000000000000000000C = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_IDENTITY = "-";
+                CODE_SIGN_STYLE = Manual;
+                GENERATE_INFOPLIST_FILE = YES;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@loader_path/../Frameworks", "@executable_path/../Frameworks");
+                PRODUCT_BUNDLE_IDENTIFIER = app.nkdb.compatibility.probe;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = macosx;
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            };
+            name = Debug;
+        };
+        D0000000000000000000000D = {isa = PBXBuildFile; fileRef = D00000000000000000000007; };
+    };
+    rootObject = D00000000000000000000001;
+}

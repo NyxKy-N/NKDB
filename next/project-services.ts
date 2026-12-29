@@ -1,17 +1,21 @@
+import {beforeHistoryChange,mirrorHistory,clearMirrors} from './history-mirror'
 import {retainVersions,pendingVersion,MAX_UNPINNED_VERSIONS} from './history-policy'
 import {confirmAction} from './dialog-motion'
 import {draftData} from './draft-port'
+import {decodeBase64,encodeBase64 as base64} from './backup-file'
 import {deleteDraftFromIdb,flushIdbDrafts,hydrateDraftsFromIdb,isIdbSentinel} from './idb-drafts'
 import {checkSyncGraph} from './sync-graph'
+import {transactHistory,type DatabaseCapture} from './history-transaction'
+import {owner,type Space} from './workspace-state'
 type HistoryRow={revisionId?:string,at?:number,author?:string,manual?:boolean,label?:string,recovery?:boolean,pinned?:boolean,milestone?:string,unconfirmed?:boolean,outgoing?:{uid:string,id:string},obj?:{name?:string,data?:Record<string,unknown>,database?:string|{value:string}}}
 type Disk={db:IDBDatabase,readonly failed?:boolean,readonly needsFlush?:boolean,flush:(keys?:string[])=>Promise<void>}
 type Translate=(en:string,it:string,zh:string)=>string
-type Project={branch?:{parent:string,revisionId:string},name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
+type Project={tags?:string,description?:string,folder?:string,branch?:{parent:string,revisionId:string},name:string,id:string,workspaceId?:string,temporary?:boolean,deleted?:boolean,deletedAt?:number}
 type Archive={name?:string,data:Record<string,{model?:{entities?:{name:string}[]}}>,database?:string,format:string}
 type RestoreHooks={manual:boolean,busy:()=>boolean,flush:()=>void,failed:()=>boolean,replacing:(value:boolean)=>void,complete:()=>void,
   retryNative:(write:()=>Promise<void>,before:unknown,after:Archive)=>Promise<void>}
 type Services={key:string,author:()=>string,meta:(value:{updated:number,preview?:string[],name?:string,migration?:string,workspaceId?:string,temporary?:boolean},id:string)=>void,disk?:Disk,storage:Storage,rawStorage?:Storage,id:string,original:(kind:string)=>string,kinds:string[],
-  list:()=>Project[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
+  list:()=>Project[],spaces:()=>Space[],current:()=>{name:string},data:()=>Record<string,unknown>,t:Translate}
 // Old readers can attach version-specific metadata to database wrappers.
 // The public API still exposes a base64 string, but a read-modify-write
 // transaction must not discard those fields on unaffected rows.
@@ -46,12 +50,7 @@ function retain(history:HistoryRow[]){
   history.splice(0,history.length,...next)
   return history
 }
-function base64(bytes:Uint8Array){
-  const parts:string[]=[]
-  for(let i=0;i<bytes.length;i+=16000)parts.push(String.fromCharCode(...bytes.slice(i,i+16000)))
-  return btoa(parts.join(''))
-}
-function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,list,current,data,t}:Services){
+function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,list,spaces,current,data,t}:Services){
   // Web runtime only: hydrate oversized IndexedDB drafts into the synchronous cache
   // on boot using the RAW localStorage (never the draftPort proxy!).
   const idbHydration=!disk?hydrateDraftsFromIdb(rawStorage??storage).catch(()=>0):Promise.resolve(0)
@@ -74,31 +73,27 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     }
     return connection
   }
-  async function historyTx<T>(pid:string,change:(rows:HistoryRow[])=>{result?:T,write?:boolean}){
-    const d=disk?.db||await db(),key=pid+'/history'
-    const result=await new Promise<{result?:T,write?:boolean}>((ok,no)=>{
-      const tx=d.transaction('files','readwrite'),store=tx.objectStore('files'),req=store.get(key)
-      let update:{result?:T,write?:boolean},error:unknown
-      req.onsuccess=()=>{
-        try{
-          const rows=expandHistory(req.result||[])
-          update=change(rows)
-          if(update.write)store.put(compactHistory(rows),key)
-        }catch(e){error=e;tx.abort()}
-      }
-      tx.oncomplete=()=>ok(update)
-      tx.onabort=()=>no(error||tx.error)
-    })
-    if(result.write&&disk)await disk.flush([key])
+  // Open the existing history connection alongside draft hydration. No
+  // transaction, project read or checkpoint happens until the caller asks.
+  // A denied or closed connection is discarded by db() and retried on use.
+  if(!disk)void db().catch(()=>{})
+  async function historyTx<T>(pid:string,change:(rows:HistoryRow[])=>{result?:T,write?:boolean},capture?:DatabaseCapture,saving=false){
+    const d=disk?.db||await db()
+    const result=await transactHistory<T,HistoryRow>(d,pid,stored=>{
+      const rows=expandHistory(stored)
+      const update=change(rows)
+      return {result:update.result,next:update.write?compactHistory(rows):undefined}
+    },capture,!disk,saving)
+    if(result.write&&disk)await disk.flush([pid+'/history'])
     return result.result
   }
-  async function checkpoint(row:HistoryRow,automatic:boolean,interval:number,content:(value:unknown)=>string){
+  async function checkpoint(row:HistoryRow,automatic:boolean,interval:number,content:(value:unknown)=>string,capture?:DatabaseCapture){
     // A previous IndexedDB checkpoint may be visible in the private cache
     // even though its SQLite transaction failed. Retry before de-duplicating.
     if(disk?.failed)await disk.flush()
     return historyTx<number>(id,rows=>{
       const prev=rows[0],obj=row.obj!
-      if(prev&&(automatic||row.manual&&prev.manual&&row.label===prev.label&&!row.outgoing&&!prev.outgoing)){
+      if(prev&&(automatic||row.manual&&prev.manual&&row.label===prev.label&&row.outgoing?.uid===prev.outgoing?.uid)){
         const old=prev.obj
         if(old?.data&&old.name===obj.name&&(old.database||'')===obj.database&&
           kinds.every(k=>content(old.data![k])===content(obj.data![k])))return {result:-1}
@@ -110,7 +105,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       rows.unshift(row)
       if(retain(rows)[0]!==row)return {result:-1}
       return {write:true,result:0}
-    })
+    },capture,true)
   }
   // Revision IDs survive reordering. Legacy archives must match exactly
   // once, including the snapshot, before a destructive operation is allowed.
@@ -178,6 +173,23 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const d=native?disk.db:await db()
     const result=await new Promise<unknown>((ok,no)=>{
       const tx=d.transaction('files',write?'readwrite':'readonly'),store=tx.objectStore('files')
+      if(write&&!disk&&(history||k.endsWith('/db'))){
+        const project=k.slice(0,k.lastIndexOf('/'))
+        const compare=beforeHistoryChange(store,project)
+        const bytes=history?store.get(project+'/db'):undefined
+        const prior=store.get(project+'/history')
+        prior.onsuccess=()=>{
+          try{
+            compare(prior.result)
+            const dbBytes=history?bytes?.result:value
+            const data=projectDrafts(project)
+            const name=list().find(p=>p.id===project)?.name
+            mirrorHistory(store,project,history?(value??[]):(prior.result??[]),{
+              name,data,database:dbBytes?base64(new Uint8Array(dbBytes as ArrayBuffer)):''
+            })
+          }catch{tx.abort()}
+        }
+      }
       const q=!write?store.get(k):value===null?store.delete(k):store.put(value,k)
       tx.oncomplete=()=>ok(q.result)
       tx.onabort=()=>no(tx.error)
@@ -200,13 +212,17 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const saved=await snapshot(id,includeHistory)
     return {format:'deepDB/2',name:current().name,created:new Date().toISOString(),data:data(),...saved}
   }
-  async function readProject(pid:string,includeHistory=true){
-    if(pid===id)return pack({includeHistory})
+  function projectDrafts(pid:string){
     const content:Record<string,unknown>={}
     for(const k of kinds){
       const value=draftData(storage.getItem(original(k)+(pid==='local'?'':':'+pid)),t)
       if(value!==null)content[k]=value
     }
+    return content
+  }
+  async function readProject(pid:string,includeHistory=true){
+    if(pid===id)return pack({includeHistory})
+    const content=projectDrafts(pid)
     return {format:'deepDB/2',name:list().find(p=>p.id===pid)?.name,data:content,...await snapshot(pid,includeHistory)}
   }
   function check(o:unknown,depth=0){
@@ -229,7 +245,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     if(expected&&!hooks.manual)checkSyncGraph(obj.data.er)
     hooks.flush();
     if (hooks.failed()) throw Error(t('Draft write failed','Bozza non salvata','草稿写入失败'));
-    const bytes = obj.database ? Uint8Array.from(atob(obj.database), c => c.charCodeAt(0)) : null;
+    const bytes = obj.database ? decodeBase64(obj.database) : null;
     const d = disk?.db||await db();
     const prefix = pid === 'local' ? '' : ':' + pid;
     const keys = kinds.map(k => original(k) + prefix);
@@ -239,6 +255,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     const put = (k:string,v:string|null) => v == null ? storage.removeItem(k) : storage.setItem(k,v);
     await new Promise<void>((resolve,reject) => {
       const tx = d.transaction('files','readwrite'), store = tx.objectStore('files');
+      const compare=disk?undefined:beforeHistoryChange(store,pid)
       const history = store.get(pid + '/history'), database = store.get(pid + '/db');
       const writes:[string,string|null,string|null][] = [];
       let error:unknown;
@@ -259,7 +276,10 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
           if(pid===id && expected && !['projects','home'].includes(document.body.dataset.route||'')) hooks.replacing(true);
           const rollback = {revisionId:crypto.randomUUID?.()??[at,Math.random()].join("-"),at, manual:false, recovery:true, label:t('Before restore','Prima del ripristino','恢复前'),
             author:author(), obj:before};
-          store.put(compactHistory(retain([rollback,...expandHistory(history.result || [])])),pid + '/history');
+          compare?.(history.result)
+          const updated=compactHistory(retain([rollback,...expandHistory(history.result || [])]))
+          store.put(updated,pid+'/history')
+          if(!disk)mirrorHistory(store,pid,updated,{name:obj.name,data:obj.data,database:obj.database})
           if (bytes) store.put(bytes,pid + '/db'); else store.delete(pid + '/db');
           keys.forEach((k,i) => {
             if (old[i] === next[i]) return;
@@ -320,6 +340,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       try{
         if(!expired())return tx.abort()
         for(const path of files)tx.objectStore('files').delete(path)
+        if(!disk)clearMirrors(tx.objectStore('files'),pid)
         if(!disk)tx.objectStore('files').delete(IDBKeyRange.bound(pid+'/unsaved/',pid+'/unsaved/\uffff'))
         write(key+'projects',JSON.stringify(list().filter(p=>p.id!==pid)))
         for(const kind of kinds){
@@ -374,18 +395,47 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       if (u.href === location.href) location.reload();
       else location.replace(u.href);
     }
-    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string,opts:{workspaceId?:string,temporary?:boolean}={}) {
+    async function create(name:string,obj:Partial<Archive>&{history?:HistoryRow[]}={},route:string|false|null='er',migration?:string,opts:{workspaceId?:string,temporary?:boolean,valid?:()=>boolean,recoveryDrafts?:Map<string,unknown>,recoveryMetadata?:Pick<Project,'tags'|'description'|'folder'>,verifyRecovery?:(pid:string)=>Promise<void>}={}) {
       if (!name?.trim()) return;
+      // Copy callers hold the catalogue lock across read and create. Legacy
+      // windows can still edit the source or retire the destination in flight.
+      const {valid,temporary,workspaceId:explicit}=opts
+      const changed=()=>Error(t('Workspace changed. Refresh and retry.','Workspace modificato. Aggiorna e riprova.','工作区已改变，请刷新后重试。'))
+      const destination=(projects?:Project[])=>{
+        if(explicit!==undefined)return explicit
+        const active=(projects??list()).find(p=>p.id===id)
+        if(!active||active.deleted)throw changed()
+        return owner(active)
+      }
+      const workspaceId=destination()
+      const review=()=>{
+        const space=spaces().find(s=>s.id===workspaceId)
+        if(!space||space.deleted||space.archived||valid&&!valid())throw changed()
+        return JSON.stringify(space)
+      }
+      const expected=review()
       check(obj);
       // A cancelled switch must not leave an empty draft in the destination.
-      const firstOpen=!!route&&opts.temporary
+      const firstOpen=!!route&&temporary
       if(firstOpen&&!await canLeave())return
       const pid=uid('project'),at=Date.now()
+      const verify=(recheck=true)=>{
+        const projects=list()
+        if(recheck&&(destination(projects)!==workspaceId||review()!==expected))throw changed()
+        if(projects.some(p=>p.id===pid))throw Error('Project ID already exists')
+      }
+      verify(!!firstOpen)
       const drafts=new Map<string,string>(),attachments=new Map<string,unknown>()
+      // Only local recovery copies carry their unsaved drafts. Publish them
+      // in the attachment transaction, with the same rollback as history.
+      if(opts.recoveryDrafts)for(const [path,value] of opts.recoveryDrafts){
+        if(disk||!/^unsaved\/[\w.-]+\/[\w.-]+(?:\/@base)?$/.test(path))throw Error('Invalid recovery draft path')
+        attachments.set(pid+'/'+path,value)
+      }
       for(const kind of kinds)if(obj.data?.[kind]){
         drafts.set(original(kind)+':'+pid,JSON.stringify({kind,data:obj.data[kind],savedAt:at}))
       }
-      if(obj.database)attachments.set(pid+'/db',Uint8Array.from(atob(obj.database),c=>c.charCodeAt(0)))
+      if(obj.database)attachments.set(pid+'/db',decodeBase64(obj.database))
       if(Array.isArray(obj.history)){
         let pinnedCount=0,unpinnedCount=0
         for(const h of obj.history){if(h?.pinned)pinnedCount++; else unpinnedCount++}
@@ -395,7 +445,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
       // Do not publish a partial project or a migration ID before its files
       // have been staged. All native records share one SQLite transaction.
       const publish=async()=>{
-        if(list().some(p=>p.id===pid))throw Error('Project ID already exists')
+        if(attachments.size)verify()
         const written:string[]=[]
         try{
           for(const [target,value] of drafts){
@@ -404,28 +454,51 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
             written.push(target)
           }
           if(!disk)await flushIdbDrafts()
+          // Read the staged copy back before any catalogue entry is visible.
+          // Failure follows both existing draft and attachment rollback paths.
+          if(opts.verifyRecovery)await opts.verifyRecovery(pid)
           if(written.some(target=>storage.getItem(target)!==drafts.get(target)))throw Error('Project changed during import')
-          meta({name:name.trim(),updated:at,...opts,...(migration?{migration}:{}),
+          verify()
+          meta({...opts.recoveryMetadata,name:name.trim(),updated:at,workspaceId,temporary,...(migration?{migration}:{}),
             preview:obj.data?.er?.model?.entities?.slice(0,8).map(e=>e.name)},pid)
         }catch(error){
-          for(const target of written)if(storage.getItem(target)===drafts.get(target))storage.removeItem(target)
+          const failures:unknown[]=[]
+          for(const target of written){
+            try{if(storage.getItem(target)===drafts.get(target))storage.removeItem(target)}
+            catch(failure){failures.push(failure)}
+          }
+          if(!disk&&written.length)try{await flushIdbDrafts()}catch(failure){failures.push(failure)}
+          if(failures.length)throw new AggregateError(failures,'Draft rollback incomplete',{cause:error})
           throw error
         }
       }
-      if(attachments.size){
+      const protectCurrent=!disk&&(!!obj.database||!!obj.data&&Object.keys(obj.data).length>0)
+      if(attachments.size||protectCurrent){
         const d=disk?.db||await db()
         await new Promise<void>((ok,no)=>{
           const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
           tx.onabort=()=>no(tx.error||Error('Project import failed'))
           tx.oncomplete=()=>ok()
-          try{for(const [path,value] of attachments)store.add(value,path)}
+          try{
+            for(const [path,value] of attachments)store.add(value,path)
+            if(!disk&&(protectCurrent||attachments.has(pid+'/history')))mirrorHistory(store,pid,
+              attachments.get(pid+'/history')??[],{name,data:obj.data??{},database:obj.database})
+          }
           catch(error){tx.abort();no(error)}
         })
         try{await publish()}catch(error){
           // All keys were newly inserted by the successful add-only transaction.
-          const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
-          for(const path of attachments.keys())store.delete(path)
-          await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error)})
+          try{
+            await new Promise<void>((ok,no)=>{
+              const tx=d.transaction('files','readwrite'),store=tx.objectStore('files')
+              tx.oncomplete=()=>ok()
+              tx.onabort=()=>no(tx.error||Error('Attachment cleanup aborted'))
+              try{for(const path of attachments.keys())store.delete(path);if(!disk)clearMirrors(store,pid)}
+              catch(failure){tx.abort();no(failure)}
+            })
+          }catch(failure){
+            throw new AggregateError([failure],'Attachment rollback incomplete',{cause:error})
+          }
           throw error
         }
       }else await publish()
@@ -484,7 +557,7 @@ function services({key,author,meta,disk,storage,rawStorage,id,original,kinds,lis
     }
     return {open,create,conflict,canLeave,navigate}
   }
-  return {controller,purge,restore:replaceVersion,db,historyTx,branchBase,pinHistory,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check,idbHydration,flushIdbDrafts}
+  return {controller,projectDrafts,purge,restore:replaceVersion,db,historyTx,branchBase,pinHistory,checkpoint,cleanLocal,file,readProject,pack,base64,compactHistory,expandHistory,publicHistory,retain,check,idbHydration,flushIdbDrafts}
 }
-export {services as nkProjectServices,type Archive,type Disk,type Project}
+export {services as nkProjectServices,type Archive,type Disk,type Project,type HistoryRow}
 export {}

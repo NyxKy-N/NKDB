@@ -49,7 +49,14 @@ export function placementDialog(box:HTMLDialogElement,canvas:HTMLElement,t:Trans
         for(const name of ['pointercancel','lostpointercapture'])handle.addEventListener(name,end,options)
         window.addEventListener('blur',end,options)
         box.addEventListener('close',end,options)
-        box.addEventListener('cancel',e=>{e.preventDefault();end()},options)
+        // Cancel only the drag. The containing dialog stays available.
+        box.addEventListener('keydown',event=>{
+          if(event.key!=='Escape'||event.isComposing)return
+          event.preventDefault()
+          event.stopPropagation()
+          end()
+        },{...options,capture:true})
+        box.addEventListener('cancel',e=>{e.preventDefault();e.stopImmediatePropagation();end()},{...options,capture:true})
       }}
   }
   return {hint,gesture}

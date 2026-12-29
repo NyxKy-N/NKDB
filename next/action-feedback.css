@@ -1,13 +1,37 @@
+/* Keep the toolbar's backing independent of the diagram while entrance
+   opacity returns to 1. The pending caption and icon can then animate without
+   rerasterising the page underneath the first keyboard press. */
+@media screen and (forced-colors:none) and (prefers-reduced-motion:no-preference) and (min-width:761px){
+  html[data-nk-motion=full][data-nk-hover]:not([data-room-static],[data-nk-economy]) body[data-nk-save-entry]:is([data-route=er],[data-route=noer],[data-route=ra],[data-route=translater]){
+    & .tool-bar,& .app-header{will-change:opacity}
+    & #nk-save,& #nk-save-state,& #nk-save>span:first-child{will-change:transform}
+  }
+}
 #nk-save{position:relative;isolation:isolate}
 #nk-save .nk-save-result,.nk-ack{position:absolute;inset:0;display:flex!important;align-items:center;justify-content:center;gap:4px;pointer-events:none;white-space:nowrap;font-size:12px}
 #nk-save .nk-save-result{visibility:hidden}
+/* A pending shortcut responds on the caption only. The button keeps its
+   hit area and the result glyph stays hidden until the real transaction. */
+html[data-nk-hover]:not([data-room-static]) body:not([data-route=home]) #nk-save[data-save-phase=pending]>span:first-child{
+  display:inline-flex;
+  animation:nk-save-press var(--nk-press-time) var(--nk-ease) both
+}
+/* Interpolate a single paint value on the small caption. Compositing
+   partially transparent, scaled glyphs over a clipped button for the first
+   time otherwise compiles an extra GPU pass during the press. */
+@property --nk-press-depth{syntax:"<number>";inherits:false;initial-value:0}
+html[data-nk-hover]:not([data-room-static]) body #nk-save[data-save-phase=pending]>span:first-child{
+  transform:translateY(calc(var(--nk-press-depth,0) * 1px)) scale(calc(1 - var(--nk-press-depth,0) * .04));
+  color:color-mix(in srgb,var(--accent-ink) calc(100% - var(--nk-press-depth,0) * 18%),transparent)
+}
+@keyframes nk-save-press{from{--nk-press-depth:0}to{--nk-press-depth:1}}
 #nk-save:is([data-save-phase=saved],[data-save-phase=saving],[data-retry]) .nk-save-result{visibility:visible}
 #nk-save:is([data-save-phase=saved],[data-save-phase=saving],[data-retry])>span:first-child{visibility:hidden}
 #nk-save .nk-save-result svg,.nk-ack svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #nk-save .nk-save-result svg path:first-child,#nk-save[data-save-phase=saving] svg path:last-child,.nk-ack.compact span,#nk-save[data-retry] svg{display:none}
 #nk-save[data-save-phase=saving] svg path:first-child{display:block}
 #nk-save[data-retry]{background:var(--danger)!important;color:white!important}
-#nk-save[data-dirty]:after{content:'';position:absolute;top:3px;right:4px;width:5px;height:5px;border-radius:50%;background:white}
+#nk-save[data-dirty]:after{content:'';position:absolute;top:3px;right:4px;width:5px;height:5px;border-radius:50%;background:currentColor}
 
 #nk-save .nk-save-result span{font-size:11px}
 #nk-save:not(.nk-wide) .nk-save-result svg{width:13px;height:13px}
@@ -18,15 +42,16 @@
 html body button:is([data-nk-copied],[data-nk-generated]){-webkit-text-fill-color:transparent!important;text-shadow:none!important}
 button:is([data-nk-copied],[data-nk-generated]):not(.code-copy){position:relative}
 .nk-ack{-webkit-text-fill-color:currentColor}
-@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
- html[data-nk-hover]:not([data-room-static="1"],[data-nk-economy]) :is(#nk-save[data-save-phase=saved],.nk-ack) svg path:last-child{animation:nk-stroke calc(200ms * var(--nk-rate,1)) cubic-bezier(.22,1,.36,1) both;stroke-dasharray:1}
-}
 .check-ok svg{vertical-align:middle;margin-inline-end:6px;stroke:currentColor;fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-html[data-nk-hover] #nk-save[data-save-phase=saving] svg{animation:nk-busy .85s linear infinite}
-html[data-nk-hover] #nk-save[data-save-phase=saved] .nk-save-result span{animation:nk-arrive var(--nk-normal) both}
+html[data-nk-hover] #nk-save[data-save-phase=saving] .nk-save-result svg{animation:nk-busy calc(850ms * var(--nk-rate)) linear infinite}
+html[data-nk-hover] #nk-save[data-save-phase=saved] .nk-save-result span{animation:nk-save-label var(--nk-normal) var(--nk-ease) both}
+html[data-nk-hover] #nk-save[data-save-phase=saved] .nk-save-result span{
+  transform:translateY(calc(var(--nk-press-depth,0) * 4px));
+  color:color-mix(in srgb,var(--accent-ink) calc(100% - var(--nk-press-depth,0) * 100%),transparent)
+}
+@keyframes nk-save-label{from{--nk-press-depth:1}to{--nk-press-depth:0}}
 @keyframes nk-arrive{from{translate:0 5px;opacity:0}}
 @keyframes nk-busy{to{rotate:1turn}}
-@keyframes nk-stroke{from{stroke-dashoffset:1}}
 .nk-track-value{
  position:fixed;inset:auto;margin:0;z-index:20000;pointer-events:none;transform:translateX(-50%);
  padding:4px 9px;border-radius:11px;background:var(--glass-menu,var(--panel));color:var(--ink);
@@ -36,16 +61,26 @@ html[data-nk-hover] #nk-save[data-save-phase=saved] .nk-save-result span{animati
 }
 html[data-nk-hover] :is(.workspace-prefs,.ws-dialog) input[type=range]{accent-color:var(--accent)}
 html[data-nk-hover] [data-nk-fill]{position:relative;isolation:isolate}
-html[data-nk-hover] [data-nk-fill]:before{content:'';pointer-events:none;position:absolute;inset:0;border-radius:inherit;z-index:-1;transform-origin:var(--edge,left);background:radial-gradient(circle 48px at var(--nk-spot,center),#ffffff24,transparent),color-mix(in srgb,var(--accent) 17%,transparent);transform:scaleX(0);transition:transform var(--nk-normal) var(--nk-ease)}
-html[data-nk-hover] [data-nk-fill=right]{--edge:right}
-html[data-nk-hover] [data-nk-fill=top]{--edge:top}
-html[data-nk-hover] [data-nk-fill=bottom]{--edge:bottom}
-html[data-nk-hover] :is([data-nk-fill=top],[data-nk-fill=bottom]):before{transform:scaleY(0)}
-@media (hover:hover) and (pointer:fine){
- html[data-nk-hover] [data-nk-fill]:enabled:hover:before{transform:none}
- html[data-nk-hover] .ws-cards article:hover .ws-preview{scale:1.02}
+/* Keep the directional hover fill on the button's existing surface.
+   A pointer-tracked specular gradient requires a new shader on first use. */
+html[data-nk-hover] [data-nk-fill]::before{
+  --travel:calc(var(--nk-fill-distance,80px) * var(--nk-press-depth,0));
+  --sweep:var(--travel) 0;
+  content:'';pointer-events:none;position:absolute;inset:0;border-radius:inherit;z-index:-1;
+  background:none;
+  box-shadow:inset var(--sweep) color-mix(in srgb,var(--accent) 17%,transparent);
+  transition:--nk-press-depth var(--nk-normal) var(--nk-ease)
 }
-html[data-nk-hover] .ws-cards .ws-preview{transition:scale var(--nk-normal) cubic-bezier(.23,1,.32,1)}
+html[data-nk-hover] [data-nk-fill=right]::before{--sweep:calc(-1 * var(--travel)) 0}
+html[data-nk-hover] [data-nk-fill=top]::before{--sweep:0 var(--travel)}
+html[data-nk-hover] [data-nk-fill=bottom]::before{--sweep:0 calc(-1 * var(--travel))}
+html[data-nk-hover] #nk-save[data-nk-fill]::before{box-shadow:inset var(--sweep) #ffffff20}
+@media (hover:hover) and (pointer:fine){
+ html[data-nk-hover] [data-nk-fill]:enabled:hover:before{--nk-press-depth:1}
+ @starting-style{
+   html[data-nk-hover] [data-nk-fill]:enabled:hover:before{--nk-press-depth:0}
+ }
+}
 
 @media (hover:hover) and (pointer:fine) and (forced-colors:none){
  html[data-nk-details][data-nk-hover]:not([data-room-static]) [data-nk-light]{
@@ -62,9 +97,100 @@ html[data-nk-hover] .ws-cards .ws-preview{transition:scale var(--nk-normal) cubi
  }
 }
 
-body #nk-save[data-status-only][data-save-phase=saved] .nk-save-result{visibility:hidden}
-body #nk-save[data-status-only][data-save-phase=saved]>span:first-child{visibility:visible}
 
 html body .nk-export>summary[data-nk-generated]{position:relative;-webkit-text-fill-color:transparent!important;text-shadow:none!important}
 html body .nk-export>summary[data-nk-generated]::after{visibility:hidden}
 html body .nk-export>summary[data-nk-generated] .nk-ack{-webkit-text-fill-color:currentColor}
+
+/* Pair control ink and fill, including dark and high contrast accents. */
+@media(hover:hover) and (pointer:fine) and (forced-colors:none){
+ html body:not([data-route=home]) :is(.ws-shell,.modal,.tool-bar,.nk-account,.workspace-prefs,.ws-dialog)
+ :is(button.btn--primary,button.nk-confirm,button.primary,button[data-do=new],button[data-do^="open:"]):enabled:not(.nk-provider,.btn--danger):hover,
+ html body:not([data-route=home]) .ws-shell aside a.current:hover{
+   background:var(--accent)!important;color:var(--accent-ink)!important;border-color:var(--accent)!important;
+   box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 28%,transparent)
+ }
+ html body:not([data-route=home]) :is(button.btn--danger,button.danger,button.nk-discard,button[data-do^="trash:"],button.nk-erase-account):enabled:hover{
+   background:#a91931!important;border-color:#a91931!important;color:white!important
+ }
+ html body:not([data-route=home]) :is(.nk-back,.ws-shell aside a:not(.current),.nk-account nav a:not([aria-current]),.nk-connections summary,.ws-versions summary):hover,
+ html body:not([data-route=home]) :is(.tool-bar,.ws-shell,.modal,.ws-dialog,.workspace-prefs,.nk-account)
+ button.btn:enabled:not(.btn--primary,.btn--danger,.danger,.nk-discard,.nk-provider,[aria-pressed=true],[data-do^="trash:"]):hover{
+   background:var(--accent-soft);color:var(--ink);border-color:color-mix(in srgb,var(--accent) 45%,var(--border))
+ }
+ html body:not([data-route=home]) :is(.nk-fly,.nk-select-list) :is(button:enabled,a[href],[role=option]):not(.danger,.btn--danger,[aria-disabled=true],[aria-current=page],[aria-selected=true],[data-do^="trash:"]):hover{
+   background-color:var(--accent-soft);color:var(--ink)
+ }
+ html body:not([data-route=home]) :is(.btn,.nk-confirm,.nk-back):hover>[data-nk-ink]{color:inherit}
+ html body:not([data-route=home]) :is(.btn--primary,.btn--danger,.danger,.nk-discard,[data-do^="trash:"])[data-nk-fill]::before{
+   background:radial-gradient(circle 48px at var(--nk-spot,center),#ffffff12,transparent)
+ }
+}
+/* Put the top gap inside the disclosure so opening and reversal have one height. */
+html body .ws-shell .nk-connections>details.ws-fold>summary{margin-block:0}
+html body .ws-shell .nk-connections>details.ws-fold>summary+*{margin-top:0;padding-top:12px}
+html body .ws-shell .nk-connections>details{overflow-anchor:none}
+/* Keep the last row's margin inside the interpolated box at auto height. */
+html body .ws-shell .nk-connections>details::details-content{display:flow-root}
+
+@media(hover:hover) and (pointer:fine) and (forced-colors:none){
+ html[data-theme] body:not([data-route=home]) :is(.btn,#wsGo,.room-switch button):not(#nk-save,.btn--primary,.btn--danger,.danger,.nk-discard,.nk-provider,.nk-confirm,[data-retry],[data-do^="trash:"],[data-do^="purge"],[data-do^="delete"],[data-do^="removeVersion"],[aria-pressed=true]):enabled:hover{
+   color:var(--ink)!important;background:var(--accent-soft)!important
+ }
+ html[data-theme] body:not([data-route=home]) summary.btn:not([aria-disabled=true]):hover{
+   color:var(--ink)!important;background:var(--accent-soft)!important
+ }
+ html[data-theme] body .release-page .log-heading>a:is(:hover,:focus-visible){
+   background:var(--accent)!important;color:var(--accent-ink)!important
+ }
+}
+
+/* Resting controls use the theme's flat fills. Directional feedback
+   is painted only while the pointer is over the action. */
+.nk-icon-import{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'/%3E%3C/svg%3E")}
+.nk-icon-showtrash{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M3.5 6h17M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'/%3E%3C/svg%3E")}
+.nk-icon-pages{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6 3H14L19 8V21H6ZM14 3V8H19M9 12H16M9 16H14'/%3E%3C/svg%3E")}
+.nk-icon-print{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M6 8V3H18V8M6 17H3V8H21V17H18M6 14H18V21H6ZM17 11H18'/%3E%3C/svg%3E")}
+.nk-icon-regenerate{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M20 5V11H14M4 19V13H10M20 11A8 8 0 0 0 6 6M4 13A8 8 0 0 0 18 18'/%3E%3C/svg%3E")}
+.nk-icon-prevSheet{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M15 5L8 12L15 19'/%3E%3C/svg%3E")}
+.nk-icon-nextSheet{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9 5L16 12L9 19'/%3E%3C/svg%3E")}
+
+@media screen {
+  /* The enclosing glass surface already blurs the scene. The old
+     editorial theme adds another filter to every individual control. */
+  body:not([data-route=home]) :is(.app-header,.tool-left,.tool-right,.ws-shell,.modal,.ws-dialog,
+    .tool-bar,.nk-account,.workspace-prefs,#nk-welcome,.canvas-hint,.nk-map,.nk-floating)
+    :is(.btn,input,select,textarea,.tab,.tabbar),
+  body:not([data-route=home]) #nk-save{
+    -webkit-backdrop-filter:none!important;backdrop-filter:none!important
+  }
+  html body:not([data-route=home]) #nk-save.btn{
+    min-inline-size:80px;padding-inline:14px;border-radius:999px!important;corner-shape:round!important;
+    display:inline-grid;place-items:center;line-height:1.3
+  }
+  html body:not([data-route=home]) #nk-save>span:first-child{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+  html body #nk-save .nk-save-icon{
+    display:block;width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.8;
+    stroke-linejoin:round;stroke-linecap:round;pointer-events:none
+  }
+  html body #nk-save:not(.nk-wide) .nk-save-result span{display:inline;font-size:12px}
+  html body #nk-save[data-save-phase] .nk-save-result{gap:5px}
+  html body #nk-save-state[data-phase=saved]:has(+ #nk-save[data-nk-saved]) .nk-save-message{clip-path:inset(50%)}
+  html body #nk-save[data-dirty]::after{top:7px;right:9px;width:4px;height:4px}
+
+  html[data-nk-hover]:not([data-room-static]) body #nk-save[data-save-phase=saved] .nk-save-result svg path:last-child{
+    transform-origin:12px 12px;
+    transform:scale(calc(1 - var(--nk-press-depth,0) * .24)) rotate(calc(var(--nk-press-depth,0) * -9deg));
+    animation:nk-save-tick calc(315ms * var(--nk-rate)) var(--nk-ease) both
+  }
+  @keyframes nk-save-tick{0%{--nk-press-depth:1}58%{--nk-press-depth:-.48}100%{--nk-press-depth:0}}
+  html[data-nk-hover]:not([data-room-static]) body #nk-save[data-save-phase=idle] .nk-save-icon{
+    transition:translate var(--nk-fast) var(--nk-ease)
+  }
+  html[data-nk-hover]:not([data-room-static]) body #nk-save:enabled:active .nk-save-icon{translate:0 2px}
+  @media(max-width:760px){
+    html body:not([data-route=home]) .app-header #nk-save.btn{min-inline-size:52px;padding-inline:9px}
+    html body .app-header #nk-save .nk-save-icon{display:none}
+    html body .app-header #nk-save:not([data-retry]) .nk-save-result span{display:none}
+  }
+}

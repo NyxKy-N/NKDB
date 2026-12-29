@@ -94,7 +94,10 @@ export function connectionFeedback(host:HTMLElement){
     for(const [id,v] of pulses){
       const t=(now-v.start)/(ms*(v.role==='triangle'?(v.remove?165:220)/226:v.role==='keychain'?240/226:1))
       if(t>=1){release(id);continue}
-      const u=v.remove?(1-t)**2:1-(1-t)**2
+      // Share Anime's curve, not a timer per edge. getPointAtLength and
+      // the piecewise distance table consume the same normalised distance.
+      const progress=window.nkMotion!.edgeProgress(Math.max(0,t))
+      const u=v.remove?1-progress:progress
       c.globalAlpha=Math.min(.85,(1-t)*4)
       c.setLineDash([v.length*u,v.length+1]);c.stroke(v.path);c.setLineDash([])
       const point=v.tip(u)

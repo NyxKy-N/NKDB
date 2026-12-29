@@ -1,0 +1,12 @@
+{
+  "name": "@nkdb/storage",
+  "private": true,
+  "version": "5.0.0-alpha.1",
+  "type": "module",
+  "exports": {
+    "./read-slots": "./read-slots.ts"
+  },
+  "dependencies": {
+    "@nkdb/history": "workspace:*"
+  }
+}

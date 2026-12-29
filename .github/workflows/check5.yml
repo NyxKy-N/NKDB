@@ -1,0 +1,24 @@
+name: NKDB 5 local-equivalent checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: rustup target add wasm32-unknown-unknown
+      - run: pnpm --dir next run wasm
+      - run: cargo test --locked --manifest-path next/src-tauri/Cargo.toml -p nkdb-geometry
+      - run: pnpm --dir next run lint && pnpm --dir next run test
+      - run: pnpm --dir device-service run check
+      - run: pnpm run build && pnpm run exam
+      - run: git diff --check

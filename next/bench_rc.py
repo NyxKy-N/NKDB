@@ -26,7 +26,7 @@ def measure(page, url, size):
         throttle=page.context.new_cdp_session(page)
         throttle.send("Emulation.setCPUThrottlingRate",{"rate":rate})
     page.goto(url + "#/about")
-    page.wait_for_selector(".info-page")
+    page.wait_for_selector(".info-page,.release-page")
     topology=os.getenv("NKDB_BENCH_TOPOLOGY","chain" if os.getenv("NKDB_BENCH_LINKS")=="1" else "none")
     if topology not in ("grid","chain","none","complex"):
         raise ValueError("Choose grid, chain, complex or none")

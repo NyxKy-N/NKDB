@@ -19,11 +19,14 @@ export function flip(el:HTMLElement,from:DOMRect,to:DOMRect,kind:string,reverse=
   return flight
 }
 export function stopFlip(el:HTMLElement){flights.get(el)?.cancel()}
+export function stopFrame(el:HTMLElement){
+  const old=borders.get(el)
+  if(old){stopFlip(old);old.remove();borders.delete(el)}
+  stopFlip(el)
+}
 export function frame(el:HTMLElement,from:DOMRect,kind:string){
   if(!shared()||!el.isConnected)return
-  const old=borders.get(el)
-  if(old){stopFlip(old);old.remove()}
-  stopFlip(el)
+  stopFrame(el)
   const to=el.getBoundingClientRect()
   if(!to.width||!to.height)return
   // The minimap already has its own rim, including in its circular state.

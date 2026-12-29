@@ -50,6 +50,28 @@ function mount(){
     return row?.uid===uid?row.auth:undefined
   }catch{return}}
   const syncMode=()=>binding?(binding.policy||'smart'):'local'
+  const uploadKey=(job:Pick<Job,'uid'>)=>'nkdb:project-upload:'+JSON.stringify([WS.id,job.uid])
+  function uploadState(){
+    const job=binding
+    if(!job)return
+    const marker=localStorage.getItem(uploadKey(job))?.split('/')[0]
+    if(job.blocked)return job.http===412?'conflict' as const:'failed' as const
+    if(marker==='pending'||marker==='failed'||marker==='conflict')return marker
+    if(job.pending||job.failures||job.waiting)return 'pending' as const
+    return job.last?'synced' as const:undefined
+  }
+  async function restorePending(job:Job){
+    const marker=localStorage.getItem(uploadKey(job))?.split('/')[0]
+    // A previous process may have exited after committing locally but before
+    // dispatching its PUT. Reuse the existing cloud baseline, never a new PUT.
+    const changed=!marker&&job.mode==='normal'&&!held()&&
+      await fingerprint(await WS.readProject(WS.id))!==job.base
+    if(job!==binding)return
+    job.pending=!!marker||!!changed
+    if(marker==='conflict'){
+      job.blocked=true;job.http=412;showSync(conflict)
+    }else if(job.pending)showSync(pendingText())
+  }
   const held=()=>!!(WS.hasUnsaved?.()||WS.isTemporary?.()||DDB.room?.guest||DDB.room?.saveFailed)
   const saveFirst=()=>t('Save the project locally first.','Salva prima il progetto in locale.','请先将项目保存到本地。')
   async function seal(auth:string,pid:string,url:string){
@@ -223,16 +245,24 @@ function mount(){
       await WS.releaseVersions(uid);
     });
   }
-  async function stopSync(){
-    if(binding?.private)return disconnectPrivate();
-    const uid=binding?.uid;
-    sessionStorage.removeItem(davSessionKey);
-    detach();
-    WS.set(enabled,false);
-    await lock(()=>WS.file(slot,null));
-    if(uid)await WS.releaseVersions(uid);
-    channel?.postMessage('stop');
-    showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'));
+  async function stopSync(expected=binding?.uid){
+    const job=binding
+    if(job&&expected!==job.uid)throw problem(412)
+    if(job?.private)return disconnectPrivate();
+    await lock(async()=>{
+      const row=await WS.file(slot)
+      if(binding!==job||row?.uid!==expected)throw problem(412)
+      await WS.file(slot,null)
+      sessionStorage.removeItem(davSessionKey)
+      detach()
+      WS.set(enabled,false)
+      channel?.postMessage('stop')
+      showSync(t('Sync off','Sincronizzazione disattivata','已停止并清除同步授权'))
+      if(expected){
+        localStorage.removeItem(uploadKey({uid:expected}))
+        await WS.releaseVersions(expected)
+      }
+    })
   }
   async function bind(job:Job){
     if(whole())throw Error(occupied())
@@ -284,6 +314,8 @@ function mount(){
         if(row.url&&session.url!==row.url)return invalidatePrivate()
         binding={...row,temporary:!row.key,private:true,url:session.url,name:session.room,auth};
         if(row.review){binding.blocked=true;binding.http=412;showSync(conflict);return}
+        await restorePending(binding)
+        if(token!==generation||!binding||binding.blocked)return
         showSync(t('Checking server…','Verifica del server…','正在检查服务器…'));
         schedule(250);
         return;
@@ -295,6 +327,8 @@ function mount(){
       if(!auth||token!==generation)return
       binding={url:row.url,name:row.name,auth,uid:row.uid,tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode,
         policy:row.policy,history:row.history,temporary:row.temporary};
+      await restorePending(binding)
+      if(token!==generation||!binding||binding.blocked)return
       showSync(t('Checking cloud…','Verifica cloud…','正在检查云端…'))
       schedule(300);
     } catch {if(token!==generation)return;if(privateSession()?.uid)return invalidatePrivate();showSync(t('Reconnect WebDAV','Ricollega WebDAV','请重新连接 WebDAV'),true);}
@@ -310,7 +344,7 @@ function mount(){
     clearTimeout(timer);
     timer=setTimeout(()=>sync(),ms);
   }
-  async function saveTag(job:Job,tag:string|null,base:string,source:Project){
+  async function saveTag(job:Job,tag:string|null,base:string,source:Project,publishMerge=false){
     if(job!==binding)return
     const ancestor={data:source.data,database:source.database||''};
     const last=Date.now();
@@ -322,7 +356,7 @@ function mount(){
     }
     if(job!==binding)return
     Object.assign(job,{tag,base,ancestor,last,mode:'normal',failures:0});
-    showSync(label());
+    showSync(publishMerge?pendingText():label());
   }
   async function call(job:Job,method:string,headers:Record<string,string>,body?:string){
     if(job.private&&(privateSession()?.uid!==job.uid||WS.json(enabled,false)))throw problem(409);
@@ -355,7 +389,7 @@ function mount(){
   }
   async function explicit(direction:'upload'|'download'){
     const job=binding
-    if(!job)return
+    if(!job)throw Error(reconnect())
     if(job.busy&&job.request)await job.request
     if(job!==binding)throw Error(reconnect())
     await sync(direction)
@@ -371,13 +405,19 @@ function mount(){
       if(!job.pending&&job.mode==='normal')showSync(label())
       return
     }
-    if(!navigator.onLine){job.pending=true;showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return;}
+    const marker=uploadKey(job)
+    if(!navigator.onLine){
+      job.pending=true
+      if(direction==='upload')localStorage.setItem(marker,'pending')
+      showSync(WS.writeFailed?writeError():t('Offline','Offline','离线'));return
+    }
     if(WS.current().deleted)return stopSync();
     transfer.delete(job)
     job.busy=true;job.http=0
     showSync(direction==='upload'?t('Uploading…','Caricamento…','正在上传…'):t('Checking revisions…','Verifica delle versioni…','正在检查版本…'))
     const controller=job.ctl=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),45000);
+    let delivery:string|null=null
     try {
       await lock(async()=>{
         if(job!==binding)return;
@@ -388,6 +428,10 @@ function mount(){
           Object.assign(job,{tag:row.tag,base:row.base,ancestor:row.ancestor,last:row.last,mode:row.mode,policy:row.policy,history:row.history});
           if(!strong(job.tag))throw problem(428)
         }
+        if(direction==='upload'||job.pending||job.mode==='push'){
+          delivery='pending/'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+          localStorage.setItem(marker,delivery)
+        }else delivery=localStorage.getItem(marker)
         job.pending=false;job.flushing=true;
         let snapshot;
         try {snapshot=await WS.syncSnapshot();} finally {job.flushing=false;}
@@ -460,18 +504,20 @@ function mount(){
           await WS.replaceVersion(WS.id,remote,snapshot,()=>job===binding&&!held());
         }
         try {
-          await saveTag(job,tag,await fingerprint(incoming),incoming);
-          if(job===binding && concurrent && next!==job.base){
-            job.pending=true
+          const remoteBase=await fingerprint(incoming)
+          // A merged local revision still needs its own conditional upload.
+          // Recording the remote baseline must never advertise that upload as complete.
+          const publishMerge=concurrent&&next!==remoteBase
+          await saveTag(job,tag,remoteBase,incoming,publishMerge);
+          if(job===binding && publishMerge){
             if(!held()&&!DDB.room?.active){
               const body=JSON.stringify(remote)
               if(bytes(body).length>sizeLimit)throw problem(413)
               const res=await call(job,'PUT',{'Content-Type':'application/json','If-Match':tag},body)
               if(job===binding){
-                job.pending=false
                 await saveTag(job,res.headers.get('etag'),next,remote)
               }
-            }
+            }else job.pending=true
           }
           job.retries=0
         } finally {
@@ -489,6 +535,8 @@ function mount(){
         draftFailed:(cause as {draftFailed?:boolean})?.draftFailed
       }
       job.http=err.status||0;
+      if(delivery&&localStorage.getItem(marker)===delivery&&job.http>=400)
+        localStorage.setItem(marker,job.http===412?'conflict':'failed')
       if(err.draftFailed){
         job.pending=true;
         job.failures=(job.failures||0)+1;
@@ -502,6 +550,8 @@ function mount(){
       }
     } finally {
       clearTimeout(timeout);
+      if(delivery&&job===binding&&!job.blocked&&!job.pending&&!job.waiting&&!job.failures&&
+        localStorage.getItem(marker)===delivery)localStorage.removeItem(marker)
       job.busy=false;paintStatus();document.querySelector('[data-sync-state]')?.dispatchEvent(new Event('nkdb:sync-status'));
       if(job===binding&&!job.blocked){
         if(job.pending&&!job.failures)schedule(250);
@@ -561,7 +611,7 @@ function mount(){
     if(pid===WS.id&&binding||WS.json('dav-active-'+pid,false)||WS.json(privacyKey(pid),false))return true
     try{return !!JSON.parse(sessionStorage.getItem(privateKey(pid))||'null')?.uid}catch{return true}
   }
-  const storage={boundProject,saveAndUpload,download,syncMode,isLinked:()=>!!binding,queueVersion,remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
+  const storage={boundProject,saveAndUpload,download,syncMode,uploadState,uploadOwner:()=>binding?.uid||'',isLinked:()=>!!binding,queueVersion,remoteHistory,connectPrivate,disconnectPrivate,privateMessage:()=>binding?.private?binding.message:privateError,
     canPublish:()=>!whole()&&!binding&&!WS.json(enabled,false),
     syncPrivate:async()=>{if(binding?.private){await WS.saveLocal();await saveAndUpload()}else await resume();},cloud,settings,encode,unpack,restore,migrate};
   Object.assign(window,{NKStorage:storage})

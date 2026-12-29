@@ -14,7 +14,7 @@ with sync_playwright() as pw:
             page.route("**/assets/js/er.js", lambda route: route.fulfill(
                 body=base, content_type="application/javascript"))
         page.goto(os.environ["TEST_URL"] + "#/about")
-        page.wait_for_selector(".info-page")
+        page.wait_for_selector(".info-page,.release-page")
         page.evaluate("""() => {
           const entities=Array.from({length:180},(_,i)=>({
             id:'e'+i,name:'E'+i,x:420*(i%15),y:300*Math.floor(i/15),

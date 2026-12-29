@@ -1,5 +1,5 @@
 import type {Translate} from './projects'
-import {SAFE_TYPE_RE} from './tr-reference'
+import {SAFE_TYPE_RE} from './reference-model'
 
 export type Tool='er'|'translater'|'noer'|'ra'
 type Source={id:string,name:string,type?:string,tool:Tool}

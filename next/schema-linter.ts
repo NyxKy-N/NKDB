@@ -1,4 +1,4 @@
-import {primaryFields} from './tr-reference'
+import {primaryFields} from './reference-model'
 import type {Translate} from './projects'
 import {designIndex,renameFields,type Item,type Row} from './design-index'
 import type {Field as NoerField} from './noer-schema'

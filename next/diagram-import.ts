@@ -1,4 +1,4 @@
-import {h,ref,render,defineComponent} from 'vue'
+import {createPanelStore,reactElement,nativeRef,classNames,mount as mountRoot} from './react-ui'
 import {showDialog,closeDialog} from './dialog-motion'
 import type {Table,Field,Translate,TableForeignKey} from './tables'
 
@@ -676,19 +676,22 @@ export function importDiagramDialog(
   existing:Table[]|(()=>Table[]),
   uid:(k:string)=>string,
   onCommit:(tables:Table[],mode:DiagramImportMode)=>boolean|void,
-  signal?:AbortSignal
+  signal?:AbortSignal,
+  beforeReview?:()=>()=>boolean
 ){
   if(typeof __EXAM__!=='undefined'&&__EXAM__)return
   const getExisting=()=>typeof existing==='function'?existing():existing
   const dialog=document.createElement('dialog')
   dialog.className='ws-dialog'
-  const text=ref('')
-  const format=ref<DiagramFormat>('auto')
-  const mode=ref<DiagramImportMode>('append')
-  const status=ref('')
-  const err=ref('')
-  const warnings=ref<string[]>([])
+  const panelStore=createPanelStore()
+  const text=panelStore.field('')
+  const format=panelStore.field<DiagramFormat>('auto')
+  const mode=panelStore.field<DiagramImportMode>('append')
+  const status=panelStore.field('')
+  const err=panelStore.field('')
+  const warnings=panelStore.field<string[]>([])
   let pending:Table[]|undefined
+  let approved:(()=>boolean)|undefined
   let revision=0
 
   const reset=(nextText:string)=>{
@@ -711,6 +714,7 @@ export function importDiagramDialog(
         const dup=parsed.tables.find(tb=>curNames.has(tb.name.trim().toUpperCase()))
         if(dup)throw Error(t('Table name already exists: ','Nome tabella già presente: ','已存在同名表：')+dup.name)
       }
+      approved=beforeReview?.()
       pending=parsed.tables
       err.value=''
       warnings.value=parsed.warnings
@@ -738,36 +742,36 @@ export function importDiagramDialog(
     if(text.value.trim()&&(pending||err.value))preview()
   }
 
-  const app=defineComponent(()=>()=>h('div',{style:'display:grid;gap:12px;min-width:min(560px,90vw)'},[
-    h('h2',t('Import DBML / Mermaid ER','Importa DBML / Mermaid ER','导入 DBML / Mermaid ER')),
-    h('p',{style:'margin:0;font-size:13px;opacity:.8'},t(
+  const app=panelStore.view(()=>reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:12px;min-width:min(560px,90vw)'})},[
+    reactElement('h2',null,t('Import DBML / Mermaid ER','Importa DBML / Mermaid ER','导入 DBML / Mermaid ER')),
+    reactElement('p',{ref:nativeRef({cssText:'margin:0;font-size:13px;opacity:.8'})},t(
       'Static parser only — code is never executed. Paste DBML (Table / Ref) or Mermaid erDiagram, preview tables and FKs, then import.',
       'Analisi esclusivamente statica: nessun codice viene eseguito. Incolla DBML o Mermaid erDiagram, visualizza l’anteprima e importa.',
       '仅静态解析，不执行任何代码。支持粘贴或上传 DBML（Table / Ref）与 Mermaid erDiagram，预览表结构与外键后导入。'
     )),
-    h('div',{class:'ws-row',style:'gap:10px;align-items:center;flex-wrap:wrap'},[
-      h('label',{style:'display:flex;align-items:center;gap:6px;font-size:13px'},[
+    reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'gap:10px;align-items:center;flex-wrap:wrap'})},[
+      reactElement('label',{ref:nativeRef({cssText:'display:flex;align-items:center;gap:6px;font-size:13px'})},[
         t('Format','Formato','格式'),
-        h('select',{
-          value:format.value,
-          'aria-label':t('Format','Formato','格式'),
-          onChange:(e:Event)=>{format.value=(e.target as HTMLSelectElement).value as DiagramFormat;if(pending||err.value)preview()}
+        reactElement('select',{
+          'aria-label':t('Format','Formato','格式'),ref:nativeRef({
+          value:format.value,events:{
+          onChange:(e:Event)=>{format.value=(e.target as HTMLSelectElement).value as DiagramFormat;if(pending||err.value)preview()}}})
         },[
-          h('option',{value:'auto'},t('Auto-detect','Rileva automaticamente','自动识别')),
-          h('option',{value:'dbml'},'DBML'),
-          h('option',{value:'mermaid'},'Mermaid ER')
+          reactElement('option',{value:'auto'},t('Auto-detect','Rileva automaticamente','自动识别')),
+          reactElement('option',{value:'dbml'},'DBML'),
+          reactElement('option',{value:'mermaid'},'Mermaid ER')
         ])
       ]),
-      h('label',{style:'display:flex;align-items:center;gap:6px;font-size:13px'},[
-        h('input',{type:'radio',name:'nk-diag-mode',value:'append',checked:mode.value==='append',onChange:()=>setMode('append')}),
+      reactElement('label',{ref:nativeRef({cssText:'display:flex;align-items:center;gap:6px;font-size:13px'})},[
+        reactElement('input',{type:'radio',name:'nk-diag-mode',ref:nativeRef({value:'append',checked:mode.value==='append',events:{onChange:()=>setMode('append')}})}),
         t('Append tables','Aggiungi tabelle','追加表')
       ]),
-      h('label',{style:'display:flex;align-items:center;gap:6px;font-size:13px'},[
-        h('input',{type:'radio',name:'nk-diag-mode',value:'replace',checked:mode.value==='replace',onChange:()=>setMode('replace')}),
+      reactElement('label',{ref:nativeRef({cssText:'display:flex;align-items:center;gap:6px;font-size:13px'})},[
+        reactElement('input',{type:'radio',name:'nk-diag-mode',ref:nativeRef({value:'replace',checked:mode.value==='replace',events:{onChange:()=>setMode('replace')}})}),
         t('Replace all','Sostituisci tutto','替换全部')
       ])
     ]),
-    h('input',{type:'file',accept:'.dbml,.mmd,.mermaid,.txt',onChange:async(e:Event)=>{
+    reactElement('input',{type:'file',accept:'.dbml,.mmd,.mermaid,.txt',ref:nativeRef({events:{onChange:async(e:Event)=>{
       const file=(e.target as HTMLInputElement).files?.[0]
       if(!file)return
       reset('')
@@ -775,30 +779,41 @@ export function importDiagramDialog(
       if(file.size>MAX_BYTES){err.value='200 KB';status.value='200 KB';return}
       try{const content=await file.text();if(id===revision){reset(content);preview()}}
       catch{if(id===revision){err.value=t('Read failed','Lettura fallita','读取失败');status.value=err.value}}
-    }}),
-    h('textarea',{
+    }}})}),
+    reactElement('textarea',{
       rows:9,
-      spellcheck:false,
-      placeholder:'Table users {\n  id int [pk, increment]\n  email varchar(255) [not null, unique]\n}\nRef: orders.user_id > users.id',
-      value:text.value,
-      onInput:(e:Event)=>reset((e.target as HTMLTextAreaElement).value)
+      spellCheck:false,
+      placeholder:'Table users {\n  id int [pk, increment]\n  email varchar(255) [not null, unique]\n}\nRef: orders.user_id > users.id',ref:nativeRef({
+      value:text.value,events:{
+      onInput:(e:Event)=>reset((e.target as HTMLTextAreaElement).value)}})
     }),
-    warnings.value.length?h('div',{style:'border:1px solid var(--border);border-radius:10px;padding:8px 10px;font-size:12px;display:grid;gap:4px'},[
-      h('b',t('Warnings','Avvisi','提示与警告')),
-      ...warnings.value.map(w=>h('div',{style:'font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'},w))
+    warnings.value.length?reactElement('div',{ref:nativeRef({cssText:'border:1px solid var(--border);border-radius:10px;padding:8px 10px;font-size:12px;display:grid;gap:4px'})},[
+      reactElement('b',null,t('Warnings','Avvisi','提示与警告')),
+      ...warnings.value.map(w=>reactElement('div',{ref:nativeRef({cssText:'font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere'})},w))
     ]):null,
-    h('div',{role:'status',style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:26vh;overflow:auto;font-size:13px;'+(err.value?'color:var(--danger)':'')},status.value),
-    h('div',{class:'ws-row',style:'justify-content:flex-end'},[
-      h('button',{type:'button',class:'btn',onClick:()=>closeDialog(dialog)},t('Cancel','Annulla','取消')),
-      h('button',{type:'button',class:'btn',onClick:preview},t('Preview','Anteprima','预览')),
-      h('button',{
+    reactElement('div',{role:'status',ref:nativeRef({cssText:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:26vh;overflow:auto;font-size:13px;'+(err.value?'color:var(--danger)':'')})},status.value),
+    reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end'})},[
+      reactElement('button',{type:'button',className:'btn',onClick:()=>closeDialog(dialog)},t('Cancel','Annulla','取消')),
+      reactElement('button',{type:'button',className:'btn',ref:nativeRef({events:{onClick:preview}})},t('Preview','Anteprima','预览')),
+      reactElement('button',{
         type:'button',
-        class:['btn',mode.value==='replace'?'btn--danger':'btn--primary'],
+        className:classNames(['btn',mode.value==='replace'?'btn--danger':'btn--primary']),
         disabled:!pending,
         onClick:()=>{
-          if(!pending)return
-          const ok=onCommit(pending,mode.value)
-          if(ok!==false){pending=undefined;closeDialog(dialog)}
+          if(!pending||signal?.aborted||!dialog.open)return
+          if(approved&&!approved()){
+            preview()
+            status.value=t('Schema changed. Review again.','Schema modificato. Ricontrolla.','模式已变化，请重新核对。')+'\n'+status.value
+            return
+          }
+          try{
+            const ok=onCommit(pending,mode.value)
+            if(ok!==false){pending=undefined;closeDialog(dialog)}
+          }catch{
+            pending=undefined
+            err.value=status.value=t('Import failed. Review the schema and retry.',
+              'Importazione fallita. Ricontrolla lo schema e riprova.','导入失败，请重新预览后重试。')
+          }
         }
       },mode.value==='replace'?t('Replace all','Sostituisci tutto','全部替换'):t('Import tables','Importa tabelle','导入表'))
     ])
@@ -807,12 +822,12 @@ export function importDiagramDialog(
   const destroy=()=>{
     revision++
     signal?.removeEventListener('abort',destroy)
-    render(null,dialog)
+    mountRoot(null,dialog)
     dialog.remove()
   }
   dialog.onclose=destroy
   signal?.addEventListener('abort',destroy,{once:true})
   document.body.append(dialog)
-  render(h(app),dialog)
+  mountRoot(reactElement(app,null),dialog)
   showDialog(dialog)
 }

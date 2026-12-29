@@ -4,7 +4,7 @@ export const speeds=[.5,.75,1,1.25,1.5,2]
 export const motionKey='nkdb.motion.v1'
 export type Category=typeof categories[number]
 export type Mode=typeof modes[number]
-export type Preferences={mode:Mode,speed:number,disabled:Category[]}
+export type Preferences={mode:Mode,speed:number,disabled:Category[],saveEffect?:'aurora'|'echo'}
 export type Entry='card'|'member'|'menu'|'panel'|'dialog'|'toast'|'node'|'row'|'hint'|'lesson'
 export type Motion={
   enabled(key:Category):boolean
@@ -15,6 +15,11 @@ export type Motion={
   move(el:HTMLElement,dx:number,dy:number):void
   cancel(el:HTMLElement):void
   tween(kind:Category,time:number,paint:(t:number)=>void,linear?:boolean):(settle?:boolean)=>void
+  own(name:string,dispose:()=>void):()=>void
+  edgeProgress(t:number):number
+  prepareCheck?():void
+  check(path:SVGPathElement):()=>void
+  diagnostics():Record<string,unknown>
   count():number
   configure(pref:Preferences):void
   read():Preferences
