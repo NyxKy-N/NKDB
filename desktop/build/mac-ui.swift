@@ -16,16 +16,22 @@ func emit(_ object: Any) -> Never {
 
 let args = Array(CommandLine.arguments.dropFirst())
 guard ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted",
-      args.count >= 2, let pid = Int32(args[0]), pid > 1,
-      let app = NSRunningApplication(processIdentifier: pid),
-      ["app.nkdb.desktop","app.nkdb.exam"].contains(app.bundleIdentifier ?? ""),
-      let bundle = app.bundleURL, ["NKDB.app", "NKDB Exam.app"].contains(bundle.lastPathComponent)
-else { fail("Requires a disposable runner and installed NKDB process") }
+      args.count >= 2, let pid = Int32(args[0]), pid > 1
+else { fail("Requires a disposable runner and a valid PID") }
+
+// The executable has a PID before Launch Services registers the application.
+// Retry only a missing/incomplete registration. Reject any other application.
+guard let app = NSRunningApplication(processIdentifier:pid),
+      let identifier = app.bundleIdentifier, let bundle = app.bundleURL
+else { fail("Waiting for installed window: Launch Services has no registered app yet") }
+guard ["app.nkdb.desktop","app.nkdb.exam"].contains(identifier),
+      ["NKDB.app", "NKDB Exam.app"].contains(bundle.lastPathComponent)
+else { fail("Unexpected bundle for the target PID") }
 
 let command = args[1]
 let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String:Any]] ?? []
 guard let window = windows.first(where: { item in
-    guard item[kCGWindowOwnerPID as String] as? Int32 == pid,
+    guard item[kCGWindowOwnerPID as String] as? Int == Int(pid),
           item[kCGWindowLayer as String] as? Int == 0,
           let box = item[kCGWindowBounds as String] as? [String:Any],
           let w = box["Width"] as? Double, w >= 600,
@@ -104,7 +110,7 @@ if command == "ocr" {
 
 guard canPost else { fail("Runner has no event-posting access") }
 if !app.isActive {
-    app.activate(options:[.activateIgnoringOtherApps])
+    app.activate(options:[])
     for _ in 0..<20 {
         if app.isActive { break }
         Thread.sleep(forTimeInterval:0.05)
