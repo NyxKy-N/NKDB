@@ -43,14 +43,16 @@ def verify(root, run, archive):
     jobs = json.loads((root/f'jobs-{run}.json').read_text('utf8'))['jobs']
     # A replay can download the exact same preflighted ZIP from another run.
     # The per-job digest check below is mandatory in either case.
-    assert len(jobs) in (2,3) and {j['run_id'] for j in jobs}=={run}
+    assert {j['run_id'] for j in jobs}=={run}
     assert len({j['head_sha'] for j in jobs})==1
     assert all(j['conclusion']=='success' for j in jobs)
-    assert sum(j['name']=='candidate' for j in jobs)==len(jobs)-2
+    other=[j['name'] for j in jobs if not j['name'].startswith('upgrade (')]
+    assert len(other)==len(set(other)) and set(other)<={'candidate','editor-webkit','editor-native','docker'}
+    assert len(jobs)-len(other)==2
     candidate = archive.name.removeprefix('NKDB-').removesuffix('-macOS-Universal.zip')
     assert candidate.startswith('5.')
     for cpu in ['arm64','x86_64']:
-        job, = [j for j in jobs if cpu in j['name']]
+        job, = [j for j in jobs if j['name'].startswith('upgrade (') and cpu in j['name']]
         log = (root/f"job-{job['id']}.log").read_text('utf-8-sig')
         hashes = re.findall(r'PASS ZIP CRC, metadata, universal binaries NKDB-(\S+)-macOS-Universal.zip ([a-f0-9]{64})',log)
         assert len(hashes)==len(versions)+1 and dict(hashes)=={**versions,candidate:digest}, cpu

@@ -348,7 +348,9 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
       updateMap()
     },events.signal,()=>nodesEl.childElementCount>100)
     function applyView(){camera!.applyView()}
-    function fitView() {
+    function fitView(recoverLegacy=false) {
+      const cw = canvasEl.clientWidth, ch = canvasEl.clientHeight;
+      if (!cw || !ch) return;
       const cs = state.model.collections;
       if (!cs.length) { state.view = { x: 40, y: 30, s: 1 }; camera!.applyView(255); return; }
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -359,7 +361,12 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
         maxX = Math.max(maxX, c.x + w); maxY = Math.max(maxY, c.y + h);
       });
       const pad = 50;
-      const cw = canvasEl.clientWidth, ch = canvasEl.clientHeight;
+      // 4.5 could fit a hidden 0 × 0 canvas, leaving the model centred on
+      // the clipping corner at minimum scale. Preserve all other user views.
+      if(recoverLegacy===true){
+        const {x,y,s}=state.view
+        if(s!==.3 || Math.abs(x+(minX+maxX)*s/2)>1 || Math.abs(y+(minY+maxY)*s/2)>1)return
+      }
       const s = util.clamp(Math.min(cw / (maxX - minX + pad * 2), ch / (maxY - minY + pad * 2)), 0.3, 1.3);
       state.view.s = s;
       state.view.x = (cw - (maxX - minX) * s) / 2 - minX * s;
@@ -2200,8 +2207,8 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
       if (!state.model.collections.length) {
         // 首次进入给一个可操作的空画布提示
         state.sel = null;
-      } else if (restored && !restoredCamera) {
-        initialFit=window.setTimeout(fitView,60);
+      } else if (restored && (!restoredCamera || state.view.s===.3)) {
+        initialFit=window.setTimeout(()=>fitView(restoredCamera),60);
       }
     }
 

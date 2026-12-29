@@ -44,6 +44,14 @@ def exercise(context, server, tag, dist):
             visit(page,url,tool)
             result[tool]=change(page,tool,generation=='First',generation=generation,offset=offset)
         visit(page,url,'projects')
+        # 4.5 can commit a late camera fit on editor teardown. Reopen the
+        # old version before taking the pre-upgrade baseline so we compare
+        # what actually persisted, including every field of the final view.
+        if page.evaluate('DEEPDB_VERSION').startswith('4.'):
+            page.reload()
+            page.locator('#sort').wait_for()
+            for tool in TOOLS:
+                assert page.evaluate(READ,tool)==result[tool],tool
         return result
 
     page=launch(legacy)

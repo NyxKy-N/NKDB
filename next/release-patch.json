@@ -1,24 +1,30 @@
 {
   "version": "5.0.0-alpha.1",
-  "date": "2026-12-27",
-  "title": "Local development build",
+  "date": "2026-12-29",
+  "title": "Workspace recovery across versions",
   "changes": [
     {
       "category": "improvement",
-      "text": "Workspace refactoring in progress. Use copies of your projects."
+      "text": "Keep a separate copy of saved history and named models when older versions overwrite them. Export a full backup before testing this alpha."
+    },
+    {
+      "category": "fix",
+      "text": "Preserve canvas position on reopen and prevent empty fields from triggering a recovery warning."
     }
   ],
   "translations": {
     "zh": {
-      "title": "本地开发版",
+      "title": "跨版本工作区恢复",
       "changes": [
-        "工作区正在重构，请使用项目副本。"
+        "旧版覆盖已保存的历史或同名模型后，可以将保留的内容恢复为独立项目。试用此预发行版前请先导出完整备份。",
+        "重新打开时保留画布位置，修复空字段触发恢复提示的问题。"
       ]
     },
     "it": {
-      "title": "Versione di sviluppo locale",
+      "title": "Recupero dei progetti tra versioni",
       "changes": [
-        "Area di lavoro in fase di revisione. Usa copie dei progetti."
+        "Ripristina in un progetto separato la cronologia e i modelli salvati con lo stesso nome se una versione precedente li sovrascrive. Esporta un backup completo prima di provare questa versione alfa.",
+        "Alla riapertura viene mantenuta la posizione del diagramma. I campi vuoti non generano più avvisi di recupero."
       ]
     }
   }
