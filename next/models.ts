@@ -65,7 +65,7 @@ function normalizeER(value:ER,uid:Uid){
       ...model,version: 1,
       name: model.name || 'Untitled ER model',
       locked:objList<{id:string}>(model.locked).map(l=>({...l,id:l.id})),
-      annotations:objList<NonNullable<ER['annotations']>[number]>(model.annotations).map(a=>({...a,id:a.id,name:String(a.name),...(typeof a.owner==='string'&&a.owner?{owner:a.owner}:{}),...(typeof a.fieldId==='string'&&a.fieldId?{fieldId:a.fieldId}:{}),...(a.edited?{edited:numOrNull(a.edited)||0}:{}),author:String(a.author||''),at:numOrNull(a.at)||0,parentId:a.parentId||'',target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved})),
+      ...(model.annotations===undefined?{}:{annotations:objList<NonNullable<ER['annotations']>[number]>(model.annotations).map(a=>({...a,id:a.id,name:String(a.name),...(typeof a.owner==='string'&&a.owner?{owner:a.owner}:{}),...(typeof a.fieldId==='string'&&a.fieldId?{fieldId:a.fieldId}:{}),...(a.edited?{edited:numOrNull(a.edited)||0}:{}),author:String(a.author||''),at:numOrNull(a.at)||0,parentId:a.parentId||'',target:a.target||'',x:numOrNull(a.x)||0,y:numOrNull(a.y)||0,color:String(a.color||''),region:!!a.region,resolved:!!a.resolved}))}),
       entities: objList<Entity>(model.entities).map(function (e) {
         if(e.candidateKeys!==undefined&&!Array.isArray(e.candidateKeys))throw new Error('Invalid candidate key')
         return {
@@ -154,7 +154,9 @@ function documentModel(model:DocumentModel,empty:()=>DocumentModel,uid:Uid){
       f.id ||= uid(nested?'chd':'fld')
       f.name ||= nested?'child':'field'
       f.type ||= 'string'
-      f.required=!!f.required;f.unique=!!f.unique;f.key=!!f.key;f.ref ||= ''
+      f.required=!!f.required;f.unique=!!f.unique;f.key=!!f.key
+      // Reopening a scalar field must not add an empty reference to its draft.
+      if(f.type==='ref'||(f.type==='array'&&f.itemType==='ref'))f.ref ||= ''
       if(f.type==='array')f.itemType ||= 'string'
       if(f.children!=null&&!Array.isArray(f.children))throw new Error('Invalid document fields')
       if(Array.isArray(f.children))f.children=f.children.filter(ch=>!!ch&&typeof ch==='object'&&!Array.isArray(ch))

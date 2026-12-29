@@ -1,6 +1,16 @@
 import {cameraFraction} from './motion-geometry'
 type Camera={x:number,y:number,s:number}
 
+// Only fit legacy drafts without a usable camera. A delayed fit after restore
+// otherwise becomes a new draft write when the editor closes.
+export function savedCamera(view:Partial<Camera>|null|undefined,maxScale:number,minScale=.25):Camera|undefined{
+  if(!view)return
+  const {x,y,s}=view
+  if(typeof x!=='number'||typeof y!=='number'||typeof s!=='number'||
+     !Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(s)||s<=0)return
+  return {x,y,s:Math.min(maxScale,Math.max(minScale,s))}
+}
+
 // Use the current view on every call because draft restore and peer follow replace it.
 export function cardView(world:HTMLElement,label:HTMLElement|null,read:()=>Camera,
     maxScale:number,redraw:()=>void,signal:AbortSignal,large:()=>boolean){

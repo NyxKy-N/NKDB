@@ -53,11 +53,15 @@ def exercise(context, server, tag, dist):
     snapshots=[]
     for cycle in (1,2):
         page=launch(dist)
-        if live['data']['ra']!=page.evaluate('WS.get("ra")'):
-            print('DIFF RA',live['data']['ra'],page.evaluate('WS.get("ra")'))
         compare(live,page.evaluate('WS.pack()'),'upgrade')
         before=edit(page,'New'+str(cycle),-72)
         frozen=page.evaluate('WS.pack()')
+        # Reopening an editor can auto-fit its viewport. Compare the protected
+        # document against the actual Save checkpoint, not a later camera fit.
+        checkpoint=frozen['history'][0]['obj']
+        for tool in TOOLS:
+            assert checkpoint['data'][tool].get('model')==frozen['data'][tool].get('model'),tool
+        frozen['data']=checkpoint['data']
         snapshots.append((frozen,before))
         page=launch(legacy)
         assert page.evaluate('WS.id')==original
@@ -73,7 +77,10 @@ def exercise(context, server, tag, dist):
     assert len(records)==len(snapshots),records
     copies=[]
     for record,(saved,expected) in zip(sorted(records,key=lambda r:r['at']),snapshots):
-        compare(saved,page.evaluate('id=>WS.rollbackHistory.archive(id)',record['id']),'archive')
+        archive=page.evaluate('id=>WS.rollbackHistory.archive(id)',record['id'])
+        if saved['data']!=archive['data']:
+            print('DIFF',[(t,saved['data'][t],archive['data'][t]) for t in TOOLS if saved['data'][t]!=archive['data'][t]])
+        compare(saved,archive,'archive')
         ids=page.evaluate('WS.list().map(row=>row.id)')
         page.goto(url+'#/tools/settings')
         box=page.locator('[data-upgrade-backup]')

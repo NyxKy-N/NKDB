@@ -25,7 +25,7 @@ import {confirmRemoval} from './removal'
 import {linkInk} from './link-ink'
 import {beforeDocuments,traceReference} from './tool-feedback'
 import {savedModels} from './saved-models'
-import {cardView} from './card-view'
+import {cardView,savedCamera} from './card-view'
 import {editorLifetime} from './editor-lifetime'
 import {bindPinch} from './card-pinch'
 import {bindCards} from './card-pointer'
@@ -260,17 +260,13 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
       if(DDB.room.active)updateToolbar()
       drafts.schedule()
     }
+    let restoredCamera=false
     function loadDraft() {
       const d = DDB.draft.load('noer');
       if (!d || !d.model || !Array.isArray(d.model.collections)) return false;
       state.model = normalize(d.model);
-      if (d.view && typeof d.view.x === 'number') {
-        state.view = {
-          x: d.view.x,
-          y: d.view.y,
-          s: util.clamp(d.view.s || 1, 0.25, 2.4)
-        };
-      }
+      const saved=savedCamera(d.view,2.4)
+      if(saved){state.view=saved;restoredCamera=true}
 
       return state.model.collections.length > 0;
     }
@@ -2204,7 +2200,7 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
       if (!state.model.collections.length) {
         // 首次进入给一个可操作的空画布提示
         state.sel = null;
-      } else if (restored) {
+      } else if (restored && !restoredCamera) {
         initialFit=window.setTimeout(fitView,60);
       }
     }

@@ -1,4 +1,5 @@
 import {checkSummary} from './check-summary'
+import {savedCamera} from './card-view'
 import {wheelStep} from './motion-geometry'
 import {saveNamedModel,removeNamedModel} from './model-library'
 import {guardEdit} from './edit-approval'
@@ -404,18 +405,15 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       writeDraft();
     }
     const releaseDraftListeners=bindDraft(flushDraft)
+    let restoredCamera=false
     function loadDraft() {
       const d = DDB.draft && DDB.draft.load('er');
       if (!d || !d.model) return false;
       const m = normalize(d.model);
       if (!m.entities.length && !m.relationships.length) return false;
       state.model = m;
-      if (d.view && typeof d.view.s === 'number') {
-        state.view = {
-          x: Number(d.view.x) || 40, y: Number(d.view.y) || 30,
-          s: util.clamp(Number(d.view.s) || 1, 0.2, 2.2)
-        };
-      }
+      const saved=savedCamera(d.view,2.2,.2)
+      if(saved){state.view=saved;restoredCamera=true}
       return true;
     }
 
@@ -2120,7 +2118,7 @@ export function mountSurface(root:HTMLElement, adaptModel:(input:unknown)=>unkno
       refresh()
       updateToolbar()
       const initialModel=state.model
-      if(initialModel.entities.length||initialModel.relationships.length){
+      if(!restoredCamera&&(initialModel.entities.length||initialModel.relationships.length)){
         // A late fit must not change the world-to-pointer mapping once users
         // have taken control, even if they have already released the pointer.
         let touched=false

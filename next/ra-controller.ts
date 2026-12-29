@@ -10,7 +10,7 @@ import {formatAlgebra,parseAlgebra} from './algebra-text'
 import {column,predicate} from './algebra-predicate'
 import {beforeTree} from './tool-feedback'
 import {savedModels} from './saved-models'
-import {cardView} from './card-view'
+import {cardView,savedCamera} from './card-view'
 import {editorLifetime} from './editor-lifetime'
 import {bindPinch} from './card-pinch'
 import {bindCards} from './card-pointer'
@@ -272,13 +272,13 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
       if(DDB.room.active)updateToolbar()
       drafts.schedule()
     }
+    let restoredCamera=false
     function loadDraft() {
       const d = DDB.draft.load('ra');
       if (!d || !d.model || !d.model.root) return false;
       state.model = normalize(d.model);
-      if (d.view && typeof d.view.x === 'number') {
-        state.view = { x: d.view.x, y: d.view.y, s: util.clamp(d.view.s || 1, 0.25, 2.2) };
-      }
+      const saved=savedCamera(d.view,2.2)
+      if(saved){state.view=saved;restoredCamera=true}
       return !isEmptyModel(state.model);
     }
 
@@ -1319,7 +1319,7 @@ import {editorLayout,editorServices,setEditorTab} from './editor-layout'
     WS.beginModel('ra', state.model);
     applyView();
     refresh();
-    const initialFit=restored ? setTimeout(fitView,60) : undefined;
+    const initialFit=restored&&!restoredCamera ? setTimeout(fitView,60) : undefined;
 
     function applyShared(value:Model) {
       clearTimeout(initialFit); drafts.cancel(); steps.cancel();

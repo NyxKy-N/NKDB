@@ -33,7 +33,7 @@ def visit(page, base, tool):
     page.wait_for_function('!window.nkMotion?.count()')
 
 
-def change(page, tool, create, *, generation=None, offset=72):
+def change(page, tool, create, *, generation=None, offset=72, before_save=None):
     selector='#noerNodes [data-head]' if tool=='noer' else f'#{tool}Nodes [data-node]'
     if create:
         page.locator(TOOLS[tool]).first.click()
@@ -77,6 +77,8 @@ def change(page, tool, create, *, generation=None, offset=72):
             const row=({READ})(tool)
             return ['x','y','ox','oy','bx','by'].some(k=>row[k]!==before[k])
         }}''',arg=[tool,model_before])
+    if before_save:
+        before_save()
     if page.evaluate('!!WS.hasUnsaved'):
         page.wait_for_function('WS.hasUnsaved()')
         page.locator('#nk-save').click()
