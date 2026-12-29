@@ -119,16 +119,7 @@ if !app.isActive {
 guard app.isActive else { fail("Installed NKDB window is not active") }
 func send(_ event: CGEvent?) {
     guard let event = event, !app.isTerminated else { fail("Event delivery failed") }
-    // postToPid can deliver shortcuts but leaves pointer routing to an
-    // unspecified AppKit window. Let the active test window hit-test them.
-    if [.leftMouseDown,.leftMouseDragged,.leftMouseUp,.mouseMoved,.scrollWheel].contains(event.type) {
-        guard app.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            fail("Target lost focus")
-        }
-        event.post(tap:.cghidEventTap)
-    } else {
-        event.postToPid(pid)
-    }
+    event.postToPid(pid)
     Thread.sleep(forTimeInterval:0.012)
 }
 func point(_ i: Int) -> CGPoint {
@@ -142,13 +133,6 @@ func mouse(_ kind: CGEventType, _ at: CGPoint, _ count: Int64 = 1) {
     send(event)
 }
 switch command {
-case "scroll":
-    let p = point(2)
-    guard args.count == 5, let delta = Int32(args[4]), delta >= -1000 && delta <= 1000 else { fail("Bad scroll") }
-    mouse(.mouseMoved,p)
-    let wheel = CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0)
-    wheel?.location=p
-    send(wheel)
 case "click":
     guard args.count == 5, let count = Int64(args[4]), (1...3).contains(count) else { fail("Bad click count") }
     let p = point(2)
