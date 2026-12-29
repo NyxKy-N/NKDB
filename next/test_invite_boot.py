@@ -13,10 +13,7 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.add_init_script("""
         window.RTCPeerConnection=undefined
-        window.prompt=()=>{
-            window.consented=document.querySelectorAll('#erNodes .er-node').length
-            return sessionStorage.decline ? null : 'Guest'
-        }
+
         window.alert=()=>{}
     """)
     page.route("**/assets/js/sync.min.js", lambda route: route.fulfill(
@@ -36,11 +33,16 @@ with sync_playwright() as pw:
         page.evaluate("decline=>decline ? sessionStorage.decline='1' : delete sessionStorage.decline",mode=="decline")
         page.goto("about:blank")
         page.goto(invite)
-        page.wait_for_function("window.consented!==undefined")
-        assert page.evaluate("consented") == 0
+        field=page.locator('#uiPromptInput').last
+        field.wait_for()
+        assert page.locator('#erNodes .er-node').count()==0
         assert not page.locator('script[src$="peerjs.min.js"],link[href$="peerjs.min.js"]').count()
         assert not page.evaluate("performance.getEntriesByType('resource').some(r=>r.name.endsWith('/peerjs.min.js'))")
-        if mode!="decline":
+        if mode=="decline":
+            field.press("Escape")
+        else:
+            field.fill("Guest")
+            field.press("Enter")
             page.wait_for_function("window.guest")
             assert page.locator("#erCanvas").evaluate("el=>!!el.closest('[inert]')")
             if mode=="failed":

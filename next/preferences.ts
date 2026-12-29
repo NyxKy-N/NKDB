@@ -3,7 +3,7 @@ import {scrub} from './scrub'
 import {MotionSettings} from './motion-settings'
 import {monitorLabel,openMonitor} from './runtime-monitor'
 import {Keymap} from './keymap'
-import {defineComponent,Fragment,h,reactive,ref,render,type VNodeChild} from 'vue'
+import {useState,Fragment,reactElement,nativeRef,ActionButton,mount as mountRoot,type UIChild} from './react-ui'
 import type {Translate} from './projects'
 
 type Toggle='auto'|'dark'|'contrast'|'compact'|'grid'|'dual'
@@ -15,8 +15,8 @@ declare const WS:{
 declare const NKStorage:{settings(main:HTMLElement):void}
 declare const DDB:{ui:{toast(message:string):void}}
 
-function fold(title:string,body:VNodeChild){
-  return h('details',{class:'ws-fold'},[h('summary',title),body])
+function fold(title:string,body:UIChild){
+  return reactElement('details',{className:'ws-fold'},[reactElement('summary',null,title),body])
 }
 
 function guideText(t:Translate){
@@ -51,13 +51,11 @@ function shortcutsText(t:Translate){
   ].map(row=>row.join(' · ')).join('\n')
 }
 
-const PreferencesPanel=defineComponent({
-  name:'PreferencesPanel',
-  setup(){
-    const consent=ref(cookieChoice())
+function PreferencesPanel(){
+    const [consent,setConsent]=useState(cookieChoice)
     const {t,words}=WS
-    const prefs=reactive(WS.json<Preferences>('prefs',{}))
-    const nickname=ref(WS.json('nickname',''))
+    const [prefs,setPrefs]=useState(()=>WS.json<Preferences>('prefs',{}))
+    const [nickname,setNickname]=useState(()=>WS.json('nickname',''))
     const toggles:[Toggle,string][]=[
       ['auto',t('Follow system','Segui sistema','跟随系统')],
       ['dark',t('Dark mode','Modalità scura','深色模式')],
@@ -66,20 +64,22 @@ const PreferencesPanel=defineComponent({
       ['grid',t('Grid & snap','Griglia e aggancio','网格吸附')],
       ['dual',t('Bilingual hints','Suggerimenti bilingui','双语提示')]
     ]
-    function save(){
-      WS.set('prefs',{...prefs})
+    function save(next:Preferences){
+      setPrefs(next)
+      WS.set('prefs',next)
       WS.prefs()
     }
     function toggle(key:Toggle,event:Event){
-      prefs[key]=(event.currentTarget as HTMLInputElement).checked
-      if(key==='auto'&&prefs.auto)prefs.dark=matchMedia('(prefers-color-scheme: dark)').matches
-      if(key==='dark')prefs.auto=false
+      const next={...prefs,[key]:(event.currentTarget as HTMLInputElement).checked}
+      if(key==='auto'&&next.auto)next.dark=matchMedia('(prefers-color-scheme: dark)').matches
+      if(key==='dark')next.auto=false
       // A transition can start after navigation. Persist synchronously and
       // let its callback apply the latest saved theme, never an old form.
       if(['auto','dark','contrast'].includes(key)&&window.nkMotion){
-        WS.set('prefs',{...prefs})
+        setPrefs(next)
+        WS.set('prefs',next)
         window.nkMotion.theme(()=>WS.prefs(),event.target as HTMLElement)
-      }else save()
+      }else save(next)
     }
     function focus(event:Event){
       document.documentElement.classList.add('ws-focus')
@@ -93,89 +93,89 @@ const PreferencesPanel=defineComponent({
       }catch{DDB.ui.toast(t('Fullscreen unavailable','Schermo intero non disponibile','无法进入全屏'))}
     }
     const guide=guideText(t)
-    const step=ref(-1)
+    const [step,setStep]=useState(-1)
     function go(index:number){
-      step.value=index
+      setStep(index)
       requestAnimationFrame(()=>{
         const el=document.querySelector<HTMLElement>('.workspace-prefs .ws-guide li:not([hidden])')
         if(el)window.nkMotion?.enter(el,'lesson')
       })
     }
-    return ()=>h(Fragment,[
-      h(MotionSettings),
-      fold(t('How to use','Guida all’uso','使用指南'),h('div',{class:'ws-guide'},[
-        h('button',{'data-workspace-tour':''},t('Workspace tour','Guida al workspace','工作区新手教学')),
-        h('div',{class:'ws-row'},step.value<0?[h('button',{onClick:()=>go(0)},t('Start walkthrough','Avvia guida','逐步演示'))]:[
-          h('button',{disabled:!step.value,onClick:()=>go(step.value-1)},t('Back','Indietro','上一步')),
-          h('span',[(step.value+1)+' / '+guide.length]),
-          h('button',{onClick:()=>go((step.value+1)%guide.length)},step.value+1===guide.length?t('Replay','Ripeti','重播'):t('Next','Avanti','下一步')),
-          h('button',{onClick:()=>go(-1)},t('Show all','Mostra tutto','显示全部'))]),
-        step.value<0?null:h('span',{class:'nk-progress-track'},[
-          h('progress',{value:step.value+1,max:guide.length}),
-          h('i',{class:'nk-progress-fill',style:{transform:'scaleX('+(step.value+1)/guide.length+')'}})
+    return reactElement(Fragment,null,[
+      reactElement(MotionSettings,null),
+      fold(t('How to use','Guida all’uso','使用指南'),reactElement('div',{className:'ws-guide'},[
+        reactElement('button',{'data-workspace-tour':''},t('Workspace tour','Guida al workspace','工作区新手教学')),
+        reactElement('div',{className:'ws-row'},step<0?[reactElement('button',{onClick:()=>go(0)},t('Start walkthrough','Avvia guida','逐步演示'))]:[
+          reactElement('button',{disabled:!step,onClick:()=>go(step-1)},t('Back','Indietro','上一步')),
+          reactElement('span',null,[(step+1)+' / '+guide.length]),
+          reactElement('button',{onClick:()=>go((step+1)%guide.length)},step+1===guide.length?t('Replay','Ripeti','重播'):t('Next','Avanti','下一步')),
+          reactElement('button',{onClick:()=>go(-1)},t('Show all','Mostra tutto','显示全部'))]),
+        step<0?null:reactElement('span',{className:'nk-progress-track'},[
+          reactElement('progress',{value:step+1,max:guide.length}),
+          reactElement('i',{className:'nk-progress-fill',style:{transform:'scaleX('+(step+1)/guide.length+')'}})
         ]),
-        h('ol',guide.map(([title,text],i)=>h('li',{key:title,value:i+1,hidden:step.value>=0&&step.value!==i},[h('strong',title),h('p',text)])))
+        reactElement('ol',null,guide.map(([title,text],i)=>reactElement('li',{key:title,value:i+1,hidden:step>=0&&step!==i},[reactElement('strong',null,title),reactElement('p',null,text)])))
       ])),
-      h('article',[
-        h('h2',t('Display','Aspetto','显示')),
-        ...toggles.map(([key,label])=>h('label',{key,class:'ws-toggle'},[
-          h('input',{type:'checkbox','data-pref':key,checked:!!prefs[key],onInput:(e:Event)=>toggle(key,e)}),label])),
-        h('div',{class:'ws-row'},[
-          h('label',{for:'font'},[
-          h('span',{onVnodeMounted:node=>{
-            const handle=node.el as HTMLElement
+      reactElement('article',null,[
+        reactElement('h2',null,t('Display','Aspetto','显示')),
+        ...toggles.map(([key,label])=>reactElement('label',{key,className:'ws-toggle'},[
+          reactElement('input',{type:'checkbox','data-pref':key,ref:nativeRef({checked:!!prefs[key],events:{onInput:(e:Event)=>toggle(key,e)}})}),label])),
+        reactElement('div',{className:'ws-row'},[
+          reactElement('label',{htmlFor:'font'},[
+          reactElement('span',{ref:nativeRef({onHostMounted:node=>{
+            const handle=node as HTMLElement
             scrub(handle,handle.parentElement!.querySelector('input')!)
-          }},t('Text size','Dimensione testo','文字大小')+' · '+(prefs.font||14)+' px'),
-          h('input',{id:'font',type:'range',min:12,max:21,value:Number(prefs.font)||14,
-            onInput:(e:Event)=>{prefs.font=(e.currentTarget as HTMLInputElement).valueAsNumber;save()}})]),
-          h('label',{for:'bg'},[t('Canvas','Tela','画布底色'),
-          h('input',{id:'bg',type:'color',value:prefs.bg||'#fafafc',
-            onInput:(e:Event)=>{prefs.bg=(e.currentTarget as HTMLInputElement).value;save()}})]),
-          h('button',{'data-do':'focus',onClick:focus},t('Focus · Esc','Focus · Esc','专注 · Esc')),
-          h('button',{'data-do':'full',onClick:full},t('Fullscreen','Schermo intero','全屏'))
+          }})},t('Text size','Dimensione testo','文字大小')+' · '+(prefs.font||14)+' px'),
+          reactElement('input',{id:'font',type:'range',min:12,max:21,ref:nativeRef({value:Number(prefs.font)||14,events:{
+            onInput:(e:Event)=>save({...prefs,font:(e.currentTarget as HTMLInputElement).valueAsNumber})}})})]),
+          reactElement('label',{htmlFor:'bg'},[t('Canvas','Tela','画布底色'),
+          reactElement('input',{id:'bg',type:'color',ref:nativeRef({value:prefs.bg||'#fafafc',events:{
+            onInput:(e:Event)=>save({...prefs,bg:(e.currentTarget as HTMLInputElement).value})}})})]),
+          reactElement(ActionButton,{'data-do':'focus',ref:nativeRef({events:{onClick:focus}})},t('Focus · Esc','Focus · Esc','专注 · Esc')),
+          reactElement(ActionButton,{'data-do':'full',ref:nativeRef({events:{onClick:full}})},t('Fullscreen','Schermo intero','全屏'))
         ])
       ]),
-      h('article',[
-        h('h2',t('Identity','Profilo','身份')),
-        h('label',{for:'nickname'},t('Nickname','Nome utente','昵称')),
-        h('input',{id:'nickname',value:nickname.value,onInput:(e:Event)=>{
-          nickname.value=(e.currentTarget as HTMLInputElement).value
-          WS.set('nickname',nickname.value)
-        }})
+      reactElement('article',null,[
+        reactElement('h2',null,t('Identity','Profilo','身份')),
+        reactElement('label',{htmlFor:'nickname'},t('Nickname','Nome utente','昵称')),
+        reactElement('input',{id:'nickname',ref:nativeRef({value:nickname,events:{onInput:(e:Event)=>{
+          const value=(e.currentTarget as HTMLInputElement).value
+          setNickname(value)
+          WS.set('nickname',value)
+        }}})})
       ]),
-      h('h2',{class:'ws-prefs-group'},t('Controls and terms','Comandi e termini','操作与术语')),
-      fold(t('Keyboard shortcuts','Scorciatoie da tastiera','键盘快捷键')+' · ⌘ / Ctrl',h('pre',shortcutsText(t))),
+      reactElement('h2',{className:'ws-prefs-group'},t('Controls and terms','Comandi e termini','操作与术语')),
+      fold(t('Keyboard shortcuts','Scorciatoie da tastiera','键盘快捷键')+' · ⌘ / Ctrl',reactElement('pre',null,shortcutsText(t))),
       fold(t('Glossary','Glossario','术语表'),[
-        h('div',{class:'ws-table'},[h('table',[
-          h('thead',[h('tr',['EN','IT','中文'].map(v=>h('th',v)))]),
-          h('tbody',words.map(row=>h('tr',row.map(v=>h('td',v??'NULL')))))
+        reactElement('div',{className:'ws-table'},[reactElement('table',null,[
+          reactElement('thead',null,[reactElement('tr',null,['EN','IT','中文'].map(v=>reactElement('th',null,v)))]),
+          reactElement('tbody',null,words.map(row=>reactElement('tr',null,row.map(v=>reactElement('td',null,v??'NULL')))))
         ])]),
-        h('small',words.length+' '+t('rows','righe','行'))
+        reactElement('small',null,words.length+' '+t('rows','righe','行'))
       ]),
-      fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键'),h(Keymap)),
-      h('button',{type:'button',class:'btn btn--sm nk-monitor-open',onClick:(e:Event)=>openMonitor(e.currentTarget as HTMLElement)},monitorLabel()),
-      h('h2',{class:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私')),
-      cookieSite()?fold(t('Cookie preferences','Preferenze cookie','Cookie 偏好'),h('div',{class:'log-cookie-options'},[
-        h('p',t('An optional cookie remembers your language for 180 days. No ads or tracking.',
+      fold(t('Custom shortcuts','Scorciatoie personalizzate','自定义快捷键'),reactElement(Keymap,null)),
+      reactElement('button',{type:'button',className:'btn btn--sm nk-monitor-open',ref:nativeRef({events:{onClick:(e:Event)=>openMonitor(e.currentTarget as HTMLElement)}})},monitorLabel()),
+      reactElement('h2',{className:'ws-prefs-group'},t('Data and privacy','Dati e privacy','数据与隐私')),
+      cookieSite()?fold(t('Cookie preferences','Preferenze cookie','Cookie 偏好'),reactElement('div',{className:'log-cookie-options'},[
+        reactElement('p',null,t('An optional cookie remembers your language for 180 days. No ads or tracking.',
           'Un cookie facoltativo ricorda la lingua per 180 giorni. Nessuna pubblicità o tracciamento.',
           '可选 Cookie 会记住你的语言 180 天，不用于广告或追踪。')),
-        ...(['necessary','language'] as const).map(choice=>h('label',{class:'ws-toggle'},[
-          h('input',{type:'radio',name:'nk-cookie-choice',value:choice,checked:consent.value===choice,onChange:()=>{
+        ...(['necessary','language'] as const).map(choice=>reactElement('label',{className:'ws-toggle'},[
+          reactElement('input',{type:'radio',name:'nk-cookie-choice',ref:nativeRef({value:choice,checked:consent===choice,events:{onChange:()=>{
             chooseCookies(choice,document.documentElement.lang.slice(0,2))
-            consent.value=cookieChoice()
-          }}),
+            setConsent(cookieChoice())
+          }}})}),
           choice==='necessary'?t('Necessary only','Solo necessari','仅必要项'):t('Remember language','Ricorda la lingua','记住语言')
         ]))
       ])):null
     ])
-  }
-})
+}
 
 export function mountPreferences(main:HTMLElement):void{
   // Settings import/reset can remount into the same dialog. The storage adapter
-  // adds sibling sections and a search field outside the Vue fragment.
-  render(null,main)
+  // adds sibling sections and a search field outside the React fragment.
+  mountRoot(null,main)
   main.replaceChildren()
-  render(h(PreferencesPanel),main)
+  mountRoot(reactElement(PreferencesPanel,null),main)
   NKStorage.settings(main)
 }

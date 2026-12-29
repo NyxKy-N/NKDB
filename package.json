@@ -1,0 +1,1 @@
+{"name":"nkdb-workspace","private":true,"packageManager":"pnpm@10.32.1","scripts":{"build":"turbo run --filter=nkdb-next build","exam":"turbo run --filter=nkdb-next exam","check":"turbo run --filter=nkdb-next check:collab"},"devDependencies":{"turbo":"2.5.8"}}

@@ -1,3 +1,4 @@
+import {menuDuration} from './motion-geometry'
 import {allows} from './surface-effect'
 // Geometry only. Keep live controls, editor canvases and stored projects in place.
 export function corners(el:Element,r=el.getBoundingClientRect()){
@@ -51,6 +52,12 @@ function springCurve(stiffness:number,damping:number,fallback:string){
   return 'linear('+pts.join(',')+')'
 }
 export const springOpen=springCurve(320,34,'cubic-bezier(.2,.9,.22,1)')
+// Menu panels settle by about 2%. Navigation always uses springOpen.
+export const menuSpring=springCurve(178,20.8,'cubic-bezier(.22,.85,.32,1.065)')
+export const menuClose='cubic-bezier(.36,.04,.32,1)'
+export function menuTiming(height:number,closing=false){
+  return {duration:window.nkMotion!.ms(menuDuration(height,closing)),easing:closing?menuClose:menuSpring}
+}
 const modalOpen='cubic-bezier(.23,1,.32,1)'
 export const springClose='cubic-bezier(.23,1,.32,1)'
 const easing=springOpen
@@ -91,12 +98,34 @@ export function dialogFlight(el:HTMLElement,start:Keyframe,end:Keyframe,reverse=
     start={...start,clipPath:'none'}
     end={...end,clipPath:'none'}
   }
-  const curve=reverse?'cubic-bezier(.32,.72,0,1)':modalOpen
-  const frames=reverse?[{...start,easing:curve},{opacity:Number(start.opacity??1)*.68,offset:.58,easing:'cubic-bezier(.23,1,.32,1)'},{...end,opacity:0}]:
-    [{...start,easing:curve},{opacity:1,offset:.34},end]
-  const duration=shared?(reverse?220:300):(reverse?175:225)
+  const sheet=innerWidth<=640
+  const curve=reverse?'cubic-bezier(.32,.72,.15,1)':sheet?'cubic-bezier(.19,.8,.25,1)':modalOpen
+  const frames=reverse?[{...start,easing:curve},{opacity:Number(start.opacity??1)*.72,offset:sheet ? .64 : .56,easing:'cubic-bezier(.23,1,.32,1)'},{...end,opacity:0}]:
+    [{...start,easing:curve},{opacity:1,offset:sheet ? .42 : .32},end]
+  const open=shared?(sheet?300:285):225
+  const duration=reverse?Math.round(open*.72):open
   const a=m.track(el.animate(frames,{duration:m.ms(duration),easing:'linear',fill:reverse?'forwards':'backwards'}))
   a.id=reverse?'nk-dialog-exit':'nk-dialog-enter'
+  // On the first open Chrome may acknowledge the animation before any
+  // intermediate frame has been painted. Hand off after one visible step.
+  // Leave direct seeks, reduced motion and reverse flights alone.
+  if(!reverse&&performance.now()<2500&&document.documentElement.dataset.motion!=='reduced'){
+    a.pause()
+    a.currentTime=0
+    let frame=requestAnimationFrame(()=>{
+      if(a.playState!=='paused'||a.currentTime!==0)return
+      if(!el.isConnected)return a.cancel()
+      // The first callback may still belong to the initial paint.
+      frame=requestAnimationFrame(()=>{
+        if(a.playState!=='paused'||a.currentTime!==0)return
+        if(!el.isConnected)return a.cancel()
+        a.currentTime=Math.min(16,m.ms(duration)*.08)
+        a.play()
+      })
+    })
+    const cleanup=()=>cancelAnimationFrame(frame)
+    a.finished.then(cleanup,cleanup)
+  }
   return a
 }
 export function flick(){
@@ -216,4 +245,54 @@ export function sheet(el:HTMLElement,signal:AbortSignal,dismiss:()=>void){
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'] as const)el.addEventListener(type,release,{signal})
   return paint.close
+}
+
+// Keep layout, hit testing and the glass shell fixed. Only the small, clipped
+// foreground loses focus as it leaves the trigger or folds back into it.
+export function panelFrames(from:Keyframe,to:Keyframe,closing=false):Keyframe[]{
+  const soft=!document.documentElement.hasAttribute('data-nk-economy')&&
+    !matchMedia('(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(forced-colors:active)').matches
+  if(!soft)return [from,to]
+  const folded={filter:'blur(3.5px)',scale:'.93'}
+  const clear={filter:'blur(0px)',scale:'1'}
+  return closing?[{...clear,...from},{...folded,...to}]:[{...folded,...from},{...clear,...to}]
+}
+
+export function menuContentPose(node:Element){
+  const style=getComputedStyle(node)
+  return {...panelPose(style,node),opacity:style.opacity,clipPath:style.clipPath==='none'?'inset(0 0 0 0)':style.clipPath,translate:style.translate}
+}
+
+export function panelPose(css:CSSStyleDeclaration,panel?:Element){
+  const veil=panel?.querySelector(':scope > .nk-panel-blur')
+  const filter=veil?'blur('+3.5*Number(getComputedStyle(veil).opacity)+'px)':css.filter
+  return {filter,scale:css.scale}
+}
+
+// Animate the coverage of one fixed Gaussian pass. Changing the kernel
+// every frame forces new compositor programs on a cold graphics driver.
+export function animatePanel(panel:HTMLElement,frames:Keyframe[],options:KeyframeAnimationOptions){
+  const motion=window.nkMotion
+  if(!motion||!frames.some(frame=>frame.filter&&frame.filter!=='none')||
+    !CSS.supports('backdrop-filter','blur(1px)'))return panel.animate(frames,options)
+  const veil=document.createElement('i')
+  veil.className='nk-panel-blur'
+  veil.ariaHidden='true'
+  const coverage=frames.filter(frame=>frame.filter!=null).map(frame=>{
+    const radius=Number(String(frame.filter).match(/[0-9.]+/)?.[0])||0
+    return {opacity:Math.min(1,radius/3.5),easing:frame.easing,offset:frame.offset}
+  })
+  const geometry=frames.map(frame=>{
+    const pose={...frame}
+    delete pose.filter
+    return pose
+  })
+  const scroll=panel.scrollTop
+  if(scroll)veil.style.translate='0 '+scroll+'px'
+  panel.append(veil)
+  const animation=panel.animate(geometry,options)
+  const fade=motion.track(veil.animate(coverage,options))
+  const clear=()=>{veil.remove();fade.cancel()}
+  animation.finished.then(clear,clear)
+  return animation
 }

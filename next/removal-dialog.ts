@@ -1,4 +1,4 @@
-import {springOpen,springClose,visibleBox,menuMask} from './container-motion'
+import {animatePanel,menuSpring,panelFrames,panelPose,menuClose,visibleBox,menuMask} from './container-motion'
 import {allows} from './surface-effect'
 import type {Translate} from './projects'
 
@@ -143,7 +143,7 @@ export function confirmRemoval(t:Translate,message:string,options:Choice={}):Pro
   const move=()=>motion&&allows('dialog')
   let animation:Animation|undefined
   if(motion&&move()){
-    animation=motion.track(d.animate([closed,open],{duration:motion.ms(225),easing:springOpen}))
+    animation=motion.track(animatePanel(d,panelFrames(closed,open),{duration:motion.ms(235),easing:menuSpring}))
     animation.id='nk-removal-enter'
   }
   return new Promise(resolve=>{
@@ -166,14 +166,14 @@ export function confirmRemoval(t:Translate,message:string,options:Choice={}):Pro
       const valid=ok&&!route?.aborted&&(!parent||parent.open)
       if(motion&&move()){
         const style=getComputedStyle(d)
-        const start={transform:style.transform,clipPath:style.clipPath==='none'?open.clipPath:style.clipPath,opacity:style.opacity}
+        const start={...panelPose(style,d),transform:style.transform,clipPath:style.clipPath==='none'?open.clipPath:style.clipPath,opacity:style.opacity}
         animation?.cancel()
         d.inert=true
         if(origin&&focused?.isConnected){
           focused.removeAttribute('data-nk-removing')
           motion.track(focused.animate([{opacity:0},{opacity:1}],{duration:motion.ms(135),easing:'ease-out'}))
         }
-        animation=motion.track(d.animate([start,{...closed,opacity:0}],{duration:motion.ms(165),easing:springClose,fill:'forwards'}))
+        animation=motion.track(animatePanel(d,panelFrames(start,{...closed,opacity:0},true),{duration:motion.ms(165),easing:menuClose,fill:'forwards'}))
         animation.id='nk-removal-exit'
         animation.finished.then(cleanup,cleanup)
       }else cleanup()

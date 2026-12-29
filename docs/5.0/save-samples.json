@@ -1,0 +1,313 @@
+{
+  "columns": [
+    "chrome",
+    "round",
+    "build",
+    "phase",
+    "callbacks",
+    "median",
+    "p95",
+    "max",
+    "over33",
+    "tasks",
+    "residualDOM"
+  ],
+  "frames": [
+    [
+      "159.0.8154.113",
+      0,
+      "before",
+      "cold",
+      290,
+      7.0,
+      7.100000000000136,
+      694.3999999999999,
+      7,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      0,
+      "before",
+      "repeat",
+      316,
+      6.900000000000546,
+      7.099999999999454,
+      157.40000000447026,
+      2,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      0,
+      "after",
+      "cold",
+      292,
+      6.9500000000000455,
+      7.100000000000136,
+      791.8000000000001,
+      6,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      0,
+      "after",
+      "repeat",
+      308,
+      6.900000000000546,
+      7.099999999999454,
+      202.0000000029804,
+      2,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      1,
+      "after",
+      "cold",
+      289,
+      6.900000000000091,
+      7.099999999999909,
+      722.3,
+      4,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      1,
+      "after",
+      "repeat",
+      320,
+      6.900000000000546,
+      7.099999999999909,
+      7.199999999999818,
+      0,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      1,
+      "before",
+      "cold",
+      279,
+      7,
+      7.100000000000364,
+      750.1000000000001,
+      4,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      1,
+      "before",
+      "repeat",
+      318,
+      6.900000000000546,
+      7.100000000000364,
+      20.399999999999636,
+      0,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      2,
+      "before",
+      "cold",
+      289,
+      6.900000000000091,
+      7.100000000000136,
+      659.9000000000001,
+      4,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      2,
+      "before",
+      "repeat",
+      303,
+      6.900000000000546,
+      7.100000000000364,
+      208.5,
+      1,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      2,
+      "after",
+      "cold",
+      275,
+      6.900000000000091,
+      7.099999999999909,
+      708.4999999999999,
+      5,
+      [],
+      0
+    ],
+    [
+      "159.0.8154.113",
+      2,
+      "after",
+      "repeat",
+      317,
+      6.900000000000546,
+      7.099999999999454,
+      90.30000000000018,
+      2,
+      [],
+      0
+    ]
+  ],
+  "metrics": [
+    {
+      "build": "before",
+      "round": 0,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "before",
+      "round": 0,
+      "phase": "cold",
+      "task_ms": 266.52500000000003,
+      "heap": 6440300,
+      "nodes": 653,
+      "listeners": 479
+    },
+    {
+      "build": "before",
+      "round": 0,
+      "phase": "repeat",
+      "task_ms": 229.09399999999997,
+      "heap": 7200428,
+      "nodes": 689,
+      "listeners": 527
+    },
+    {
+      "build": "after",
+      "round": 0,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "after",
+      "round": 0,
+      "phase": "cold",
+      "task_ms": 286.89799999999997,
+      "heap": 6338976,
+      "nodes": 647,
+      "listeners": 1196
+    },
+    {
+      "build": "after",
+      "round": 0,
+      "phase": "repeat",
+      "task_ms": 238.73499999999999,
+      "heap": 7325304,
+      "nodes": 675,
+      "listeners": 1244
+    },
+    {
+      "build": "after",
+      "round": 1,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "after",
+      "round": 1,
+      "phase": "cold",
+      "task_ms": 317.245,
+      "heap": 6318616,
+      "nodes": 638,
+      "listeners": 1196
+    },
+    {
+      "build": "after",
+      "round": 1,
+      "phase": "repeat",
+      "task_ms": 228.34200000000004,
+      "heap": 7681996,
+      "nodes": 675,
+      "listeners": 1244
+    },
+    {
+      "build": "before",
+      "round": 1,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "before",
+      "round": 1,
+      "phase": "cold",
+      "task_ms": 275.526,
+      "heap": 6856376,
+      "nodes": 644,
+      "listeners": 479
+    },
+    {
+      "build": "before",
+      "round": 1,
+      "phase": "repeat",
+      "task_ms": 258.14599999999996,
+      "heap": 6300780,
+      "nodes": 681,
+      "listeners": 527
+    },
+    {
+      "build": "before",
+      "round": 2,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "before",
+      "round": 2,
+      "phase": "cold",
+      "task_ms": 319.401,
+      "heap": 6240608,
+      "nodes": 653,
+      "listeners": 479
+    },
+    {
+      "build": "before",
+      "round": 2,
+      "phase": "repeat",
+      "task_ms": 258.30300000000005,
+      "heap": 6534628,
+      "nodes": 689,
+      "listeners": 527
+    },
+    {
+      "build": "after",
+      "round": 2,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)"
+    },
+    {
+      "build": "after",
+      "round": 2,
+      "phase": "cold",
+      "task_ms": 310.096,
+      "heap": 6297292,
+      "nodes": 647,
+      "listeners": 1196
+    },
+    {
+      "build": "after",
+      "round": 2,
+      "phase": "repeat",
+      "task_ms": 267.86,
+      "heap": 6922544,
+      "nodes": 683,
+      "listeners": 1244
+    }
+  ]
+}

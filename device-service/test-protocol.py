@@ -92,13 +92,14 @@ with sync_playwright() as pw:
       const target=await A.publish(large,pid,[restored.id,branch.id,third.id])
       const ids=target.meta.blocks
       ensure(ids.length>3)
-      let interrupted=false,first=0
+      let interrupted=false,first=0,resent=[]
       const transfer=async cut=>new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(Error('timeout')),10000)
         const session=crypto.randomUUID()
         const common={session,devices:()=>devices,allowed:()=>true,scope:()=>true,paused:()=>false,accept:()=>true,trusted:()=>true,error:reject,change:()=>{}}
         const left={readyState:'open',close(){}},right={...left}
         left.send=data=>{
+          if(data.includes('"block"'))resent.push(JSON.parse(data.slice(1)).id)
           if(data.includes(ids[0])&&data.includes('"block"'))first++
           if(cut&&data.includes(ids[2])&&data.includes('"block"')){
             interrupted=true;clearTimeout(timeout);resolve();return
@@ -123,6 +124,11 @@ with sync_playwright() as pw:
       ensure((await B.all()).length===(await A.all()).length)
       await B.db.put('b:'+ids[0],new Uint8Array(1))
       await fail(()=>B.read(target))
+      resent=[]
+      await transfer(false)
+      ensure(resent.length===1&&resent[0]===ids[0])
+      ensure((await B.read(target)).data.notes.text===large.data.notes.text)
+      ensure((await B.all()).length===(await A.all()).length)
       const {engine}=await import('/__module/engine.js')
       const session={account,ticket:'fixture'}
       const run=await engine({session,who:b,endpoint:'two',current:async()=>session,api:async()=>({devices,bound:[],signals:[],now:Date.now()})},()=>{})

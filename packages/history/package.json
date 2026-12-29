@@ -1,0 +1,12 @@
+{
+  "name": "@nkdb/history",
+  "private": true,
+  "version": "5.0.0-alpha.1",
+  "type": "module",
+  "exports": {
+    "./checkpoint": "./checkpoint.ts"
+  },
+  "dependencies": {
+    "@nkdb/core": "workspace:*"
+  }
+}

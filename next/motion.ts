@@ -1,3 +1,6 @@
+import {animate} from 'animejs/animation'
+import {cubicBezier,eases} from 'animejs/easings'
+import type {Entrance} from './screens'
 import {springOpen,springClose} from './container-motion'
 import {allows} from './surface-effect'
 import {bindSelects} from './select-popover'
@@ -5,7 +8,9 @@ import {bindLightbox} from './report-lightbox'
 import {bindFileMenus} from './file-menus'
 import {bindHints} from './hints'
 import polish from './workspace-polish.css?inline'
-import {spring as makeSpring,createTimeline,stagger,type Timeline} from 'animejs'
+import {gsap} from 'gsap'
+import {frame as motionFrame,cancelFrame,spring as makeSpring} from 'motion'
+type Timeline=gsap.core.Timeline
 import {policy} from './motion-policy'
 import type {Category,Entry,Motion} from './motion-api'
 import style from './motion.css?inline'
@@ -13,12 +18,14 @@ import surface from './tool-surface.css?inline'
 import menuSurface from './surface-motion.css?inline'
 import actionStyles from './action-feedback.css?inline'
 import {desktopMotion} from './desktop-motion'
+import {stopAurora} from './device-sync/aurora-pool.js'
 
 const times={card:280,member:175,menu:175,panel:225,dialog:220,toast:190,node:155,row:145,hint:125,lesson:320}
 const feature:Record<Entry,Category>={card:'page',member:'collaboration',menu:'dialog',panel:'page',
   dialog:'dialog',toast:'toast',node:'nodes',row:'nodes',hint:'hover',lesson:'teaching'}
 const decel='cubic-bezier(.2,.8,.25,1)'
-const spring=makeSpring({mass:1,stiffness:300,damping:26}).ease
+const response=makeSpring({keyframes:[0,1],mass:1,stiffness:300,damping:26})
+const spring=(t:number)=>t>=1?1:response.next(t*550).value
 const sheet=document.createElement('style')
 sheet.textContent=style+surface+polish+menuSurface+actionStyles
 const running=new Map<HTMLElement,Animation>()
@@ -37,10 +44,18 @@ const visible=(el:HTMLElement)=>{
   const box=el.getBoundingClientRect()
   return box.width>0&&box.height>0&&box.top<innerHeight&&box.bottom>0
 }
+let releaseTools:(()=>void)|undefined
+let endClock:(()=>void)|undefined
 function endTimeline(){
-  const last=timeline
+  // Detach ownership before cancellation. A synchronous completion callback
+  // may otherwise dispose the next route's toolbar.
+  const clock=endClock,tools=releaseTools,last=timeline
+  endClock=undefined
+  releaseTools=undefined
   timeline=undefined
   targets=[]
+  clock?.()
+  tools?.()
   last?.revert()
 }
 function cancel(el:HTMLElement){
@@ -62,24 +77,69 @@ const interpolators=new Set<()=>void>()
 function tween(kind:Category,time:number,paint:(t:number)=>void,linear=false){
   if(!enabled(kind)||!ms(time)){paint(1);return ()=>{}}
   const start=performance.now(),duration=ms(time)
-  let id=0
   function finish(settle=true){
     if(!interpolators.delete(finish))return
-    cancelAnimationFrame(id)
+    cancelFrame(tick)
     if(settle)paint(1)
   }
-  function tick(now:number){
-    const t=Math.max(0,(now-start)/duration)
+  function tick({timestamp}:{timestamp:number}){
+    if(!interpolators.has(finish))return
+    const t=Math.max(0,(timestamp-start)/duration)
     if(t>=1||!enabled(kind))return finish()
     paint(linear?t:1-(1-t)**3)
-    id=requestAnimationFrame(tick)
   }
+  // Cameras, tools, layout and tour updates share Motion's read/update/render
+  // scheduler. A cancelled callback cannot re-register itself during paint.
   interpolators.add(finish)
-  id=requestAnimationFrame(tick)
+  motionFrame.update(tick,true)
   paint(0)
   return finish
 }
-function stop(){
+// Lifetime of non-WAAPI resources. The returned disposer is idempotent,
+// including when a component unmounts while a route is being aborted.
+const leases=new Map<()=>void,string>()
+function own(name:string,dispose:()=>void){
+  const done=()=>{if(leases.delete(done))dispose()}
+  leases.set(done,name)
+  return done
+}
+// The checkmark is sampled by our shared frame clock. Its Anime.js
+// interpolator contains only a numeric target, never a button or route.
+// Keep at most one paused sampler. Concurrent checks seek independently.
+function makeCheckSampler(){
+  const state={offset:1}
+  const stroke=animate(state,{offset:0,duration:200,ease:cubicBezier(.22,1,.36,1),autoplay:false,composition:'none'})
+  return {sample(t:number){stroke.seek(200*t);return state.offset},dispose:()=>stroke.cancel()}
+}
+let checkSampler:ReturnType<typeof makeCheckSampler>|undefined
+function prepareCheck(){
+  if(!document.hidden&&enabled('hover'))checkSampler??=makeCheckSampler()
+}
+function check(path:SVGPathElement){
+  if(!enabled('hover')||document.hidden)return ()=>{}
+  const sampler=checkSampler??=makeCheckSampler()
+  path.style.strokeDasharray='1'
+  const done=own('animejs',()=>{
+    path.style.removeProperty('stroke-dasharray')
+    path.style.removeProperty('stroke-dashoffset')
+  })
+  const cancel=tween('hover',200,t=>{
+    if(t===1)return done()
+    path.style.strokeDashoffset=String(sampler.sample(t))
+  },true)
+  return ()=>{cancel(false);done()}
+}
+function diagnostics(){
+  return {owners:[...leases.values()],gsap:!!timeline,motionReact:!!releaseTools,
+    native:trackedAnimations.size+running.size,updates:interpolators.size,
+    gpu:Reflect.get(window,Symbol.for('nkdb.aurora.stats'))??null}
+}
+function stop(){stopEffects(false)}
+function stopEffects(navigating:boolean){
+  for(const done of [...leases.keys()])done()
+  checkSampler?.dispose()
+  checkSampler=undefined
+  stopAurora(navigating)
   for(const finish of [...interpolators])finish()
   for(const a of trackedAnimations)a.cancel()
   trackedAnimations.clear()
@@ -98,24 +158,6 @@ function play(el:HTMLElement,frames:Keyframe[],time:number,easing=decel){
   try{
     const anim=el.animate(frames,{duration:ms(time),easing})
     running.set(el,anim)
-    // A cold compositor can consume the whole opening duration before
-    // presenting its first frame. Limit initial progress until the panel
-    // is visible, then give timing back to the compositor.
-    if(el.matches('.modal')&&frames[0].opacity!==undefined&&Number(frames[0].opacity)<1&&
-       document.timeline.currentTime!==null&&performance.now()<2500){
-      anim.pause()
-      let last:number|undefined,elapsed=0
-      const begin=(now:number)=>{
-        if(running.get(el)!==anim)return
-        if(!el.isConnected||document.hidden){cancel(el);return}
-        if(last!==undefined)elapsed+=Math.min(48,Math.max(0,now-last))
-        last=now
-        anim.currentTime=elapsed
-        if(elapsed>=32)anim.play()
-        else requestAnimationFrame(begin)
-      }
-      requestAnimationFrame(begin)
-    }
     const release=()=>{if(running.get(el)===anim)cancel(el)}
     anim.finished.then(release,release)
   }catch{cancel(el)}
@@ -187,22 +229,30 @@ function preview(el:HTMLElement){
   if(!active){
     const config=pref.read()
     if(config.mode==='off'||config.mode==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches)return
-    el.animate([{opacity:.55},{opacity:1}],{duration:220/config.speed})
+    track(el.animate([{opacity:.55},{opacity:1}],{duration:220/config.speed}))
     return
   }
   if(!enabled('page'))return
   const cards=Array.from(el.querySelectorAll<HTMLElement>('[data-sample]'))
   if(!cards.length)return
   targets=cards
-  timeline=createTimeline({autoplay:false,onComplete:endTimeline})
-  timeline.add(cards,{y:[7,0],scale:[.85,1],opacity:[.5,1],duration:ms(430),ease:spring,delay:stagger(ms(48))},0)
+  timeline=gsap.timeline({paused:true,onComplete:endTimeline})
+  timeline.fromTo(cards,{y:7,scale:.85,opacity:.5},{y:0,scale:1,opacity:1,duration:ms(430)/1000,ease:spring,stagger:ms(48)/1000},0)
   timeline.play()
 }
 // Only static headings and bounded, visible content participate in the timeline.
 function entrance(first:boolean){
   if(!enabled('page')||!active||active==='home')return
   const header=view.querySelector<HTMLElement>('.about-title,.release-page h1,.ws-shell section>header,.tool-bar')
-  const rows=Array.from(view.querySelectorAll<HTMLElement>('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')).slice(0,12).filter(visible)
+  const rows:HTMLElement[]=[]
+  // A restored list can begin far below its first item. Limit geometry reads
+  // to a small batch around the focused card even on a large project list.
+  const candidates=view.querySelectorAll<HTMLElement>('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')
+  const focus=document.activeElement?.closest('.about-card,.ws-cards>article,.release-list>details,.ws-report>section')
+  const start=focus?Math.max(0,Array.prototype.indexOf.call(candidates,focus)-3):0
+  for(let i=start;i<Math.min(candidates.length,start+16)&&rows.length<12;i++){
+    if(visible(candidates[i]))rows.push(candidates[i])
+  }
   const desktop=enabled('decoration')&&matchMedia('(min-width:641px) and (pointer:fine)').matches
   const actions=desktop?Array.from(view.querySelectorAll<HTMLElement>(
     '.tool-bar > button,.tool-bar > details > summary,.nk-project-actions button,.nk-paper-grid > label,.tr-pane-head h2'
@@ -211,31 +261,60 @@ function entrance(first:boolean){
   endTimeline()
   // The header can contain a live floating menu. Use a compositor animation
   // with no fill so its opacity is always restored, including on interruption.
-  if(header)play(header,[{opacity:.65},{}],first?225:150,'ease-out')
+  if(header&&!document.querySelector('[data-shared-view]')&&!actions.some(el=>header.contains(el)))play(header,[{opacity:.9},{}],first?225:150,'ease-out')
   if(!rows.length&&!actions.length)return
   targets=[...rows,...actions]
+  // Editor controls are React-owned. Sample the existing spring at high
+  // refresh density, then let the compositor play it without per-frame
+  // toolbar mutations. Retain the GSAP timeline for mixed DOM surfaces.
+  if(!rows.length&&header?.matches('.tool-bar')&&actions.every(el=>header.contains(el))){
+    const detail:Entrance={
+      targets:actions,duration:ms(first?290:185)/1000,stagger:ms(first?17:9)/1000,
+      opacity:Array.from({length:91},(_,i)=>Math.min(1,.88+.12*spring(i/90))),
+      own(dispose,finished){
+        releaseTools=dispose
+        const settle=()=>{if(releaseTools===dispose)endTimeline()}
+        finished.then(settle,settle)
+      }
+    }
+    if(!header.dispatchEvent(new CustomEvent('nk:toolbar-entrance',{detail,cancelable:true})))return
+  }
   const begin=performance.now()
   let prev=begin,late=0
-  const line=timeline=createTimeline({autoplay:false,onComplete:endTimeline,onUpdate:()=>{
+  const line=timeline=gsap.timeline({paused:true,onComplete:endTimeline,onUpdate:()=>{
     const now=performance.now()
-    // Never rewind the timeline from its own update. Anime may otherwise
+    // Never rewind the timeline from its own update. A synchronous revert could
     // write the starting opacity back onto the toolbar after cancellation.
     if(now-prev>42&&++late===3)queueMicrotask(()=>{if(timeline===line)pref.slow()})
     prev=now
   }})
   // Toolbars can become interactive before the entrance ends. Stagger light,
   // never move the buttons under a pointer that is already targeting them.
-  if(actions.length)line.add(actions,{opacity:[.55,1],duration:ms(first?290:185),
-    ease:spring,delay:stagger(ms(first?17:9))},0)
-  if(rows.length)line.add(rows,{opacity:[.45,1],y:[first?9:4,0],duration:ms(first?275:170),ease:'outCubic',
-    delay:stagger(ms(first?22:10))},ms(30))
-  line.play()
+  if(actions.length)line.fromTo(actions,{opacity:.88},{opacity:1,duration:ms(first?290:185)/1000,
+    ease:spring,stagger:ms(first?17:9)/1000},0)
+  if(rows.length){
+    // Keep the stagger inside the pane's slide in both directions. The pane
+    // owns movement during rail navigation, the rows only settle their ink.
+    const rail=!!document.querySelector('.nk-nav-flight')
+    const report=active==='report'
+    const distance=rail||document.documentElement.dataset.motion==='reduced'?0:first?report?12:8:4
+    const step=Math.min(rail?9:first?22:10,(rail?55:100)/Math.max(1,rows.length-1))
+    line.fromTo(rows,{opacity:rail?.91:.86,y:distance},{opacity:1,y:0,duration:ms(rail?190:first?275:170)/1000,
+      ease:rail?'power2.out':report?'power3.out':'power2.out',stagger:ms(step)/1000},rail?0:ms(30)/1000)
+  }
+  // Drive the mixed page timeline from the same frame queue as the
+  // camera, teaching and vector feedback. GSAP still owns the stagger.
+  const length=line.totalDuration()
+  const cancel=tween('page',length*1000/(ms(1000)/1000),t=>{
+    if(timeline===line)line.totalTime(length*t,false)
+  },true)
+  endClock=()=>cancel(false)
 }
 const nav='.app-header .ddq-tool.is-active'
 function before(){
-  const current=enabled('page')?document.querySelector<HTMLElement>(nav):null
+  const current=enabled('page')?(document.querySelector<HTMLElement>('body>.nk-highlight')??document.querySelector<HTMLElement>(nav)):null
   indicator=current&&active&&active!=='home'&&enabled('page')&&visible(current)?current.getBoundingClientRect():undefined
-  stop()
+  stopEffects(true)
   scope?.abort()
   scope=undefined
   scroll?.disconnect()
@@ -324,14 +403,22 @@ function route(key:string,{entered=false}={}){
       highlight.ariaHidden='true'
       Object.assign(highlight.style,{left:next.x+'px',top:next.y+'px',width:next.width+'px',height:next.height+'px'})
       document.body.append(highlight)
-      play(highlight,[{translate:delta+'px '+offset+'px',scale:indicator.width/next.width+' '+indicator.height/next.height,opacity:.65},{translate:'0 0',opacity:0}],240)
+      const distance=Math.hypot(delta,offset)
+      const stretch=Math.min(.09,distance/Math.max(1,next.width)*.035)
+      play(highlight,[
+        {translate:delta+'px '+offset+'px',scale:indicator.width/next.width+' '+indicator.height/next.height,opacity:.65},
+        {scale:Math.abs(delta)>Math.abs(offset)?(1+stretch)+' 1':'1 '+(1+stretch),opacity:.58,offset:.46},
+        {translate:'0 0',scale:'1 1',opacity:0}
+      ],Math.min(260,175+distance*.22),'cubic-bezier(.2,.76,.22,1)')
       if(running.has(highlight))ghosts.add(highlight)
       else highlight.remove()
     }
   }
   indicator=undefined
   // Interaction takes precedence over any entrance transform.
-  document.addEventListener('pointerdown',()=>{cancelAnimationFrame(frame);frame=0;if(timeline)endTimeline()},{capture:true,signal})
+  const takeOver=()=>{cancelAnimationFrame(frame);frame=0;if(timeline||releaseTools)endTimeline()}
+  document.addEventListener('pointerdown',takeOver,{capture:true,signal})
+  document.addEventListener('keydown',event=>{if(!event.isComposing)takeOver()},{capture:true,signal})
   legacyFolds(signal)
   // Route-scoped delegation avoids listeners per card or field.
   document.addEventListener('invalid',e=>{
@@ -348,7 +435,7 @@ function route(key:string,{entered=false}={}){
         for(const row of entries)if(row.isIntersecting&&row.target.isConnected){
           const el=row.target as HTMLElement
           scroll?.unobserve(el)
-          if(!targets.includes(el)&&enabled('decoration'))enter(el,'card')
+          if(!el.inert&&!targets.includes(el)&&enabled('decoration')&&!el.getAnimations().length)enter(el,'card')
         }
       },{threshold:.04})
       const selector='.about-card,.release-list>details,.ws-report section,.ws-report article'
@@ -371,7 +458,14 @@ function route(key:string,{entered=false}={}){
         for(const r of records){
           // Inputs only rewrite paper content, never the outer surface we track.
           if(r.target instanceof Element&&r.target.closest('#paperBody'))continue
-          for(const n of r.addedNodes)if(n instanceof HTMLElement)added.add(n)
+          if(key==='changelog')for(const n of r.removedNodes){
+            if(n instanceof HTMLDetailsElement&&(!n.isConnected||n.inert)){
+              added.delete(n)
+              scroll?.unobserve(n)
+              seen.delete(n)
+            }
+          }
+          for(const n of r.addedNodes)if(n instanceof HTMLElement&&!n.inert)added.add(n)
         }
         if(added.size&&!pending)pending=requestAnimationFrame(flush)
       })
@@ -389,35 +483,15 @@ function route(key:string,{entered=false}={}){
       frame=requestAnimationFrame(begin)
       return
     }
-    // Fade the new workspace without transforming fixed menus or canvas coordinates.
-    if(!view.getAnimations().some(a=>a.id==='nk-sibling')){
-      track(view.animate([{opacity:.18},{opacity:1}],{duration:ms(320),easing:decel})).id='nk-page-fade'
-    }
+    // Page surfaces and title cues do not own card or toolbar feedback.
+    // Revisit the same targets with the existing short timeline.
     entrance(first)
   }
   // A live tour already carries the user's attention between routes.
   // Never fade the page to its blank background underneath the spotlight.
   if(entered||!enabled('page')||document.querySelector('.nk-workspace-tour[data-moving]'))return
-  // The account guard can redirect or await the device store for several frames.
-  // Start the route animation on the first real surface, never on Loading.
-  if(['login','account','devices'].includes(key)){
-    const ready=()=>{
-      const card=view.querySelector<HTMLElement>('.nk-account-body')
-      if(!card)return
-      observer.disconnect()
-      if(signal.aborted||active!==key||!enabled('page'))return
-      if(!view.dispatchEvent(new CustomEvent('nk:account-ready',{detail:key,bubbles:true,cancelable:true})))return
-      // Login stages its own title, prints and sheet. Avoid a second whole-view fade.
-      if(key!=='login'){
-        begin()
-        track(card.animate([{translate:'0 16px'},{translate:'0 0'}],{duration:ms(320),easing:decel}))
-      }
-    }
-    const observer=new MutationObserver(ready)
-    signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
-    observer.observe(view,{childList:true,subtree:true})
-    ready()
-  }else frame=requestAnimationFrame(begin)
+  // The account renderer and login hero own their asynchronous entrance.
+  if(!['login','account','devices'].includes(key))frame=requestAnimationFrame(begin)
 }
 function theme(update:()=>void,el:HTMLElement){
   if(!allows('decoration')||!document.startViewTransition||
@@ -438,9 +512,12 @@ function theme(update:()=>void,el:HTMLElement){
     vt.finished.catch(commit).finally(()=>{if(themeTransition===vt)themeTransition=undefined})
   }catch{commit()}
 }
-const motion:Motion={...pref,prepare(key){
+const motion:Motion={...pref,own,check,prepareCheck,diagnostics,edgeProgress:eases.outQuad,prepare(key){
   if(!sheet.isConnected)document.head.append(sheet)
   pref.mount()
-  if(key!=='er')pref.reset()
-},track,tween,signal:()=>scope?.signal,enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>interpolators.size+trackedAnimations.size+running.size+Number(!!timeline)}
+  // A slow entrance belongs to the previous route. Keep the editor's
+  // measured graph budget, even when reattaching an existing ER canvas.
+  pref.reset(key==='er')
+  if(!document.body.dataset.route)window.dispatchEvent(new Event('nk:editor-motion-ready'))
+},track,tween,signal:()=>scope?.signal,enter,exit,move,cancel,preview,before,route,theme,stop,count:()=>leases.size+interpolators.size+trackedAnimations.size+running.size+Number(!!timeline||!!releaseTools)}
 window.nkMotion=motion

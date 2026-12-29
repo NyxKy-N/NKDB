@@ -1,4 +1,4 @@
-// Snapshot before Vue patches the inspector. The merged value always wins.
+// Snapshot before React patches the inspector. The merged value always wins.
 // Text input selection offsets and JS string indices both use UTF-16 units.
 export function captureSelection(input:HTMLInputElement){
   const before=input.value

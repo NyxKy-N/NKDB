@@ -2,12 +2,12 @@
    on one path. Engines without corner-shape retain their circular radii. */
 @media screen {
   :root{
-    --nk-inner:12px;--nk-radius:15px;--nk-menu:20px;--nk-card:24px;--nk-dialog:30px;
+    --nk-inner:12px;--nk-radius:14px;--nk-menu:20px;--nk-card:24px;--nk-dialog:28px;
     --nk-corner:var(--nk-corner-panel,superellipse(1.9))
   }
   /* Lower exponents soften the shoulder without changing layout or hit boxes. */
   body:not([data-route=home]){
-    --nk-corner-control:superellipse(1.48);--nk-corner-panel:superellipse(1.62);
+    --nk-corner-control:superellipse(1.32);--nk-corner-panel:superellipse(1.48);
     --nk-corner:var(--nk-corner-panel)
   }
   body:not([data-route=home]) :where(.nk-account,.ws-shell,.tool-bar,.ws-dialog,.modal,.workspace-prefs) :where(button,.btn,input:not([type=checkbox],[type=radio]),select,textarea){
@@ -18,8 +18,8 @@
   }
   /* Compact tools retain more straight edge than touch and sheet controls. */
   .ws-compact{--nk-radius:12px;--nk-inner:9px}
-  body:not([data-route=home]) :is(.modal,dialog,.collab-panel){--nk-dialog:36px}
-  body:not([data-route=home]) :is(.nk-morph,.nk-select-list,.nk-export-options,.nk-project-options,.dd-menu-panel,.dd-file-pop){--nk-menu:24px}
+  body:not([data-route=home]) :is(.modal,dialog,.collab-panel){--nk-dialog:28px}
+  body:not([data-route=home]) :is(.nk-morph,.nk-select-list,.nk-export-options,.nk-project-options,.dd-menu-panel,.dd-file-pop){--nk-menu:20px}
   @media(pointer:coarse){body:not([data-route=home]){--nk-radius:16px}}
   body:not([data-route=home]) :where(.ws-preview,.ws-thumb,.ws-cards article figure){
     overflow:clip;border-radius:var(--nk-menu)

@@ -1,6 +1,7 @@
-import {allows} from './surface-effect'
-import {glide} from './file-menus'
-import {menuMask,springOpen,springClose} from './container-motion'
+import {verticalEdges} from './scroll-edges'
+import {glide,menuMotion as move} from './file-menus'
+import {menuDuration} from './motion-geometry'
+import {animatePanel,panelFrames,panelPose,menuMask,menuSpring,menuClose} from './container-motion'
 
 export function bindSelects(signal:AbortSignal){
   if(!('showPopover' in HTMLElement.prototype))return
@@ -10,8 +11,17 @@ export function bindSelects(signal:AbortSignal){
   let owner:HTMLSelectElement|undefined
   let close:((animate?:boolean,focus?:boolean)=>void)|undefined,retire:(()=>void)|undefined
   const reset=()=>{close?.(false);retire?.()}
-  const move=()=>allows('hover')&&allows('dialog')&&!document.documentElement.hasAttribute('data-room-static')
+  type Exit={select:HTMLSelectElement,list:HTMLElement,arrow:HTMLElement}
+  let leaving:Exit|undefined
+  // Sample before cancelling. The inert exit can belong to a different
+  // control, in which case its geometry must never be reused.
+  function pose(list:HTMLElement,arrow:HTMLElement){
+    const css=getComputedStyle(list)
+    return {shape:{...panelPose(css,list),clipPath:css.clipPath,transform:css.transform,opacity:css.opacity},
+      angle:arrow.isConnected?getComputedStyle(arrow).transform:'none'}
+  }
   function open(select:HTMLSelectElement,pointer=false){
+    const resume=leaving?.select===select&&leaving.list.isConnected&&move()?pose(leaving.list,leaving.arrow):null
     reset()
     const life=new AbortController(),scope=life.signal
     const list=document.createElement('div')
@@ -85,8 +95,17 @@ export function bindSelects(signal:AbortSignal){
       const unit=rows[0].offsetHeight
       if(unit>0)list.style.maxHeight=Math.max(34,Math.floor((limit-14)/unit)*unit+14)+'px'
     }
-    const left=zoom?r.left+(r.width-width)/2:r.left+r.width/2>innerWidth/2?r.right-width:r.left
+    // Prefer a common left edge for the option labels and the field.
+    // Right-align only when opening to the right would cross the viewport.
+    const left=zoom?r.left+(r.width-width)/2:r.left+width>innerWidth-8?r.right-width:r.left
     const x=Math.max(8,Math.min(innerWidth-width-8,left))
+    // When the list grows leftwards, keep the caption and chevron inside
+    // the field's visible rectangle even on the first frame of the mask.
+    if(joined){
+      const offset=Math.max(0,r.left-x),end=Math.max(0,x+width-r.right)
+      if(offset)head.style.paddingLeft=17+offset+'px'
+      if(end)head.style.paddingRight=17+end+'px'
+    }
     const height=list.offsetHeight
     const y=Math.max(8,Math.min(innerHeight-height-8,up?r.top-gap+bar-height:r.bottom+gap-bar))
     if(joined)list.classList.toggle('scrollable',list.scrollHeight>list.clientHeight)
@@ -100,13 +119,16 @@ export function bindSelects(signal:AbortSignal){
       const row=rows[active]
       list.setAttribute('aria-activedescendant',row.id)
       if(scroll){
-        const before=up?0:bar,after=up?bar:0
+        const inset=Math.min(24,Math.max(0,(list.clientHeight-bar-row.offsetHeight)/2))
+        const before=(up?0:bar)+inset,after=(up?bar:0)+inset
         if(row.offsetTop<list.scrollTop+before)list.scrollTop=row.offsetTop-before
         else if(row.offsetTop+row.offsetHeight>list.scrollTop+list.clientHeight-after)
           list.scrollTop=row.offsetTop+row.offsetHeight-list.clientHeight+after
       }
       glide(mark,row,list)
     }
+    if(joined)list.style.setProperty('--nk-header-size',bar+'px')
+    verticalEdges(list,scope)
     list.focus({preventScroll:true})
     if(zoom&&active>=0){
       const unit=rows[active].offsetHeight
@@ -124,10 +146,11 @@ export function bindSelects(signal:AbortSignal){
     const lens=mask((up?depth:'0px')+' '+side+' '+(up?'0px':depth)+' '+side)
     const folded=zoom?{clipPath:lens,transform:'translateY('+(up?gap+r.height:-(gap+r.height))+'px)',opacity:.35}:
       joined?{clipPath:clip,opacity:1}:{clipPath:full,transform:'translateY('+(up?6:-6)+'px)',opacity:0}
-    const timing={duration:m.ms(220),easing:springOpen}
-    const opening=move()?m.track(list.animate([folded,{clipPath:full,transform:'none',opacity:1}],timing)):null
+    const timing={duration:m.ms(menuDuration(box.height)),easing:menuSpring}
+    // Keep the pivot aligned with the actual trigger, including flipped lists.
+    const opening=move()?m.track(animatePanel(list,panelFrames(resume?.shape??folded,{clipPath:full,transform:'none',opacity:1}),timing)):null
     if(opening&&zoom)opening.id='nk-zoom-open'
-    const turn=opening&&joined?m.track(arrow.animate([{transform:'rotate(0deg)'},{transform:'rotate(180deg)'}],timing)):null
+    const turn=opening&&joined?m.track(arrow.animate([{transform:resume?.angle??'rotate(0deg)'},{transform:'rotate(180deg)'}],timing)):null
     head.addEventListener('click',()=>dismiss(true,true),{signal:scope})
     const observer=new MutationObserver(()=>dismiss(false))
     const resize=new ResizeObserver(()=>{
@@ -142,7 +165,7 @@ export function bindSelects(signal:AbortSignal){
       life.abort();observer.disconnect();resize.disconnect();clearTimeout(timer)
       for(const [k,v] of previous)v===null?select.removeAttribute(k):select.setAttribute(k,v)
       const style=getComputedStyle(list)
-      const start={transform:style.transform,opacity:style.opacity,clipPath:style.clipPath==='none'?full:style.clipPath}
+      const start={...panelPose(style,list),transform:style.transform,opacity:style.opacity,clipPath:style.clipPath==='none'?full:style.clipPath}
       const angle=joined?getComputedStyle(arrow).transform:'none'
       opening?.cancel();turn?.cancel()
       select.removeAttribute('data-nk-covered')
@@ -150,12 +173,17 @@ export function bindSelects(signal:AbortSignal){
       list.style.pointerEvents='none'
       if(focus&&select.isConnected)select.focus({preventScroll:true})
       if(!animate||!move()||!list.isConnected){list.remove();return}
-      const duration=m.ms(170)
-      const ending=m.track(list.animate([{...start,easing:springClose},{opacity:start.opacity,offset:joined?.58:.26,easing:'ease-out'},{...folded,opacity:0}],{duration,easing:'linear',fill:'both'}))
+      const duration=m.ms(menuDuration(box.height,true))
+      const [begin,end]=panelFrames(start,{...folded,opacity:0},true)
+      const ending=m.track(animatePanel(list,[{...begin,easing:menuClose},{opacity:start.opacity,offset:joined?.58:.26,easing:'ease-out'},end],{duration,easing:'linear',fill:'both'}))
       if(zoom)ending.id='nk-zoom-close'
-      const flip=joined?m.track(arrow.animate([{transform:angle},{transform:'rotate(0deg)'}],{duration,easing:springClose,fill:'both'})):null
+      const flip=joined?m.track(arrow.animate([{transform:angle},{transform:'rotate(0deg)'}],{duration,easing:menuClose,fill:'both'})):null
       const reveal=joined?m.track(select.animate([{opacity:0},{opacity:0,offset:.58},{opacity:1}],{duration})):null
-      const remove=()=>{if(retire===remove)retire=undefined;list.remove();ending.cancel();flip?.cancel();reveal?.cancel()}
+      leaving={select,list,arrow}
+      const remove=()=>{
+        if(retire===remove){retire=undefined;leaving=undefined}
+        list.remove();ending.cancel();flip?.cancel();reveal?.cancel()
+      }
       retire=remove
       ending.finished.then(remove,remove)
     }

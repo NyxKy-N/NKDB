@@ -19,9 +19,11 @@ with sync_playwright() as pw:
       for(let n=0;n<32;n++) await WS.snapshot('checkpoint '+n)
       const rows=(await WS.pack()).history
       const kept=rows.find(v=>v.label==='must keep')
-      if(!kept || 'outgoing' in kept || 'unconfirmed' in kept)throw Error('Missing or exposed snapshot')
-      return [rows.length,await WS.cleanLocal(WS.id,[kept]),(await WS.pack()).history.length]
+      if(!kept || !kept.unconfirmed || 'outgoing' in kept || 'unconfirmed' in JSON.parse(JSON.stringify(kept)))throw Error('Missing or exposed snapshot')
+      const protectedCount=await WS.cleanLocal(WS.id,[kept])
+      const removed=await WS.cleanLocal(WS.id,[rows.find(v=>v.label==='checkpoint 31')])
+      return [rows.length,protectedCount,removed,(await WS.pack()).history.length]
     }""")
-    assert result == [30, 1, 29], result
+    assert result == [30, 0, 1, 29], result
     print("PASS detached pending history survives automatic eviction, explicit cleanup still works")
     browser.close()

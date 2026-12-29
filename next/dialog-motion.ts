@@ -160,24 +160,3 @@ export function noticeDialog(t:Translate,message:string){
   d.onclose=()=>d.remove()
   return new Promise<void>(resolve=>showDialog(d,undefined,()=>resolve()))
 }
-export function chooseDialog(t:Translate,message:string,options:[string,string][]){
-  const d=document.createElement('dialog')
-  d.className='ws-dialog nk-confirm'
-  d.dataset.i18nSkip=''
-  d.setAttribute('aria-label',message)
-  const form=document.createElement('form'),copy=document.createElement('p'),actions=document.createElement('div')
-  form.method='dialog'
-  copy.textContent=message
-  copy.style.whiteSpace='pre-line'
-  actions.className='ws-row'
-  options.forEach(([key,text],i)=>{
-    const b=document.createElement('button')
-    b.className=i===0?'btn btn--primary':'btn'
-    b.value=key;b.textContent=text;actions.append(b)
-  })
-  const cancel=document.createElement('button')
-  cancel.className='btn';cancel.value='';cancel.textContent=t('Cancel','Annulla','取消')
-  actions.append(cancel);form.append(copy,actions);d.append(form);document.body.append(d)
-  d.onclose=()=>d.remove()
-  return new Promise<string>(resolve=>showDialog(d,undefined,v=>resolve(v||'')))
-}

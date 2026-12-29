@@ -19,13 +19,13 @@ const bundle=await build({
   },
   bundle:true,
   format:'esm',
-  external:['vue'],
+  external:['./react-ui'],
   write:false
 })
 
-const vueStub=`export const h=(...a)=>({v:a});export const ref=(v)=>({value:v});export const defineComponent=(x)=>x;export const render=()=>{};`
+const uiStub=`export const reactElement=(...a)=>({v:a});export const nativeRef=()=>()=>{};export const classNames=String;export const Fragment=Symbol();export const ActionButton="button",ProjectLight="span";export const createPanelStore=()=>({field:value=>({value}),view:render=>render});export const mount=()=>{};`
 const code=new TextDecoder().decode(bundle.outputFiles[0].contents)
-  .replace(/from\s*["']vue["']/g,`from "data:text/javascript;base64,${Buffer.from(vueStub).toString('base64')}"`)
+  .replace(/from\s*["']\.\/react-ui["']/g,`from "data:text/javascript;base64,${Buffer.from(uiStub).toString('base64')}"`)
 const mod=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'))
 
 const t=(en)=>en

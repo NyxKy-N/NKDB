@@ -24,6 +24,7 @@ fn asset(app: &tauri::AppHandle, version: &str) -> Option<String> {
 
 #[tauri::command]
 pub fn desktop_update_info(app: tauri::AppHandle) -> Option<(String, String)> {
+    if !app.package_info().version.pre.is_empty() {return None;}
     Some((
         app.package_info().version.to_string(),
         asset(&app, "{version}")?,
@@ -48,6 +49,7 @@ fn stable_version(value: &str) -> Option<(u64, u64, u64)> {
 
 #[tauri::command]
 pub fn desktop_open_update(app: tauri::AppHandle, version: String) -> Result<(), ()> {
+    if !app.package_info().version.pre.is_empty() {return Err(());}
     let next = stable_version(&version).ok_or(())?;
     let installed = &app.package_info().version;
     let current = (installed.major, installed.minor, installed.patch);

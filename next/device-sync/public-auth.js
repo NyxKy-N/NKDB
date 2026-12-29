@@ -1,8 +1,9 @@
 import {endpoint,publishable} from './public-config.js'
 import {store,identity,bytes,sign,ensure} from './vault.js'
+import {selectService,forgetService,serviceHint} from './account.js'
 
 export const publicOrigin=endpoint
-const key='nkdb:oauth:pending',storageKey='nkdb:public:auth',pref='nkdb:account-origin:1'
+const key='nkdb:oauth:pending',storageKey='nkdb:public:auth'
 let instance,loading
 const companion=!!document.querySelector('[data-companion]')
 export function pendingAuth(){
@@ -103,7 +104,7 @@ export async function beginPublic(provider,target,link=false){
    const old=pendingAuth()
    ensure(!(old?.until>Date.now()),'PENDING')
    if(old)removePending(old.id)
-   const previous=localStorage.getItem(pref)
+   const previous=serviceHint()
    const owner=link?checked(await client.auth.getSession()).session?.user.id:null
    ensure(!link||owner,'401')
    const record={owner,previous:previous!==endpoint?previous:null,id:crypto.randomUUID(),redirect:redirect(),until:Date.now()+300000,provider,target,link}
@@ -131,7 +132,7 @@ export async function completePublic({code,id}){
      ensure(result.session?.user?.id,'PUBLIC')
      if(p.link)ensure(result.session.user.id===p.owner&&result.session.user.identities?.some(i=>i.provider===p.provider),'PUBLIC')
      if(p.previous)localStorage.setItem('nkdb:previous-origin',p.previous)
-     localStorage.setItem(pref,endpoint)
+     await selectService(endpoint)
      return p
    }finally{removePending(id)}
  })
@@ -178,6 +179,9 @@ export async function publicClient(){
  let registered=false
  return {public:true,db,who,session,endpoint,api,get bound(){return bound},
    async current(){return (await get())?.user.id===user.id?session:null},
-   async logout(){checked(await client.auth.signOut({scope:'local'}))}
+   async logout(){
+     try{checked(await client.auth.signOut({scope:'local'}))}
+     finally{await forgetService(endpoint)}
+   }
  }
 }

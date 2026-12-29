@@ -20,7 +20,8 @@ const native=resolve('src-tauri')
 for(const exam of [false,true]){
   run('npm',['run',exam?'exam':'build'],process.cwd())
   const config={
-    identifier:'app.nkdb.smoke.'+randomUUID().replaceAll('-',''),
+    // The native reader selects the legacy Exam profile by identifier segment.
+    identifier:'app.nkdb.smoke.'+randomUUID().replaceAll('-','')+(exam?'.exam':''),
     app:{windows:[]},
     build:{frontendDist:exam?'../dist-exam':'../dist'}
   }

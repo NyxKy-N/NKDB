@@ -26,14 +26,14 @@ const bundle=await build({
       return { getContext: () => null }
     }
   `},
-  external:['vue'],
+  external:['./react-ui'],
   write:false
 })
 
-// Provide a minimal Vue stub for modules that import vue helpers only for UI rendering.
-const vueStub=`export const h=(...a)=>({v:a});export const ref=(v)=>({value:v});export const defineComponent=(x)=>x;export const render=()=>{};`
+// Provide a minimal React UI stub for modules that import UI helpers only for UI rendering.
+const uiStub=`export const reactElement=(...a)=>({v:a});export const nativeRef=()=>()=>{};export const classNames=String;export const Fragment=Symbol();export const ActionButton="button",ProjectLight="span";export const createPanelStore=()=>({field:value=>({value}),view:render=>render});export const mount=()=>{};`
 const code=bundle.outputFiles[0].contents
-const text=new TextDecoder().decode(code).replace(/from\s*["']vue["']/g,`from "data:text/javascript;base64,${Buffer.from(vueStub).toString('base64')}"`)
+const text=new TextDecoder().decode(code).replace(/from\s*["']\.\/react-ui["']/g,`from "data:text/javascript;base64,${Buffer.from(uiStub).toString('base64')}"`)
 const mod=await import('data:text/javascript;base64,'+Buffer.from(text).toString('base64'))
 
 const t=(en)=>en

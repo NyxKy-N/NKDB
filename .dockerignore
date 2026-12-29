@@ -15,6 +15,12 @@
 !docker/private-server.cjs
 !docker/package.json
 !docker/package-lock.json
+!packages/
+!packages/renderer/**
+!packages/core/**
+!packages/history/**
+!packages/storage/**
+!packages/plugin-sdk/**
 !next/
 !next/*.ts
 !next/*.css
@@ -23,6 +29,8 @@
 !next/welcome.html
 !favicon.ico
 !next/*.js
+!next/*.glsl
+!next/notices/*.txt
 !next/device-web.html
 !next/device-sync/**
 !next/src-tauri/icons/icon.png
@@ -41,3 +49,11 @@
 **/dist-exam
 **/target
 **/release
+**/.env
+**/.env.*
+**/.nk-stage-*
+**/*.sqlite*
+**/*.db
+**/*.nkdb
+**/*.pem
+**/*.key

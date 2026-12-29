@@ -1,0 +1,878 @@
+{
+  "cold7": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "ra",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "before-cold": [
+        {
+          "round": 0,
+          "frames": 286,
+          "p50": 7.0,
+          "p95": 7.1,
+          "worst": 763.9,
+          "over33": 6,
+          "longTasks": 1,
+          "residue": 0,
+          "keyToMount": 93.3,
+          "taskMs": 471.26,
+          "heap": 6955392,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 104.19999999999982,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 1,
+          "frames": 286,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 708.5,
+          "over33": 5,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 67.1,
+          "taskMs": 298.64,
+          "heap": 6667996,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 97.29999999999995,
+          "crestMax": 7.299999999999727,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 2,
+          "frames": 279,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 666.7,
+          "over33": 5,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 72.5,
+          "taskMs": 241.94,
+          "heap": 6954376,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 76.40000000000009,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "before-repeat": [
+        {
+          "round": 0,
+          "frames": 318,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 20.8,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 14.7,
+          "taskMs": 237.22,
+          "heap": 8101912,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 20.799999999999272,
+          "crestMax": 20.799999999999272,
+          "crestCount": 76,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 1,
+          "frames": 320,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.2,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 15.4,
+          "taskMs": 210.81,
+          "heap": 8111940,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 7.199999999999818,
+          "crestMax": 7.199999999999818,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 2,
+          "frames": 313,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 41.7,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 15.0,
+          "taskMs": 220.11,
+          "heap": 7001044,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 41.69999999999982,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 854.3420000010516
+        }
+      ],
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 300,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 715.4,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 54.6,
+          "taskMs": 292.63,
+          "heap": 6947076,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 76.39999999999986,
+          "crestMax": 13.899999999999636,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 1,
+          "frames": 287,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 708.4,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 53.8,
+          "taskMs": 299.8,
+          "heap": 7154752,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 104.20000000000005,
+          "crestMax": 7.200000000000273,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 2,
+          "frames": 199,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 701.5,
+          "over33": 6,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 71.5,
+          "taskMs": 196.04,
+          "heap": 6848908,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 701.5000000000001,
+          "crestMax": 97.10000000000014,
+          "crestCount": 64,
+          "clockAtWorstSlowGap": 701.4719999963183
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 330,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.8,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 19.5,
+          "taskMs": 256.62,
+          "heap": 8011932,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.80000000000018,
+          "crestMax": 34.80000000000018,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 909.8619999984514
+        },
+        {
+          "round": 1,
+          "frames": 330,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 48.6,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 15.3,
+          "taskMs": 244.47,
+          "heap": 8219364,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 48.600000000000364,
+          "crestMax": 48.600000000000364,
+          "crestCount": 75,
+          "clockAtWorstSlowGap": 923.7420000045678
+        },
+        {
+          "round": 2,
+          "frames": 328,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.8,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 16.1,
+          "taskMs": 233.11,
+          "heap": 7910372,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.80000000000018,
+          "crestMax": 34.80000000000018,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 909.9269999994198
+        }
+      ]
+    },
+    "failures": []
+  },
+  "cold8": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "ra",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "before-cold": [
+        {
+          "round": 0,
+          "frames": 281,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 666.8,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 65.4,
+          "taskMs": 322.8,
+          "heap": 6921800,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 90.20000000000005,
+          "crestMax": 7.400000000000091,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 1,
+          "frames": 293,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 701.5,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 66.6,
+          "taskMs": 334.03,
+          "heap": 6957744,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 83.29999999999995,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 2,
+          "frames": 287,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 638.9,
+          "over33": 6,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 71.5,
+          "taskMs": 266.92,
+          "heap": 7362036,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 83.29999999999995,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "before-repeat": [
+        {
+          "round": 0,
+          "frames": 290,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 215.3,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 63.5,
+          "taskMs": 206.69,
+          "heap": 8237980,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 215.29999999999973,
+          "crestMax": 7.299999999999272,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 215.28799999548374
+        },
+        {
+          "round": 1,
+          "frames": 318,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 27.9,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 16.5,
+          "taskMs": 230.3,
+          "heap": 7033872,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 27.90000000000009,
+          "crestMax": 7.200000000000728,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 2,
+          "frames": 315,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 194.5,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 66.3,
+          "taskMs": 208.05,
+          "heap": 7164604,
+          "size": [
+            1166,
+            729
+          ],
+          "activeMax": 7.200000000000728,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 212,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 520.9,
+          "over33": 6,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 69.5,
+          "taskMs": 226.94,
+          "heap": 6917140,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 520.9000000000001,
+          "crestMax": 7.2000000000000455,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 527.8829999968177
+        },
+        {
+          "round": 1,
+          "frames": 205,
+          "p50": 7,
+          "p95": 7.1,
+          "worst": 659.9,
+          "over33": 5,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 69.7,
+          "taskMs": 234.47,
+          "heap": 7143096,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 659.9,
+          "crestMax": 13.899999999999864,
+          "crestCount": 76,
+          "clockAtWorstSlowGap": 659.8130000005011
+        },
+        {
+          "round": 2,
+          "frames": 211,
+          "p50": 7,
+          "p95": 7.1,
+          "worst": 687.7,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 70.4,
+          "taskMs": 235.47,
+          "heap": 7991184,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 687.6999999999999,
+          "crestMax": 7.2000000000000455,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 687.6839999999618
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 332,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.8,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 19.1,
+          "taskMs": 244.82,
+          "heap": 7995304,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.80000000000018,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 895.9349999989032
+        },
+        {
+          "round": 1,
+          "frames": 331,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.8,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 16.8,
+          "taskMs": 227.5,
+          "heap": 8214856,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.80000000000018,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 895.8710000017658
+        },
+        {
+          "round": 2,
+          "frames": 327,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.7,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 15.9,
+          "taskMs": 223.85,
+          "heap": 7226084,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.69999999999982,
+          "crestMax": 7.299999999999727,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 896.0080000036395
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8er": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "er",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 276,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 826.5,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 95.9,
+          "taskMs": 320.28,
+          "heap": 7451228,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 97.09999999999991,
+          "crestMax": 13.899999999999636,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 330,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 41.6,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 15.5,
+          "taskMs": 241.32,
+          "heap": 7116828,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 41.600000000000364,
+          "crestMax": 41.600000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 902.8470000010218
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8translater": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "translater",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 320,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 388.9,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 75.9,
+          "taskMs": 288.32,
+          "heap": 6987564,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 97.20000000000005,
+          "crestMax": 20.90000000000009,
+          "crestCount": 76,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 330,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 41.7,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 14.1,
+          "taskMs": 221.51,
+          "heap": 8034224,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 41.69999999999982,
+          "crestMax": 41.69999999999982,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 902.9409999998172
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8noer": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "noer",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 208,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 604.3,
+          "over33": 6,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 80.3,
+          "taskMs": 231.37,
+          "heap": 6822156,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 604.3000000000001,
+          "crestMax": 7.300000000000182,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 604.3109999960639
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 331,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 34.7,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 16.2,
+          "taskMs": 205.69,
+          "heap": 7879148,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 34.69999999999982,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 895.997999995132
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8projects": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "projects",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 286,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 263.9,
+          "over33": 5,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 85.2,
+          "taskMs": 337.01,
+          "heap": 7208820,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 90.19999999999993,
+          "crestMax": 20.90000000000009,
+          "crestCount": 75,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 333,
+          "p50": 7,
+          "p95": 7.1,
+          "worst": 20.8,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 12.7,
+          "taskMs": 238.73,
+          "heap": 8351428,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 20.799999999999727,
+          "crestMax": 7.199999999999818,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8report": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "report",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 262,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 222.3,
+          "over33": 6,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 41.1,
+          "taskMs": 303.33,
+          "heap": 7379656,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 118.20000000000005,
+          "crestMax": 13.900000000000091,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 333,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 27.7,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 10.2,
+          "taskMs": 268.25,
+          "heap": 7075456,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 27.699999999999818,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ]
+    },
+    "failures": []
+  },
+  "r8ra": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "ra",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-warmed": [
+        {
+          "round": 0,
+          "frames": 330,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 41.7,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 23.7,
+          "taskMs": 261.57,
+          "heap": 7132720,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 41.700000000000045,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 76.34600000513015
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 336,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.2,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "keyToMount": 14.1,
+          "taskMs": 236.86,
+          "heap": 8166888,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.199999999999818,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ]
+    },
+    "failures": []
+  }
+}

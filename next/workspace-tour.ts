@@ -2,7 +2,7 @@ import {allows} from './surface-effect'
 import {springClose} from './container-motion'
 import type {Translate} from './projects'
 
-declare const __EXAM__:boolean
+declare const __EXAM__:boolean,DEEPDB_VERSION:string
 type Pose={x:number,y:number,w:number,h:number,r:number,depth:number}
 type Tip={x:number,y:number,angle:number}
 type Transfer={panel:HTMLElement,ring:HTMLElement,pointer:HTMLElement,body:HTMLElement,card:Pose,halo:Pose,tip:Tip,from:number}
@@ -27,7 +27,7 @@ let release: (()=>void)|undefined
 export function workspaceTour(t:Translate,replay=false){
   release?.()
   const pages=[
-    ['#/tools/projects','[data-do=new]',t('Your first project','Il tuo primo progetto','创建第一个项目'),t('Click New project to give your design a name. You can also follow the tour without creating anything.','Crea e assegna un nome al progetto. Puoi anche seguire la guida senza creare nulla.','点击「新建项目」给设计命名。只想先看看，可以直接点下一步。')],
+    ['#/tools/projects','[data-do=new]',t('Your first project','Il tuo primo progetto','创建第一个项目'),t('Start with New project, import a file, or open a card to continue on this device.','Crea un progetto, importa un file o apri una scheda per riprendere il lavoro locale.','点击「新建项目」开始设计，导入已有文件，或打开下方卡片继续本地工作。')],
     ['#/tools/projects','[data-do=import]',t('Import a project','Importa un progetto','导入项目'),t('Choose a saved project file here to continue work on this device.','Scegli un file di progetto salvato per continuare su questo dispositivo.','已有项目文件？点击「导入」选择文件，在这台设备上继续编辑。')],
     ['#/tools/projects','.nk-project-menu summary',t('Project menu','Menu del progetto','项目菜单'),__EXAM__?t('Open the menu to change language or settings.','Apri il menu per cambiare lingua o impostazioni.','打开菜单可以切换语言或修改设置。'):t('Open Menu and choose Account to sign in. Next takes you to the sign-in page.','Apri Menu e scegli Account per accedere. Avanti mostra la pagina di accesso.','打开菜单，选择「账号」即可登录。点击下一步可直接查看登录页。')],
     ...(__EXAM__?[]:[
@@ -344,7 +344,7 @@ export function workspaceTour(t:Translate,replay=false){
     const small=body.querySelector('small')!
     {
       const page=routes.indexOf(pages[index][0])
-      small.textContent=labels[page]+'   '+(page+1)+' / '+routes.length
+      small.textContent=(index===0?'NKDB '+DEEPDB_VERSION+' · ':'')+labels[page]+'   '+(page+1)+' / '+routes.length
       panel.dataset.step=String(index+1)
       progress.replaceChildren(...pages.flatMap(([route],i)=>{
         if(route!==pages[index][0])return []

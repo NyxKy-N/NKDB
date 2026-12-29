@@ -1,3 +1,6 @@
+import {trashProjects,changedWorkspace} from './project-trash'
+import {lockedCatalogue} from './workspace-state'
+import {connectionDraft,storeConnectionDraft} from './connection-draft'
 import {reviewBranch} from './branch-review'
 import {removableAuto} from './history-policy'
 import {restoreChange} from './restore-change'
@@ -14,21 +17,23 @@ import {boundedBody} from './response-body'
 import {problem} from './recovery-merge'
 import {manager} from './space-manager'
 import {readJson} from './json-reader'
+import {MAX_BACKUP_BYTES,backupSizeError} from './backup-file'
 import {reviewProjects} from './compatibility'
+import {archiveWarning,legacyCopy} from './archive-compatibility'
 import {templates,copyModelSet,type Archive} from './templates'
 import {assembleProjectFromFiles,canonicalJson,splitProjectToFiles,type ProjectArchive} from './canonical-json'
 import {generateMigrationSql} from './migration-diff'
 import type {Table as SchemaTable} from './schema-export'
 declare const __EXAM__:boolean
-import {render as mountView} from 'vue'
+import {mount as mountView,reactElement,ActionButton} from './react-ui'
 import {historyView,compareView,cancelComparison} from './history-view'
 import {tabs as projectTabs,cards,type Project,type Translate} from './projects'
 import {projects} from './workspace'
 import {manualOrder,projectOrder,rearrange} from './project-order'
 type Version={pinned?:boolean,milestone?:string,revisionId?:string,at:number,author:string,label:string,manual?:boolean,recovery?:boolean,obj:Archive}
 type Task=(...args:never[])=>unknown
-type ProjectState={picked:Set<string>,last?:string,undo?:{ids:string[],at:number},beforeTrash:{sort:string,query:string}}
-type Page={projectState:ProjectState,signal:AbortSignal,main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,Task>,draw:()=>void}
+type ProjectState={picked:Set<string>,last?:string,undo?:Project[],beforeTrash:{sort:string,query:string}}
+type Page={projectState:ProjectState,signal:AbortSignal,main:HTMLElement,$:(selector:string)=>HTMLInputElement,v:(id:string)=>string,actions:Record<string,Task>,draw:()=>void,allowResume?:(check:()=>boolean)=>void}
 type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules:{report:()=>string},
  file:(name:string)=>Promise<Version[]>,meta:(p:Omit<Partial<Project>,'deletedAt'>&{deletedAt?:number|null},id:string)=>void,
  canLeave:()=>Promise<boolean|undefined>,navigate:(id:string,page:string)=>Promise<void>,
@@ -37,7 +42,7 @@ type Hooks={id:string,t:Translate,list:()=>Project[],current:()=>Project,modules
  toast:(s:string)=>void,fail:(e:unknown)=>void,
  pick:(accept:string,fn:(f:File)=>unknown)=>void,pickER:Task,reportFrom:(file:File,o:unknown)=>Promise<unknown>,
  dl:(name:string,data:unknown)=>void|Promise<boolean>,go:(k:string)=>void,desktop:boolean}
-declare const WS:{workspaceProjects:()=>Project[],workspaceId:string,renameProject:(pid:string,name:string)=>void,saveAll:(label?:string)=>Promise<boolean>,focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
+declare const WS:{hasUnsaved:()=>boolean,workspaceProjects:()=>Project[],workspaceId:string,renameProject:(pid:string,name:string,expected?:string)=>void,saveAll:(label?:string)=>Promise<boolean>,focusResult:object,tabs:()=>Project[],readProject:(id:string,includeHistory?:boolean)=>Promise<Archive>,file:(name:string,v:null)=>Promise<void>,
  branchBase:(pid:string,row:Version)=>Promise<string|undefined>,cleanLocal:(id:string,rows:Version[])=>Promise<number>,ask:(label:string,init?:string,secret?:boolean,origin?:DOMRect)=>Promise<string|null>,
  purge:(id:string)=>Promise<void>,syncSnapshot:()=>Promise<Archive>,header:()=>void,install:Task,kinds:string[],
  replaceVersion:(pid:string,o:Archive,expected:Archive,valid:()=>boolean,manual:true)=>Promise<void>,compareER:(a:unknown,b:unknown,label:string)=>void}
@@ -46,7 +51,7 @@ declare const NKStorage:{boundProject:(pid:string)=>boolean,restore:(o:unknown)=
  download:()=>Promise<void>,privateMessage:()=>string,disconnectPrivate:()=>Promise<void>,syncPrivate:()=>Promise<void>,canPublish:()=>boolean,
  connectPrivate:(pid:string,form:object,url:string,tag:string|null,o:Archive,signal?:AbortSignal)=>Promise<void>}
 declare const DDB:{room:{active:boolean,saveTogether:(name:string)=>Promise<void>},ui:{prompt:(opts:object)=>Promise<string|null>}}
-async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDAV:boolean,
+async function mount({projectState,signal,main,$,v,actions:a,draw,allowResume}:Page,dockerDAV:boolean,
  {id,t,list,current,modules,file,meta,open,canLeave,navigate,create,set,json,pack,toast,fail,pick,pickER,reportFrom,dl,go,desktop}:Hooks){
     async function migrationPreview(previous:Archive,currentProject:Archive,projectName:string,caption:string){
       if(__EXAM__||signal.aborted)return false
@@ -64,21 +69,13 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       dialog.className='ws-dialog nk-confirm'
       dialog.dataset.i18nSkip=''
       dialog.style.cssText='width:min(720px,94vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere'
-      const form=document.createElement('form')
-      form.method='dialog'
-      const title=document.createElement('h2')
-      title.textContent=t('Migration preview','Anteprima migrazione','迁移预览')+' · '+result.dialect
-      dialog.setAttribute('aria-label',title.textContent)
-      const summary=document.createElement('p')
+      const title=t('Migration preview','Anteprima migrazione','迁移预览')+' · '+result.dialect
+      dialog.setAttribute('aria-label',title)
       const {created,altered,dropped}=result.summary
-      summary.textContent=caption+' · '+
+      const summary=caption+' · '+
         t(`Tables: ${created} new, ${altered} changed, ${dropped} removed`,`Tabelle: ${created} nuove, ${altered} modificate, ${dropped} eliminate`,`新增 ${created} 张表，修改 ${altered} 张，删除 ${dropped} 张`)
-      form.append(title,summary)
-      const note=(message:string)=>{
-        const p=document.createElement('p')
-        p.textContent=message
-        form.append(p)
-      }
+      const notes:string[]=[]
+      const note=(message:string)=>notes.push(message)
       if(review)note(t('Manual changes required. All SQL is commented out.','Modifiche manuali necessarie. Tutto il codice SQL è commentato.','需手动处理以下变更，整份 SQL 已注释。')+' '+result.manual.join(' · '))
       if(result.statements.some(s=>s.kind==='sqlite-rebuild'))
         note(t('SQLite rebuild. Back up first and check external triggers and views.','Ricostruzione SQLite. Esegui un backup e verifica trigger e viste esterni.','SQLite 将重建表。请先备份并核对模型外的触发器和视图。'))
@@ -86,46 +83,31 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         note(t('Review risks before use','Verifica i rischi prima dell’uso','使用前请核对风险')+' · '+result.destructive.map(w=>w.message).join(' · '))
       if(result.destructive.length||reverse.destructive.length||reverse.manual.length)
         note(t('Reversing the schema cannot restore lost data. Keep a backup.','La migrazione inversa non ripristina i dati persi. Conserva un backup.','反向迁移无法找回已删除的数据，请保留备份。'))
-      const sql=document.createElement('pre')
-      sql.style.cssText='max-height:38dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
-      sql.tabIndex=0
-      sql.textContent=result.sql
-      const buttons=document.createElement('div')
-      buttons.className='ws-row'
-      for(const [value,label] of [['cancel',t('Cancel','Annulla','取消')],['export',review?t('Save draft','Salva bozza','保存审阅稿'):t('Export SQL','Esporta SQL','导出 SQL')]]){
-        const button=document.createElement('button')
-        button.value=value
-        button.className=value==='export'?'btn btn--primary':'btn'
-        button.textContent=label
-        buttons.append(button)
+      const report=async()=>{
+        if(signal.aborted||!dialog.open)return
+        try{
+          await dl(projectName+'-migration.txt',[projectName,title,summary,...notes,'',result.sql].join('\n'))
+        }catch(error){if(!signal.aborted)fail(error)}
       }
-      const report=document.createElement('button')
-      report.type='button'
-      report.className='btn'
-      report.textContent=t('Export report','Esporta rapporto','导出报告')
-      report.onclick=()=>void Promise.resolve(dl(projectName+'-migration.txt',[
-        projectName,title.textContent,summary.textContent,
-        ...Array.from(form.querySelectorAll('p')).slice(1).map(p=>p.textContent),
-        '',result.sql
-      ].join('\n'))).catch(fail)
-      buttons.insertBefore(report,buttons.lastChild)
-      form.append(sql)
-      if(reverse.statements.length){
-        const fold=document.createElement('details')
-        const heading=document.createElement('summary')
-        heading.textContent=t('Reverse schema preview','Anteprima schema inverso','反向结构预览')
-        const code=document.createElement('code')
-        code.style.whiteSpace='pre-wrap'
-        code.textContent=reverse.sql
-        fold.append(heading,code)
-        form.append(fold)
+      function Preview(){
+        return reactElement('form',{method:'dialog'},
+          reactElement('h2',null,title),reactElement('p',null,summary),
+          notes.map((message,i)=>reactElement('p',{key:i},message)),
+          reactElement('pre',{tabIndex:0,style:{maxHeight:'38dvh',overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},result.sql),
+          reverse.statements.length?reactElement('details',null,
+            reactElement('summary',null,t('Reverse schema preview','Anteprima schema inverso','反向结构预览')),
+            reactElement('code',{style:{whiteSpace:'pre-wrap'}},reverse.sql)):null,
+          reactElement('div',{className:'ws-row'},
+            reactElement(ActionButton,{type:'submit',className:'btn',value:'cancel'},t('Cancel','Annulla','取消')),
+            reactElement(ActionButton,{type:'button',className:'btn',onClick:report},t('Export report','Esporta rapporto','导出报告')),
+            reactElement(ActionButton,{type:'submit',className:'btn btn--primary',value:'export'},
+              review?t('Save draft','Salva bozza','保存审阅稿'):t('Export SQL','Esporta SQL','导出 SQL'))))
       }
-      form.append(buttons)
-      dialog.append(form)
+      mountView(reactElement(Preview,null),dialog)
       document.body.append(dialog)
       const cancel=()=>dialog.close()
       signal.addEventListener('abort',cancel,{once:true})
-      dialog.onclose=()=>{signal.removeEventListener('abort',cancel);dialog.remove()}
+      dialog.onclose=()=>{signal.removeEventListener('abort',cancel);mountView(null,dialog);dialog.remove()}
       dialog.onclick=e=>{if(e.target===dialog)cancel()}
       const confirmed=await new Promise<boolean>(resolve=>showDialog(dialog,undefined,v=>resolve(v==='export')))
       if(!confirmed||signal.aborted)return false
@@ -147,7 +129,17 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
     const sessionKey=(pid:string)=>'nkdb:private:'+pid;
     let draft:Record<string,string>|undefined;
     try { draft=JSON.parse(sessionStorage.getItem(sessionKey(id))||"null"); }
-    catch { sessionStorage.removeItem(sessionKey(id)); }
+    catch { draft=undefined }
+    if(!draft||typeof draft!=='object'||Array.isArray(draft))draft=undefined
+    if(draft&&!draft.uid&&!draft.linked){
+      const safe=connectionDraft(typeof draft.server==='string'?draft.server:'',
+        typeof draft.room==='string'?draft.room:'',location.href)
+      // Upgrade only a legacy, unsubmitted form. A linked session belongs
+      // to recovery.ts and must survive an offline project reopen.
+      if('token' in draft||safe.server!==draft.server||safe.room!==draft.room)
+        storeConnectionDraft(sessionStorage,sessionKey(id),safe)
+      draft={server:safe.server,room:safe.room}
+    }
     const endpoint='/api/projects/';
     const reads=new WeakMap<HTMLDetailsElement,symbol>()
     const versions = new Map<string,{history:Version[],body:HTMLElement}>();
@@ -168,12 +160,36 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
     const tabs=()=>WS.tabs();
     let active = current();
     const invalidProject = () => t('Invalid NKDB project file.', 'File di progetto NKDB non valido.', '无效的 NKDB 项目文件。');
+    const exportArchive=async(name:string,value:unknown,source=value)=>{
+      const saved=await dl(name,value)
+      if(saved===false||signal.aborted)return false
+      const warning=archiveWarning(source,t)
+      if(warning)toast(warning)
+      return true
+    }
+    const export40=async()=>{
+      const original=await pack()
+      if(signal.aborted)return
+      const warning=archiveWarning(original,t)
+      if(warning){
+        const full=original.name+'-full.nkdb'
+        if(await dl(full,original)===false||signal.aborted)return
+        const message=t('Check that the full backup was saved before continuing.',
+          'Verifica che il backup completo sia stato salvato prima di continuare.',
+          '请先确认完整备份已保存，再继续。')+'\n'+full+'\n\n'+warning+'\n'+
+          t('Export a separate 4.0.x copy without lint settings and with at most the latest 30 versions? The model and attached database are unchanged.',
+            'Esportare una copia separata per 4.0.x senza regole di verifica e con al massimo le ultime 30 versioni? Modello e database allegato restano invariati.',
+            '另存一份 4.0.x 副本？副本不含检查规则，最多保留最近 30 条历史。模型和附加数据库保持原样。')
+        if(!await confirmAction(t,message)||signal.aborted)return
+      }
+      await dl(original.name+'-4.0.x.nkdb',legacyCopy(original))
+    }
     const validate = (o:Archive) => {
       if (o?.format !== 'deepDB/2' || typeof o.name !== 'string' || !o.name.trim() ||
           !o.data || typeof o.data !== 'object' || Array.isArray(o.data)) throw Error(invalidProject());
     };
     const importOne = async (f:File) => {
-      if(f.size>64*1024*1024)throw Error(invalidProject());
+      if(f.size>MAX_BACKUP_BYTES)throw Error(backupSizeError(t));
 
       let o;
       try { o = await readJson(f,2); } catch { throw Error(invalidProject()); }
@@ -207,50 +223,29 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
     };
     Object.assign(window,{compareView})
     projects(main,t,endpoint,dockerDAV,!!desktop);
-    const exportMenu=main.querySelector<HTMLElement>('.nk-export-options')
-    if(exportMenu){
-      // Move the existing actions so delegated handlers and file pickers
-      // retain their identity across rotation and split-screen resizing.
-      const narrow=matchMedia('(max-width:600px)')
-      const menu=exportMenu.closest('details')!
-      const summary=menu.querySelector('summary')!
-      const label=summary.querySelector('span')!
-      const group=main.querySelector<HTMLElement>('.nk-project-actions')!
-      const items=Array.from(group.querySelectorAll<HTMLButtonElement>('[data-do=import],[data-do=erReport],[data-do=install]'))
-      const layout=()=>{
-        const focused=menu.contains(document.activeElement)||items.some(item=>item===document.activeElement)
-        menu.open=false
-        label.textContent=narrow.matches?t('Files','File','文件'):t('Export','Esporta','导出')
-        if(narrow.matches)exportMenu.prepend(...items)
-        else for(const item of items){
-          if(item.dataset.do==='install')group.append(item)
-          else group.insertBefore(item,menu)
-        }
-        if(focused)summary.focus({preventScroll:true})
-      }
-      layout()
-      narrow.addEventListener('change',layout,{signal})
-      const addExportItem=(act:string,label:string)=>{
-        const b=document.createElement('button')
-        b.dataset.do=act
-        b.textContent=label
-        exportMenu.append(b)
-      }
-      addExportItem('exportCanonical',t('Export Canonical JSON (Git)','Esporta JSON canonico (Git)','导出规范 JSON (Git)'))
-      addExportItem('exportSplit',t('Export Split Folder Bundle','Esporta bundle a cartelle (Git)','导出分目录包 (Git)'))
-      if(!__EXAM__)addExportItem('migrationSql',t('Migration SQL (from previous snapshot)','SQL di migrazione (da snapshot precedente)','迁移 SQL（对比上一快照）'))
-    }
     const grid=$('.ws-cards'),sort=$('#sort'),view=$('#card-view'),orderStatus=$('[data-order-status]')
     const orderKey=WS.workspaceId==='local'?'projectOrder':'projectOrder:'+WS.workspaceId
     const order=():unknown=>json(orderKey,'')
     const applyView=()=>grid.classList.toggle('ws-list',view.value==='list')
     const management=manager(main,{selection:projectState,draw,fail,dl,refresh:()=>render()})
+    signal.addEventListener('abort',management.dispose,{once:true})
+    let editing:import('./projects').CardEdit|undefined
     const render = () => {
       if(!main.isConnected)return
       const mode=v('sort'),query=v('query').trim().toLowerCase(),all=WS.workspaceProjects()
       const back=main.querySelector<HTMLButtonElement>('[data-do=showtrash]')
       if(back){
-        back.textContent=mode==='trash'?t('← Projects','← Progetti','← 返回项目'):t('Trash','Cestino','回收站')
+        const label=mode==='trash'?t('Back to projects','Torna ai progetti','返回项目'):t('Trash','Cestino','回收站')
+        back.classList.toggle('nk-back',mode==='trash')
+        back.setAttribute('aria-label',label)
+        back.title=label
+        // Preserve the React-owned caption and icon on every search or sort.
+        const ink=back.querySelector<HTMLElement>('[data-nk-ink]')
+        if(ink){
+          ink.hidden=mode==='trash'
+          if(!ink.hidden&&ink.textContent!==label)ink.textContent=label
+          back.querySelector('.nk-glyph')?.toggleAttribute('hidden',ink.hidden)
+        }else back.textContent=mode==='trash'?'':label
         back.dataset.back=String(mode==='trash')
       }
       $('#trash-info').textContent=mode==='trash'?t('Restore any time. Permanent deletion is available after 30 days. Cloud files are kept.','Ripristino sempre disponibile. Eliminazione definitiva dopo 30 giorni. I file cloud restano intatti.','随时可恢复，满 30 天后可手动彻底删除。云端文件不会删除。'):'';
@@ -271,7 +266,8 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       const visible=new Set(items.map(item=>item.id))
       const patch=()=>{
         applyView()
-        cards(grid,items,id,t,modules.report(),manual)
+        if(editing&&!visible.has(editing.pid))editing=undefined
+        cards(grid,items,id,t,modules.report(),manual,editing)
         management.toolbar()
       }
       if(grid.firstElementChild)rearrange(grid,visible,patch)
@@ -282,6 +278,19 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         versions.delete(pid)
       }
     };
+    // Storage events for a move can arrive in a burst. Preserve local filters,
+    // draft inputs and open dialogs instead of rebuilding the entire route.
+    let pendingFrame=0
+    window.addEventListener('storage',event=>{
+      if(event.storageArea!==window.localStorage||event.key!==null&&
+        !['deepdb:2:projects','deepdb:2:spaces','deepdb:2:moves'].includes(event.key))return
+      if(!pendingFrame)pendingFrame=requestAnimationFrame(()=>{
+        pendingFrame=0
+        if(!main.isConnected||editing)return
+        try{active=current();render()}catch(error){fail(error)}
+      })
+    },{signal})
+    signal.addEventListener('abort',()=>cancelAnimationFrame(pendingFrame),{once:true})
     // A checkpoint changes the catalogue and history, not the page shell.
     // Keep filters, focus, selection, disclosure state and scroll anchors.
     main.addEventListener('ws:committed',()=>{
@@ -292,7 +301,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       const box=grid.querySelector<HTMLDetailsElement>('.ws-active .ws-versions[open]')
       if(box)void refreshHistory(box,true)
     },{signal})
-    main.addEventListener('toggle',e=>void refreshHistory(e.target as HTMLDetailsElement),true)
+    main.addEventListener('toggle',e=>void refreshHistory(e.target as HTMLDetailsElement),{capture:true,signal})
     main.addEventListener('nk:history-updated',e=>{
       const box=(e.target as HTMLElement).closest<HTMLDetailsElement>('.ws-versions')
       if(box?.open)void refreshHistory(box,true)
@@ -402,11 +411,12 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       if(!item)throw Error(t('Project unavailable','Progetto non disponibile','项目不可用'))
       return item
     }
-    const cloudWS=WS as typeof WS & {saveLocal():Promise<void>,check:(o:unknown)=>void,
+    const cloudWS=WS as typeof WS & {saveLocal():Promise<void>,check:(o:unknown)=>void,json:<T>(key:string,fallback:T)=>T,
       registry:import('./workspace-state').Catalogue,
       create:(name:string,data:Archive,route:null,marker:string,opts:{workspaceId:string})=>Promise<string>}
     const panel=$('#token').closest('details')!;
     const fields=['server','token','room'];
+    const tokenField=$('#token')
     const status=$('#server-status');
     const badge=document.createElement('small')
     panel.querySelector('summary')!.append(badge)
@@ -414,11 +424,15 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
     panel.querySelector('.ws-private')!.after(privatePrefs)
     const options=connectionOptions(privatePrefs,t)
     let linked=!!draft?.uid;let request:AbortController|null=null;
+    signal.addEventListener('abort',()=>{
+      request?.abort()
+      tokenField.value=''
+    },{once:true})
     function remember(){
-      if(linked)return;
-      sessionStorage.setItem(sessionKey(id),JSON.stringify({
-        server:v('server'),token:v('token'),room:v('room'),linked
-      }));
+      if(linked||signal.aborted)return
+      try{
+        storeConnectionDraft(sessionStorage,sessionKey(id),connectionDraft(v('server'),v('room'),location.href))
+      }catch{/* sessionStorage itself can be disabled. */}
     }
     status.addEventListener('nkdb:sync-status',()=>{
       if(request)return
@@ -428,9 +442,9 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       const row=JSON.parse(linkedSession)
       if(!row?.uid||!row.linked)return
       linked=true
-      for(const field of fields)$('#'+field).value=row[field]??''
+      for(const field of fields)if(field!=='token')$('#'+field).value=row[field]??''
       controls()
-    })
+    },{signal})
     function controls(){
       const unlink=panel.querySelector<HTMLButtonElement>('[data-do="unlink"]')
       if(unlink)unlink.hidden=linked
@@ -451,10 +465,10 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
     }
     for(const field of fields){
       const el=$('#'+field);
-      if(draft)el.value=draft[field]??'';
+      if(draft&&field!=='token')el.value=draft[field]??'';
       el.oninput=el.onchange=()=>{
         if(field!=='room'&&$('#davFiles'))$('#davFiles').hidden=true;
-        remember();
+        if(field!=='token')remember();
       };
     }
     if(draft)panel.open=true;
@@ -482,8 +496,8 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       const listing=action==='list',push=action==='push';
       if(linked)return push?NKStorage.syncPrivate():undefined;
       if(push&&!NKStorage.canPublish())throw Error(t('Stop cloud sync first.','Ferma prima la sincronizzazione cloud.','请先停止云端同步。'));
-      const name=v('room').trim();
-      const url=new URL(v('server').trim()||endpoint,location.href);
+      const name=v('room').trim(),serverValue=v('server'),tokenValue=v('token')
+      const url=new URL(serverValue.trim()||endpoint,location.href);
       if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol))
         throw Error(t('Check the endpoint.','Controlla l’indirizzo del server.','请检查服务器地址。'));
       url.pathname=url.pathname.replace(/\/+$/,'')+'/';
@@ -492,7 +506,10 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       if(!internal&&url.protocol!=='https:'&&!['127.0.0.1','localhost','[::1]'].includes(url.hostname))
         {if(location.protocol==='https:')throw Error(t('HTTPS pages need an HTTPS endpoint.','Da una pagina HTTPS serve un indirizzo HTTPS.','HTTPS 页面需使用 HTTPS 服务器。'))
          if(!await confirmAction(t,t('HTTP exposes your token and project. Only continue on a trusted network.','HTTP espone token e progetto. Continua solo su una rete fidata.','HTTP 将明文传输令牌和项目，仅在可信网络继续。')+'\n'+url.origin))return}
-      if(!v('token').trim())throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
+      if(signal.aborted||!panel.isConnected||request||linked)return
+      if(name!==v('room').trim()||serverValue!==v('server')||tokenValue!==v('token'))
+        throw Error(t('Connection details changed. Review and retry.','Dati di connessione modificati. Verifica e riprova.','连接信息已变化，请核对后重试。'))
+      if(!tokenValue.trim())throw Error(t('Enter the access token.', 'Inserisci il token di accesso.', '请输入访问令牌。'));
       if(!listing){
         if(!/^[\w-]{1,120}$/.test(name))throw Error(t('Workspace · Use 1–120 letters A–Z, digits, _ or -.', 'Workspace · Usa da 1 a 120 lettere A–Z, numeri, _ o -.', '工作区名称限 1–120 个英文字母、数字、下划线或连字符。'));
         url.pathname+=name;
@@ -504,8 +521,8 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       const timeout=setTimeout(()=>{if(!ctl.signal.aborted){timedOut=true;ctl.abort()}},45000);
       status.textContent=t('Connecting…','Connessione…','正在连接…');
       try{
-        const auth='Bearer '+v('token').trim();
-        const form={server:v('server'),token:v('token'),room:name,...options.read()};
+        const auth='Bearer '+tokenValue.trim()
+        const form={server:serverValue,token:tokenValue,room:name,...options.read()}
         const unsupported=t('Update the private server to enable safe sync.','Aggiorna il server privato per la sincronizzazione sicura.','请升级私人服务器以启用安全同步。');
         const exists=t('Workspace exists. Use Connect.','Workspace già presente. Usa Collega.','工作区已存在，请使用连接。');
         let snapshot;
@@ -517,7 +534,9 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
           if(check.headers.get('X-NKDB-Sync')!=='1')throw Error(unsupported);
           dispatchEvent(new Event('nkdb:flush'));
           await cloudWS.saveLocal()
-          snapshot=await WS.syncSnapshot();
+          if(ctl.signal.aborted||!panel.isConnected)return
+          snapshot=await WS.syncSnapshot()
+          if(ctl.signal.aborted||!panel.isConnected)return
         }
         const res=await fetch(url,{
           headers:{Authorization:auth,...(push?{'Content-Type':'application/json','If-None-Match':'*'}:{})},
@@ -533,6 +552,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         if(!listing&&(res.headers.get('X-NKDB-Sync')!=='1'||!/^"[^"]+"$/.test(tag||'')))throw Error(unsupported);
         if(push){
           await NKStorage.connectPrivate(id,form,url.href,tag,snapshot!,ctl.signal);
+          if(ctl.signal.aborted||!panel.isConnected)return
           linked=true;
           if(!sender?.isConnected||sender.dispatchEvent(new Event('nk:download',{bubbles:true,cancelable:true})))toast(t('Workspace uploaded.','Workspace caricato.','工作区已上传。'));return;
         }
@@ -583,7 +603,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
           throw error
         }
         if(timedOut)throw Error(t('Server timeout','Tempo di connessione scaduto','连接超时'));
-      }finally{clearTimeout(timeout);request=null;controls();}
+      }finally{clearTimeout(timeout);request=null;if(!signal.aborted&&panel.isConnected)controls()}
     };
     // A pointer activation need not focus its button. Capture before opening any dialog.
     async function branchReview(pid:string,combine:boolean){
@@ -630,6 +650,28 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         url.hash = '/tools/'+kind;
         window.open(url.href, '_blank', 'noopener');
       }
+    // Reuse only a pristine, local Projects shell. Connection controls and
+    // credential-bearing forms must go through the normal teardown on return.
+    const local=()=>{
+      try{
+        if(draft||linked||request||editing||DDB.room?.active||sessionStorage.getItem(sessionKey(id))||
+          cloudWS.registry.active()?.cloud||!NKStorage.canPublish()||
+          cloudWS.json('davProfiles',[]).length!==0)return false
+        const rows=list()
+        return rows.length<=32&&!rows.some(p=>NKStorage.boundProject(p.id))
+      }catch{return false}
+    }
+    if(allowResume&&local()){
+      let touched=false
+      const invalidate=()=>{touched=true}
+      for(const type of ['click','input','change','drop','focusin','toggle','nkdb:sync-status'])
+        main.addEventListener(type,invalidate,{capture:true,signal})
+      allowResume(()=>!touched&&!signal.aborted&&local()&&main.isConnected&&
+        !main.querySelector('details[open],[aria-busy="true"],[data-linked]')&&
+        !main.querySelector<HTMLInputElement>('#query')?.value&&
+        !Array.from(main.querySelectorAll<HTMLInputElement>('.nk-connections input')).some(input=>
+          input.id==='server'?input.value!==endpoint:input.type!=='checkbox'&&input.type!=='radio'&&!!input.value))
+    }
     Object.assign(a, {
       dictionary:async (pid:string)=>{
         if(__EXAM__)return
@@ -655,7 +697,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         if(name?.trim())await management.createProject(WS.workspaceId,name.trim())
       },
       move:(pid:string)=>management.move([pid]),
-      single:async(pid:string)=>dl(find(pid).name+'.nkdb',await WS.readProject(pid)),
+      single:async(pid:string)=>exportArchive(find(pid).name+'.nkdb',await WS.readProject(pid)),
       open: (pid:string) => (pid === id ? go('er') : open(pid)),
       pin:(pid:string)=>{meta({pinned:!find(pid).pinned},pid);markChanged(pid)},
       details:async (pid:string)=>{
@@ -685,12 +727,19 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       purge: async (pid:string)=>{
         const original=find(pid)
         if(await confirmRemoval(t,t('Delete this project and all its local versions forever?','Eliminare il progetto e tutte le versioni locali?','永久删除此项目及所有本地版本？')+' '+original.name,{label:t('Delete forever','Elimina definitivamente','永久删除')})){
-          if(!original.deleted||!find(pid)?.deleted||find(pid).name!==original.name)return
-          await WS.purge(pid);render();
+          await lockedCatalogue(async()=>{
+            if(!main.isConnected||!original.deleted||JSON.stringify(find(pid))!==JSON.stringify(original)||
+              cloudWS.registry.plans().some(m=>m.id===pid)||NKStorage.boundProject(pid))throw changedWorkspace(t)
+            await WS.purge(pid)
+          })
+          render()
         }
       },
       trash: async (pid:string) => {
         const original=find(pid)
+        const space=WS.workspaceId
+        let reviewed=list().find(p=>p.id===pid)
+        if(!reviewed)throw changedWorkspace(t)
         let successor:string|undefined
         const deleted=!original.deleted
         if(deleted){
@@ -699,21 +748,33 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
           if(!current||current.deleted||current.name!==original.name)return
           if(NKStorage.boundProject(pid))throw Error(t('Disconnect before deleting','Scollega prima di eliminare','删除前需断开同步'))
           if(pid===id){
+            if(JSON.stringify(reviewed)!==JSON.stringify(list().find(p=>p.id===pid)))throw changedWorkspace(t)
+            const saving=WS.hasUnsaved()
             if(!await canLeave()||!main.isConnected)return
+            if(saving){
+              const saved=list().find(p=>p.id===pid)
+              if(!saved||saved.deleted||find(pid).name!==original.name)throw changedWorkspace(t)
+              reviewed=saved
+            }
             successor=WS.workspaceProjects().find(p=>p.id!==pid&&!p.deleted&&!p.temporary)?.id
               ||await create(t('Untitled','Senza titolo','未命名项目'),undefined,null)
             if(!successor)return
           }
-          set('dav-active-'+pid,false);
-          sessionStorage.removeItem(sessionKey(pid));
-          await WS.file(pid+'/private-base',null);
-          await WS.file(pid+'/dav-v2',null);
         }
-        if(deleted&&(!find(pid)||find(pid).deleted||find(pid).name!==original.name||NKStorage.boundProject(pid)))return
-        meta({deleted,deletedAt:deleted?Date.now():null},pid);
+        const ready=()=>main.isConnected&&WS.workspaceId===space&&(!successor||
+          list().some(p=>p.id===successor&&!p.deleted&&(p.workspaceId||'local')===space))
+        const removed=await trashProjects(cloudWS.registry,list,t,[reviewed],deleted,ready,deleted?async()=>{
+          set('dav-active-'+pid,false)
+          sessionStorage.removeItem(sessionKey(pid))
+          await WS.file(pid+'/private-base',null)
+          await WS.file(pid+'/dav-v2',null)
+        }:undefined)
         if(successor){
           try{await navigate(successor,'projects')}
-          catch(error){meta({deleted:false,deletedAt:null},pid);throw error}
+          catch(error){
+            await trashProjects(cloudWS.registry,list,t,removed,false,()=>WS.workspaceId===space)
+            throw error
+          }
           return
         }
         const bin=main.querySelector<HTMLElement>('[data-do=showtrash]')
@@ -727,32 +788,29 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         toast(deleted?t('Moved to Trash','Spostato nel cestino','已移到回收站'):t('Project restored','Progetto ripristinato','项目已恢复'))
       },
       rename: (pid:string) => {
-        const title=Array.from(grid.querySelectorAll<HTMLElement>('[data-card]')).find(el=>el.dataset.card===pid)?.querySelector('h2')
-        if(!title||title.querySelector('input'))return
-        const original=WS.workspaceProjects().find(p=>p.id===pid)!
-        const input=document.createElement('input')
-        input.value=original.name
-        input.setAttribute('aria-label',t('Project name','Nome progetto','项目名'))
-        const finish=(commit:boolean)=>{
-          input.onblur=null
-          const name=input.value.trim()
+        if(editing||signal.aborted)return
+        const original=WS.workspaceProjects().find(p=>p.id===pid&&!p.deleted)
+        if(!original)return
+        const before=original.name
+        const edit:import('./projects').CardEdit={pid,initial:before,finish:value=>{
+          if(editing!==edit||signal.aborted)return
+          editing=undefined
+          const name=value?.trim()
           try{
-            if(commit&&name&&name!==original.name){
-              if(WS.workspaceProjects().some(p=>!p.deleted&&p.id!==pid&&p.name.toLowerCase()===name.toLowerCase()))
+            if(name&&name!==before){
+              const catalogue=WS.workspaceProjects()
+              if(!catalogue.some(p=>!p.deleted&&p.id===pid&&p.name===before))
+                throw Error(t('Project changed. Review the current name.','Progetto modificato. Verifica il nome attuale.','项目已变更，请核对当前名称。'))
+              if(catalogue.some(p=>!p.deleted&&p.id!==pid&&p.name.toLowerCase()===name.toLowerCase()))
                 throw Error(t('Name already used','Nome già in uso','名称已使用'))
-              WS.renameProject(pid,name)
+              WS.renameProject(pid,name,before)
               WS.header()
             }
           }catch(error){fail(error)}
-          title.textContent=(original.pinned?'● ':'')+(WS.workspaceProjects().find(p=>p.id===pid)?.name||original.name)
           render()
-        }
-        input.onkeydown=e=>{
-          if(e.isComposing)return
-          if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();e.stopPropagation();finish(e.key==='Enter')}
-        }
-        input.onblur=()=>finish(true)
-        title.replaceChildren(input);window.nkMotion?.enter(input,'row');input.focus();input.select()
+        }}
+        editing=edit
+        render()
       },
       folder:async(pid:string)=>{
         const row=find(pid),folder=await WS.ask(t('Folder','Cartella','文件夹'),row.folder||'',false,actionRect('folder:'+pid))
@@ -778,7 +836,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       })}),
       tab:launchTab,
       batch: async () =>
-        dl('workspace.nkdb', {
+        exportArchive('workspace.nkdb', {
           format: 'deepDB/batch',
           projects: await Promise.all(
             WS.workspaceProjects()
@@ -790,15 +848,16 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
       erReport: pickER,
       report: (pid:string) => pid === id ? go('report') : open(pid, 'report'),
       import: () => pick('.er,.nkdb,.deepdb,.json', importOne),
-      export: async () => dl(active.name + '.nkdb', await pack()),
+      export: async () => exportArchive(active.name + '.nkdb', await pack()),
+      export40,
       exportCanonical: async () => {
         const archived = await pack();
-        dl(active.name + '.canonical.json', canonicalJson(archived, { indent: 2, stripVolatileCoords: true }));
+        await exportArchive(active.name + '.canonical.json', canonicalJson(archived, {indent:2,roundCoords:false,sortById:false}),archived);
       },
       exportSplit: async () => {
         const archived = (await pack()) as unknown as ProjectArchive;
-        const files = splitProjectToFiles(archived, { stripVolatileCoords: true });
-        dl(active.name + '.split.json', { format: 'nkdb/split-1', name: active.name, files });
+        const files = splitProjectToFiles(archived, {roundCoords:false,sortById:false});
+        await exportArchive(active.name + '.split.json', { format: 'nkdb/split-1', name: active.name, files },archived);
       },
       ...(__EXAM__ ? {} : {
         inspectDesign:async(pid:string)=>{
@@ -861,7 +920,7 @@ async function mount({projectState,signal,main,$,v,actions:a,draw}:Page,dockerDA
         const revision=versions.get(pid)?.history[i]
         if(!revision)return
         const {data,database,name}=revision.obj
-        await dl(find(pid).name+'-'+revision.at+'.nkdb',{format:'deepDB/2',name,data,database})
+        await exportArchive(find(pid).name+'-'+revision.at+'.nkdb',{format:'deepDB/2',name,data,database})
       },
       versionCopy: async (i:number,pid:string) => {
         const entry=versions.get(pid)

@@ -1,95 +1,7 @@
-// Snapshots never escape to the editable model. Reuse unchanged branches
-// between adjacent revisions, including nested attributes and FK arrays.
-function copy<T>(value:T):T {
-  return value==null || typeof value==='string'?value:JSON.parse(JSON.stringify(value))
-}
-
-export function share(previous:unknown, next:unknown):unknown {
-  if(previous===next || !previous || !next || typeof previous!=='object' ||
-    typeof next!=='object' || Array.isArray(previous)!==Array.isArray(next))return next
-  // Inserts and deletes shift indices. Only index a collection on the first
-  // ID mismatch; unchanged, ordered arrays need no key arrays or extra map.
-  if(Array.isArray(previous)&&Array.isArray(next)){
-    let same=previous.length===next.length
-    let byId:Map<string,unknown>|undefined
-    for(let i=0;i<next.length;i++){
-      const before=previous[i], row=next[i]
-      let base=before
-      if(typeof row?.id==='string' && before?.id!==row.id){
-        if(!byId){
-          byId=new Map()
-          for(const item of previous)if(typeof item?.id==='string')byId.set(item.id,item)
-        }
-        base=byId.get(row.id)
-      }
-      const value=share(base,row)
-      if(value!==before)same=false
-      next[i]=value
-    }
-    return same?previous:next
-  }
-  const a=previous as Record<string,unknown>, b=next as Record<string,unknown>
-  const keys=Object.keys(b), old=Object.keys(a)
-  let same=keys.length===old.length
-  for(let i=0;i<keys.length;i++){
-    const key=keys[i]
-    if(!Object.hasOwn(a,key)){same=false;continue}
-    const value=share(a[key],b[key])
-    if(value!==a[key]||key!==old[i])same=false
-    b[key]=value
-  }
-  return same?previous:next
-}
-
-// Compare the live JSON model with the detached snapshot before cloning.
-// Never call share() on live objects: it writes back reused branches.
-function unchanged(a:unknown,b:unknown):boolean {
-  if(a===b)return true
-  if(!a||!b||typeof a!=='object'||typeof b!=='object')return false
-  if(Array.isArray(a)){
-    if(!Array.isArray(b)||a.length!==b.length)return false
-    for(let i=0;i<a.length;i++)if(!unchanged(a[i],b[i]))return false
-    return true
-  }
-  if(Array.isArray(b))return false
-  const x=a as Record<string,unknown>, y=b as Record<string,unknown>
-  if(typeof y.toJSON==='function')return false
-  const keys=Object.keys(x),other=Object.keys(y)
-  if(keys.length!==other.length)return false
-  for(let i=0;i<keys.length;i++){
-    const k=keys[i]
-    if(k!==other[i]||!unchanged(x[k],y[k]))return false
-  }
-  return true
-}
-
-function capture<T>(previous:T,live:T):T{
-  // Only optimize large plain editor models. Preserve JSON serialization
-  // (including omitted optional properties) for all changed records.
-  if(!live||!previous||typeof live!=='object'||typeof previous!=='object'||
-     !('entities' in live)||!Array.isArray(live.entities)||live.entities.length<512||
-     'toJSON' in live)return share(previous,copy(live)) as T
-  const old=previous as Record<string,unknown>,next={...live} as Record<string,unknown>
-  const lists=new Map<string,unknown[]>()
-  for(const key of Object.keys(next)){
-    const rows=next[key],prior=old[key]
-    if(!Array.isArray(rows)||!Array.isArray(prior)||rows.length<128)continue
-    for(const row of rows)if(!row||typeof row!=='object'||'toJSON' in row)
-      return share(previous,copy(live)) as T
-    const saved=new Array(rows.length)
-    let same=rows.length===prior.length
-    for(let i=0;i<rows.length;i++){
-      const row=rows[i]
-      saved[i]=unchanged(prior[i],row)?prior[i]:share(prior[i],copy(row))
-      if(saved[i]!==prior[i])same=false
-    }
-    lists.set(key,same?prior:saved)
-    next[key]=null
-  }
-  const detached=copy(next)
-  for(const [key,rows] of lists)detached[key]=rows
-  return share(previous,detached) as T
-}
+import {pack,identity,historyBudget,slotBudget,spliceStep,type Slot} from '../packages/history/checkpoint'
+import {readSlots,writableSlots} from '../packages/storage/read-slots'
+import {copy,share,unchanged,editSession,type Revision,type ModelCommand} from '../packages/core/edit-session'
+export {share}
 
 // Per-tab undo. Cache snapshots, never editor closures or DOM.
 // A mismatching restored model invalidates the slot (restore/import/peer).
@@ -101,46 +13,11 @@ const nativeKey='nkdb:native-undo:1'
 const native=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window
 const touched=new Set<string>()
 const opened=new Map<string,string|undefined>()
-type Slot={key:string,past:unknown[],current:unknown,future:unknown[],stamp?:string,base?:string|null}
-function identity(row:Slot|undefined){
-  return row?.stamp??(row?JSON.stringify(row):undefined)
-}
-// Store each large step as one splice against the current model, never
-// against the previous step. Broken deltas cannot affect unrelated slots.
-const historyBudget=768*1024
-const slotBudget=640*1024
-function spliceStep(base:string,text:string){
-    const max=Math.min(base.length,text.length)
-    let left=0,right=0
-    while(left<max&&base[left]===text[left])left++
-    while(right<max-left&&base[base.length-right-1]===text[text.length-right-1])right++
-    return [left,right,text.slice(left,text.length-right)]
-}
-function pack(row:Slot){
-  const base=JSON.stringify(row.current)
-  if(base.length<8192)return row
-  const delta=(item:unknown)=>spliceStep(base,JSON.stringify(item))
-  return {...row,format:'splice1',past:row.past.map(delta),future:row.future.map(delta)}
-}
-function unpack(row:Slot&{format?:string}){
-  if(!row.format)return row
-  if(row.format!=='splice1')throw Error('Unknown history format')
-  const base=JSON.stringify(row.current)
-  const decode=(step:unknown)=>{
-    if(!Array.isArray(step)||step.length!==3)throw Error('Bad undo step')
-    const [left,right,text]=step
-    if(!Number.isSafeInteger(left)||!Number.isSafeInteger(right)||left<0||right<0||
-       left+right>base.length||typeof text!=='string'||left+right+text.length>slotBudget)throw Error('Bad undo range')
-    // Reuse unchanged detached branches rather than keeping up to sixteen
-    // independent copies of a large model after a reload.
-    return share(row.current,JSON.parse(base.slice(0,left)+text+base.slice(base.length-right)))
-  }
-  return {...row,format:undefined,past:row.past.map(decode),future:row.future.map(decode)}
-}
 let dirty=false
 function checkpoint(){
   if(!dirty)return
   try{
+    if(!writableSlots(sessionStorage,checkpointKey))return
     const entries=[]
     let remaining=historyBudget
     for(const [key,{past,current,future}] of [...sessions].reverse()){
@@ -173,30 +50,12 @@ function checkpoint(){
     dirty=false
   }catch{/* Quota or disabled storage must never block saving. */}
 }
-function readSlots(storage:Storage,key:string){
-  const slots=new Map<string,Slot>()
-  try{
-    const raw=storage.getItem(key)
-    if(raw&&raw.length<=800*1024){
-      const rows=JSON.parse(raw)
-      if(Array.isArray(rows))for(const rawRow of rows.slice(-8)){
-        if(!Array.isArray(rawRow?.past)||!Array.isArray(rawRow?.future)||rawRow.past.length>8||rawRow.future.length>8)continue
-        let row:Slot
-        try{row=unpack(rawRow)}catch{continue}
-        if(typeof row?.key!=='string'||!Array.isArray(row.past)||!Array.isArray(row.future))continue
-        const valid=(item:unknown)=>item!=null&&typeof item===typeof row.current&&Array.isArray(item)===Array.isArray(row.current)
-        if(row.past.length<=8&&row.future.length<=8&&row.past.every(valid)&&row.future.every(valid))
-          slots.set(row.key,row)
-      }
-    }
-  }catch{/* Corrupt checkpoints are disposable. */}
-  return slots
-}
 function storeNative(keys:Set<string>){
   if(!keys.size)return
   checkpoint()
   if(dirty)return
   try{
+    if(!writableSlots(localStorage,nativeKey)||!writableSlots(sessionStorage,checkpointKey))return
     const saved=readSlots(localStorage,nativeKey)
     const active=readSlots(sessionStorage,checkpointKey)
     for(const key of keys){
@@ -238,7 +97,7 @@ if(typeof window!=='undefined'){
 export function createHistory<T>({get,set,limit=60,onChange=()=>{}}:{
   get:()=>T,set:(v:T)=>void,limit?:number,onChange?:()=>void
 }){
-  let past:T[]=[],future:T[]=[]
+  const session=editSession(get,set,limit)
   let slot:string|undefined
   const owner=Symbol()
   function retain(resuming=false){
@@ -249,24 +108,17 @@ export function createHistory<T>({get,set,limit=60,onChange=()=>{}}:{
     dirty=true
     if(native&&!resuming)touched.add(slot)
     sessions.delete(slot)
-    sessions.set(slot,{past,future,current,owner})
+    sessions.set(slot,{...session.read(),owner})
     if(sessions.size>8)sessions.delete(sessions.keys().next().value!)
   }
-  let current=copy(get())
-  const snapshot=()=>capture(current,get())
-  function move(from:T[],to:T[]){
-    if(!from.length)return false
-    const actual=snapshot(), target=from[from.length-1]
-    set(copy(target))
-    to.push(actual)
-    from.pop()
-    current=target
+  function apply(type:ModelCommand['type']){
+    if(!session.dispatch({type}))return false
     retain()
     onChange()
     return true
   }
   return {
-    resume(key:string,normalize?:(model:unknown)=>unknown){
+    resume(key:string,normalize?:(model:unknown)=>unknown,upgrade?:(model:unknown)=>T){
       let cached=sessions.get(key)
       if(native&&!opened.has(key))try{
         const row=readSlots(localStorage,nativeKey).get(key)
@@ -279,40 +131,23 @@ export function createHistory<T>({get,set,limit=60,onChange=()=>{}}:{
       // Apply the same reader to a detached copy, never to the live model.
       let matches=false
       if(cached)try{
+        // A shape migration must include both stacks. An incompatible step
+        // invalidates only this undo slot, never the project or its draft.
+        if(upgrade){
+          const read=(item:unknown)=>upgrade(copy(item))
+          cached={...cached,current:read(cached.current),past:cached.past.map(read),future:cached.future.map(read)}
+        }
         matches=unchanged(cached.current,next)||!!normalize&&unchanged(copy(normalize(copy(cached.current))),next)
       }catch{/* An incompatible snapshot starts a fresh stack. */}
-      if(cached&&matches){
-        past=cached.past.slice() as T[]
-        future=cached.future.slice() as T[]
-        current=next
-      }else{
-        past=[]
-        future=[]
-        current=next
-      }
+      session.restore(next,matches?cached as Revision<T>:undefined)
       retain(true)
       onChange()
     },
-    push(){
-      const next=snapshot()
-      if(next===current)return
-      past.push(current)
-      if(past.length>(limit||60))past.shift()
-      future.length=0
-      current=next
-      retain()
-      onChange()
-    },
-    undo:()=>move(past,future),
-    redo:()=>move(future,past),
-    reset(){
-      const next=copy(get())
-      past.length=future.length=0
-      current=next
-      retain()
-      onChange()
-    },
-    canUndo:()=>past.length>0,
-    canRedo:()=>future.length>0
+    push(){apply('commit')},
+    undo:()=>apply('undo'),
+    redo:()=>apply('redo'),
+    reset(){apply('reset')},
+    canUndo:()=>session.read().past.length>0,
+    canRedo:()=>session.read().future.length>0
   }
 }

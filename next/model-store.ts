@@ -16,10 +16,11 @@ function records(storage:StoragePort,kind:string):Entry[]{
 
 // Legacy named models use two keys. A quota failure on the index must not
 // leave an invisible new model or silently replace a previously saved one.
-function replace(kind:string,name:string,record:{savedAt:number,model:unknown}|null){
+function replace(kind:string,name:string,record:{savedAt:number,model:unknown}|null,expected?:string|null){
   try{
     const storage=port(),key=store.key(kind,name)
     const previous=storage.getItem(key)
+    if(expected!==undefined&&previous!==expected)return false
     const rows=records(storage,kind).filter(item=>item.name!==name)
     if(record)rows.push({name,savedAt:record.savedAt})
     const encoded=JSON.stringify(rows)
@@ -36,14 +37,17 @@ function replace(kind:string,name:string,record:{savedAt:number,model:unknown}|n
       }
       return false
     }
+    store.written?.({key,previous,next})
     return true
   }catch{return false}
 }
 
 export const store={
+  written:undefined as undefined|((change:{key:string,previous:string|null,next:string|null})=>void),
   key(kind:string,name:string){return PREFIX+kind+':'+name},
-  save(kind:string,name:string,model:unknown){return replace(kind,name,{model,savedAt:Date.now()})},
-  remove(kind:string,name:string){return replace(kind,name,null)},
+  revision(kind:string,name:string){return port().getItem(store.key(kind,name))},
+  save(kind:string,name:string,model:unknown,expected?:string|null){return replace(kind,name,{model,savedAt:Date.now()},expected)},
+  remove(kind:string,name:string,expected?:string){return replace(kind,name,null,expected)},
   list(kind:string){try{return records(port(),kind)}catch{return []}},
   load(kind:string,name:string){
     try{

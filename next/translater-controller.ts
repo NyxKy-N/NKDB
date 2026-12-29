@@ -1,3 +1,7 @@
+import {beginTableRename,validationLinks,columnKey} from './tr-validation-links'
+import {tableRevisions,type TableRevision} from '../packages/core/table-revision'
+import {guardEdit} from './edit-approval'
+import {foreignKeyMapping,mergeForeignKey} from './constraint-draft'
 import {importDDL,type ImportDdlMode} from './tr-import'
 import {CODEGEN_TARGETS,exportCode,type CodegenTarget} from './codegen-export'
 import {importDiagramDialog} from './diagram-import'
@@ -6,16 +10,15 @@ import {analyzeMerge3Way,applyMerge3Way,mergeSchema,type MergeChoice,type MergeD
 import {dependencyDialog,type AppliedRelation} from './tr-dependencies'
 import {primaryFields,actions as fkActions,designField,checkReferences,inspectReferences,resolveTableFk,safeSqlExpr,targetOf,type FkMatch,type IndexDef,type IndexDirection,type IndexMethod,type Reference,type TableCheck,type TableForeignKey} from './tr-reference'
 import {designLab} from './design-lab'
-import {SQL_DIALECTS,generateDialectDdl,renderTableView,type DomainDef,type Field as TableField,type Table as TableModel} from './tables'
+import {tableCommands as nkTables,SQL_DIALECTS,generateDialectDdl,renderTableView,type DomainDef,type Field as TableField,type Table as TableModel} from './tables'
 import {confirmRemoval} from './removal'
 import {beforeTables} from './tool-feedback'
 import {showDialog,closeDialog} from './dialog-motion'
 import {savedModels} from './saved-models'
 import {editorLifetime} from './editor-lifetime'
 import {editorPending} from './editor-pending'
-import {bindEditorKeys} from './keymap'
 import {openAnnotationsDialog,normalizeAnnotations,type ToolAnnotation} from './tool-annotations'
-import {h,ref,render,Fragment,defineComponent,type VNode} from 'vue'
+import {createPanelStore,reactElement,classNames,nativeRef,mount as mountRoot,Fragment,type UIElement} from './react-ui'
 
 declare const __EXAM__:boolean
 type Translate=(en:string,it:string,zh:string)=>string
@@ -26,6 +29,7 @@ type Table=TableModel&{sources?:Sources}
 type Source={id?:string,name:string,entities:{id?:string,name?:string}[],relationships:{id?:string,name?:string}[],domains?:DomainDef[],syncBaseline?:Table[]}
 type Issue={lv:'err'|'warn'|'info',msg:string}
 type Snapshot={tables:Table[],model:Source|null,sql?:string,dialect?:string,syncBaseline?:Table[]|null,annotations?:ToolAnnotation[]}
+type TableStep=TableRevision<Table,ToolAnnotation>
 type State=Snapshot&{checked:boolean,issues:Issue[],outMode:'schema'|'sql'}
 type MenuEntry={t:Table,a:Field}
 type SourceName={name:string,attrs:{name:string}[]}
@@ -35,7 +39,7 @@ type UI={
   prompt:(p:{title:string,label:string,value:string})=>Promise<string|null>
   confirm:(p:{title:string,message:string,okLabel:string,danger:boolean})=>Promise<boolean>
   toast:(message:string,status:string)=>void
-  modal:(p:{title:string,wide:boolean,body:string,actions:{label:string,onClick:(close:()=>void)=>void}[]})=>HTMLElement
+  modal:(p:{title:string,content?:import('react').ReactNode,wide:boolean,body?:string,actions:{label:string,onClick:(close:()=>void)=>void}[]})=>HTMLElement
   switchPanel?:(panels:HTMLElement[],active:HTMLElement)=>void
 }
 type ToolServices={
@@ -48,20 +52,22 @@ type ToolServices={
 declare const DDB:{
   registerTool:(kind:string,c:{title:string,mount:(root:HTMLElement)=>()=>void})=>void
   ui:UI,util:{inField:(e:KeyboardEvent)=>boolean,uid:(kind:string)=>string,esc:(value:string)=>string,fmtAgo:(at:number)=>string}
-  createHistory(opts:{get():Table[],set(value:Table[]):void,limit:number}):{push():void,reset():void,resume(key:string):void,undo():boolean,redo():boolean}
+  createHistory(opts:{get():TableStep,set(value:TableStep):void,limit:number}):{push():void,reset():void,resume(key:string,normalize:undefined,upgrade:(value:unknown)=>TableStep):void,undo():boolean,redo():boolean}
   sqlUnlocked?:()=>boolean
   store:{list:(kind:string)=>{name:string,savedAt:number}[],load:(kind:string,name:string)=>{model:unknown}|null}
   io:{pickFile:(accept:string)=>Promise<{name:string,text:string}|null>,download:(name:string,body:string,mime:string,feedback?:boolean)=>void,copy:(text:string)=>Promise<boolean>}
-  draft:{load:(kind:string)=>Snapshot|null,save:(kind:string,obj:Snapshot,initial?:boolean)=>void}
+  draft:{load:(kind:string)=>Snapshot|null,save:(kind:string,obj:Snapshot,initial?:boolean)=>boolean}
   room:{guest:boolean,active:boolean,change:(kind:string)=>void,attach:(kind:string,adapter:{
     root:HTMLElement,read:()=>Pick<Snapshot,'tables'>,snapshot:()=>Snapshot,write:(data:Pick<Snapshot,'tables'>)=>void,
     source:(model:unknown)=>void,restore:(data:Snapshot)=>void,busy:()=>boolean
   })=>void}
 }
-declare const WS:{id:string,t:Translate,get?:(kind:string)=>{model?:{domains?:DomainDef[]}}|null}
-declare const nkModels:{source:(data:unknown)=>Source|null}
+declare const WS:{id:string,check:(input:unknown)=>void,t:Translate,get?:(kind:string)=>{model?:{domains?:DomainDef[]}}|null}
 type LayoutRefs={
+  viewButton:HTMLButtonElement;commentsBtn:HTMLButtonElement;exportSvgBtn:HTMLButtonElement;exportPngBtn:HTMLButtonElement
+  ddlButton:HTMLButtonElement;diagramImportBtn:HTMLButtonElement;codeExportBtn:HTMLButtonElement;lab:HTMLButtonElement
   out_schema:HTMLButtonElement
+  dialect:HTMLSelectElement
   out_sql:HTMLButtonElement
   trDone:HTMLElement
   trMenu:HTMLElement
@@ -76,31 +82,35 @@ type LayoutRefs={
   trTables:HTMLElement
   trUndo?:HTMLButtonElement
 }
-declare const nkLayout:(root:HTMLElement,kind:string,standard:boolean)=>LayoutRefs
-declare const nkInspector:{source:(el:HTMLElement,m:Source|null,t:Translate)=>void}
-declare const nkNodes:{tables:(el:HTMLElement,tables:Table[],match:(name:string)=>SourceName|null,t:Translate,inputs:Map<string,HTMLInputElement>,showFds?:boolean)=>()=>void}
-declare const nkTools:{validation:(el:HTMLElement,state:Issue[]|null,t:Translate)=>void}
-declare const nkCommands:{translater:(target:Element,c:ToolServices)=>void}
-declare const nkMenus:{chip:(el:HTMLElement,t:Table,a:Field,anchor:HTMLElement,ui:UI,opts:object,tr:Translate)=>void,
+type ScreenServices={
+  nkModels:{source:(data:unknown)=>Source|null}
+  nkMenus:{chip:(el:HTMLElement,t:Table,a:Field,anchor:HTMLElement,ui:UI,opts:object,tr:Translate)=>void,
   hide:(el:HTMLElement,animate:boolean,ui:UI,opts:object)=>void}
-declare const nkChipAction:(act:string|undefined,entry:MenuEntry|null,c:{
+  nkNodes:{tables:(el:HTMLElement,tables:Table[],match:(name:string)=>SourceName|null,t:Translate,inputs:Map<string,HTMLInputElement>,showFds?:boolean)=>()=>void}
+  nkTools:{validation:(el:HTMLElement,state:Issue[]|null,t:Translate)=>void}
+  bindEditorKeys:typeof import('./keymap').bindEditorKeys
+  language:(update:()=>void,signal:AbortSignal)=>void
+  transfer:import('./editor-layout').ToolTransfer
+  nkInspector:{source:(el:HTMLElement,m:Source|null,t:Translate)=>void}
+  nkCommands:{translater:(target:Element,c:ToolServices)=>void}
+  nkChipAction:(act:string|undefined,entry:MenuEntry|null,c:{
   tableById:(id:string)=>Table|null,hideMenu:()=>void,ui:UI,orderAttrs:(t:Table)=>void,state:State,
   renderTables:()=>void,renderOut:()=>void,clear:()=>void
 })=>void
-declare const nkTables:{order:(t:Table)=>void,add:(t:Table,raw:string,uid:typeof DDB.util.uid)=>void,
-  names:(model:Source|null)=>SourceName[],match:(model:Source|null,name:string)=>SourceName|null}
+}
+import {editorLayout,editorServices,setEditorTab} from './editor-layout'
 declare const ERSCHEMA:{build:(model:Source,linked?:boolean)=>{tables:Generated[]}}
 declare const nkSchemaExport:{
   textOf:TextExport,markdownOf:TextExport,ddlOf:TextExport,safeFileBase:(s:string)=>string,sqlName:(s:string)=>string
   groupAttrsByFk:(a:Field[])=>({type:'fkGroup',attrs:Field[],table:string}|{type:'attr',attr:Field})[]
   collectTableFkRefs:(t:Table)=>{cols:string[],refs:string[],target:string}[]
 }
-const bridge=window as Window&{DDB_TR_HANDOFF?:unknown,DDB_ER_ADAPT?:(data:unknown)=>unknown}
+const bridge=window as Window&{DDB_ER_ADAPT?:(data:unknown)=>unknown}
 
 function schemaView(tables:Table[]){
-  const tag=(text:string)=>h('span',{class:'tr-rel-tag'},text)
-  const comma=(nodes:VNode[])=>nodes.flatMap((v,i)=>i?[h('span',{class:'tr-rel-sep'},', '),v]:[v])
-  const fk:VNode[]=[],uq:VNode[]=[],chks:VNode[]=[],idxs:VNode[]=[]
+  const tag=(text:string)=>reactElement('span',{className:'tr-rel-tag'},text)
+  const comma=(nodes:UIElement[])=>nodes.flatMap((v,i)=>i?[reactElement('span',{className:'tr-rel-sep'},', '),v]:[v])
+  const fk:UIElement[]=[],uq:UIElement[]=[],chks:UIElement[]=[],idxs:UIElement[]=[]
   const rows=tables.filter(t=>t.name||t.attrs.length).map(t=>{
     const tblFkTitles=new Map<string,string[]>()
     for(const tfk of t.foreignKeys||[]){
@@ -116,13 +126,13 @@ function schemaView(tables:Table[]){
       const titles:string[]=[]
       if(a._fk?.table)titles.push('FK → '+nkSchemaExport.sqlName(a._fk.table)+'.'+a._fk.column)
       titles.push(...extraFks)
-      return h('span',{
-        class:['tr-rel-attr',{'tr-rel-pk':a.pk,'tr-rel-fk':isFk}],
+      return reactElement('span',{
+        className:classNames(['tr-rel-attr',{'tr-rel-pk':a.pk,'tr-rel-fk':isFk}]),
         title:titles.length?titles.join(' | '):undefined
       },[a.name,single?tag('(PK)'):null,isFk&&!grouped?tag('(FK)'):null,a._uniq?tag('(UQ)'):null])
     }
-    const group=(kind:'pk'|'fk',nodes:VNode[],title?:string)=>h('span',{class:'tr-rel-'+kind+'-grp',title},
-      ['(',h('span',{class:'tr-rel-grp-in'},comma(nodes)),')',tag('('+kind.toUpperCase()+')')])
+    const group=(kind:'pk'|'fk',nodes:UIElement[],title?:string)=>reactElement('span',{className:'tr-rel-'+kind+'-grp',title},
+      ['(',reactElement('span',{className:'tr-rel-grp-in'},comma(nodes)),')',tag('('+kind.toUpperCase()+')')])
     const grouped=(attrs:Field[])=>nkSchemaExport.groupAttrsByFk(attrs).map(item=>item.type==='fkGroup'
       ?group('fk',item.attrs.map(a=>field(a,false,true)),item.table?'FK → '+item.table+' ('+item.attrs.map(a=>a._fk?.column||a.name).join(', ')+')':undefined)
       :field(item.attr))
@@ -131,32 +141,32 @@ function schemaView(tables:Table[]){
     const name=t.name||'?'
     for(const f of nkSchemaExport.collectTableFkRefs(t)){
       const ref=(cols:string[])=>cols.length>1?' ('+cols.join(', ')+')':'.'+cols[0]
-      fk.push(h('div',[h('code',name+ref(f.cols)),' → ',h('code',f.target+ref(f.refs))]))
+      fk.push(reactElement('div',null,[reactElement('code',null,name+ref(f.cols)),' → ',reactElement('code',null,f.target+ref(f.refs))]))
     }
     for(const fields of [t.attrs.filter(a=>a._uniq).map(a=>a.name),...t._uniqueGroups||[]]){
-      if(fields?.length)uq.push(h('div',[h('code',name+' ('+fields.join(', ')+')')]))
+      if(fields?.length)uq.push(reactElement('div',null,[reactElement('code',null,name+' ('+fields.join(', ')+')')]))
     }
     for(const raw of t._checks||[]){
       const cname=typeof raw==='string'?'':(raw.name||'')
       const expr=typeof raw==='string'?raw:raw.expr
-      if(expr?.trim())chks.push(h('div',[h('code',name+(cname?' · '+cname:'')+': '+expr.trim())]))
+      if(expr?.trim())chks.push(reactElement('div',null,[reactElement('code',null,name+(cname?' · '+cname:'')+': '+expr.trim())]))
     }
     for(const ix of t._indexes||[]){
       if(!ix.columns?.length)continue
       const cols=ix.columns.map((c,i)=>c+(ix.directions?.[i]?' '+ix.directions[i]:'')).join(', ')
       const spec=(ix.unique?'UNIQUE ':'')+(ix.name||'idx')+(ix.method?' ['+ix.method+']':'')+' ON '+name+' ('+cols+')'+(ix.include?.length?' INCLUDE ('+ix.include.join(', ')+')':'')+(ix.where?' WHERE '+ix.where:'')
-      idxs.push(h('div',[h('code',spec)]))
+      idxs.push(reactElement('div',null,[reactElement('code',null,spec)]))
     }
-    return h('div',{class:'tr-rel-line',key:t.id,title:t._comment||undefined},[h('span',{class:'tr-rel-name'},name),' ',
-      h('span',{class:'tr-rel-p'},'('),...comma(parts),h('span',{class:'tr-rel-p'},')')])
+    return reactElement('div',{className:'tr-rel-line',key:t.id,title:t._comment||undefined},[reactElement('span',{className:'tr-rel-name'},name),' ',
+      reactElement('span',{className:'tr-rel-p'},'('),...comma(parts),reactElement('span',{className:'tr-rel-p'},')')])
   })
-  if(!rows.length)return h('div',{class:'tr-out-empty'},WS.t('(empty)','(vuoto)','（空）'))
-  const meta=(label:string,children:VNode[])=>h('div',{class:'tr-out-meta'},[h('b',label),...children])
+  if(!rows.length)return reactElement('div',{className:'tr-out-empty'},WS.t('(empty)','(vuoto)','（空）'))
+  const meta=(label:string,children:UIElement[])=>reactElement('div',{className:'tr-out-meta'},[reactElement('b',null,label),...children])
   if(fk.length)rows.push(meta(WS.t('Foreign keys','Chiavi esterne','外键'),fk))
   if(uq.length)rows.push(meta(WS.t('Unique','Univoco','唯一约束'),uq))
   if(chks.length)rows.push(meta(WS.t('Check','Check','检查约束'),chks))
   if(idxs.length)rows.push(meta(WS.t('Indexes','Indici','索引'),idxs))
-  return h(Fragment,rows)
+  return reactElement(Fragment,null,rows)
 }
 
 function sampleModel() {
@@ -259,8 +269,9 @@ function openMergeDialog(
   return new Promise(resolve=>{
     const d=document.createElement('dialog')
     d.className='ws-dialog'
-    const choices=ref<Record<string,MergeChoice>>({})
-    const targets=ref<Record<string,string>>({})
+    const panelStore=createPanelStore()
+    const choices=panelStore.field<Record<string,MergeChoice>>({})
+    const targets=panelStore.field<Record<string,string>>({})
     for(const item of analysis.items){
       choices.value[item.id]=item.defaultChoice
       if(item.candidates?.length)targets.value[item.id]=item.candidates[0].id
@@ -277,99 +288,95 @@ function openMergeDialog(
       for(const item of analysis.conflicts)next[item.id]=choice
       choices.value=next
     }
-    const query=ref('')
+    const query=panelStore.field('')
     const visible=(item:MergeItem)=>!query.value.trim()||
       [item.tableName,item.columnName].some(value=>value?.toLowerCase().includes(query.value.trim().toLowerCase()))
     const renderItem=(item:MergeItem)=>{
       const label=item.scope==='column'?`${item.tableName}.${item.columnName||''}`:item.tableName
       const isConflict=item.kind.startsWith('conflict-')
       const curChoice=choices.value[item.id]||item.defaultChoice
-      const opt=(val:MergeChoice,text:string)=>h('label',{style:'display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer'},[
-        h('input',{
+      const opt=(val:MergeChoice,text:string)=>reactElement('label',{ref:nativeRef({cssText:'display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer'})},[
+        reactElement('input',{
           type:'radio',
-          name:'merge-'+item.id,
+          name:'merge-'+item.id,ref:nativeRef({
           value:val,
-          checked:curChoice===val,
-          onChange:()=>{choices.value={...choices.value,[item.id]:val}}
+          checked:curChoice===val,events:{
+          onChange:()=>{choices.value={...choices.value,[item.id]:val}}}})
         }),
         text
       ])
-      return h('div',{
-        key:item.id,
-        style:`padding:8px 10px;border-radius:8px;border:1px solid ${isConflict?'color-mix(in srgb,var(--danger) 45%,transparent)':'color-mix(in srgb,currentColor 16%,transparent)'};display:grid;gap:6px;font-size:13px`
+      return reactElement('div',{
+        key:item.id,ref:nativeRef({
+        cssText:`padding:8px 10px;border-radius:8px;border:1px solid ${isConflict?'color-mix(in srgb,var(--danger) 45%,transparent)':'color-mix(in srgb,currentColor 16%,transparent)'};display:grid;gap:6px;font-size:13px`})
       },[
-        h('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'},[
-          h('b',label),
-          h('span',{style:`font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;background:${isConflict?'color-mix(in srgb,var(--danger) 14%,transparent)':'var(--accent-soft)'};color:${isConflict?'var(--danger)':'var(--accent)'}`},mergeKindLabel(item.kind,t))
+        reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between'})},[
+          reactElement('b',null,label),
+          reactElement('span',{ref:nativeRef({cssText:`font-size:11px;font-weight:600;padding:2px 7px;border-radius:999px;background:${isConflict?'color-mix(in srgb,var(--danger) 14%,transparent)':'var(--accent-soft)'};color:${isConflict?'var(--danger)':'var(--accent)'}`})},mergeKindLabel(item.kind,t))
         ]),
-        item.fields?.length?h('div',{style:'display:grid;gap:2px;font-size:12px;font-family:monospace;opacity:.9'},
-          item.fields.map(f=>h('div',
-            `${f.field}: ${f.baseline!==undefined?t('Base','Base','基线')+'='+formatDiffVal(f.baseline)+' | ':''}${t('Manual','Manuale','手工')}=${formatDiffVal(f.current)} | ER=${formatDiffVal(f.generated)}`
-          ))
-        ):null,
-        item.reason?h('div',{style:'font-size:12px;opacity:.8'},
+        item.fields?.length?reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:2px;font-size:12px;font-family:monospace;opacity:.9'})},
+          item.fields.map(f=>reactElement('div',null,`${f.field}: ${f.baseline!==undefined?t('Base','Base','基线')+'='+formatDiffVal(f.baseline)+' | ':''}${t('Manual','Manuale','手工')}=${formatDiffVal(f.current)} | ER=${formatDiffVal(f.generated)}`))):null,
+        item.reason?reactElement('div',{ref:nativeRef({cssText:'font-size:12px;opacity:.8'})},
           item.reason==='same-name-different-source'?t('Same name but different ER source identity','Stesso nome ma origine ER diversa','同名但来自不同的 ER 源对象'):
           item.reason==='name-collides-with-manual'?t('ER name matches an existing manual item','Il nome ER coincide con un elemento manuale','与现有手工对象重名'):
           item.reason==='source-deleted-manual-edited'?t('Deleted in ER, but manually edited in translatER','Eliminato in ER ma modificato manualmente','ER 中已删除，但当前模式有手工修改'):
           item.reason==='manual-deleted-source-edited'?t('Deleted manually, but updated in ER','Eliminato manualmente ma aggiornato in ER','手工已删除，但 ER 中有新改动'):
-          t('Multiple matching objects found','Trovati più oggetti corrispondenti','检测到多个重复或模糊的来源映射')
-        ):null,
-        h('div',{style:'display:flex;flex-wrap:wrap;gap:10px;align-items:center'},[
+          t('Multiple matching objects found','Trovati più oggetti corrispondenti','检测到多个重复或模糊的来源映射')):null,
+        reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:10px;align-items:center'})},[
           opt('accept-er',t('Accept ER','Accetta ER','采用 ER')),
           isConflict?opt('keep-manual',t('Keep manual','Mantieni manuale','保留手工')):null,
           opt('ignore',t('Ignore','Ignora','忽略')),
           item.kind==='conflict-ambiguous'&&item.candidates?.length?opt('rebind',t('Rebind','Ricollega','重新绑定')):null,
           item.kind==='conflict-ambiguous'&&item.candidates?.length&&curChoice==='rebind'
-            ?h('select',{
-              'aria-label':t('Rebind target','Destinazione ricollegamento','重新绑定目标'),
+            ?reactElement('select',{
+              'aria-label':t('Rebind target','Destinazione ricollegamento','重新绑定目标'),ref:nativeRef({
               value:targets.value[item.id]||item.candidates[0].id,
-              style:'font-size:12px;padding:2px 6px;border-radius:6px',
-              onChange:(e:Event)=>{targets.value={...targets.value,[item.id]:(e.target as HTMLSelectElement).value}}
-            },item.candidates.map(c=>h('option',{value:c.id},c.name+' ('+c.id+')')))
+              cssText:'font-size:12px;padding:2px 6px;border-radius:6px',events:{
+              onChange:(e:Event)=>{targets.value={...targets.value,[item.id]:(e.target as HTMLSelectElement).value}}}})
+            },item.candidates.map(c=>reactElement('option',{value:c.id},c.name+' ('+c.id+')')))
             :null
-        ].filter(Boolean) as VNode[])
-      ].filter(Boolean) as VNode[])
+        ].filter(Boolean) as UIElement[])
+      ].filter(Boolean) as UIElement[])
     }
 
-    const app=defineComponent(()=>()=>h('div',{style:'display:grid;gap:12px;min-width:min(600px,92vw)'},[
-      h('h2',t('3-Way Schema Merge from ER','Unione schema a 3 vie da ER','从 ER 模型执行三方合并')),
-      h('div',{style:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px'},[
-        h('span',`${t('Safe changes','Modifiche sicure','安全变更')}: ${analysis.safe.length}`),
-        h('span',{style:analysis.conflicts.length?'color:var(--danger);font-weight:600':''},`${t('Conflicts','Conflitti','冲突项')}: ${analysis.conflicts.length}`),
-        analysis.conflicts.length?h('div',{style:'margin-inline-start:auto;display:flex;gap:6px'},[
-          h('button',{type:'button',class:'btn btn--sm',onClick:()=>setAllConflicts('accept-er')},t('All ER','Tutti ER','冲突全选 ER')),
-          h('button',{type:'button',class:'btn btn--sm',onClick:()=>setAllConflicts('keep-manual')},t('All manual','Tutti manuali','冲突全保留手工'))
+    const app=panelStore.view(()=>reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:12px;min-width:min(600px,92vw)'})},[
+      reactElement('h2',null,t('3-Way Schema Merge from ER','Unione schema a 3 vie da ER','从 ER 模型执行三方合并')),
+      reactElement('div',{ref:nativeRef({cssText:'display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px'})},[
+        reactElement('span',null,`${t('Safe changes','Modifiche sicure','安全变更')}: ${analysis.safe.length}`),
+        reactElement('span',{ref:nativeRef({cssText:analysis.conflicts.length?'color:var(--danger);font-weight:600':''})},`${t('Conflicts','Conflitti','冲突项')}: ${analysis.conflicts.length}`),
+        analysis.conflicts.length?reactElement('div',{ref:nativeRef({cssText:'margin-inline-start:auto;display:flex;gap:6px'})},[
+          reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>setAllConflicts('accept-er')},t('All ER','Tutti ER','冲突全选 ER')),
+          reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>setAllConflicts('keep-manual')},t('All manual','Tutti manuali','冲突全保留手工'))
         ]):null
       ]),
       analysis.warnings?.length
-        ?h('div',{role:'alert',style:'padding:8px 10px;border-radius:8px;border:1px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);font-size:12px;display:grid;gap:4px'},[
-          h('b',{style:'color:var(--danger)'},t(
+        ?reactElement('div',{role:'alert',ref:nativeRef({cssText:'padding:8px 10px;border-radius:8px;border:1px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent);font-size:12px;display:grid;gap:4px'})},[
+          reactElement('b',{ref:nativeRef({cssText:'color:var(--danger)'})},t(
             `Warning: ${analysis.warnings.length} surviving FK reference(s) point to removed ER items`,
             `Attenzione: ${analysis.warnings.length} FK superstiti puntano a elementi ER eliminati`,
             `警告：有 ${analysis.warnings.length} 处外键引用了 ER 已删除的表或列`
           )),
-          ...analysis.warnings.slice(0,5).map(w=>h('div',{style:'font-family:monospace'},w.message))
+          ...analysis.warnings.slice(0,5).map(w=>reactElement('div',{ref:nativeRef({cssText:'font-family:monospace'})},w.message))
         ]):null,
-      analysis.items.length>5?h('input',{type:'search',value:query.value,
+      analysis.items.length>5?reactElement('input',{type:'search',
         placeholder:t('Filter tables and columns','Filtra tabelle e colonne','筛选表和列'),
-        'aria-label':t('Filter changes','Filtra modifiche','筛选变更'),
-        onInput:(e:Event)=>{query.value=(e.target as HTMLInputElement).value}}):null,
+        'aria-label':t('Filter changes','Filtra modifiche','筛选变更'),ref:nativeRef({value:query.value,events:{
+        onInput:(e:Event)=>{query.value=(e.target as HTMLInputElement).value}}})}):null,
       !analysis.hasChanges
-        ?h('p',{style:'margin:0;opacity:.85'},t('Relational schema is already synchronized with the ER model. Manual edits are preserved.','Lo schema relazionale è già sincronizzato con il modello ER. Le modifiche manuali sono conservate.','关系模式已与当前 ER 模型同步，现有手工修改均已保留。'))
-        :h('div',{style:'display:grid;gap:10px;max-height:46vh;overflow:auto;padding-inline-end:4px'},[
-          analysis.conflicts.length?h('div',{style:'display:grid;gap:6px'},[
-            h('b',{style:'color:var(--danger);font-size:13px'},t('Conflicts requiring decision','Conflitti da risolvere','需要决策的冲突')),
+        ?reactElement('p',{ref:nativeRef({cssText:'margin:0;opacity:.85'})},t('Relational schema is already synchronized with the ER model. Manual edits are preserved.','Lo schema relazionale è già sincronizzato con il modello ER. Le modifiche manuali sono conservate.','关系模式已与当前 ER 模型同步，现有手工修改均已保留。'))
+        :reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:10px;max-height:46vh;overflow:auto;padding-inline-end:4px'})},[
+          analysis.conflicts.length?reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:6px'})},[
+            reactElement('b',{ref:nativeRef({cssText:'color:var(--danger);font-size:13px'})},t('Conflicts requiring decision','Conflitti da risolvere','需要决策的冲突')),
             ...analysis.conflicts.filter(visible).map(renderItem)
           ]):null,
-          analysis.safe.length?h('div',{style:'display:grid;gap:6px'},[
-            h('b',{style:'font-size:13px'},t('Safe ER updates','Aggiornamenti ER sicuri','安全的 ER 自动更新')),
+          analysis.safe.length?reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:6px'})},[
+            reactElement('b',{ref:nativeRef({cssText:'font-size:13px'})},t('Safe ER updates','Aggiornamenti ER sicuri','安全的 ER 自动更新')),
             ...analysis.safe.filter(visible).map(renderItem)
           ]):null
-        ].filter(Boolean) as VNode[]),
-      h('div',{class:'ws-row',style:'justify-content:flex-end'},[
-        h('button',{type:'button',class:'btn',onClick:()=>done(null)},t('Cancel','Annulla','取消')),
-        h('button',{type:'button',class:'btn',style:'color:var(--danger)',onClick:()=>done({mode:'replace'})},t('Replace all','Sostituisci tutto','全部替换')),
-        h('button',{type:'button',class:'btn btn--primary',onClick:()=>{
+        ].filter(Boolean) as UIElement[]),
+      reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end'})},[
+        reactElement('button',{type:'button',className:'btn',onClick:()=>done(null)},t('Cancel','Annulla','取消')),
+        reactElement('button',{type:'button',className:'btn',onClick:()=>done({mode:'replace'}),ref:nativeRef({cssText:'color:var(--danger)'})},t('Replace all','Sostituisci tutto','全部替换')),
+        reactElement('button',{type:'button',className:'btn btn--primary',onClick:()=>{
           const decisions:Record<string,MergeDecision>={}
           for(const item of analysis.items){
             const ch=choices.value[item.id]||item.defaultChoice
@@ -382,12 +389,12 @@ function openMergeDialog(
 
     const destroy=()=>{
       signal.removeEventListener('abort',destroy)
-      render(null,d);d.remove()
+      mountRoot(null,d);d.remove()
       if(!settled){settled=true;resolve(null)}
     }
     d.onclose=destroy
     signal.addEventListener('abort',destroy,{once:true})
-    document.body.append(d);render(h(app),d);showDialog(d)
+    document.body.append(d);mountRoot(reactElement(app,null),d);showDialog(d)
   })
 }
 
@@ -417,6 +424,7 @@ function openConstraintsDialog(
   type DraftFkPair={srcId:string,dstId:string}
   type DraftFk={
     key:string
+    original?:TableForeignKey
     id:string
     name:string
     refTableId:string
@@ -430,11 +438,12 @@ function openConstraintsDialog(
   let draftSeq=0
   const nextKey=()=>'k'+(++draftSeq)
   const attrNames=owner.attrs.map(a=>a.name).filter(Boolean)
-  const tab=ref<'indexes'|'unique'|'checks'|'fks'>('indexes')
-  const comment=ref(owner._comment||'')
-  const error=ref('')
+  const panelStore=createPanelStore()
+  const tab=panelStore.field<'indexes'|'unique'|'checks'|'fks'>('indexes')
+  const comment=panelStore.field(owner._comment||'')
+  const error=panelStore.field('')
 
-  const indexes=ref<DraftIndex[]>((owner._indexes||[]).map(ix=>({
+  const indexes=panelStore.field<DraftIndex[]>((owner._indexes||[]).map(ix=>({
     key:nextKey(),
     name:ix.name||'',
     cols:(ix.columns||[]).map((c,i)=>({name:c,dir:(ix.directions?.[i]||'') as ''|IndexDirection})),
@@ -444,29 +453,23 @@ function openConstraintsDialog(
     include:(ix.include||[]).slice()
   })))
 
-  const uniqueGroups=ref<{key:string,cols:string[]}[]>((owner._uniqueGroups||[]).map(g=>({
+  const uniqueGroups=panelStore.field<{key:string,cols:string[]}[]>((owner._uniqueGroups||[]).map(g=>({
     key:nextKey(),
     cols:g.slice()
   })))
 
-  const checks=ref<DraftCheck[]>((owner._checks||[]).map(c=>typeof c==='string'
+  const checks=panelStore.field<DraftCheck[]>((owner._checks||[]).map(c=>typeof c==='string'
     ?{key:nextKey(),name:'',expr:c}
     :{key:nextKey(),name:c.name||'',expr:c.expr||''}
   ))
 
-  const foreignKeys=ref<DraftFk[]>((owner.foreignKeys||[]).map(fk=>{
-    const resolved=resolveTableFk(tables,owner,fk)
-    const refTableId=resolved.target?.id||fk.refTableId||''
-    const pairs:DraftFkPair[]=fk.columns.map((c,i)=>({
-      srcId:resolved.sourceCols[i]?.id||owner.attrs.find(a=>a.name===c)?.id||'',
-      dstId:resolved.targetCols[i]?.id||(resolved.target?.attrs.find(a=>a.name===fk.refColumns[i])?.id)||''
-    }))
+  const foreignKeys=panelStore.field<DraftFk[]>((owner.foreignKeys||[]).map(fk=>{
     return {
       key:nextKey(),
+      original:fk,
       id:fk.id||uid('fk'),
       name:fk.name||'',
-      refTableId,
-      pairs:pairs.length?pairs:[{srcId:owner.attrs[0]?.id||'',dstId:''}],
+      ...foreignKeyMapping(tables,owner,fk),
       onDelete:fk.onDelete||'NO ACTION',
       onUpdate:fk.onUpdate||'NO ACTION',
       match:(fk.match||'') as ''|FkMatch,
@@ -474,13 +477,17 @@ function openConstraintsDialog(
     }
   }))
 
-  const moveItem=<T>(arr:T[],idx:number,delta:number)=>{
+  // Draft handles notify Zustand when the top-level value changes.
+  // Refresh chips and diagnostics after edits to nested lists too.
+  const changed=<T>(field:{value:T[]})=>{field.value=field.value.slice()}
+  const moveItem=<T,U>(field:{value:U[]},arr:T[],idx:number,delta:number)=>{
     const nextIdx=idx+delta
     if(nextIdx<0||nextIdx>=arr.length)return
     const copy=arr.slice()
     const [el]=copy.splice(idx,1)
     copy.splice(nextIdx,0,el)
     arr.splice(0,arr.length,...copy)
+    changed(field)
   }
 
   const buildCandidateFks=():TableForeignKey[]=>foreignKeys.value.map(dfk=>{
@@ -661,7 +668,7 @@ function openConstraintsDialog(
         }
         seenConNames.add(name.toLowerCase())
       }
-      nextFks.push({
+      nextFks.push(mergeForeignKey(dfk.original,{
         id:dfk.id||uid('fk'),
         ...(name?{name}:{}),
         columns:(srcAttrs as Field[]).map(a=>a.name),
@@ -674,7 +681,7 @@ function openConstraintsDialog(
         ...(dfk.onUpdate&&dfk.onUpdate!=='NO ACTION'?{onUpdate:dfk.onUpdate}:{}),
         ...(dfk.match?{match:dfk.match}:{}),
         ...(dfk.deferrable?{deferrable:true}:{})
-      })
+      }))
     }
 
     if(nextFks.length){
@@ -707,205 +714,205 @@ function openConstraintsDialog(
   const colFkSummary=owner.attrs.filter(a=>a.fk&&a._fk?.table).map(a=>`${a.name} → ${a._fk!.table}.${a._fk!.column}`)
   const namedTables=tables.filter(tb=>tb.name&&tb.attrs.length)
   const methods:(''|IndexMethod)[]=['','BTREE','HASH','GIN','GIST']
-  const tabBtn=(id:'indexes'|'unique'|'checks'|'fks',label:string,count:number)=>h('button',{
+  const tabBtn=(id:'indexes'|'unique'|'checks'|'fks',label:string,count:number)=>reactElement('button',{
     type:'button',
     role:'tab',
-    class:['tr-con-tab',tab.value===id?'active':''],
+    className:classNames(['tr-con-tab',tab.value===id?'active':'']),
     'aria-selected':String(tab.value===id),
     onClick:()=>{tab.value=id;error.value=''}
-  },[label,count?h('span',{class:'tr-con-badge'},String(count)):null])
+  },[label,count?reactElement('span',{className:'tr-con-badge'},String(count)):null])
 
-  const app=defineComponent(()=>()=>{
+  const app=panelStore.view(()=>{
     const diags=tab.value==='fks'?liveFkDiags():[]
-    return h('div',{class:'tr-con-body'},[
-      h('h2',t('Constraints & Indexes','Vincoli e indici','约束与索引')+' · '+(owner.name||t('Untitled table','Tabella senza nome','未命名表'))),
-      h('label',{class:'tr-con-field'},[
-        h('span',t('Table comment','Commento tabella','表注释')),
-        h('input',{
+    return reactElement('div',{className:'tr-con-body'},[
+      reactElement('h2',null,t('Constraints & Indexes','Vincoli e indici','约束与索引')+' · '+(owner.name||t('Untitled table','Tabella senza nome','未命名表'))),
+      reactElement('label',{className:'tr-con-field'},[
+        reactElement('span',null,t('Table comment','Commento tabella','表注释')),
+        reactElement('input',{
           type:'text',
-          value:comment.value,
-          maxlength:240,
-          placeholder:t('Optional table description emitted in DDL comments','Descrizione opzionale della tabella nel DDL','可选表注释，将导出到各 SQL 方言的注释语句中'),
-          onInput:(e:Event)=>{comment.value=(e.target as HTMLInputElement).value}
+          maxLength:240,
+          placeholder:t('Optional table description emitted in DDL comments','Descrizione opzionale della tabella nel DDL','可选表注释，将导出到各 SQL 方言的注释语句中'),ref:nativeRef({
+          value:comment.value,events:{
+          onInput:(e:Event)=>{comment.value=(e.target as HTMLInputElement).value}}})
         })
       ]),
-      h('div',{class:'tr-con-tabs',role:'tablist'},[
+      reactElement('div',{className:'tr-con-tabs',role:'tablist'},[
         tabBtn('indexes',t('Indexes','Indici','索引'),indexes.value.length),
         tabBtn('unique',t('Unique','Univoci','复合唯一'),uniqueGroups.value.length),
         tabBtn('checks',t('Checks','Check','表级检查'),checks.value.length),
         tabBtn('fks',t('Foreign Keys','Chiavi esterne','复合外键'),foreignKeys.value.length)
       ]),
-      h('div',{class:'tr-con-panel'},[
-        tab.value==='indexes'?h('div',{class:'tr-con-stack'},[
-          h('div',{class:'tr-con-bar'},[
-            h('span',{class:'tr-con-hint'},t('Composite, ordered, covering (INCLUDE), and partial (WHERE) indexes.','Indici composti, ordinati, di copertura (INCLUDE) e parziali (WHERE).','支持多列有序索引、索引方法、INCLUDE 覆盖列与 WHERE 局部索引。')),
-            h('button',{type:'button',class:'btn btn--sm',disabled:!attrNames.length,onClick:addIndex},'+ '+t('Add index','Aggiungi indice','新增索引'))
+      reactElement('div',{className:'tr-con-panel'},[
+        tab.value==='indexes'?reactElement('div',{className:'tr-con-stack'},[
+          reactElement('div',{className:'tr-con-bar'},[
+            reactElement('span',{className:'tr-con-hint'},t('Composite, ordered, covering (INCLUDE), and partial (WHERE) indexes.','Indici composti, ordinati, di copertura (INCLUDE) e parziali (WHERE).','支持多列有序索引、索引方法、INCLUDE 覆盖列与 WHERE 局部索引。')),
+            reactElement('button',{type:'button',className:'btn btn--sm',disabled:!attrNames.length,ref:nativeRef({events:{onClick:addIndex}})},'+ '+t('Add index','Aggiungi indice','新增索引'))
           ]),
-          !indexes.value.length?h('p',{class:'tr-con-empty'},t('No indexes defined on this table.','Nessun indice definito su questa tabella.','该表尚未定义索引。')):null,
+          !indexes.value.length?reactElement('p',{className:'tr-con-empty'},t('No indexes defined on this table.','Nessun indice definito su questa tabella.','该表尚未定义索引。')):null,
           ...indexes.value.map((ix,idx)=>{
             const chosen=new Set(ix.cols.map(c=>c.name))
             const avail=attrNames.filter(c=>!chosen.has(c))
             const includeAvail=attrNames.filter(c=>!chosen.has(c))
-            return h('div',{key:ix.key,class:'tr-con-card'},[
-              h('div',{class:'tr-con-grid2'},[
-                h('label',{class:'tr-con-field'},[
-                  h('span',t('Index name','Nome indice','索引名')),
-                  h('input',{type:'text',value:ix.name,placeholder:'idx_...',onInput:(e:Event)=>{ix.name=(e.target as HTMLInputElement).value}})
+            return reactElement('div',{key:ix.key,className:'tr-con-card'},[
+              reactElement('div',{className:'tr-con-grid2'},[
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,t('Index name','Nome indice','索引名')),
+                  reactElement('input',{type:'text',placeholder:'idx_...',ref:nativeRef({value:ix.name,events:{onInput:(e:Event)=>{ix.name=(e.target as HTMLInputElement).value}}})})
                 ]),
-                h('label',{class:'tr-con-field'},[
-                  h('span',t('Method','Metodo','索引方法')),
-                  h('select',{value:ix.method,onChange:(e:Event)=>{ix.method=(e.target as HTMLSelectElement).value as ''|IndexMethod}},
-                    methods.map(m=>h('option',{value:m},m||t('Default','Predefinito','默认'))))
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,t('Method','Metodo','索引方法')),
+                  reactElement('select',{ref:nativeRef({value:ix.method,events:{onChange:(e:Event)=>{ix.method=(e.target as HTMLSelectElement).value as ''|IndexMethod}}})},
+                    methods.map(m=>reactElement('option',{value:m},m||t('Default','Predefinito','默认'))))
                 ])
               ]),
-              h('div',{class:'tr-con-row'},[
-                h('label',{class:'tr-con-check'},[
-                  h('input',{type:'checkbox',checked:ix.unique,onChange:(e:Event)=>{ix.unique=(e.target as HTMLInputElement).checked}}),
+              reactElement('div',{className:'tr-con-row'},[
+                reactElement('label',{className:'tr-con-check'},[
+                  reactElement('input',{type:'checkbox',ref:nativeRef({checked:ix.unique,events:{onChange:(e:Event)=>{ix.unique=(e.target as HTMLInputElement).checked}}})}),
                   'UNIQUE'
                 ]),
-                h('button',{type:'button',class:'btn btn--sm tr-con-del',onClick:()=>{indexes.value=indexes.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
+                reactElement('button',{type:'button',className:'btn btn--sm tr-con-del',onClick:()=>{indexes.value=indexes.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
               ]),
-              h('div',{class:'tr-con-field'},[
-                h('span',t('Indexed columns (ordered)','Colonne indicizzate (in ordine)','索引列（按顺序）')),
-                h('div',{class:'tr-con-chip-list'},[
-                  ...ix.cols.map((col,ci)=>h('div',{key:col.name,class:'tr-con-chip-row'},[
-                    h('span',{class:'tr-con-chip-name'},col.name),
-                    h('select',{
-                      'aria-label':t('Direction','Direzione','排序')+' · '+col.name,
-                      value:col.dir,
-                      onChange:(e:Event)=>{col.dir=(e.target as HTMLSelectElement).value as ''|IndexDirection}
+              reactElement('div',{className:'tr-con-field'},[
+                reactElement('span',null,t('Indexed columns (ordered)','Colonne indicizzate (in ordine)','索引列（按顺序）')),
+                reactElement('div',{className:'tr-con-chip-list'},[
+                  ...ix.cols.map((col,ci)=>reactElement('div',{key:col.name,className:'tr-con-chip-row'},[
+                    reactElement('span',{className:'tr-con-chip-name'},col.name),
+                    reactElement('select',{
+                      'aria-label':t('Direction','Direzione','排序')+' · '+col.name,ref:nativeRef({
+                      value:col.dir,events:{
+                      onChange:(e:Event)=>{col.dir=(e.target as HTMLSelectElement).value as ''|IndexDirection}}})
                     },[
-                      h('option',{value:''},t('Default','Predef.','默认')),
-                      h('option',{value:'ASC'},'ASC'),
-                      h('option',{value:'DESC'},'DESC')
+                      reactElement('option',{value:''},t('Default','Predef.','默认')),
+                      reactElement('option',{value:'ASC'},'ASC'),
+                      reactElement('option',{value:'DESC'},'DESC')
                     ]),
-                    h('button',{type:'button',class:'btn btn--sm',disabled:ci===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(ix.cols,ci,-1)},'↑'),
-                    h('button',{type:'button',class:'btn btn--sm',disabled:ci===ix.cols.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(ix.cols,ci,1)},'↓'),
-                    h('button',{type:'button',class:'btn btn--sm','aria-label':t('Remove','Rimuovi','移除'),onClick:()=>{ix.cols.splice(ci,1)}},'×')
+                    reactElement('button',{type:'button',className:'btn btn--sm',disabled:ci===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(indexes,ix.cols,ci,-1)},'↑'),
+                    reactElement('button',{type:'button',className:'btn btn--sm',disabled:ci===ix.cols.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(indexes,ix.cols,ci,1)},'↓'),
+                    reactElement('button',{type:'button',className:'btn btn--sm','aria-label':t('Remove','Rimuovi','移除'),onClick:()=>{ix.cols.splice(ci,1);changed(indexes)}},'×')
                   ])),
-                  avail.length?h('select',{
-                    'aria-label':t('Add column to index','Aggiungi colonna all’indice','添加索引列'),
-                    value:'',
+                  avail.length?reactElement('select',{
+                    'aria-label':t('Add column to index','Aggiungi colonna all’indice','添加索引列'),ref:nativeRef({
+                    value:'',events:{
                     onChange:(e:Event)=>{
                       const v=(e.target as HTMLSelectElement).value
                       if(!v)return
                       ix.cols.push({name:v,dir:''})
-                      ix.include=ix.include.filter(c=>c!==v)
+                      ix.include=ix.include.filter(c=>c!==v);changed(indexes)
                       ;(e.target as HTMLSelectElement).value=''
-                    }
+                    }}})
                   },[
-                    h('option',{value:''},'+ '+t('Add column','Aggiungi colonna','添加列')),
-                    ...avail.map(c=>h('option',{value:c},c))
+                    reactElement('option',{value:''},'+ '+t('Add column','Aggiungi colonna','添加列')),
+                    ...avail.map(c=>reactElement('option',{value:c},c))
                   ]):null
                 ])
               ]),
-              includeAvail.length?h('div',{class:'tr-con-field'},[
-                h('span',t('Covering INCLUDE columns (PG / SQL Server)','Colonne INCLUDE di copertura (PG / SQL Server)','覆盖列 INCLUDE（PG / SQL Server）')),
-                h('div',{class:'tr-con-pills'},includeAvail.map(c=>{
+              includeAvail.length?reactElement('div',{className:'tr-con-field'},[
+                reactElement('span',null,t('Covering INCLUDE columns (PG / SQL Server)','Colonne INCLUDE di copertura (PG / SQL Server)','覆盖列 INCLUDE（PG / SQL Server）')),
+                reactElement('div',{className:'tr-con-pills'},includeAvail.map(c=>{
                   const on=ix.include.includes(c)
-                  return h('button',{
+                  return reactElement('button',{
                     type:'button',
-                    class:['tr-con-pill',on?'is-on':''],
+                    className:classNames(['tr-con-pill',on?'is-on':'']),
                     'aria-pressed':String(on),
-                    onClick:()=>{ix.include=on?ix.include.filter(x=>x!==c):[...ix.include,c]}
+                    onClick:()=>{ix.include=on?ix.include.filter(x=>x!==c):[...ix.include,c];changed(indexes)}
                   },c)
                 }))
               ]):null,
-              h('label',{class:'tr-con-field'},[
-                h('span',t('Partial WHERE predicate (PG / SQLite / SQL Server)','Predicato WHERE parziale (PG / SQLite / SQL Server)','局部索引 WHERE 条件（PG / SQLite / SQL Server）')),
-                h('input',{
+              reactElement('label',{className:'tr-con-field'},[
+                reactElement('span',null,t('Partial WHERE predicate (PG / SQLite / SQL Server)','Predicato WHERE parziale (PG / SQLite / SQL Server)','局部索引 WHERE 条件（PG / SQLite / SQL Server）')),
+                reactElement('input',{
                   type:'text',
-                  value:ix.where,
-                  placeholder:'deleted_at IS NULL',
-                  onInput:(e:Event)=>{ix.where=(e.target as HTMLInputElement).value}
+                  placeholder:'deleted_at IS NULL',ref:nativeRef({
+                  value:ix.where,events:{
+                  onInput:(e:Event)=>{ix.where=(e.target as HTMLInputElement).value}}})
                 })
               ])
             ])
           })
         ]):null,
 
-        tab.value==='unique'?h('div',{class:'tr-con-stack'},[
-          h('div',{class:'tr-con-bar'},[
-            h('span',{class:'tr-con-hint'},t('Table-level composite UNIQUE constraints (2+ columns in exact order).','Vincoli UNIQUE composti a livello di tabella (2+ colonne in ordine).','表级复合 UNIQUE 约束（按顺序选 2 列及以上，可用于复合外键引用）。')),
-            h('button',{type:'button',class:'btn btn--sm',disabled:attrNames.length<2,onClick:addUniqueGroup},'+ '+t('Add UNIQUE','Aggiungi UNIQUE','新增唯一约束'))
+        tab.value==='unique'?reactElement('div',{className:'tr-con-stack'},[
+          reactElement('div',{className:'tr-con-bar'},[
+            reactElement('span',{className:'tr-con-hint'},t('Table-level composite UNIQUE constraints (2+ columns in exact order).','Vincoli UNIQUE composti a livello di tabella (2+ colonne in ordine).','表级复合 UNIQUE 约束（按顺序选 2 列及以上，可用于复合外键引用）。')),
+            reactElement('button',{type:'button',className:'btn btn--sm',disabled:attrNames.length<2,ref:nativeRef({events:{onClick:addUniqueGroup}})},'+ '+t('Add UNIQUE','Aggiungi UNIQUE','新增唯一约束'))
           ]),
-          !uniqueGroups.value.length?h('p',{class:'tr-con-empty'},t('No composite UNIQUE constraints defined.','Nessun vincolo UNIQUE composto definito.','暂无复合唯一约束。')):null,
+          !uniqueGroups.value.length?reactElement('p',{className:'tr-con-empty'},t('No composite UNIQUE constraints defined.','Nessun vincolo UNIQUE composto definito.','暂无复合唯一约束。')):null,
           ...uniqueGroups.value.map((ug,idx)=>{
             const chosen=new Set(ug.cols)
             const avail=attrNames.filter(c=>!chosen.has(c))
-            return h('div',{key:ug.key,class:'tr-con-card'},[
-              h('div',{class:'tr-con-row'},[
-                h('strong','UNIQUE ('+ug.cols.join(', ')+')'),
-                h('button',{type:'button',class:'btn btn--sm tr-con-del',onClick:()=>{uniqueGroups.value=uniqueGroups.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
+            return reactElement('div',{key:ug.key,className:'tr-con-card'},[
+              reactElement('div',{className:'tr-con-row'},[
+                reactElement('strong',null,'UNIQUE ('+ug.cols.join(', ')+')'),
+                reactElement('button',{type:'button',className:'btn btn--sm tr-con-del',onClick:()=>{uniqueGroups.value=uniqueGroups.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
               ]),
-              h('div',{class:'tr-con-chip-list'},[
-                ...ug.cols.map((col,ci)=>h('div',{key:col,class:'tr-con-chip-row'},[
-                  h('span',{class:'tr-con-chip-name'},col),
-                  h('button',{type:'button',class:'btn btn--sm',disabled:ci===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(ug.cols,ci,-1)},'↑'),
-                  h('button',{type:'button',class:'btn btn--sm',disabled:ci===ug.cols.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(ug.cols,ci,1)},'↓'),
-                  h('button',{type:'button',class:'btn btn--sm','aria-label':t('Remove','Rimuovi','移除'),onClick:()=>{ug.cols.splice(ci,1)}},'×')
+              reactElement('div',{className:'tr-con-chip-list'},[
+                ...ug.cols.map((col,ci)=>reactElement('div',{key:col,className:'tr-con-chip-row'},[
+                  reactElement('span',{className:'tr-con-chip-name'},col),
+                  reactElement('button',{type:'button',className:'btn btn--sm',disabled:ci===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(uniqueGroups,ug.cols,ci,-1)},'↑'),
+                  reactElement('button',{type:'button',className:'btn btn--sm',disabled:ci===ug.cols.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(uniqueGroups,ug.cols,ci,1)},'↓'),
+                  reactElement('button',{type:'button',className:'btn btn--sm','aria-label':t('Remove','Rimuovi','移除'),onClick:()=>{ug.cols.splice(ci,1);changed(uniqueGroups)}},'×')
                 ])),
-                avail.length?h('select',{
-                  'aria-label':t('Add column to UNIQUE','Aggiungi colonna a UNIQUE','添加唯一列'),
-                  value:'',
+                avail.length?reactElement('select',{
+                  'aria-label':t('Add column to UNIQUE','Aggiungi colonna a UNIQUE','添加唯一列'),ref:nativeRef({
+                  value:'',events:{
                   onChange:(e:Event)=>{
                     const v=(e.target as HTMLSelectElement).value
                     if(!v)return
-                    ug.cols.push(v)
+                    ug.cols.push(v);changed(uniqueGroups)
                     ;(e.target as HTMLSelectElement).value=''
-                  }
+                  }}})
                 },[
-                  h('option',{value:''},'+ '+t('Add column','Aggiungi colonna','添加列')),
-                  ...avail.map(c=>h('option',{value:c},c))
+                  reactElement('option',{value:''},'+ '+t('Add column','Aggiungi colonna','添加列')),
+                  ...avail.map(c=>reactElement('option',{value:c},c))
                 ]):null
               ])
             ])
           })
         ]):null,
 
-        tab.value==='checks'?h('div',{class:'tr-con-stack'},[
-          h('div',{class:'tr-con-bar'},[
-            h('span',{class:'tr-con-hint'},t('Multi-column table CHECK constraints (optional constraint name).','Vincoli CHECK multi-colonna a livello di tabella (nome opzionale).','跨列表级 CHECK 约束（可选命名，自动校验 SQL 表达式安全性）。')),
-            h('button',{type:'button',class:'btn btn--sm',onClick:addCheck},'+ '+t('Add CHECK','Aggiungi CHECK','新增检查约束'))
+        tab.value==='checks'?reactElement('div',{className:'tr-con-stack'},[
+          reactElement('div',{className:'tr-con-bar'},[
+            reactElement('span',{className:'tr-con-hint'},t('Multi-column table CHECK constraints (optional constraint name).','Vincoli CHECK multi-colonna a livello di tabella (nome opzionale).','跨列表级 CHECK 约束（可选命名，自动校验 SQL 表达式安全性）。')),
+            reactElement('button',{type:'button',className:'btn btn--sm',ref:nativeRef({events:{onClick:addCheck}})},'+ '+t('Add CHECK','Aggiungi CHECK','新增检查约束'))
           ]),
-          !checks.value.length?h('p',{class:'tr-con-empty'},t('No table-level CHECK constraints defined.','Nessun vincolo CHECK di tabella definito.','暂无表级检查约束。')):null,
-          ...checks.value.map((chk,idx)=>h('div',{key:chk.key,class:'tr-con-card'},[
-            h('div',{class:'tr-con-grid2'},[
-              h('label',{class:'tr-con-field'},[
-                h('span',t('Constraint name (optional)','Nome vincolo (opzionale)','约束名（可选）')),
-                h('input',{type:'text',value:chk.name,placeholder:'chk_dates',onInput:(e:Event)=>{chk.name=(e.target as HTMLInputElement).value}})
+          !checks.value.length?reactElement('p',{className:'tr-con-empty'},t('No table-level CHECK constraints defined.','Nessun vincolo CHECK di tabella definito.','暂无表级检查约束。')):null,
+          ...checks.value.map((chk,idx)=>reactElement('div',{key:chk.key,className:'tr-con-card'},[
+            reactElement('div',{className:'tr-con-grid2'},[
+              reactElement('label',{className:'tr-con-field'},[
+                reactElement('span',null,t('Constraint name (optional)','Nome vincolo (opzionale)','约束名（可选）')),
+                reactElement('input',{type:'text',placeholder:'chk_dates',ref:nativeRef({value:chk.name,events:{onInput:(e:Event)=>{chk.name=(e.target as HTMLInputElement).value}}})})
               ]),
-              h('div',{class:'tr-con-row',style:'align-self:end;justify-content:flex-end'},[
-                h('button',{type:'button',class:'btn btn--sm tr-con-del',onClick:()=>{checks.value=checks.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
+              reactElement('div',{className:'tr-con-row',ref:nativeRef({cssText:'align-self:end;justify-content:flex-end'})},[
+                reactElement('button',{type:'button',className:'btn btn--sm tr-con-del',onClick:()=>{checks.value=checks.value.filter((_,k)=>k!==idx)}},t('Remove','Rimuovi','移除'))
               ])
             ]),
-            h('label',{class:'tr-con-field'},[
-              h('span',t('CHECK expression','Espressione CHECK','CHECK 条件表达式')),
-              h('input',{type:'text',value:chk.expr,placeholder:'end_date >= start_date',onInput:(e:Event)=>{chk.expr=(e.target as HTMLInputElement).value}})
+            reactElement('label',{className:'tr-con-field'},[
+              reactElement('span',null,t('CHECK expression','Espressione CHECK','CHECK 条件表达式')),
+              reactElement('input',{type:'text',placeholder:'end_date >= start_date',ref:nativeRef({value:chk.expr,events:{onInput:(e:Event)=>{chk.expr=(e.target as HTMLInputElement).value}}})})
             ])
           ]))
         ]):null,
 
-        tab.value==='fks'?h('div',{class:'tr-con-stack'},[
-          h('div',{class:'tr-con-bar'},[
-            h('span',{class:'tr-con-hint'},t('Table-level composite Foreign Keys — supports overlapping columns (e.g. shared tenant_id across multiple FKs).','Chiavi esterne composte a livello di tabella — supporta colonne condivise tra più FK.','表级复合外键，支持重叠列（例如多个复合外键共享 tenant_id）。')),
-            h('button',{type:'button',class:'btn btn--sm',disabled:!owner.attrs.length||!namedTables.length,onClick:addFk},'+ '+t('Add Foreign Key','Aggiungi chiave esterna','新增复合外键'))
+        tab.value==='fks'?reactElement('div',{className:'tr-con-stack'},[
+          reactElement('div',{className:'tr-con-bar'},[
+            reactElement('span',{className:'tr-con-hint'},t('Table-level composite Foreign Keys — supports overlapping columns (e.g. shared tenant_id across multiple FKs).','Chiavi esterne composte a livello di tabella — supporta colonne condivise tra più FK.','表级复合外键，支持重叠列（例如多个复合外键共享 tenant_id）。')),
+            reactElement('button',{type:'button',className:'btn btn--sm',disabled:!owner.attrs.length||!namedTables.length,ref:nativeRef({events:{onClick:addFk}})},'+ '+t('Add Foreign Key','Aggiungi chiave esterna','新增复合外键'))
           ]),
-          colFkSummary.length?h('div',{class:'tr-con-hint'},t('Column-level FKs (edited on columns): ','FK a livello di colonna: ','已有字段级外键（可在字段设置编辑）：')+colFkSummary.join(' · ')):null,
-          !foreignKeys.value.length?h('p',{class:'tr-con-empty'},t('No table-level composite foreign keys defined.','Nessuna chiave esterna composta di tabella definita.','暂无表级复合外键。')):null,
+          colFkSummary.length?reactElement('div',{className:'tr-con-hint'},t('Column-level FKs (edited on columns): ','FK a livello di colonna: ','已有字段级外键（可在字段设置编辑）：')+colFkSummary.join(' · ')):null,
+          !foreignKeys.value.length?reactElement('p',{className:'tr-con-empty'},t('No table-level composite foreign keys defined.','Nessuna chiave esterna composta di tabella definita.','暂无表级复合外键。')):null,
           ...foreignKeys.value.map((dfk,idx)=>{
             const targetTable=tables.find(tb=>tb.id===dfk.refTableId)
             const targetAttrs=targetTable?.attrs||[]
-            return h('div',{key:dfk.key,class:'tr-con-card'},[
-              h('div',{class:'tr-con-grid2'},[
-                h('label',{class:'tr-con-field'},[
-                  h('span',t('Constraint name (optional)','Nome vincolo (opzionale)','约束名（可选）')),
-                  h('input',{type:'text',value:dfk.name,placeholder:'fk_dept',onInput:(e:Event)=>{dfk.name=(e.target as HTMLInputElement).value}})
+            return reactElement('div',{key:dfk.key,className:'tr-con-card'},[
+              reactElement('div',{className:'tr-con-grid2'},[
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,t('Constraint name (optional)','Nome vincolo (opzionale)','约束名（可选）')),
+                  reactElement('input',{type:'text',placeholder:'fk_dept',ref:nativeRef({value:dfk.name,events:{onInput:(e:Event)=>{dfk.name=(e.target as HTMLInputElement).value}}})})
                 ]),
-                h('label',{class:'tr-con-field'},[
-                  h('span',t('Target table','Tabella di destinazione','目标表')),
-                  h('select',{
-                    value:dfk.refTableId,
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,t('Target table','Tabella di destinazione','目标表')),
+                  reactElement('select',{ref:nativeRef({
+                    value:dfk.refTableId,events:{
                     onChange:(e:Event)=>{
                       const nextId=(e.target as HTMLSelectElement).value
                       dfk.refTableId=nextId
@@ -919,99 +926,107 @@ function openConstraintsDialog(
                       }else{
                         dfk.pairs=[{srcId:dfk.pairs[0]?.srcId||owner.attrs[0]?.id||'',dstId:tgt?.attrs[0]?.id||''}]
                       }
-                    }
+                      changed(foreignKeys)
+                    }}})
                   },[
-                    h('option',{value:''},'—'),
-                    ...namedTables.map(tb=>h('option',{value:tb.id},tb.name))
+                    reactElement('option',{value:''},'—'),
+                    ...namedTables.map(tb=>reactElement('option',{value:tb.id},tb.name))
                   ])
                 ])
               ]),
-              h('div',{class:'tr-con-field'},[
-                h('span',t('Ordered column mapping (source → target)','Mappatura colonne in ordine (sorgente → destinazione)','有序映射列（源列 → 目标列）')),
-                h('div',{class:'tr-con-stack'},[
-                  ...dfk.pairs.map((p,pi)=>h('div',{key:pi,class:'tr-con-fk-pair'},[
-                    h('select',{
-                      'aria-label':t('Source column','Colonna sorgente','源列'),
-                      value:p.srcId,
-                      onChange:(e:Event)=>{p.srcId=(e.target as HTMLSelectElement).value}
+              reactElement('div',{className:'tr-con-field'},[
+                reactElement('span',null,t('Ordered column mapping (source → target)','Mappatura colonne in ordine (sorgente → destinazione)','有序映射列（源列 → 目标列）')),
+                reactElement('div',{className:'tr-con-stack'},[
+                  ...dfk.pairs.map((p,pi)=>reactElement('div',{key:pi,className:'tr-con-fk-pair'},[
+                    reactElement('select',{
+                      'aria-label':t('Source column','Colonna sorgente','源列'),ref:nativeRef({
+                      value:p.srcId,events:{
+                      onChange:(e:Event)=>{p.srcId=(e.target as HTMLSelectElement).value;changed(foreignKeys)}}})
                     },[
-                      h('option',{value:''},'—'),
-                      ...owner.attrs.map(a=>h('option',{value:a.id},a.name))
+                      reactElement('option',{value:''},'—'),
+                      ...owner.attrs.map(a=>reactElement('option',{value:a.id},a.name))
                     ]),
-                    h('span',{class:'tr-con-arrow'},'→'),
-                    h('select',{
-                      'aria-label':t('Target column','Colonna di destinazione','目标列'),
-                      value:p.dstId,
-                      onChange:(e:Event)=>{p.dstId=(e.target as HTMLSelectElement).value}
+                    reactElement('span',{className:'tr-con-arrow'},'→'),
+                    reactElement('select',{
+                      'aria-label':t('Target column','Colonna di destinazione','目标列'),ref:nativeRef({
+                      value:p.dstId,events:{
+                      onChange:(e:Event)=>{p.dstId=(e.target as HTMLSelectElement).value;changed(foreignKeys)}}})
                     },[
-                      h('option',{value:''},'—'),
-                      ...targetAttrs.map(a=>h('option',{value:a.id},a.name))
+                      reactElement('option',{value:''},'—'),
+                      ...targetAttrs.map(a=>reactElement('option',{value:a.id},a.name))
                     ]),
-                    h('button',{type:'button',class:'btn btn--sm',disabled:pi===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(dfk.pairs,pi,-1)},'↑'),
-                    h('button',{type:'button',class:'btn btn--sm',disabled:pi===dfk.pairs.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(dfk.pairs,pi,1)},'↓'),
-                    h('button',{type:'button',class:'btn btn--sm',disabled:dfk.pairs.length<=1,'aria-label':t('Remove pair','Rimuovi coppia','移除'),onClick:()=>{dfk.pairs.splice(pi,1)}},'×')
+                    reactElement('button',{type:'button',className:'btn btn--sm',disabled:pi===0,'aria-label':t('Move up','Sposta su','上移'),onClick:()=>moveItem(foreignKeys,dfk.pairs,pi,-1)},'↑'),
+                    reactElement('button',{type:'button',className:'btn btn--sm',disabled:pi===dfk.pairs.length-1,'aria-label':t('Move down','Sposta giù','下移'),onClick:()=>moveItem(foreignKeys,dfk.pairs,pi,1)},'↓'),
+                    reactElement('button',{type:'button',className:'btn btn--sm',disabled:dfk.pairs.length<=1,'aria-label':t('Remove pair','Rimuovi coppia','移除'),onClick:()=>{dfk.pairs.splice(pi,1);changed(foreignKeys)}},'×')
                   ])),
-                  h('div',{class:'tr-con-row'},[
-                    h('button',{type:'button',class:'btn btn--sm',onClick:()=>{dfk.pairs.push({srcId:'',dstId:''})}},'+ '+t('Add column pair','Aggiungi coppia','增加映射列')),
-                    h('button',{type:'button',class:'btn btn--sm tr-con-del',onClick:()=>{foreignKeys.value=foreignKeys.value.filter((_,k)=>k!==idx)}},t('Remove FK','Rimuovi FK','移除外键'))
+                  reactElement('div',{className:'tr-con-row'},[
+                    reactElement('button',{type:'button',className:'btn btn--sm',onClick:()=>{dfk.pairs.push({srcId:'',dstId:''});changed(foreignKeys)}},'+ '+t('Add column pair','Aggiungi coppia','增加映射列')),
+                    reactElement('button',{type:'button',className:'btn btn--sm tr-con-del',onClick:()=>{foreignKeys.value=foreignKeys.value.filter((_,k)=>k!==idx)}},t('Remove FK','Rimuovi FK','移除外键'))
                   ])
                 ])
               ]),
-              h('div',{class:'tr-con-grid2'},[
-                h('label',{class:'tr-con-field'},[
-                  h('span','ON DELETE'),
-                  h('select',{value:dfk.onDelete,onChange:(e:Event)=>{dfk.onDelete=(e.target as HTMLSelectElement).value}},
-                    fkActions.map(act=>h('option',{value:act},act)))
+              reactElement('div',{className:'tr-con-grid2'},[
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,'ON DELETE'),
+                  reactElement('select',{ref:nativeRef({value:dfk.onDelete,events:{onChange:(e:Event)=>{dfk.onDelete=(e.target as HTMLSelectElement).value;changed(foreignKeys)}}})},
+                    fkActions.map(act=>reactElement('option',{value:act},act)))
                 ]),
-                h('label',{class:'tr-con-field'},[
-                  h('span','ON UPDATE'),
-                  h('select',{value:dfk.onUpdate,onChange:(e:Event)=>{dfk.onUpdate=(e.target as HTMLSelectElement).value}},
-                    fkActions.map(act=>h('option',{value:act},act)))
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,'ON UPDATE'),
+                  reactElement('select',{ref:nativeRef({value:dfk.onUpdate,events:{onChange:(e:Event)=>{dfk.onUpdate=(e.target as HTMLSelectElement).value;changed(foreignKeys)}}})},
+                    fkActions.map(act=>reactElement('option',{value:act},act)))
                 ])
               ]),
-              h('div',{class:'tr-con-grid2'},[
-                h('label',{class:'tr-con-field'},[
-                  h('span','MATCH'),
-                  h('select',{value:dfk.match,onChange:(e:Event)=>{dfk.match=(e.target as HTMLSelectElement).value as ''|FkMatch}},[
-                    h('option',{value:''},t('Default (SIMPLE)','Predefinito (SIMPLE)','默认 (SIMPLE)')),
-                    h('option',{value:'SIMPLE'},'SIMPLE'),
-                    h('option',{value:'FULL'},'FULL')
+              reactElement('div',{className:'tr-con-grid2'},[
+                reactElement('label',{className:'tr-con-field'},[
+                  reactElement('span',null,'MATCH'),
+                  reactElement('select',{ref:nativeRef({value:dfk.match,events:{onChange:(e:Event)=>{dfk.match=(e.target as HTMLSelectElement).value as ''|FkMatch;changed(foreignKeys)}}})},[
+                    reactElement('option',{value:''},t('Default (SIMPLE)','Predefinito (SIMPLE)','默认 (SIMPLE)')),
+                    reactElement('option',{value:'SIMPLE'},'SIMPLE'),
+                    reactElement('option',{value:'FULL'},'FULL')
                   ])
                 ]),
-                h('label',{class:'tr-con-check',style:'align-self:end'},[
-                  h('input',{type:'checkbox',checked:dfk.deferrable,onChange:(e:Event)=>{dfk.deferrable=(e.target as HTMLInputElement).checked}}),
-                  'DEFERRABLE INITIALLY DEFERRED'
+                reactElement('label',{className:'tr-con-check',ref:nativeRef({cssText:'align-self:end'})},[
+                  reactElement('input',{type:'checkbox',ref:nativeRef({checked:dfk.deferrable,events:{onChange:(e:Event)=>{dfk.deferrable=(e.target as HTMLInputElement).checked;changed(foreignKeys)}}})}),
+                  dfk.original?.initiallyDeferred===false?'DEFERRABLE INITIALLY IMMEDIATE':'DEFERRABLE INITIALLY DEFERRED'
                 ])
               ])
             ])
           }),
-          diags.length?h('div',{class:'tr-con-diags',role:'status'},diags.slice(0,5).map(dg=>
-            h('div',{class:dg.level==='err'?'is-err':'is-warn'},dg.message)
+          diags.length?reactElement('div',{className:'tr-con-diags',role:'status'},diags.slice(0,5).map(dg=>
+            reactElement('div',{className:dg.level==='err'?'is-err':'is-warn'},dg.message)
           )):null
         ]):null
       ]),
-      error.value?h('p',{role:'alert',class:'tr-con-error'},error.value):null,
-      h('div',{class:'ws-row',style:'justify-content:flex-end'},[
-        h('button',{type:'button',class:'btn',onClick:()=>closeDialog(d)},t('Cancel','Annulla','取消')),
-        h('button',{type:'button',class:'btn btn--primary',onClick:onSave},t('Apply','Applica','应用'))
+      error.value?reactElement('p',{role:'alert',className:'tr-con-error'},error.value):null,
+      reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end'})},[
+        reactElement('button',{type:'button',className:'btn',onClick:()=>closeDialog(d)},t('Cancel','Annulla','取消')),
+        reactElement('button',{type:'button',className:'btn btn--primary',ref:nativeRef({events:{onClick:onSave}})},t('Apply','Applica','应用'))
       ])
     ])
   })
 
-  const destroy=()=>{signal.removeEventListener('abort',destroy);render(null,d);d.remove()}
+  const destroy=()=>{signal.removeEventListener('abort',destroy);mountRoot(null,d);d.remove()}
   d.onclose=destroy
   signal.addEventListener('abort',destroy,{once:true})
-  document.body.append(d);render(h(app),d);showDialog(d)
+  document.body.append(d);mountRoot(reactElement(app,null),d);showDialog(d)
 }
 
 function mount(root:HTMLElement){
     const {util,ui,store}=DDB,{uid}=util
     const events=new AbortController()
     const {signal}=events
+    const {nkModels,
+      transfer,nkInspector,nkCommands,nkChipAction,language:watchLanguage,
+      nkMenus,nkNodes,nkTools,bindEditorKeys}=editorServices<ScreenServices>(root,'translater')
     const KIND='er',norm=nkModels.source
     const {textOf,markdownOf,safeFileBase}=nkSchemaExport
     const state:State={model:null,tables:[],syncBaseline:null,issues:[],checked:false,outMode:'schema'}
-    const viewRefs=nkLayout(root,'translater',true)
+    const actions:import('./editor-layout').LayoutActions={}
+    const viewRefs=editorLayout<LayoutRefs>(root,'translater',true,actions)
+    signal.addEventListener('abort',()=>{
+      for(const key of Object.keys(actions) as (keyof typeof actions)[])delete actions[key]
+    },{once:true})
     var srcEl = viewRefs.trSrc, tablesEl = viewRefs.trTables, doneEl = viewRefs.trDone, outSchemaEl = viewRefs.trOutSchema, outSqlEl = viewRefs.trOutSql, nameEl = viewRefs.trModelName, menuEl = viewRefs.trMenu;
     var CHIP_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
 
@@ -1429,33 +1444,6 @@ function mount(root:HTMLElement){
       })
     }
 
-    function syncChipConstraintsButtons(){
-      const label=WS.t('Constraints & Indexes','Vincoli e indici','约束与索引')
-      for(const t of state.tables){
-        const card=tablesEl.querySelector<HTMLElement>(`.tr-table[data-table="${CSS.escape(t.id)}"]`)
-        const head=card?.querySelector<HTMLElement>('.tr-table-head')
-        if(!head)continue
-        const conCount=(t._indexes?.length||0)+(t._uniqueGroups?.length||0)+(t._checks?.length||0)+(t.foreignKeys?.length||0)+(t._comment?.trim()?1:0)
-        let btn=head.querySelector<HTMLButtonElement>(':scope > button[data-tr-constraints]')
-        if(!btn){
-          btn=document.createElement('button')
-          btn.type='button'
-          btn.className='btn btn--sm tr-constraints-btn'
-          const anchor=head.querySelector('[data-tr-fds],[data-del-table]')
-          if(anchor)anchor.before(btn)
-          else head.append(btn)
-        }
-        btn.dataset.trConstraints=t.id
-        btn.textContent=label
-        if(conCount){
-          const badge=document.createElement('span')
-          badge.className='tr-con-badge'
-          badge.textContent=String(conCount)
-          btn.append(badge)
-        }
-      }
-    }
-
     function updateStats(){
       if(!viewRefs.trStats)return
       const tc=state.tables.length
@@ -1483,25 +1471,18 @@ function mount(root:HTMLElement){
       }else{
         tablesEl.style.removeProperty('position')
         pkLines=nkNodes.tables(tablesEl,state.tables,match,WS.t,attrInputs,!__EXAM__)
-        syncChipConstraintsButtons()
       }
       updateStats()
       scheduleKeys()
       feedback?.()
     }
 
-    const viewButton=document.createElement('button')
-    viewButton.className='btn btn--sm tr-view-toggle'
-    viewButton.type='button'
-    viewButton.dataset.i18nSkip=''
-    viewButton.setAttribute('aria-pressed','false')
-    viewButton.textContent=WS.t('Table view','Vista tabella','表格视图')
-    viewButton.addEventListener('click',()=>{
+    const {viewButton}=viewRefs
+    actions.viewButton=()=>{
       hideMenu(true)
       viewButton.setAttribute('aria-pressed',String(tablesEl.toggleAttribute('data-column-view')))
       renderTables()
-    },{signal})
-    root.querySelector('.tr-head-actions [data-tr="add-table"]')?.before(viewButton)
+    }
     if(viewRefs.trOutToggle){
       const outToggle=viewRefs.trOutToggle
       const syncOutToggle=()=>{
@@ -1515,7 +1496,7 @@ function mount(root:HTMLElement){
       syncOutToggle()
       let stop:((settle?:boolean)=>void)|undefined
       signal.addEventListener('abort',()=>stop?.(),{once:true})
-      outToggle.addEventListener('click',()=>{
+      actions.trOutToggle=()=>{
         const from=panel.offsetHeight
         stop?.(false)
         collapsed=!collapsed
@@ -1536,11 +1517,21 @@ function mount(root:HTMLElement){
             panel.style.removeProperty('min-height')
           }
         })
-      },{signal})
-      window.addEventListener('ddb:lang',syncOutToggle,{signal})
+      }
+      watchLanguage(syncOutToggle,signal)
     }
-    signal.addEventListener('abort',()=>{viewButton.remove();tablesEl.removeAttribute('data-column-view')},{once:true})
+    signal.addEventListener('abort',()=>{tablesEl.removeAttribute('data-column-view')},{once:true})
     const inputTable=(el:HTMLInputElement)=>tableById(el.dataset.tableName??el.dataset.attrInput??null)
+    const renames=new WeakMap<HTMLInputElement,{table:Table,update:(name:string)=>void}>()
+    function rename(input:HTMLInputElement,table:Table,name:string){
+      if(table.name===name)return
+      let session=renames.get(input)
+      if(session?.table!==table){
+        session={table,update:beginTableRename(state.tables,table)}
+        renames.set(input,session)
+      }
+      session.update(name)
+    }
     function append(inp:HTMLInputElement){
       const t=inputTable(inp)
       if(!t||!inp.value.trim())return
@@ -1551,12 +1542,13 @@ function mount(root:HTMLElement){
     tablesEl.addEventListener('input',({target})=>{
       if(!(target instanceof HTMLInputElement)||!target.hasAttribute('data-table-name'))return
       const t=inputTable(target)
-      if(t){t.name=target.value;clear();DDB.room.change('translater');drafts.schedule()}
+      if(t){rename(target,t,target.value);clear();DDB.room.change('translater');drafts.schedule()}
     },{signal})
     tablesEl.addEventListener('change',({target})=>{
       if(target instanceof HTMLInputElement&&target.hasAttribute('data-table-name'))commit(inputTable(target),target)
     },{signal})
     tablesEl.addEventListener('focusout',({target})=>{
+      if(target instanceof HTMLInputElement)renames.delete(target)
       if(target instanceof HTMLInputElement&&target.hasAttribute('data-attr-input'))append(target)
     },{signal})
     tablesEl.addEventListener('keydown',e=>{
@@ -1626,6 +1618,8 @@ function mount(root:HTMLElement){
       }
       const conBtn=e.target.closest<HTMLElement>('[data-tr-constraints]')
       if(conBtn){
+        // Column view opens its own dialog through renderTableView.
+        if(tablesEl.hasAttribute('data-column-view'))return
         const tb=tableById(conBtn.dataset.trConstraints??null)
         if(tb){hideMenu();openConstraintsFor(tb)}
         return
@@ -1639,8 +1633,9 @@ function mount(root:HTMLElement){
       const del=e.target.closest<HTMLElement>('[data-del-table]')
       const tb=del&&tableById(del.dataset.delTable??null)
       if(!tb)return
+      const check=guardEdit('delete',()=>state.tables,ui,root)
       const ok=await confirmRemoval(WS.t,WS.t('Delete table "'+tb.name+'" and its attributes?','Eliminare la tabella "'+tb.name+'" e i suoi attributi?','删除表“'+tb.name+'”及其属性？'),{source:del!})
-      if(signal.aborted||!ok||tableById(tb.id)!==tb)return
+      if(signal.aborted||!ok||!check()||tableById(tb.id)!==tb)return
       state.tables=state.tables.filter(t=>t!==tb)
       renderTables();renderOut();clear()
     },{signal})
@@ -1648,7 +1643,8 @@ function mount(root:HTMLElement){
       if (!t) return;
       const raw = String(t.name || '').trim();
       const m = raw ? match(raw) : null;
-      t.name = (m ? m.name : raw).toUpperCase();
+      rename(inp,t,(m ? m.name : raw).toUpperCase())
+      renames.delete(inp)
       inp.value = t.name;
       renderTables(); renderOut(); clear();
     }
@@ -1708,11 +1704,8 @@ function mount(root:HTMLElement){
     }
     const drafts=editorPending(()=>DDB.room.guest,()=>DDB.draft.save('translater',draftSnapshot()))
     let source=state.model
-    const history=DDB.createHistory({
-      get:()=>state.tables,
-      set:value=>{state.tables=value},
-      limit:60
-    })
+    const revisions=tableRevisions<Table,ToolAnnotation>(state,normalizeAnnotations)
+    const history=DDB.createHistory({get:revisions.get,set:revisions.set,limit:60})
     function trackTables(reset=false){
       if(reset||source!==state.model||DDB.room.active||DDB.room.guest){
         source=state.model
@@ -1723,11 +1716,11 @@ function mount(root:HTMLElement){
       if(DDB.room.active)return
       trackTables()
       const moved=redo?history.redo():history.undo()
-      if(moved){hideMenu();clear();renderTables();renderOut()}
+      if(moved){state.checked=false;state.issues=[];hideMenu();clear();renderTables();renderOut()}
       else ui.toast(redo?WS.t('Nothing to redo','Nulla da ripetere','没有可重做的操作'):WS.t('Nothing to undo','Nulla da annullare','没有可撤销的操作'),'info')
     }
-    viewRefs.trUndo?.addEventListener('click',()=>runHistory(false),{signal})
-    viewRefs.trRedo?.addEventListener('click',()=>runHistory(true),{signal})
+    actions.trUndo=()=>runHistory(false)
+    actions.trRedo=()=>runHistory(true)
     function openComments(){
       const targets:{id:string,label:string}[]=[]
       for(const tb of state.tables){
@@ -1795,15 +1788,19 @@ function mount(root:HTMLElement){
           }
         }
       }
+      const snapshot=draftSnapshot()
+      paintOutput(snapshot,animateSwitch)
       DDB.room.change('translater')
       if(initial&&!DDB.room.active&&!DDB.room.guest){
         source=state.model
-        history.resume(WS.id+':translater')
+        history.resume(WS.id+':translater',undefined,revisions.upgrade)
       }else trackTables(initial)
       drafts.cancel()
-      const snapshot=draftSnapshot()
-      if(!DDB.room.guest)DDB.draft.save('translater',snapshot,initial)
-      render(schemaView(state.tables),outSchemaEl)
+      if(!DDB.room.guest&&DDB.draft.save('translater',snapshot,initial)===false)drafts.schedule()
+      sample?.(start)
+    }
+    function paintOutput(snapshot:Snapshot,animateSwitch:boolean){
+      mountRoot(schemaView(state.tables),outSchemaEl)
       if(!__EXAM__){
         const ddl=snapshot.sql
         if(dialect)dialect.hidden=state.outMode!=='sql'||!DDB.sqlUnlocked?.()
@@ -1818,12 +1815,10 @@ function mount(root:HTMLElement){
         }
         ;[viewRefs.out_schema,viewRefs.out_sql].filter(Boolean).forEach(function (tab) {
           var on = tab.getAttribute('data-tr-out') === state.outMode;
-          tab.classList.toggle('active', on);
-          tab.setAttribute('aria-selected', on ? 'true' : 'false');
+          setEditorTab(tab,on)
         });
       }
 
-      sample?.(start)
     }
     function clear(){
       state.issues=[];state.checked=false
@@ -1871,10 +1866,13 @@ function mount(root:HTMLElement){
     }
 
     async function importJson() {
+      const approve=guardEdit("replace",()=>state.model,ui,root)
       var f = await DDB.io.pickFile('.json,.er,application/json');
       if (signal.aborted||!f) return;
       try {
         let data:unknown = JSON.parse(f.text);
+        WS.check(data)
+        if(!approve())return
         if (bridge.DDB_ER_ADAPT) data = bridge.DDB_ER_ADAPT(data);
         var model = norm(data && typeof data==='object' && 'model' in data ? data.model : data);
         if (!model || (!model.entities.length && !model.relationships.length)) { ui.toast(WS.t('This JSON does not contain an ER model','Questo JSON non contiene un modello ER','该 JSON 不包含有效的 ER 模型'), 'err'); return; }
@@ -1934,12 +1932,15 @@ function mount(root:HTMLElement){
         let decisions:Record<string,MergeDecision>={}
 
         if(previousTables.length){
+          const reviewedSource=state.model
+          const approve=guardEdit('replace',()=>state.tables,ui,root)
           const analysis=analyzeMerge3Way(baseline,previousTables,generated)
           const outcome=await openMergeDialog(analysis,WS.t,signal)
           if(!outcome||signal.aborted)return
           // Verify source and target version stamp right before commit to reject stale confirmation
           const liveBaseline=state.syncBaseline||state.model?.syncBaseline||[]
-          if(versionStamp!==JSON.stringify([state.model,state.tables,liveBaseline])){
+          if(!approve())return
+          if(reviewedSource!==state.model||versionStamp!==JSON.stringify([state.model,state.tables,liveBaseline])){
             ui.toast(WS.t('Model changed during review. Review again.','Modello modificato durante la revisione. Ricontrolla.','审核期间模型已变更，请重新打开核对。'),'warn')
             return
           }
@@ -2091,6 +2092,7 @@ function mount(root:HTMLElement){
               if(best&&bestScore>0)assign(t,best)
             }
             // Pass 4: decomposed sub-relations without provenance (linked by FK to a matched table with subset columns)
+            const links=validationLinks(state.tables)
             let linkedMore=true
             while(linkedMore){
               linkedMore=false
@@ -2099,21 +2101,14 @@ function mount(root:HTMLElement){
                 const nonFk=t.attrs.filter(a=>!a.fk)
                 if(!nonFk.length)continue
                 const neighborExps=new Set<ExpectedInfo>()
-                for(const a of t.attrs){
-                  if(!a.fk||!a._fk)continue
-                  const tgt=targetOf(state.tables,a._fk).t
-                  const exp=tgt?matchedExpected.get(tgt as Table):undefined
+                const {outgoing,incoming}=links.get(t)!
+                for(const target of outgoing.keys()){
+                  const exp=matchedExpected.get(target)
                   if(exp)neighborExps.add(exp)
                 }
-                for(const tfk of t.foreignKeys||[]){
-                  const tgt=resolveTableFk(state.tables,t,tfk).target
-                  const exp=tgt?matchedExpected.get(tgt as Table):undefined
-                  if(exp)neighborExps.add(exp)
-                }
-                for(const other of state.tables){
+                for(const other of incoming){
                   const exp=matchedExpected.get(other)
-                  if(!exp)continue
-                  if(other.attrs.some(a=>a.fk&&targetOf(state.tables,a._fk).t===t)||(other.foreignKeys||[]).some(tfk=>resolveTableFk(state.tables,other,tfk).target===t))neighborExps.add(exp)
+                  if(exp)neighborExps.add(exp)
                 }
                 for(const exp of neighborExps){
                   if(nonFk.every(a=>exp.colByNorm.has(normIdent(a.name)))){
@@ -2143,29 +2138,20 @@ function mount(root:HTMLElement){
                 for(const a of t.attrs){
                   coveredNorms.add(normIdent(a.name))
                   for(const id of erSourceIds(a.sources))coveredSrcIds.add(id)
-                  if(a.fk&&a._fk){
-                    const tgt=targetOf(state.tables,a._fk)
-                    const tgtExp=tgt.t?matchedExpected.get(tgt.t as Table):undefined
-                    const tgtTableNorm=tgtExp?tgtExp.norm:normIdent(tgt.t?.name||a._fk.table)
-                    const tgtColNorm=normIdent(tgt.a?.name||a._fk.column)
-                    if(tgtTableNorm&&tgtColNorm)fkTargets.add(tgtTableNorm+'.'+tgtColNorm)
-                  }
                 }
-                for(const tfk of t.foreignKeys||[]){
-                  const resolved=resolveTableFk(state.tables,t,tfk)
-                  const tgtExp=resolved.target?matchedExpected.get(resolved.target as Table):undefined
-                  const tgtTableNorm=tgtExp?tgtExp.norm:normIdent(resolved.target?.name||tfk.refTable)
-                  tfk.refColumns.forEach((rc,k)=>{
-                    const tgtColNorm=normIdent(resolved.targetCols[k]?.name||rc)
-                    if(tgtTableNorm&&tgtColNorm)fkTargets.add(tgtTableNorm+'.'+tgtColNorm)
-                  })
+                for(const [target,columns] of links.get(t)!.outgoing){
+                  const tableName=matchedExpected.get(target)?.norm??normIdent(target.name)
+                  for(const column of columns){
+                    const columnName=normIdent(column.name)
+                    if(tableName&&columnName)fkTargets.add(columnKey(tableName,columnName))
+                  }
                 }
               }
               for(const t of group){
                 const label=t.name||'?'
-                const tableFkColNames=new Set((t.foreignKeys||[]).flatMap(tfk=>tfk.columns))
+                const fkSources=links.get(t)!.sources
                 for(const a of t.attrs){
-                  if(a.fk||tableFkColNames.has(a.name))continue
+                  if(a.fk||fkSources.has(a))continue
                   const bySrc=erSourceIds(a.sources).some(id=>exp.colSrcIds.has(id))
                   const byNorm=exp.colByNorm.has(normIdent(a.name))
                   if(!bySrc&&!byNorm){
@@ -2181,7 +2167,7 @@ function mount(root:HTMLElement){
               for(const ec of exp.table.columns||[]){
                 const bySrc=erSourceIds(ec.sources).some(id=>coveredSrcIds.has(id))
                 const byNorm=coveredNorms.has(normIdent(ec.name))
-                const byFk=!!(ec.fk&&typeof ec.fk==='object'&&fkTargets.has(normIdent(ec.fk.table)+'.'+normIdent(ec.fk.column)))
+                const byFk=!!(ec.fk&&typeof ec.fk==='object'&&fkTargets.has(columnKey(normIdent(ec.fk.table),normIdent(ec.fk.column))))
                 if(!bySrc&&!byNorm&&!byFk){
                   iss.push({lv:'err',msg:WS.t(
                     'Table "'+groupLabel+'" is missing attribute "'+ec.name+'" from the ER model.',
@@ -2219,48 +2205,43 @@ function mount(root:HTMLElement){
         if (!isSqlUnlocked() && state.outMode === 'sql') {
           state.outMode = 'schema';
         }
-        renderOut(false);
+        paintOutput(draftSnapshot(),false)
       },{signal});
 
-      const ddlButton=document.createElement('button')
-      ddlButton.type='button'
-      ddlButton.className='btn btn--sm'
-      ddlButton.dataset.i18nSkip=''
-      ddlButton.textContent=WS.t('Import DDL','Importa DDL','导入 DDL')
-      ddlButton.hidden=!isSqlUnlocked()
-      const diagramImportBtn=document.createElement('button')
-      diagramImportBtn.type='button'
-      diagramImportBtn.className='btn btn--sm'
-      diagramImportBtn.dataset.i18nSkip=''
-      diagramImportBtn.textContent=WS.t('Import DBML / Mermaid…','Importa DBML / Mermaid…','导入 DBML / Mermaid…')
-      diagramImportBtn.hidden=!isSqlUnlocked()
-      const codeExportBtn=document.createElement('button')
-      codeExportBtn.type='button'
-      codeExportBtn.className='btn btn--sm'
-      codeExportBtn.dataset.i18nSkip=''
-      codeExportBtn.textContent=WS.t('Export Code…','Esporta codice…','导出代码…')
-      codeExportBtn.hidden=!isSqlUnlocked()
+      const {ddlButton,diagramImportBtn,codeExportBtn,lab}=viewRefs
+      ddlButton.hidden=diagramImportBtn.hidden=codeExportBtn.hidden=!isSqlUnlocked()
       window.addEventListener('ddb:sql-unlock',()=>{
         const unlocked=isSqlUnlocked()
         ddlButton.hidden=!unlocked
         diagramImportBtn.hidden=!unlocked
         codeExportBtn.hidden=!unlocked
       },{signal})
-      ddlButton.addEventListener('click',()=>{
+      const beforeReview=()=>{
+        const sourceModel=state.model
+        const review=guardEdit('replace',()=>state.tables,ui,root)
+        return ()=>state.model===sourceModel&&!!review()
+      }
+      function applyTables(next:Table[]){
+        const previous={tables:state.tables,checked:state.checked,issues:state.issues}
+        // Never reorder the live tables during preview or mutate a rejected plan.
+        const candidate=structuredClone(next)
+        for(const table of candidate)orderAttrs(table)
+        try{
+          state.tables=candidate
+          state.checked=false
+          state.issues=[]
+          renderTables();renderOut();clear()
+        }catch(error){
+          Object.assign(state,previous)
+          renderTables();paintOutput(draftSnapshot(),false);renderDone()
+          throw error
+        }
+      }
+      actions.ddlButton=()=>{
         if(!isSqlUnlocked())return
         importDDL(()=>state.tables,uid,WS.t,signal,(tables,importMode:ImportDdlMode)=>{
           if(signal.aborted||!isSqlUnlocked())return false
-          const previous=state.tables
-          for(const tb of tables)orderAttrs(tb)
-          try{
-            state.tables=tables
-            state.checked=false
-            renderTables();renderOut();clear()
-          }catch(error){
-            state.tables=previous
-            renderTables();renderOut()
-            throw error
-          }
+          applyTables(tables)
           ui.toast(
             importMode==='replace'
               ?WS.t(`Replaced schema with ${tables.length} imported table(s)`,`Schema sostituito con ${tables.length} tabelle importate`,`已用导入的 ${tables.length} 张表替换当前模式`)
@@ -2270,20 +2251,13 @@ function mount(root:HTMLElement){
             'ok'
           )
           return true
-        })
-      },{signal})
-      diagramImportBtn.addEventListener('click',()=>{
+        },beforeReview)
+      }
+      actions.diagramImportBtn=()=>{
         if(!isSqlUnlocked())return
         importDiagramDialog(WS.t,()=>state.tables,uid,(tables,importMode)=>{
           if(signal.aborted||!isSqlUnlocked())return false
-          if(importMode==='replace'){
-            state.tables=tables
-          }else{
-            state.tables=[...state.tables.filter(t=>t.name||t.attrs.length),...tables]
-          }
-          for(const tb of state.tables)orderAttrs(tb)
-          state.checked=false
-          renderTables();renderOut();clear()
+          applyTables(importMode==='replace'?tables:[...state.tables.filter(t=>t.name||t.attrs.length),...tables])
           ui.toast(
             importMode==='replace'
               ?WS.t(`Replaced schema with ${tables.length} imported table(s)`,`Schema sostituito con ${tables.length} tabelle importate`,`已用导入的 ${tables.length} 张表替换当前模式`)
@@ -2291,9 +2265,9 @@ function mount(root:HTMLElement){
             'ok'
           )
           return true
-        },signal)
-      },{signal})
-      codeExportBtn.addEventListener('click',()=>{
+        },signal,beforeReview)
+      }
+      actions.codeExportBtn=()=>{
         if(!isSqlUnlocked())return
         const validTables=state.tables.filter(t=>t.name||t.attrs.length)
         if(!validTables.length){
@@ -2303,8 +2277,9 @@ function mount(root:HTMLElement){
         const targets=CODEGEN_TARGETS.filter(x=>x.supportsTables)
         const dialog=document.createElement('dialog')
         dialog.className='ws-dialog'
-        const target=ref<CodegenTarget>('prisma')
-        const output=ref('')
+        const panelStore=createPanelStore()
+        const target=panelStore.field<CodegenTarget>('prisma')
+        const output=panelStore.field('')
         const sync=()=>{
           try{
             output.value=exportCode({tables:validTables,name:state.model?.name||'Schema'},target.value,{dialect:activeDialect()})
@@ -2313,87 +2288,61 @@ function mount(root:HTMLElement){
           }
         }
         sync()
-        const app=defineComponent(()=>()=>h('div',{style:'display:grid;gap:12px;min-width:min(620px,92vw)'},[
-          h('h2',WS.t('Export Code (translatER)','Esporta codice (translatER)','导出代码 (translatER)')),
-          h('div',{class:'ws-row',style:'gap:10px;align-items:center;flex-wrap:wrap'},[
-            h('label',{style:'display:flex;align-items:center;gap:6px;font-size:13px'},[
+        const app=panelStore.view(()=>reactElement('div',{ref:nativeRef({cssText:'display:grid;gap:12px;min-width:min(620px,92vw)'})},[
+          reactElement('h2',null,WS.t('Export Code (translatER)','Esporta codice (translatER)','导出代码 (translatER)')),
+          reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'gap:10px;align-items:center;flex-wrap:wrap'})},[
+            reactElement('label',{ref:nativeRef({cssText:'display:flex;align-items:center;gap:6px;font-size:13px'})},[
               WS.t('Target','Formato','目标格式'),
-              h('select',{
-                value:target.value,
-                'aria-label':WS.t('Target','Formato','目标格式'),
-                onChange:(e:Event)=>{target.value=(e.target as HTMLSelectElement).value as CodegenTarget;sync()}
-              },targets.map(item=>h('option',{value:item.id},item.label)))
+              reactElement('select',{
+                'aria-label':WS.t('Target','Formato','目标格式'),ref:nativeRef({
+                value:target.value,events:{
+                onChange:(e:Event)=>{target.value=(e.target as HTMLSelectElement).value as CodegenTarget;sync()}}})
+              },targets.map(item=>reactElement('option',{value:item.id},item.label)))
             ])
           ]),
-          h('pre',{class:'code',style:'margin:0;white-space:pre;overflow:auto;max-height:46vh;font-size:11.5px;line-height:1.45'},output.value),
-          h('div',{class:'ws-row',style:'justify-content:flex-end;gap:8px'},[
-            h('button',{type:'button',class:'btn',onClick:()=>closeDialog(dialog)},WS.t('Close','Chiudi','关闭')),
-            h('button',{type:'button',class:'btn',onClick:()=>{
+          reactElement('pre',{className:'code',ref:nativeRef({cssText:'margin:0;white-space:pre;overflow:auto;max-height:46vh;font-size:11.5px;line-height:1.45'})},output.value),
+          reactElement('div',{className:'ws-row',ref:nativeRef({cssText:'justify-content:flex-end;gap:8px'})},[
+            reactElement('button',{type:'button',className:'btn',onClick:()=>closeDialog(dialog)},WS.t('Close','Chiudi','关闭')),
+            reactElement('button',{type:'button',className:'btn',onClick:()=>{
               void DDB.io.copy(output.value).then(ok=>ui.toast(ok?WS.t('Copied code','Codice copiato','已复制代码'):WS.t('Copy failed','Copia non riuscita','复制失败'),ok?'ok':'err'))
             }},WS.t('Copy','Copia','复制')),
-            h('button',{type:'button',class:'btn btn--primary',onClick:()=>{
+            reactElement('button',{type:'button',className:'btn btn--primary',onClick:()=>{
               const meta=targets.find(x=>x.id===target.value)
               const base=safeFileBase(state.model?.name||'schema')
               DDB.io.download(base+(meta?.ext||'.txt'),output.value,meta?.mime||'text/plain',true)
             }},WS.t('Download','Scarica','下载'))
           ])
         ]))
-        const destroy=()=>{signal.removeEventListener('abort',destroy);render(null,dialog);dialog.remove()}
+        const destroy=()=>{signal.removeEventListener('abort',destroy);mountRoot(null,dialog);dialog.remove()}
         dialog.onclose=destroy
         signal.addEventListener('abort',destroy,{once:true})
-        document.body.append(dialog);render(h(app),dialog);showDialog(dialog)
-      },{signal})
-      root.querySelector('[data-tr="import"]')?.after(ddlButton,diagramImportBtn)
-      root.querySelector('.tr-exports .dd-file-pop')?.append(codeExportBtn)
+        document.body.append(dialog);mountRoot(reactElement(app,null),dialog);showDialog(dialog)
+      }
       const snapshot:{tables?:Table[]}={}
-      const lab=document.createElement('button')
-      lab.type='button'
-      lab.className=ddlButton.className
-      lab.textContent='SQLite · 4NF'
       lab.hidden=!isSqlUnlocked()
       window.addEventListener('ddb:sql-unlock',()=>{lab.hidden=!isSqlUnlocked()},{signal})
-      lab.onclick=()=>{
+      actions.lab=()=>{
         if(isSqlUnlocked())designLab(lab,state.tables,state.model?.name||'Schema',exportDdl(state.tables,state.model?.name,'SQLite'),WS.t,signal,uid,snapshot)
       }
-      diagramImportBtn.after(lab)
-      signal.addEventListener('abort',()=>{ddlButton.remove();diagramImportBtn.remove();codeExportBtn.remove();lab.remove()},{once:true})
-
-      dialect=document.createElement('select')
-      dialect.hidden=true
-      dialect.setAttribute('aria-label',WS.t('SQL dialect','Dialetto SQL','SQL 方言'))
-      for(const name of SQL_DIALECTS)dialect.add(new Option(name,name))
-      dialect.addEventListener('change',()=>{
+      dialect=viewRefs.dialect
+      mountRoot(reactElement(Fragment,null,SQL_DIALECTS.map(name=>reactElement('option',{key:name,value:name},name))),dialect)
+      actions.dialect=()=>{
         state.dialect=dialect!.value
         if(isSqlUnlocked())renderOut(false)
-      },{signal})
-      viewRefs.out_sql?.parentElement?.after(dialect)
-      signal.addEventListener('abort',()=>dialect?.remove(),{once:true})
-      window.addEventListener('ddb:lang',()=>{
-        ddlButton.textContent=WS.t('Import DDL','Importa DDL','导入 DDL')
-        diagramImportBtn.textContent=WS.t('Import DBML / Mermaid…','Importa DBML / Mermaid…','导入 DBML / Mermaid…')
-        codeExportBtn.textContent=WS.t('Export Code…','Esporta codice…','导出代码…')
+      }
+      watchLanguage(()=>{
         dialect?.setAttribute('aria-label',WS.t('SQL dialect','Dialetto SQL','SQL 方言'))
         if(state.checked){state.issues=validate();renderDone()}
-      },{signal})
+      },signal)
       Object.assign(commands,{isSqlUnlocked,translateAll,renderDone,validate,loadModel,sampleModel,ddlOf:exportDdl})
     }
-    const exportSvgBtn=document.createElement('button')
-    exportSvgBtn.type='button'
-    exportSvgBtn.className='btn btn--sm'
-    exportSvgBtn.dataset.i18nSkip=''
-    exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
-    exportSvgBtn.addEventListener('click',()=>{
+    actions.exportSvgBtn=()=>{
       const valid=state.tables.filter(t=>t.name||t.attrs.length)
       if(!valid.length){ui.toast(WS.t('No tables to export.','Nessuna tabella da esportare.','暂无可导出的表。'),'warn');return}
       const svg=exportTranslaterSvg(valid,state.model?.name||'Relational Schema')
       DDB.io.download(safeFileBase(state.model?.name||'relational-schema')+'.svg',svg,'image/svg+xml',true)
-    },{signal})
-    const exportPngBtn=document.createElement('button')
-    exportPngBtn.type='button'
-    exportPngBtn.className='btn btn--sm'
-    exportPngBtn.dataset.i18nSkip=''
-    exportPngBtn.textContent=WS.t('Export PNG','Esporta PNG','导出 PNG')
-    exportPngBtn.addEventListener('click',async()=>{
+    }
+    actions.exportPngBtn=async()=>{
       const valid=state.tables.filter(t=>t.name||t.attrs.length)
       if(!valid.length){ui.toast(WS.t('No tables to export.','Nessuna tabella da esportare.','暂无可导出的表。'),'warn');return}
       try{
@@ -2405,34 +2354,20 @@ function mount(root:HTMLElement){
       }catch{
         ui.toast(WS.t('PNG export failed','Esportazione PNG non riuscita','导出 PNG 失败'),'err')
       }
-    },{signal})
-    const commentsBtn=document.createElement('button')
-    commentsBtn.type='button'
-    commentsBtn.className='btn btn--sm'
-    commentsBtn.dataset.i18nSkip=''
-    commentsBtn.dataset.act='comments'
-    commentsBtn.textContent=WS.t('Comments','Commenti','评论')
-    commentsBtn.addEventListener('click',()=>{openComments()},{signal})
-    root.querySelector('.dd-file-pop')?.append(commentsBtn)
-    root.querySelector('.tr-exports .dd-file-pop')?.append(exportSvgBtn,exportPngBtn)
-    signal.addEventListener('abort',()=>{commentsBtn.remove();exportSvgBtn.remove();exportPngBtn.remove()},{once:true})
-    window.addEventListener('ddb:lang',()=>{
-      commentsBtn.textContent=WS.t('Comments','Commenti','评论')
-      exportSvgBtn.textContent=WS.t('Export SVG','Esporta SVG','导出 SVG')
-      exportPngBtn.textContent=WS.t('Export PNG','Esporta PNG','导出 PNG')
-      viewButton.textContent=WS.t('Table view','Vista tabella','表格视图')
+    }
+    actions.commentsBtn=openComments
+    watchLanguage(()=>{
       if(viewRefs.trUndo)viewRefs.trUndo.title=WS.t('Undo (Ctrl+Z)','Annulla (Ctrl+Z)','撤销 (Ctrl+Z)')
       if(viewRefs.trRedo)viewRefs.trRedo.title=WS.t('Redo (Ctrl+Y)','Ripeti (Ctrl+Y)','重做 (Ctrl+Y)')
-      renderSrc();renderTables();renderOut(false)
-    },{signal})
-    root.addEventListener('click',e=>{
-      if(!(e.target instanceof Element))return
+      renderSrc();renderTables();paintOutput(draftSnapshot(),false)
+    },signal)
+    actions.command=target=>{
+      if(!target.closest('[data-tr],[data-tr-out]'))return
       commands.active=DDB.room.active
-      nkCommands.translater(e.target,commands)
-    },{signal})
+      nkCommands.translater(target,commands)
+    }
     function consumeHandoff(model:unknown) {
       if (!model) return;
-      bridge.DDB_TR_HANDOFF = null;
       if(DDB.room.active)return;
       loadModel(model);
       ui.toast(WS.t('Loaded model from designER','Modello caricato da designER','已从 designER 加载模型'), 'ok');
@@ -2459,19 +2394,15 @@ function mount(root:HTMLElement){
       restore(saved){state.model=saved.model;state.tables=saved.tables;state.syncBaseline=saved.syncBaseline||saved.model?.syncBaseline||null;state.annotations=Array.isArray(saved.annotations)?normalizeAnnotations(saved.annotations):undefined;clear();renderSrc();renderTables();renderOut()},
       busy:()=>root.isConnected && root.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement && document.activeElement.matches('[data-attr-input]') && !!document.activeElement.value
     });
-    if (bridge.DDB_TR_HANDOFF) consumeHandoff(bridge.DDB_TR_HANDOFF);
-    window.addEventListener('ddb:translater-load', function (ev) {
-      var m = (ev instanceof CustomEvent&&ev.detail?.model) || bridge.DDB_TR_HANDOFF;
-      if (m) consumeHandoff(m);
-    },{signal});
+    transfer.receive(({model})=>consumeHandoff(model),signal)
     return ()=>{
       events.abort()
       keySize.disconnect()
       cancelAnimationFrame(frame)
-      render(null,tablesEl)
+      mountRoot(null,tablesEl)
       drafts.dispose()
-      render(null,outSchemaEl)
-      root.replaceChildren()
+      mountRoot(null,outSchemaEl)
+      mountRoot(null,root)
     }
   }
 

@@ -1,6 +1,6 @@
 import {profiles,currentProfile,setProfile,type Profile} from './performance-profile'
 import {confirmAction} from './dialog-motion'
-import {defineComponent,h,reactive,ref} from 'vue'
+import {useState,useRef,useLayoutEffect,reactElement,nativeRef} from './react-ui'
 import {categories,modes,speeds,type Category,type Mode} from './motion-api'
 import {readPreferences} from './motion-policy'
 import type {Translate} from './projects'
@@ -26,53 +26,70 @@ const names:Record<Mode,Names>={
   auto:['Auto','Automatico','自动'],full:['Full','Completo','完整'],balanced:['Balanced','Bilanciato','均衡'],
   reduced:['Reduced','Ridotto','减少'],off:['Off','Disattivato','关闭']
 }
-export const MotionSettings=defineComponent({
-  setup(){
-    const profile=ref(currentProfile())
+export function MotionSettings(){
+    const [profile,updateProfile]=useState(currentProfile)
     const profileLabels:Record<Profile,Names>={
       auto:['Auto','Automatico','自动'],fast:['High performance','Prestazioni elevate','高性能'],
       balanced:['Balanced','Bilanciato','均衡'],saving:['Power saving','Risparmio energetico','省电'],
       compatibility:['Compatibility','Compatibilità','兼容']
     }
-    const t=WS.t,config=reactive(window.nkMotion?.read()??readPreferences()),sample=ref<HTMLElement>()
-    function preview(){if(sample.value)window.nkMotion?.preview(sample.value)}
-    function save(){
-      window.nkMotion?.configure(config)
+    const t=WS.t,sample=useRef<HTMLElement|null>(null)
+    const [config,updateConfig]=useState(()=>window.nkMotion?.read()??readPreferences())
+    useLayoutEffect(()=>{
+      // Refresh an open settings panel without writing the other tab's change back.
+      const sync=()=>updateConfig(window.nkMotion?.read()??readPreferences())
+      window.addEventListener('nk:motion',sync)
+      return ()=>window.removeEventListener('nk:motion',sync)
+    },[])
+    function preview(){if(sample.current)window.nkMotion?.preview(sample.current)}
+    function save(next:typeof config){
+      updateConfig(next)
+      window.nkMotion?.configure(next)
       preview()
     }
-    const select=(key:'mode'|'speed',name:string,opts:(string|number)[])=>h('label',[name,
-      h('select',{'data-motion-control':key,value:config[key],onChange:(e:Event)=>{
+    const select=(key:'mode'|'speed',name:string,opts:(string|number)[])=>reactElement('label',null,[name,
+      reactElement('select',{'data-motion-control':key,ref:nativeRef({value:config[key],events:{onChange:(e:Event)=>{
         const value=(e.target as HTMLSelectElement).value
-        if(key==='mode')config.mode=value as Mode
-        else config.speed=Number(value)
-        save()
-      }},opts.map(v=>h('option',{value:v},typeof v==='string'?t(...names[v as Mode]):v+'×')))])
-    return ()=>h('details',{class:'ws-fold nk-motion-options'},[
-      h('summary',t('Motion & animation','Movimento e animazioni','动效与动画')),
-      h('div',{class:'nk-option-grid'},[
-        h('label',[t('Performance','Prestazioni','性能'),h('select',{'data-performance':'',value:profile.value,
-          onChange:(e:Event)=>{profile.value=(e.target as HTMLSelectElement).value as Profile;setProfile(profile.value)}},
-          profiles.map(k=>h('option',{value:k},t(...profileLabels[k]))))]),
+        save(key==='mode'?{...config,mode:value as Mode}:{...config,speed:Number(value)})
+      }}})},opts.map(v=>reactElement('option',{value:v},typeof v==='string'?t(...names[v as Mode]):v+'×')))])
+    return reactElement('details',{className:'ws-fold nk-motion-options'},[
+      reactElement('summary',null,t('Motion & animation','Movimento e animazioni','动效与动画')),
+      reactElement('div',{className:'nk-option-grid'},[
+        reactElement('label',null,[t('Performance','Prestazioni','性能'),reactElement('select',{'data-performance':'',ref:nativeRef({value:profile,events:{
+          onChange:(e:Event)=>{const next=(e.target as HTMLSelectElement).value as Profile;updateProfile(next);setProfile(next)}}})},
+          profiles.map(k=>reactElement('option',{value:k},t(...profileLabels[k]))))]),
         select('mode',t('Mode','Modalità','模式'),[...modes]),
-        select('speed',t('Speed','Velocità','速度'),[...speeds])]),
-      h('div',{class:'ws-row'},[
-        h('button',{type:'button',onClick:preview},t('Preview','Anteprima','预览')),
-        h('span',{ref:sample,class:'nk-samples','aria-hidden':'true'},['N','K','D','B'].map(k=>h('b',{'data-sample':''},k))),
-        h('button',{type:'button',onClick:async()=>{
+        select('speed',t('Speed','Velocità','速度'),[...speeds]),
+        reactElement('label',null,[t('Save animation','Animazione di salvataggio','保存动画'),
+          reactElement('select',{'data-motion-control':'saveEffect',ref:nativeRef({value:config.saveEffect??'auto',events:{
+            onChange:(e:Event)=>{
+              const next={...config}
+              const effect=(e.target as HTMLSelectElement).value
+              if(effect==='aurora'||effect==='echo')next.saveEffect=effect
+              else delete next.saveEffect
+              save(next)
+            }
+          }})},[
+            reactElement('option',{value:'auto'},t('Automatic · classic when available','Automatico · classica se disponibile','自动 · 优先经典极光')),
+            reactElement('option',{value:'echo'},t('Light ripple','Onda leggera','轻量涟漪')),
+            reactElement('option',{value:'aurora'},t('Classic aurora','Aurora classica','经典极光'))
+          ])])]),
+      reactElement('div',{className:'ws-row'},[
+        reactElement('button',{type:'button',ref:nativeRef({events:{onClick:preview}})},t('Preview','Anteprima','预览')),
+        reactElement('span',{className:'nk-samples','aria-hidden':'true',ref:nativeRef({setNode:(node:HTMLElement|null)=>{sample.current=node}})},['N','K','D','B'].map(k=>reactElement('b',{'data-sample':''},k))),
+        reactElement('button',{type:'button',onClick:async()=>{
           if(!(await confirmAction(t,t('Reset animation settings?','Ripristinare le animazioni?','恢复默认动效设置？'))))return
-          Object.assign(config,{mode:'auto',speed:1,disabled:[]})
-          save()
+          save({mode:'auto',speed:1,disabled:[]})
         }},t('Reset','Ripristina','重置'))]),
-      h('p',t('Saved on this device. Large diagrams and system accessibility settings can limit motion.',
+      reactElement('p',null,t('Saved on this device. Large diagrams and system accessibility settings can limit motion.',
         'Salvato su questo dispositivo. I grandi diagrammi e le preferenze di accessibilità possono ridurre il movimento.',
         '仅保存在本机。大型图和系统无障碍设置可能减少动画。')),
-      h('div',{class:'nk-option-grid'},categories.map(k=>h('label',{class:'ws-toggle',key:k},[
-        h('input',{type:'checkbox','data-effect':k,checked:!config.disabled.includes(k),disabled:config.mode==='off',
+      reactElement('div',{className:'nk-option-grid'},categories.map(k=>reactElement('label',{className:'ws-toggle',key:k},[
+        reactElement('input',{type:'checkbox','data-effect':k,disabled:config.mode==='off',ref:nativeRef({checked:!config.disabled.includes(k),events:{
           onChange:(e:Event)=>{
-            config.disabled=config.disabled.filter(x=>x!==k)
-            if(!(e.target as HTMLInputElement).checked)config.disabled.push(k)
-            save()
-          }}),t(...labels[k])])))
+            const disabled=config.disabled.filter(x=>x!==k)
+            if(!(e.target as HTMLInputElement).checked)disabled.push(k)
+            save({...config,disabled})
+          }}})}),t(...labels[k])])))
     ])
-  }
-})
+}

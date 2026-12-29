@@ -62,6 +62,6 @@ function all(model:Model){
     list.map(node=>({ntype:['entity','relationship','isa'][i],node})))
 }
 const nkRecords={normalize,remove,find,all}
-export type { nkRecords }
+export { nkRecords }
 Object.assign(window,{nkRecords})
 export {}

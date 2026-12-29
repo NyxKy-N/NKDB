@@ -453,6 +453,11 @@ export function createRoom(){
       }
     },
     get saveFailed() { return !!session?.storage.failed; },
+    updateToken(){
+      const current=session,wasGuest=guest
+      return ()=>session===current&&guest===wasGuest&&(!current||
+        (!current.storage.failed&&!current.storage.pending&&!pendingViews(current)&&current.phase!=='RESTORING'))
+    },
     async checkpoint() {
       if (!session) return;
       for (const k of editors.keys()) change(k);

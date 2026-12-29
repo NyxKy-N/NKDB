@@ -2,7 +2,7 @@ import type {Geometry,Model} from './er-types'
 import type {arrange} from './er-layout'
 export type Job={model:Model,geo:Geometry,mode:string,selected:string[],spacing:number}
 export type Position={id:string,x:number,y:number}
-export function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange,kernel?:WebAssembly.Instance){
+export function plan({model,geo,mode,selected,spacing}:Job,layout:typeof arrange,kernel?:import('./geometry-protocol').Solver){
   const only=new Set(selected),pinned=new Set((model.locked||[]).map(n=>n.id))
   const fixed=(id:string)=>pinned.has(id)||!!only.size&&!only.has(id)
   const nodes=[...model.entities,...model.relationships]

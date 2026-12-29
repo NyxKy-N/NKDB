@@ -1,5 +1,8 @@
 # NKDB · Database Design Toolkit
 
+> Local 5.0 development branch. Use isolated data and the [migration guide](docs/5.0/implementation.md). See the [migration matrix](docs/5.0/matrix.md), [animation timing](docs/5.0/motion.md) and [validation report](docs/5.0/validation.md) for known gaps. The public links below still describe 4.5.0.
+
+
 > Author: **NyxKy** · AI helpers: **DeepSeek, GPT and Gemini** · Web: <https://nkdbweb.vercel.app/#/>
 
 A local-first database design and modelling toolkit inspired by [designerdb.io](https://designerdb.io/#tools):

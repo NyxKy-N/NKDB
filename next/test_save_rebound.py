@@ -15,7 +15,7 @@ with sync_playwright() as pw:
         p.add_init_script("""
           localStorage.setItem('nkdb:welcome:4','seen')
           localStorage.setItem('nkdb:workspace-tour:1','done')
-          localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full'}))
+          localStorage.setItem('nkdb.motion.v1',JSON.stringify({mode:'full',saveEffect:'aurora'}))
         """)
         p.goto(base+'/#/tools/projects')
         p.wait_for_selector('#nk-save',state='attached')

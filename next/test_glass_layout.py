@@ -69,6 +69,7 @@ with sync_playwright() as pw:
     p.locator('.dd-file-sum').click()
     verify('.nk-morph')
     p.locator('.nk-drill').click()
+    verify('.nk-cascade')
     verify('.nk-morph')
     esc()
     p.locator('#erZoom select').click()

@@ -1,6 +1,7 @@
-import {h,render} from 'vue'
+import {reactElement,mount as mountRoot} from './react-ui'
 import {mountProjects,type ProjectHooks,type Page} from './project-page'
 import {workspace} from './workspace'
+import {measureScrollEdges} from './scroll-edges'
 import {report,reportFrom,type ReportHooks,type Model} from './report'
 import {reportExtras} from './report-extras'
 import {mountPreferences} from './preferences'
@@ -84,6 +85,18 @@ function readView(root:HTMLElement){
   }
 }
 const views=new Map<string,{view:ReturnType<typeof readView>,state:Page['projectState']}>()
+function restoreScroll(area:Element,view:ReturnType<typeof readView>,signal:AbortSignal){
+  const restore=()=>{area.scrollTop=view.top;area.scrollLeft=view.left}
+  restore()
+  if(area.scrollTop!==view.top||area.scrollLeft!==view.left){
+    const cancel=()=>cancelAnimationFrame(frame)
+    const frame=requestAnimationFrame(()=>{
+      signal.removeEventListener('abort',cancel)
+      if(area.isConnected)restore()
+    })
+    signal.addEventListener('abort',cancel,{once:true})
+  }
+}
 function mount(root:HTMLElement,key:Key,docker:boolean){
   let pageLife:AbortController|undefined
   const lifetime=new AbortController()
@@ -96,9 +109,11 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
   let scope=''
   let projectState:Page['projectState']
   let localizing=false
-  // Vue KeepAlive detaches the scroll container before the next refresh.
+  // React KeepAlive detaches the scroll container before the next refresh.
   // Read its coordinates while it is still attached to the outgoing route.
   let outgoing:ReturnType<typeof readView>|undefined
+  let canResume:(()=>boolean)|undefined
+  let language=''
   root.addEventListener('ws:before-detach',()=>{outgoing=readView(root)},{signal:lifetime.signal})
   function draw(){
     if(lifetime.signal.aborted)return
@@ -107,7 +122,29 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     const same=scope===next
     const saved=views.get(next)
     const view=same?(outgoing??readView(root)):saved?.view
+    const returning=!!outgoing
     outgoing=undefined
+    // Explicit refreshes and settings still remount. A detached, untouched
+    // local list can refresh the actual catalogue without recreating forms,
+    // React roots and their delegated listeners on each editor round trip.
+    if(returning&&same&&key==='projects'&&old&&view&&pageLife&&!localizing&&
+       location.hash==='#/tools/projects'&&language===document.documentElement.lang&&
+       !view.versions.size&&!view.query&&!projectState.picked.size&&!projectState.undo&&
+       canResume?.()){
+      const area=old.closest('section')
+      const rail=root.querySelector<HTMLElement>('.ws-shell>aside')
+      const mode=old.querySelector<HTMLSelectElement>('#card-view')
+      if(area&&rail&&mode){
+        rail.querySelector<HTMLElement>('a.current')?.scrollIntoView({block:'nearest',inline:'nearest'})
+        measureScrollEdges(rail)
+        mode.value=WS.json('projectView','cards')==='list'?'list':'cards'
+        old.dispatchEvent(new Event('ws:committed'))
+        restoreScroll(area,view,pageLife.signal)
+        return
+      }
+    }
+    canResume=undefined
+    language=document.documentElement.lang
     const focus=same&&root.contains(document.activeElement)?document.activeElement:null
     const focusId=focus?.matches('#query,#sort,#card-view,#manualNotes,#reportPreset')?focus.id:''
     const cursor=focus instanceof HTMLInputElement||focus instanceof HTMLTextAreaElement?focus.selectionStart:null
@@ -118,7 +155,8 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     if(!same){
       projectState=saved?.state??{picked:new Set(),beforeTrash:{sort:'recent',query:''}}
     }
-    if(old)render(null,old)
+    pageLife?.abort()
+    if(old)mountRoot(null,old)
     workspace(root,key,Object.entries(WS.modules).map(([id,f])=>[id,f()]),
       WS.current().name,DEEPDB_VERSION,WS.t)
     const active=root.querySelector<HTMLElement>('aside a.current')
@@ -126,25 +164,12 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     const main=root.querySelector('main')!
     const $=(selector:string)=>main.querySelector<HTMLInputElement>(selector)!
     const actions:Page['actions']={}
-    pageLife?.abort()
     pageLife=new AbortController()
-    const rail=root.querySelector<HTMLElement>('.ws-shell>aside')!
     const signal=pageLife.signal
-    let frame=0
-    function measure(){
-      frame=0
-      const {scrollLeft,scrollWidth,clientWidth}=rail
-      rail.toggleAttribute('data-more-left',scrollLeft>1)
-      rail.toggleAttribute('data-more-right',scrollWidth-clientWidth-scrollLeft>1)
-    }
-    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)}
-    const sizes=new ResizeObserver(schedule)
-    sizes.observe(rail)
-    rail.querySelectorAll('a').forEach(link=>sizes.observe(link))
-    rail.addEventListener('scroll',schedule,{passive:true,signal})
-    signal.addEventListener('abort',()=>{sizes.disconnect();cancelAnimationFrame(frame)},{once:true})
-    measure()
-    const page={projectState,signal:pageLife.signal,main,$,v:(name:string)=>$('#'+name).value,actions,draw}
+    // Measure after scrollIntoView. The persistent rail already owns its observer.
+    measureScrollEdges(root.querySelector<HTMLElement>('.ws-shell>aside')!)
+    const page:Page={projectState,signal:pageLife.signal,main,$,v:(name:string)=>$('#'+name).value,actions,draw,
+      allowResume:check=>{if(!signal.aborted)canResume=check}}
     main.onclick=async event=>{
       const command=event.target instanceof Element?event.target.closest<HTMLElement>('[data-do]')?.dataset.do:null
       if(!command)return
@@ -180,14 +205,7 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
           if(view.versions.has(box.dataset.project))box.open=true
         }
         const area=main.closest('section')
-        if(area){
-          const restore=()=>{area.scrollTop=view.top;area.scrollLeft=view.left}
-          restore()
-          if(area.scrollTop!==view.top||area.scrollLeft!==view.left){
-            const frame=requestAnimationFrame(()=>{if(area.isConnected)restore()})
-            signal.addEventListener('abort',()=>cancelAnimationFrame(frame),{once:true})
-          }
-        }
+        if(area)restoreScroll(area,view,signal)
         if(focusId){
           const field=main.querySelector<HTMLInputElement>('#'+focusId)
           field?.focus({preventScroll:true})
@@ -199,9 +217,9 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
         if(cloud)cloud.open=true
       }
       Promise.resolve(pending).catch(error=>{
-        if(root.contains(main))render(h('pre',String(error)),main)
+        if(root.contains(main))mountRoot(reactElement('pre',null,String(error)),main)
       })
-    }catch(error){render(h('pre',String(error)),main)}
+    }catch(error){mountRoot(reactElement('pre',null,String(error)),main)}
   }
   root.addEventListener('ws:refresh',draw,{signal:lifetime.signal})
   window.addEventListener('ddb:lang',()=>{
@@ -222,8 +240,8 @@ function mount(root:HTMLElement,key:Key,docker:boolean){
     lifetime.abort()
     observer?.disconnect()
     const main=root.querySelector('main')
-    if(main)render(null,main)
-    render(null,root)
+    if(main)mountRoot(null,main)
+    mountRoot(null,root)
   }
 }
 WS.mountStudio=docker=>{

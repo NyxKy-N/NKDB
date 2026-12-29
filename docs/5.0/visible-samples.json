@@ -1,0 +1,448 @@
+{
+  "w3er": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "er",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-warmed": [
+        {
+          "round": 0,
+          "frames": 337,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.1,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 14.7,
+          "taskMs": 258.35,
+          "heap": 7471552,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.100000000000364,
+          "crestMax": 7.099999999999909,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 335,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 14.1,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 9.0,
+          "taskMs": 235.8,
+          "heap": 7476344,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 14.100000000000364,
+          "crestMax": 14.100000000000364,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": null
+        }
+      ]
+    },
+    "failures": []
+  },
+  "w3ra": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "ra",
+    "dpr": 2,
+    "headed": false,
+    "samples": {
+      "after-warmed": [
+        {
+          "round": 0,
+          "frames": 331,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 41.6,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 1,
+          "keyToMount": 14.3,
+          "taskMs": 237.62,
+          "heap": 7021536,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 41.59999999999991,
+          "crestMax": 12.100000000000364,
+          "crestCount": 77,
+          "clockAtWorstSlowGap": 97.25899999993848
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 324,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 55.6,
+          "over33": 1,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 1,
+          "keyToMount": 12.0,
+          "taskMs": 212.22,
+          "heap": 8215192,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 55.599999999999454,
+          "crestMax": 7.300000000000182,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 618.0789999987812
+        }
+      ]
+    },
+    "failures": []
+  },
+  "visible3er": {
+    "chrome": "159.0.8154.113",
+    "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.2101)",
+    "editor": "er",
+    "dpr": 2,
+    "headed": true,
+    "samples": {
+      "before-cold": [
+        {
+          "round": 0,
+          "frames": 285,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 764,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 1,
+          "runningSlow": 2,
+          "keyToMount": 89.7,
+          "taskMs": 313.48,
+          "heap": 7383404,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 97.19999999999982,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 1,
+          "frames": 273,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 777.9,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 1,
+          "zeroClockSlow": 1,
+          "runningSlow": 2,
+          "keyToMount": 96.6,
+          "taskMs": 309.05,
+          "heap": 7391968,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 97.29999999999995,
+          "crestMax": 27.90000000000009,
+          "crestCount": 75,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 2,
+          "frames": 284,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 777.7,
+          "over33": 3,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 1,
+          "runningSlow": 2,
+          "keyToMount": 75.6,
+          "taskMs": 310.62,
+          "heap": 7423048,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 83.29999999999995,
+          "crestMax": 7.199999999999818,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "before-repeat": [
+        {
+          "round": 0,
+          "frames": 336,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.2,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 17.6,
+          "taskMs": 239.42,
+          "heap": 8470932,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.200000000000728,
+          "crestMax": 7.200000000000728,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 1,
+          "frames": 335,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.5,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 13.6,
+          "taskMs": 238.43,
+          "heap": 8463284,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.5,
+          "crestMax": 7.199999999999818,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 2,
+          "frames": 334,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.1,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 16.0,
+          "taskMs": 242.52,
+          "heap": 7087776,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.100000000000364,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ],
+      "after-cold": [
+        {
+          "round": 0,
+          "frames": 286,
+          "p50": 7.0,
+          "p95": 7.1,
+          "worst": 743.2,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 1,
+          "runningSlow": 3,
+          "keyToMount": 61.5,
+          "taskMs": 257.32,
+          "heap": 7369704,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 83.40000000000009,
+          "crestMax": 83.40000000000009,
+          "crestCount": 67,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 1,
+          "frames": 286,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 736.3,
+          "over33": 4,
+          "longTasks": 1,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 1,
+          "zeroClockSlow": 1,
+          "runningSlow": 2,
+          "keyToMount": 83.3,
+          "taskMs": 371.18,
+          "heap": 7168360,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 90.20000000000027,
+          "crestMax": 90.20000000000027,
+          "crestCount": 66,
+          "clockAtWorstSlowGap": 0
+        },
+        {
+          "round": 2,
+          "frames": 280,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 777.8,
+          "over33": 4,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 1,
+          "runningSlow": 3,
+          "keyToMount": 71.6,
+          "taskMs": 279.28,
+          "heap": 7180760,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 90.19999999999982,
+          "crestMax": 90.19999999999982,
+          "crestCount": 66,
+          "clockAtWorstSlowGap": 0
+        }
+      ],
+      "after-repeat": [
+        {
+          "round": 0,
+          "frames": 334,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.3,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 10.5,
+          "taskMs": 198.87,
+          "heap": 7237764,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.299999999999272,
+          "crestMax": 7.299999999999272,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 1,
+          "frames": 335,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.2,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 11.2,
+          "taskMs": 223.99,
+          "heap": 8404764,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.199999999999818,
+          "crestMax": 7.100000000000364,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        },
+        {
+          "round": 2,
+          "frames": 335,
+          "p50": 6.9,
+          "p95": 7.1,
+          "worst": 7.7,
+          "over33": 0,
+          "longTasks": 0,
+          "residue": 0,
+          "preKeySlow": 0,
+          "keyToMountSlow": 0,
+          "zeroClockSlow": 0,
+          "runningSlow": 0,
+          "keyToMount": 14.4,
+          "taskMs": 235.55,
+          "heap": 8436584,
+          "size": [
+            1833,
+            1146
+          ],
+          "activeMax": 7.699999999999818,
+          "crestMax": 7.699999999999818,
+          "crestCount": 78,
+          "clockAtWorstSlowGap": null
+        }
+      ]
+    },
+    "failures": []
+  }
+}

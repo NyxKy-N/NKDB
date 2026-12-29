@@ -4,6 +4,36 @@ import {vault,heads,lineage,bytes,hash,ensure} from './vault.js'
 
 const defaults=()=>({enabled:false,lan:false,accept:false,history:false,trim:false,background:false,paused:[],blocked:[],wifi:false,battery:true,limit:256,rate:0,scope:'selected',existing:[]})
 function eligible(p){return !p.deleted&&!p.temporary&&!p.guest}
+// A transient loss of network must not tear down an existing Android
+// foreground service. Android cannot normally restart it from a hidden
+// Activity. This state never grants permission to exchange data.
+export function companionService(background){
+ let owner,expiry
+ function stop(){
+   clearTimeout(expiry)
+   expiry=undefined
+   if(!owner)return
+   owner.signal.removeEventListener('abort',stop)
+   owner=undefined
+   background(false)
+ }
+ return run=>{
+   if(owner&&run!==owner)stop()
+   if(!run?.prefs.enabled||!run.prefs.background||run.signal.aborted)return stop()
+   if(run.status==='trusted'){
+     clearTimeout(expiry)
+     expiry=undefined
+     if(!owner){
+       owner=run
+       owner.signal.addEventListener('abort',stop,{once:true})
+       background(true)
+     }
+   }else if(owner&&run.networkInterrupted&&!['401','403','signed-out','revoked','pending'].includes(run.status)){
+     // Repeated failed retries never extend this two-minute recovery window.
+     expiry??=setTimeout(stop,120000)
+   }else stop()
+ }
+}
 function clean(archive,history){
  const {name,format,data,database}=archive
  const snapshot=structuredClone({name,format,data,database:database||''})
@@ -19,18 +49,19 @@ export async function engine(client,notify){
  const repo=await vault(account,who,client.endpoint),db=repo.db
  let prefs=await db.get('prefs')||defaults()
  let devices=[],bound=[],last=0,timer,busy=false,closed=false,retry=0,dirty=true,status='waiting',ice=[],battery
- let trimmedAt=0,lan,secret,near=new Map(),offline=false,release,wakePending=false
+ let trimmedAt=0,lan,secret,near=new Map(),offline=false,release,wakePending=false,epoch=0,networkInterrupted=false
  const canLan=()=>nativeLan&&prefs.lan
  function disconnect(){
+   ++epoch
    peers.close()
    lan?.close();lan=null;near=new Map()
    release?.();release=null
  }
- async function lead(){
+ async function lead(cycle){
    if(release)return true
    return new Promise((ok,no)=>{
      navigator.locks.request('nkdb-net:'+account,{ifAvailable:true},lock=>{
-       if(!lock||closed){ok(false);return}
+       if(!lock||closed||cycle!==epoch||!active()){ok(false);return}
        return new Promise(done=>{release=done;ok(true)})
      }).catch(no)
    })
@@ -40,13 +71,16 @@ export async function engine(client,notify){
    account,who,vault:repo,
    api:(op,msg)=>lan&&near.has(msg.target)?lan.post(msg):offline?Promise.reject(Error('LAN')):api(op,msg),
    devices:()=>devices,ice:()=>offline?[]:ice,
-   trusted:id=>devices.some(d=>d.id===id&&d.status==='trusted'),
+   trusted:id=>!prefs.blocked.includes(id)&&devices.some(d=>d.id===id&&d.status==='trusted'),
    allowed:id=>release&&active()&&(!offline||near.has(id))&&Date.now()-last<45000&&id!==who.id&&
      [id,who.id].every(key=>devices.some(d=>d.id===key&&d.status==='trusted'))&&!prefs.blocked.includes(id),
    paused:id=>prefs.paused.includes(id),
    scope,accept:()=>prefs.accept,
    get limit(){return prefs.limit*1024*1024},get rate(){return prefs.rate},
-   change:notify,error:e=>{status=e.message;notify()}
+   // A relay with two open channels need not wait for the next periodic
+   // scan. Only advertise versions already verified, written and read back.
+   received:from=>{if(active()){dirty=true;peers.push(from)}},
+   change:notify,error:e=>{networkInterrupted=false;status=e.message;notify()}
  })
  const compatible=!!(window.RTCPeerConnection&&window.CompressionStream&&window.DecompressionStream)
  function active(){
@@ -110,41 +144,72 @@ export async function engine(client,notify){
  }
  const locked=fn=>navigator.locks.request('nkdb-device-v1:'+account,fn)
  const awaitingApproval=()=>!document.hidden&&devices.some(d=>d.id===who.id&&d.status==='pending')
+ // A manual Refresh must render the answer to a poll started after the
+ // click. A background poll can already have an older device list in flight.
+ // Share one follow-up among concurrent callers, without parallel polling.
+ let refreshRequest
+ function refresh(){
+   if(closed||!busy)return tick()
+   if(!refreshRequest){
+     const request={}
+     request.promise=new Promise(resolve=>{request.resolve=resolve})
+     refreshRequest=request
+   }
+   return refreshRequest.promise
+ }
  async function tick(){
    if(closed)return
    if(busy){wakePending=true;return}
    clearTimeout(timer)
-   if(client.public&&navigator.onLine===false&&!canLan()){status='offline';disconnect();notify();return}
+   if(client.public&&navigator.onLine===false&&!canLan()){status='offline';networkInterrupted=true;disconnect();notify();return}
    busy=true
    wakePending=false
+   let cycle=epoch,polling=false
+   const expired=()=>closed||cycle!==epoch
    try{
      if(await client.current().then(s=>s?.ticket!==session.ticket)){status='signed-out';stop();return}
-     prefs=await db.get('prefs')||defaults()
-     if(!active())disconnect()
-     const owner=active()&&await lead()
+     if(expired())return
+     const currentPrefs=await db.get('prefs')
+     if(expired())return
+     prefs=currentPrefs||defaults()
+     if(!active()){disconnect();cycle=epoch}
+     const owner=active()&&await lead(cycle)
+     if(expired())return
      let result
      try{
        if(client.public&&active()&&!owner&&last&&status==='trusted'&&Date.now()-last<60000)return
+       polling=true
        result=await api('poll',{active:owner,lan:owner&&canLan(),observer:!owner})
-       if(closed)return
-       if(result.lan)await db.put('grant',{at:Date.now(),devices:result.devices,lan:result.lan,bound:result.bound,binding})
+       polling=false
+       if(expired())return
+       if(owner&&active()&&canLan()&&result.lan)
+         await db.put('grant',{at:Date.now(),devices:result.devices,lan:result.lan,bound:result.bound,binding})
        offline=false
      }catch(e){
-       if(['401','403'].includes(e.message)){await db.del('grant');disconnect();throw e}
+       if(expired())return
+       if(['401','403'].includes(e.message)){
+         disconnect();cycle=epoch
+         try{await db.del('grant')}catch{/* Keep the original account error. */}
+         throw e
+       }
        if(!owner||!canLan()||!['TypeError','TimeoutError'].includes(e.name)&&!/^5/.test(e.message))throw e
        const grant=await db.get('grant')
        if(!grant||grant.binding!==binding||Date.now()<grant.at||Date.now()-grant.at>=3600000)throw e
        result={...grant,signals:[]}
+       polling=false
        offline=true
      }
-     if(closed)return
+     if(expired())return
      if(owner&&active()&&canLan()&&result.lan){
        try{
          if(!lan||secret!==result.lan){
            lan?.close();secret=result.lan
-           lan=await discovery(secret,account,who.id)
+           const candidate=await discovery(secret,account,who.id)
+           if(expired()){candidate.close();return}
+           lan=candidate
          }
          const found=await lan.poll()
+         if(expired())return
          near=found.near
          result.signals.push(...found.signals)
        }catch{
@@ -152,26 +217,72 @@ export async function engine(client,notify){
          if(offline)throw Error('LAN')
        }
      }
+     if(expired())return
      last=Date.now()
      devices=result.devices.map(d=>({...d,online:near.has(d.id)||(!offline&&result.now-d.seen<45000)}))
      bound=result.bound
      status=devices.find(d=>d.id===who.id)?.status
+     networkInterrupted=false
      if(status==='trusted'&&owner&&release&&active()){
-       if(prefs.trim&&!peers.links.size&&Date.now()-trimmedAt>86400000){
+       if(prefs.trim&&!peers.links.size&&!result.signals.length&&Date.now()-trimmedAt>86400000){
          const others=devices.filter(d=>d.id!==who.id&&d.status==='trusted').map(d=>d.id)
          await locked(()=>repo.trim(others))
          trimmedAt=Date.now()
        }
-       if(dirty){dirty=false;await locked(async()=>{await collect();await reconcile()});peers.push()}
-       await peers.update(result.signals)
+       // Poll consumes the signaling mailbox. A local quota failure must
+       // never discard an already delivered offer or answer.
+       if(expired())return
+       try{
+         await peers.update(result.signals)
+       }catch(error){
+         if(expired())return
+         if(!['401','403'].includes(error.message))throw error
+         // A target revoked between poll and signal also yields 403. Stop
+         // traffic and discard cached trust before checking our own session.
+         disconnect();cycle=epoch
+         try{await db.del('grant')}catch{/* Retain the authorization error. */}
+         if(error.message==='401'||expired())throw error
+         const check=await api('poll',{observer:true,active:false})
+         if(expired())return
+         if(!check.devices.some(d=>d.id===who.id&&d.status==='trusted'))throw error
+         devices=check.devices.map(d=>({...d,online:check.now-d.seen<45000}))
+         bound=check.bound
+         // Keep this session, then retry with a fresh owner poll. Do not
+         // reuse the delivery list or spin on repeated target failures.
+         dirty=true
+         retry=Math.min(6,retry+1)
+         return
+       }
+       if(expired())return
+       if(dirty){
+         dirty=false
+         await locked(async()=>{
+           if(expired())return
+           await collect()
+           if(!expired())await reconcile()
+         })
+         if(expired()){dirty=true;return}
+         peers.push()
+       }
      }else disconnect()
      retry=0
    }catch(e){
+     if(expired())return
+     networkInterrupted=polling&&(['TypeError','TimeoutError','NetworkError'].includes(e.name)||
+       /^(408|429|5\d\d)$/.test(e.message))&&!['401','403','signed-out','revoked'].includes(e.message)
      dirty=true;status=e.message;retry=Math.min(6,retry+1)
      if(['401','403'].includes(status)||Date.now()-last>=45000)peers.close()
    }finally{
-     busy=false;notify()
-     if(!closed){
+     busy=false
+     const queued=refreshRequest
+     refreshRequest=undefined
+     try{notify()}finally{
+       if(queued){
+         if(closed||['401','403','signed-out','revoked'].includes(status))queued.resolve()
+         else queued.resolve(refresh())
+       }
+     }
+     if(!closed&&!busy){
        clearTimeout(timer)
        if(client.public&&!wakePending){
          if(!active()&&!awaitingApproval())return
@@ -196,6 +307,8 @@ export async function engine(client,notify){
  }
  function stop(){
    closed=true
+   refreshRequest?.resolve()
+   refreshRequest=undefined
    clearTimeout(timer);clearInterval(scan)
    disconnect()
    events.abort()
@@ -218,8 +331,8 @@ export async function engine(client,notify){
    changed()
  }).catch(()=>{})
  if(prefs.enabled)wake()
- return {repo,compatible,sharedBase,scope,peers,tick,wake,stop,get offline(){return offline},get retrying(){return client.public&&retry>=3&&(active()||awaitingApproval())&&!['401','403','revoked'].includes(status)},get status(){return status},get devices(){return devices},get bound(){return bound},get prefs(){return prefs},
-   get active(){return active()},
+ return {repo,compatible,sharedBase,scope,peers,tick:refresh,wake,stop,get offline(){return offline},get retrying(){return client.public&&retry>=3&&(active()||awaitingApproval())&&!['401','403','revoked'].includes(status)},get status(){return status},get devices(){return devices},get bound(){return bound},get prefs(){return prefs},
+   get active(){return active()},signal:events.signal,get networkInterrupted(){return networkInterrupted},
    async clearCopies(){
      await navigator.locks.request('nkdb-net:'+account,{ifAvailable:true},async lock=>{
        ensure(lock,'BUSY')

@@ -41,9 +41,16 @@ with subprocess.Popen(['node',str(broker)],stdin=subprocess.PIPE,stdout=subproce
         p.locator('.modal .btn--primary').first.click()
         p.locator('.nk-room-pages nav button').nth(2).click()
         p.wait_for_function("document.querySelector('.nk-room-health')?.innerText.includes('Storage full')")
+        assert p.evaluate("""async()=>{
+          try{await WS.saveForUpdate();return false}catch{return true}
+        }""")
         p.evaluate('window.blockRoom=false')
         p.wait_for_function("document.querySelector('.nk-room-health')?.innerText.includes('Saved locally')")
         assert p.evaluate('window.pruneAttempt')
+        assert p.evaluate("""async()=>{
+          const ready=await WS.saveForUpdate()
+          return DDB.room.active && !DDB.room.guest && !WS.hasUnsaved() && ready()
+        }""")
         assert not p.locator('.nk-room-health [data-warning]').count()
         assert p.evaluate("""()=>new Promise(resolve=>{
           const req=indexedDB.open('deepdb-rooms-v6')
@@ -53,7 +60,7 @@ with subprocess.Popen(['node',str(broker)],stdin=subprocess.PIPE,stdout=subproce
           }
         })""")
         assert not errors,errors
-        print('PASS quota warning, automatic retry, aborted sweep isolation and persisted checkpoint')
+        print('PASS quota warning, automatic retry, aborted sweep isolation, persisted checkpoint and update guard')
         b.close()
     finally:
         proc.terminate()

@@ -1,5 +1,5 @@
 import {confirmRemoval} from './removal'
-import {h,render} from 'vue'
+import {reactElement,mount as mountRoot} from './react-ui'
 import {fields} from './field-tree'
 import type {Bind,Entity,Field,Model,Runtime,Translate} from './er-types'
 import style from './er-impact.css?inline'
@@ -177,7 +177,7 @@ export function impactPreview(root:HTMLElement,signal:AbortSignal,model:()=>Mode
   const sheet=document.createElement('style')
   sheet.textContent=style
   root.append(sheet)
-  function hide(){render(null,banner);banner.remove()}
+  function hide(){mountRoot(null,banner);banner.remove()}
   function show(el:HTMLElement){
     hide()
     const target=editing(el)
@@ -188,11 +188,11 @@ export function impactPreview(root:HTMLElement,signal:AbortSignal,model:()=>Mode
     if(!canvas)return
     const box=canvas.getBoundingClientRect(),at=el.getBoundingClientRect()
     banner.classList.toggle('nk-impact-top',at.bottom>box.bottom-160)
-    render(h('div',[
-      h('strong',t('Rename','Rinomina','重命名')+' · '+impact.item.name),
-      ...impact.groups.map(g=>h('p',g.names===impact.tools?g.names.join(' · '):
+    mountRoot(reactElement('div',null,[
+      reactElement('strong',null,t('Rename','Rinomina','重命名')+' · '+impact.item.name),
+      ...impact.groups.map(g=>reactElement('p',null,g.names===impact.tools?g.names.join(' · '):
         g.label+' · '+(g.names.length>2?g.names.length:g.names.join(', ')))),
-      impact.tools.length?h('small',t('Check matching names. Other tools stay unchanged.','Controlla gli omonimi. Gli altri strumenti restano invariati.','请核对同名项，其他工具的内容保持不变。')):null
+      impact.tools.length?reactElement('small',null,t('Check matching names. Other tools stay unchanged.','Controlla gli omonimi. Gli altri strumenti restano invariati.','请核对同名项，其他工具的内容保持不变。')):null
     ]),banner)
     canvas.append(banner)
     window.nkMotion?.enter(banner,'row')
@@ -204,18 +204,20 @@ export function impactPreview(root:HTMLElement,signal:AbortSignal,model:()=>Mode
   function deleting(target:ChangeTarget,run:()=>void,source?:HTMLElement){
     const data=model()
     const impact=inspectImpact(data,target,read,t,true)
-    if(!impact||(!impact.groups.length&&!source))return run()
+    // Missing selection means a stale command. Empty impact still needs
+    // confirmation when the action originated from a keyboard shortcut.
+    if(!impact)return
     const signature=JSON.stringify([impact.item,impact.groups])
     const panel=document.createElement('div')
     panel.className='nk-impact-list'
-    if(impact.groups.length)render(h('div',[
-      ...impact.groups.map(g=>h('section',[
-        h('b',g.label+' · '+g.names.length),
-        h('p',g.names.slice(0,12).join(', ')+(g.names.length>12?' … +'+(g.names.length-12):''))
+    if(impact.groups.length)mountRoot(reactElement('div',null,[
+      ...impact.groups.map(g=>reactElement('section',null,[
+        reactElement('b',null,g.label+' · '+g.names.length),
+        reactElement('p',null,g.names.slice(0,12).join(', ')+(g.names.length>12?' … +'+(g.names.length-12):''))
       ])),
-      impact.tools.length?h('small',t('No changes will be made in other tools.','Gli altri strumenti non verranno modificati.','不会修改其他工具的内容。')):null
+      impact.tools.length?reactElement('small',null,t('No changes will be made in other tools.','Gli altri strumenti non verranno modificati.','不会修改其他工具的内容。')):null
     ]),panel)
-    void confirmRemoval(t,t('Delete','Eliminare','删除')+' “'+impact.item.name+'”?',{source,detail:panel}).then(ok=>{
+    void confirmRemoval(t,t('Delete','Eliminare','删除')+' “'+impact.item.name+'”?',{source,detail:impact.groups.length?panel:undefined}).then(ok=>{
       if(!ok||signal.aborted||!root.isConnected)return
       const now=inspectImpact(model(),target,read,t,true)
       if(model()!==data||now?.item!==impact.item||signature!==JSON.stringify([now.item,now.groups])){

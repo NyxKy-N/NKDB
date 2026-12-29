@@ -12,7 +12,7 @@ with sync_playwright() as pw:
       window.setInterval=(cb,ms,...a)=>interval(cb,ms===60000?1000:ms,...a)
     }""")
     page.goto(os.environ['TEST_URL']+'#/about')
-    page.wait_for_selector('.info-page')
+    page.wait_for_selector('.release-page')
     page.evaluate("""() => {
       const put=IDBObjectStore.prototype.put,toast=DDB.ui.toast
       window.alerts=0

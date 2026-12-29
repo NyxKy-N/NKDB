@@ -2,7 +2,7 @@ import {size} from './dimensions'
 import type {Field,Issue,Model,Target,Translate} from './er-types'
 import {fields as allFields} from './field-tree'
 import {SQL_RESERVED_WORDS,isSimpleSqlIdentifier} from './schema-linter'
-import {h} from 'vue'
+import {reactElement,nativeRef} from './react-ui'
 
 function validBounds(min:unknown,max:unknown){
   if(typeof min!=='number'||!Number.isSafeInteger(min)||min<0)return false
@@ -152,18 +152,18 @@ export function review(model:Model,t:Translate,options:Options){
     }
   }
   function controls(){
-    return h('div',[
-      h('details',{class:'nk-review-fold'},[h('summary',t('Optional checks','Controlli facoltativi','可选检查')),
-        ...Object.entries(labels).map(([id,label])=>h('label',{class:'ws-row'},[
-          h('input',{type:'checkbox',checked:!ignored.has(id),'data-check-rule':id,onChange:(e:Event)=>{
+    return reactElement('div',null,[
+      reactElement('details',{className:'nk-review-fold'},[reactElement('summary',null,t('Optional checks','Controlli facoltativi','可选检查')),
+        ...Object.entries(labels).map(([id,label])=>reactElement('label',{className:'ws-row'},[
+          reactElement('input',{type:'checkbox','data-check-rule':id,ref:nativeRef({checked:!ignored.has(id),events:{onChange:(e:Event)=>{
             if((e.target as HTMLInputElement).checked)ignored.delete(id)
             else ignored.add(id)
             options.save([...ignored])
-          }}),label]))]),
-      renames.length?h('details',{class:'nk-review-fold','data-review-renames':''},[
-        h('summary',t('Preview name cleanup','Anteprima pulizia dei nomi','预览名称清理')+' · '+renames.length),
-        ...renames.map(({before,after})=>h('p',{style:{whiteSpace:'pre-wrap'},'data-i18n-skip':''},'“'+before+'” → “'+after+'”')),
-        h('button',{class:'btn',type:'button',onClick:()=>{
+          }}})}),label]))]),
+      renames.length?reactElement('details',{className:'nk-review-fold','data-review-renames':''},[
+        reactElement('summary',null,t('Preview name cleanup','Anteprima pulizia dei nomi','预览名称清理')+' · '+renames.length),
+        ...renames.map(({before,after})=>reactElement('p',{style:{whiteSpace:'pre-wrap'},'data-i18n-skip':''},'“'+before+'” → “'+after+'”')),
+        reactElement('button',{className:'btn',type:'button',onClick:()=>{
           if(!options.editable()||renames.some(row=>row.field.name!==row.before))return
           for(const row of renames)row.field.name=row.after
           options.apply()

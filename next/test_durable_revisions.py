@@ -61,7 +61,9 @@ with sync_playwright() as pw:
   p.wait_for_function('!!window.publish')
   assert peer.evaluate("WS.save('er',{model:{name:'peer',entities:[],relationships:[],isas:[]}})")
   p.evaluate("publish()")
-  p.wait_for_function("document.querySelector('#nk-save-state').dataset.phase==='failed'")
+  # Wait for the active toolbar after a cross-tab refresh. The failure
+  # must still appear within the original timeout, with the retry action.
+  p.wait_for_function("document.querySelector('#nk-save-state')?.dataset.phase==='failed' && document.querySelector('#nk-save')?.hasAttribute('data-retry')")
   p.reload()
   p.wait_for_selector('#sort')
   assert p.evaluate("DDB.draft.load('er').model.name")=='peer'
@@ -82,7 +84,7 @@ with sync_playwright() as pw:
    p.evaluate('release()')
    try:
     peer.wait_for_function("window.publicationFailure",timeout=6000)
-    peer.wait_for_function("document.querySelector('#nk-save-state').dataset.phase==='failed'",timeout=6000)
+    peer.wait_for_function("document.querySelector('#nk-save-state')?.dataset.phase==='failed' && document.querySelector('#nk-save')?.hasAttribute('data-retry')",timeout=6000)
    except Exception:
     for tab in [p,peer]:
      print(engine,tab.evaluate("""()=>[publicationFailure,document.querySelector('#nk-save-state').dataset.phase,DDB.draft.load('er')?.model?.name,JSON.parse(localStorage.getItem(DDB.draft.key('er')))?.rev]""" ))
